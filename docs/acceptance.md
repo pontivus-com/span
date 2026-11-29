@@ -133,9 +133,15 @@ separate maturity and live qualification, historical withdrawal and
 exclusion of private identifiers. The next increment checks exact stored
 membership and real MCP stdio equivalence of historical withdrawals,
 verification receipts after source drift, and targeted challenge history.
-Its exact-head GitHub Actions evidence remains pending. PUB-02's own
-projection gate is distinct from PUB-04's shared bounded delivery gate;
-actual adopter/native-host evidence remains a release obligation.
+Candidate `aa4a621c95354446b7573d4ef082e11073e529b0` passed 1049 tests,
+246 subtests and zero typing errors; its CI failed only on Black formatting
+(run 46231052341). Corrected head `1d67db0086c649943f21379f9f34b838af95d24c`
+passed [CI 46231313807](https://github.com/pontivus-com/span/actions/runs/46231313807):
+1049 tests, 246 subtests, 15 plugin tests, 86% coverage, zero typing errors,
+full build, lint, formatting and diff hygiene. PUB-02 task-local projection
+and immutable audit gate is complete. Shared bounded delivery remains PUB-04;
+actual adopter/native-host evidence remains a release obligation. PUB-03 is
+now the sole active implementation task.
 
 ### PUB-03 pure retention decisions and persisted-format gate
 
