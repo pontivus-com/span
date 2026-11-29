@@ -105,6 +105,32 @@ selector/scope, exact semantic-state fingerprint, enclosing continuation
 and remaining-suffix fitting work remains OPEN under PUB-04/05 and §4's
 persistence/consumer prerequisites. No release or custody acceptance.
 
+### PUB-02 exact recorded support projection (2026-11-29)
+
+Candidate `c350ad7a8a244eac213fdfd39d9a157247ed0401`,
+[CI 46229888467](https://github.com/pontivus-com/span/actions/runs/46229888467):
+build/distribution, diff hygiene, Ruff/Black and zero-error typing passed;
+1047 tests, 246 subtests and 15 plugin tests passed; coverage 86%.
+The former SupportService constructed all public basis variants itself
+instead of supplying facts to the core/model support projection owner
+(TD §2, P2 §4.2). The existing service now loads only exact recorded
+observations and delegates to `project_support_basis`; the core preserves
+all five dependency variants and explicit unavailable coordinates, rejects
+a supplied observation of the wrong kind or identity, and neither reads
+source nor evaluates live support. The new pure fixture exercises exact
+source ranges/time, discovery scope/time, recorded authority applicability,
+premise and governance coordinates and missing/wrong observations.
+No persisted shape or public result schema changed. This is exact-commit
+verification, not closure of PUB-02. The failure-before ownership finding
+is source inspection, not a separately executed pre-change test.
+
+The following increment extends pure audit and actual canonical wire/schema
+coverage for mixed loss, retained derivation, separate maturity and live
+qualification, historical withdrawal and exclusion of private identifiers.
+Its exact-head verification remains separate. Full PUB-02 remains OPEN for
+the applicable consumer-boundary evidence and shared result-delivery
+integration under plan §4; no later PUB task is advanced in this increment.
+
 ### PUB-03 pure retention decisions and persisted-format gate
 
 At `d9b30fd8930a97a217a195a65fbc1a708d3adb18`,

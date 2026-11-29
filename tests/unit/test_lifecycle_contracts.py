@@ -8,10 +8,19 @@ from __future__ import annotations
 
 import datetime
 import dataclasses
+import json
 import unittest
+
+from jsonschema import Draft202012Validator
 
 from span.core import model as m
 from span.core.identity import payload_digest, record_content_digest, recording_key
+from span.core.schema import (
+    canonical_result_payload,
+    encode_result_payload,
+    schema_for_result,
+)
+from span.core.support_rules import combine_states
 from span.core.recording import (
     RecordingConflict,
     RecordingValidationError,
@@ -290,7 +299,7 @@ class RecordedAuditProjectionTest(unittest.TestCase):
             applicability=m.AuthorityApplicability(description="Recorded scope"),
             declared_precedence=None,
         )
-        _, version, _ = _created()
+        understanding, version, revisions = _created()
         premise = version.conclusions[0]
         route = m.FunctionalRouteSupport(
             repository_id="repo-1",
@@ -345,6 +354,120 @@ class RecordedAuditProjectionTest(unittest.TestCase):
                     discovery, observation_id=m.DiscoveryObservationId("other")
                 ),
             )
+
+        missing_source = m.SourceSupport(m.SourceObservationId("missing"))
+        dependencies = (
+            source_dependency,
+            discovery_dependency,
+            m.AuthoritySupportDependency(authority),
+            m.PremiseSupport(premise),
+            route,
+            missing_source,
+        )
+        bases = tuple(
+            m.project_support_basis(dependency, observation)
+            for dependency, observation in zip(
+                dependencies, (source, discovery, None, None, None, None), strict=True
+            )
+        )
+        states = (
+            m.SupportState.CURRENT,
+            m.SupportState.REASSESSMENT_REQUIRED,
+            m.SupportState.REASSESSMENT_REQUIRED,
+            m.SupportState.CURRENT,
+            m.SupportState.REASSESSMENT_REQUIRED,
+            m.SupportState.UNVERIFIABLE,
+        )
+        evaluation = m.SupportEvaluation(
+            state=combine_states(states),
+            dependencies=dependencies,
+            findings=tuple(
+                m.DependencyFinding(dependency, state, state.value)
+                for dependency, state in zip(dependencies, states, strict=True)
+            ),
+            observed_at=LATER,
+        )
+        non_current = tuple(
+            basis
+            for basis, state in zip(bases, states, strict=True)
+            if state is not m.SupportState.CURRENT
+        )
+        qualification = m.compact_support(evaluation, non_current)
+        self.assertEqual(qualification.state, m.SupportState.UNVERIFIABLE)
+        self.assertEqual(
+            tuple(finding.basis for finding in qualification.findings), non_current
+        )
+        self.assertEqual(
+            tuple(finding.state for finding in qualification.findings),
+            tuple(state for state in states if state is not m.SupportState.CURRENT),
+        )
+        revision = revisions[0]
+        assert isinstance(revision.content, m.SupportedConclusion)
+        revision = dataclasses.replace(
+            revision,
+            content=dataclasses.replace(revision.content, support=dependencies),
+        )
+        audit = m.audit_conclusion(
+            revision,
+            bases,
+            maturity=m.CurationState.CURATED,
+            qualification=qualification,
+        )
+        assert isinstance(audit.content, m.SupportedAuditContent)
+        self.assertEqual(audit.ref, premise)
+        self.assertEqual(audit.basis, bases)
+        self.assertEqual(audit.content.statement, revision.content.statement)
+        self.assertEqual(
+            audit.content.evidence, (source.evidence, authority.evidence_ref)
+        )
+        self.assertEqual(audit.content.maturity, m.CurationState.CURATED)
+        self.assertEqual(audit.content.qualification, qualification)
+        self.assertEqual(audit.derivation, revision.basis.derivation)
+        self.assertEqual(audit.summary, revision.basis.summary)
+        self.assertEqual(audit.input_refs, revision.basis.input_refs)
+        snapshot = m.RetrievedUnderstanding(
+            repository_id=understanding.repository_id,
+            surface=understanding.surface,
+            understanding_id=version.understanding_id,
+            version=version.version,
+            question=version.question,
+            scope=version.scope,
+            created_at=version.created_at,
+            provenance=version.provenance,
+            previous_version=version.previous_version,
+            surface_boundary_version=version.surface_boundary_version,
+            gaps=version.gaps,
+            conclusions=(audit,),
+        )
+        payload = canonical_result_payload(snapshot)
+        encoded = encode_result_payload(payload)
+        self.assertEqual(json.loads(encoded), payload)
+        Draft202012Validator(schema_for_result(m.AskResult)).validate(payload)
+        for sentinel in ("private-source", "private-discovery", "private-route"):
+            self.assertNotIn(sentinel, encoded)
+
+    def test_withdrawn_audit_preserves_basis_without_live_qualification(self) -> None:
+        _, _, revisions = _created()
+        revision = revisions[0]
+        dependency = m.SourceSupport(m.SourceObservationId("missing"))
+        withdrawn = dataclasses.replace(
+            revision,
+            revision=m.ConclusionRevisionNumber(2),
+            originating_version=m.UnderstandingVersionNumber(2),
+            content=m.WithdrawnConclusion("superseded evidence", (dependency,)),
+        )
+        bases = (m.project_support_basis(dependency),)
+        audit = m.audit_conclusion(
+            withdrawn, bases, maturity=m.CurationState.CAPTURED, qualification=None
+        )
+        self.assertEqual(audit.ref.revision, withdrawn.revision)
+        self.assertEqual(audit.originating_version, withdrawn.originating_version)
+        self.assertEqual(audit.basis, bases)
+        self.assertEqual(audit.content, m.WithdrawnAuditContent("superseded evidence"))
+        self.assertEqual(audit.input_refs, withdrawn.basis.input_refs)
+        self.assertEqual(
+            m.from_canonical(m.AuditConclusion, m.to_canonical(audit)), audit
+        )
 
     def test_verification_keeps_all_recorded_facts_without_live_support(self):
         run = m.VerificationRun(

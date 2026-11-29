@@ -700,7 +700,7 @@ Heading retains inbound historical links; the following is the sole current exec
 | S-INIT/S-PUBLIC | provider-free runtime and isolated retirement verified at `0f3096c1`; canonical receipt conversion and dependent integration held at §4 prerequisites | provider slice green; remaining OPEN |
 | S-FIELD-01–03,05–07 | candidate increments; audit/fix only demonstrated gaps | OPEN exact candidate |
 | PUB-01 | owner-confirmed baseline | historical accepted |
-| PUB-02 | partial audit/public projection | OPEN |
+| PUB-02 | sole active implementation task; pure support-basis owner and exact observation projection verified at `c350ad7a`; mixed-loss/audit wire tests added in next increment; consumer confirmation and shared delivery integration still required | pure projection CI green; full task OPEN |
 | PUB-03 | pure FD-43 decision verified at `41ec4422`; transaction-bound integration gated | pure retention slice green; remaining OPEN |
 | PUB-07A | source-side audit confirms non-equivalent 16/2 manifest/admission shapes; actual preview/archive custody and exact owner-authorized transition required | HOLD pending decision |
 | PUB-04 | proven orphan cleanup verified at `0f3096c1`; shared delivery requires exact consumer and persistence prerequisites | orphan slice green; remaining OPEN |
@@ -718,6 +718,17 @@ governing target for the confirmed corrections is established. Do not wait
 for unrelated operational audit evidence before starting independently
 specified refactoring. Equally, do not interpret implementation readiness as
 evidence that any code, installed artifact or release has passed acceptance.
+
+**Owner-directed serial execution (2026-11-29).** Complete the active PUB
+task against its existing acceptance gate before advancing to another task.
+Commit coherent, signed-off increments to the canonical release branch and
+verify their exact heads; a green increment is not task closure. Do not
+start independent slices of other PUB tasks merely because they are ready.
+If the active task cannot be closed because its existing prerequisite or
+mutually dependent integration lies in a later task, identify that exact
+dependency and obtain an explicit owner disposition on the execution
+sequence before advancing. This execution discipline does not alter the
+governing design, the dependency order below or any acceptance gate.
 
 | Work | Authorization / prerequisite |
 | --- | --- |
