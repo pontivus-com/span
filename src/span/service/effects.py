@@ -512,12 +512,21 @@ class DependencyEffectService:
                         surface, ref, tuple(sorted(causes, key=lambda item: item.value))
                     )
                 )
+        positions = {
+            ref: index
+            for version in current_versions.values()
+            for index, ref in enumerate(version.conclusions)
+        }
         return m.AcceptedDependencyEffects(
             tuple(
                 effect
                 for surface in containment.order_surfaces(reasons)
                 for effect in sorted(
-                    affected.get(surface, ()), key=lambda item: item.ref.sort_key
+                    affected.get(surface, ()),
+                    key=lambda item: (
+                        item.ref.understanding_id.value,
+                        positions[item.ref],
+                    ),
                 )
             )
         )

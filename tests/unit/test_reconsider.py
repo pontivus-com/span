@@ -685,6 +685,45 @@ class ReconsiderServiceTest(unittest.TestCase):
             set(affected.reasons), {m.ChangeReason.DIRECT, m.ChangeReason.INDIRECT}
         )
 
+    def test_effects_preserve_recorded_conclusion_membership_order(self) -> None:
+        scope = m.EvidenceScope(paths=("src/a.py",))
+        self.store.record_understanding(
+            m.CreateUnderstandingCommand(
+                identity=m.RecordingIdentity(
+                    repository_id="repo-1",
+                    request_id=m.RequestId("req-ordered"),
+                    context_id=CONTEXT_ID,
+                ),
+                surface=m.SurfaceKey("repo-1", m.SurfaceKind.FILE, "src/a.py"),
+                target=m.ExplicitTarget(question="Ordered facts?", scope=scope),
+                conclusions=tuple(
+                    m.ProposedConclusion(
+                        conclusion_id=m.ConclusionId(identity),
+                        statement=f"Established fact {identity}.",
+                        assertion_nature=m.AssertionNature.DESCRIPTIVE,
+                        scope=scope,
+                        support=(
+                            m.SourceSupport(observation_id=m.SourceObservationId("obs-a")),
+                        ),
+                        basis=_basis(),
+                    )
+                    for identity in ("z-first", "a-second")
+                ),
+            ),
+            understanding_id=m.UnderstandingId("u-ordered"),
+        )
+        result = self.service.reconsider(
+            m.ReconsiderRequest(repository_id="repo-1", changed_paths=("src/a.py",))
+        )
+        assert isinstance(result, m.Changed)
+        refs = tuple(
+            conclusion.ref.conclusion_id.value
+            for surface in result.surfaces
+            for conclusion in surface.conclusions
+            if conclusion.ref.understanding_id.value == "u-ordered"
+        )
+        self.assertEqual(refs, ("z-first", "a-second"))
+
     def test_direct_seed_reached_as_premise_retains_both_reasons(self) -> None:
         direct = m.ConclusionRevisionRef(
             m.UnderstandingId("u-a"),
