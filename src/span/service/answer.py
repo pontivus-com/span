@@ -21,7 +21,6 @@ import typing as _typing
 from span.core import containment
 from span.core import model as m
 from span.core import support_rules, selection
-from span.core.paging import largest_fitting_prefix as _largest_fitting_prefix
 from span.core.recording import RecordingValidationError
 from span.ports.lifecycle import LifecycleStorePort
 from span.service.bounds import (
@@ -31,7 +30,7 @@ from span.service.bounds import (
 from span.service.contexts import build_context, context_binding
 from span.service.continuation import ContinuationService
 from span.service.evidence import EvidenceService
-from span.service.ids import server_context_id, server_cursor_id
+from span.service.ids import server_context_id
 from span.service.support import SupportService
 from span.service.understand import UnderstandService
 from span.service.surface_status import compose_surface_status
@@ -65,8 +64,8 @@ def gap_recovery(reason: m.GapReason) -> str:
     return "re-read the cited evidence, then record against the current revision"
 
 
-def _history_fingerprint(
-    answer: m.Answer, history: tuple[m.VerificationView, ...]
+def _read_fingerprint(
+    answer: m.AskResult, history: tuple[m.VerificationView, ...]
 ) -> m.ContentDigest:
     """Ignore only live evaluation clocks; preserve recorded execution times."""
 
@@ -136,8 +135,8 @@ class AnswerService:
                     "bound delivery is not configured"
                 )
             selection, position = self._continuation.load(request.continuation)
-            if isinstance(selection.binding, m.AnswerHistoryReadBinding):
-                return self.resume_history(selection, position)
+            if isinstance(selection.binding, m.OrdinaryReadBinding):
+                return self.resume_ordinary(selection, position)
             if isinstance(
                 selection.binding,
                 (
@@ -655,39 +654,15 @@ class AnswerService:
         result: m.Answer | m.Gap,
         history: tuple[m.VerificationView, ...],
     ) -> m.AskResult:
-        """Fit the complete delivery metadata before accepting new evidence."""
-        if not isinstance(result, m.Answer) or not history:
-            return self._fit(request, result)
-        if self._continuation is None:
-            return self._refuse(result, self._policy.max_response_bytes)
-        pure = _dataclasses.replace(request, evidence=None, request_id=None)
-        binding = m.AnswerHistoryReadBinding(
-            result.surface.repository_id,
-            result.surface,
-            pure,
-            tuple(item.facts.run_id for item in history),
-        )
-        fingerprint = _history_fingerprint(
-            _dataclasses.replace(result, admission=None), history
-        )
-        token = server_cursor_id()
-        fitted = self._fit(
-            request, _dataclasses.replace(result, verification_history=token)
-        )
-        if not isinstance(fitted, m.Answer):
-            return fitted
-        issued = self._continuation.issue_history(
-            binding, fingerprint, cursor_id=token
-        )
-        return _dataclasses.replace(fitted, verification_history=issued)
+        return self._fit(request, result, history)
 
-    def resume_history(
+    def resume_ordinary(
         self, selection: m.DeliverySelection, position: m.DeliveryPosition
     ) -> m.AskResult:
         binding = selection.binding
-        if not isinstance(binding, m.AnswerHistoryReadBinding):
+        if not isinstance(binding, m.OrdinaryReadBinding):
             raise RecordingValidationError.continuation_invalid(
-                "the continuation does not bind verification history"
+                "the continuation does not bind an ordinary obtain"
             )
         self._store.require_repository(binding.repository_id)
         assert self._continuation is not None
@@ -695,18 +670,11 @@ class AnswerService:
             result, history = self._obtain(binding.request)
         except RecordingValidationError as exc:
             raise self._continuation.stale(selection) from exc
-        if (
-            not isinstance(result, m.Answer)
-            or result.surface != binding.surface
-            or tuple(item.facts.run_id for item in history) != binding.history_run_ids
-        ):
+        if not isinstance(result, (m.Answer, m.Gap, m.AmbiguousSurface, m.RetrievedUnderstanding)):
             raise self._continuation.stale(selection)
-        return self._continuation.history_page(
-            selection,
-            position,
-            history,
-            _history_fingerprint(result, history),
-            self._policy.max_response_bytes,
+        return self._continuation.resume_ordinary(
+            (selection, position), result, history,
+            _read_fingerprint(result, history), self._policy.max_response_bytes,
         )
 
     def _exact_reference(
@@ -857,131 +825,32 @@ class AnswerService:
 
     # -- bounded response (FD-54–FD-57) -----------------------------------
 
-    def _fit(self, request: m.AskRequest, result: m.AskResult) -> m.AskResult:
-        """Fit one canonical result, stating every omission and refusal."""
+    def _fit(
+        self, request: m.AskRequest, result: m.AskResult,
+        history: tuple[m.VerificationView, ...] = (),
+    ) -> m.AskResult:
+        """Fit the complete selection before evidence binding or publication."""
         limit = self._policy.max_response_bytes
-        if _encoded_size(result) <= limit:
+        if not history and _encoded_size(result) <= limit:
             return result
-        trimmed = self._fit_functional_pyramid(result, limit)
-        if trimmed is not None:
-            return trimmed
-        if isinstance(result, m.Answer):
-            return self._fit_answer(result, limit)
-        if isinstance(result, m.Gap):
-            return self._fit_gap(result, limit)
+        if self._continuation is not None and isinstance(
+            result, (m.Answer, m.Gap, m.AmbiguousSurface, m.RetrievedUnderstanding)
+        ):
+            pure = _dataclasses.replace(request, evidence=None, request_id=None)
+            repository_id = request.repository_id
+            if isinstance(result, (m.Answer, m.Gap, m.RetrievedUnderstanding)):
+                repository_id = result.surface.repository_id
+            if repository_id is None:
+                raise ValueError("ordinary selection requires a repository owner")
+            selected = (
+                _dataclasses.replace(result, admission=None)
+                if isinstance(result, (m.Answer, m.Gap)) else result
+            )
+            return self._continuation.initial_ordinary(
+                pure, repository_id, result, history,
+                _read_fingerprint(selected, history), limit,
+            )
         return self._refuse(result, limit)
-
-    def _fit_functional_pyramid(
-        self, result: m.AskResult, limit: int
-    ) -> m.AskResult | None:
-        """Bound the governing document list, never its unresolved state.
-
-        Placements are ordered P0 through P4, so the largest fitting prefix
-        keeps the foundational layers. The omission is one constant-size
-        statement, not one entry per document, so naming what was dropped
-        cannot itself exhaust the budget (FD-55–FD-57). `unresolved` is never
-        dropped.
-        """
-        if not isinstance(result, (m.Answer, m.Gap)):
-            return None
-        view = result.functional_pyramid
-        if not isinstance(view, m.FunctionalPyramidView) or not view.placements:
-            return None
-        total = len(view.placements)
-
-        def candidate(kept: int) -> m.AskResult:
-            dropped = total - kept
-            omitted: tuple[str, ...] = ()
-            if dropped:
-                omitted = (
-                    f"{dropped} trailing governing document placements omitted "
-                    "beyond the response budget",
-                )
-            return _dataclasses.replace(
-                result,
-                functional_pyramid=_dataclasses.replace(
-                    view,
-                    placements=view.placements[:kept],
-                    truncated=bool(omitted),
-                    omitted=omitted,
-                ),
-                truncated=bool(result.omitted) or bool(omitted),
-                omitted=tuple(result.omitted) + omitted,
-            )
-
-        kept = _largest_fitting_prefix(
-            total, lambda count: _encoded_size(candidate(count)) <= limit
-        )
-        return None if kept is None else candidate(kept)
-
-    def _fit_answer(self, answer: m.Answer, limit: int) -> m.AskResult:
-        conclusions = list(answer.conclusions)
-        groups = list(answer.groups)
-        omitted: list[str] = []
-        references = list(answer.references)
-        while True:
-            if not conclusions and not groups:
-                return self._refuse(answer, limit)
-            candidate = _replace_answer(
-                answer,
-                conclusions=tuple(conclusions),
-                groups=tuple(groups),
-                omitted=tuple(omitted),
-                references=tuple(sorted(set(references))),
-                truncated=True,
-            )
-            if _encoded_size(candidate) <= limit:
-                return candidate
-            if groups:
-                group = groups[-1]
-                dropped = group.conclusions[-1]
-                remaining = group.conclusions[:-1]
-                if remaining:
-                    groups[-1] = _dataclasses.replace(group, conclusions=remaining)
-                else:
-                    groups.pop()
-                omitted.append(_group_label(dropped))
-                references.append(dropped.ref.understanding_id.value)
-                continue
-            dropped = conclusions.pop()
-            omitted.append(dropped.ref.label)
-            references.append(dropped.ref.understanding_id.value)
-
-    def _fit_gap(self, gap: m.Gap, limit: int) -> m.AskResult:
-        historical = list(gap.historical)
-        source_pointers = list(gap.source_pointers)
-        omitted = list(gap.omitted)
-        candidate = gap
-        recovery = gap.recovery
-        while _encoded_size(candidate) > limit and historical:
-            omitted.append(historical.pop().ref.label)
-            if "UnderstandingSnapshotSelector" not in recovery:
-                recovery += (
-                    "; retrieve omitted historical content with "
-                    "UnderstandingSnapshotSelector{repository_id, "
-                    "understanding_id, version}"
-                )
-            candidate = _dataclasses.replace(
-                gap,
-                historical=tuple(historical),
-                omitted=tuple(omitted),
-                recovery=recovery,
-                truncated=True,
-            )
-        if _encoded_size(candidate) > limit and source_pointers:
-            omitted.extend(pointer.locator for pointer in source_pointers)
-            source_pointers.clear()
-            recovery += "; omitted pointers: EvidenceRequest"
-            candidate = _dataclasses.replace(
-                candidate,
-                source_pointers=(),
-                omitted=tuple(omitted),
-                recovery=recovery,
-                truncated=True,
-            )
-        if _encoded_size(candidate) <= limit:
-            return candidate
-        return self._refuse(gap, limit)
 
     def _refuse(self, result: m.AskResult, limit: int) -> m.AskResult:
         """FD-57: refuse rather than return a misleading fragment."""
@@ -991,28 +860,5 @@ class AnswerService:
                 "the server response budget cannot carry the minimum result "
                 f"for this surface within {limit} bytes"
             ),
-            recovery=("ask for a narrower surface or follow a gap continuation"),
+            recovery="ask for a narrower surface or follow a bound continuation",
         )
-
-
-def _replace_answer(
-    answer: m.Answer,
-    *,
-    conclusions: tuple[m.ConclusionView, ...],
-    groups: tuple[m.AnswerGroup, ...],
-    omitted: tuple[str, ...],
-    references: tuple[str, ...],
-    truncated: bool,
-) -> m.Answer:
-    return _dataclasses.replace(
-        answer,
-        conclusions=conclusions,
-        groups=groups,
-        references=references,
-        omitted=omitted,
-        truncated=truncated,
-    )
-
-
-def _group_label(view: m.ConclusionView) -> str:
-    return view.ref.label

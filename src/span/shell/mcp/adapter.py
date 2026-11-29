@@ -139,16 +139,15 @@ class McpAdapter:
         bound = self.functional_pyramid.continuation_service().load(cursor_id)
         selection, position = bound
         binding = selection.binding
-        if isinstance(binding, m.AnswerHistoryReadBinding):
+        if isinstance(binding, m.OrdinaryReadBinding):
             repository_id = binding.repository_id
             if (
-                binding.surface.repository_id != repository_id
-                or repository_id not in self.registered_repository_ids()
+                repository_id not in self.registered_repository_ids()
             ):
                 raise RecordingValidationError.continuation_invalid(
                     "the bound selection owner is unavailable"
                 )
-            return self._context(repository_id).answer.resume_history(
+            return self._context(repository_id).answer.resume_ordinary(
                 selection, position
             )
         return self.functional_pyramid.resume_delivery(bound)

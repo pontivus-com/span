@@ -56,10 +56,14 @@ from span.core.model.surfaces import (
     SurfaceKey,
     SurfaceReference,
     SurfaceStatus,
+    PendingConclusionRef,
+    StaleConclusionRef,
+    SurfaceStatusSummary,
 )
 from span.core.model.understanding import (
     AuditConclusion,
     ChallengeView,
+    CurationDisposition,
     PendingCuration,
     ReceiptRetrievalSelector,
     RecordedQuestionGap,
@@ -126,13 +130,18 @@ class Answer:
     groups: tuple[AnswerGroup, ...] = ()
     gaps: tuple[RecordedQuestionGap, ...] = ()
     verification: tuple[VerificationView, ...] = ()
-    references: tuple[str, ...] = ()
     admission: EvidenceAdmissionView | None = None
     omitted: tuple[str, ...] = ()
     truncated: bool = False
-    verification_history: str | None = None
+    selection_id: str | None = None
+    continuation: str | None = None
 
     def __post_init__(self) -> None:
+        _validate_enclosing_delivery(self.selection_id, self.continuation, self.omitted, self.truncated)
+        if self.status.partial and not self.truncated:
+            raise ValueError("partial status requires an enclosing continuation")
+        if isinstance(self.functional_pyramid, FunctionalPyramidView) and self.functional_pyramid.truncated and not self.truncated:
+            raise ValueError("partial governance requires an enclosing continuation")
         if not self.conclusions and not self.groups:
             raise ValueError("an Answer requires at least one current conclusion")
         if self.status.surface != self.surface:
@@ -185,8 +194,15 @@ class Gap:
     admission: EvidenceAdmissionView | None = None
     omitted: tuple[str, ...] = ()
     truncated: bool = False
+    selection_id: str | None = None
+    continuation: str | None = None
 
     def __post_init__(self) -> None:
+        _validate_enclosing_delivery(self.selection_id, self.continuation, self.omitted, self.truncated)
+        if self.status.partial and not self.truncated:
+            raise ValueError("partial status requires an enclosing continuation")
+        if isinstance(self.functional_pyramid, FunctionalPyramidView) and self.functional_pyramid.truncated and not self.truncated:
+            raise ValueError("partial governance requires an enclosing continuation")
         _require_non_empty("Gap.recovery", self.recovery)
         if self.status.surface != self.surface:
             raise ValueError("Gap.status must describe Gap.surface")
@@ -210,8 +226,13 @@ class AmbiguousSurface:
     reference: str
     candidates: tuple[SurfaceReference, ...]
     missing_decision: str
+    selection_id: str | None = None
+    continuation: str | None = None
+    omitted: tuple[str, ...] = ()
+    truncated: bool = False
 
     def __post_init__(self) -> None:
+        _validate_enclosing_delivery(self.selection_id, self.continuation, self.omitted, self.truncated)
         _require_non_empty("AmbiguousSurface.reference", self.reference)
         _require_non_empty("AmbiguousSurface.missing_decision", self.missing_decision)
         if len(self.candidates) < 2:
@@ -374,6 +395,18 @@ class ResultKind(_enum.Enum):
     ACCEPTED_DETAIL_UNAVAILABLE = "AcceptedDetailUnavailable"
 
 
+def _validate_enclosing_delivery(
+    selection_id: str | None,
+    continuation: str | None,
+    omitted: tuple[str, ...],
+    truncated: bool,
+) -> None:
+    if truncated != bool(omitted) or truncated != bool(continuation):
+        raise ValueError("partial delivery requires omissions and continuation")
+    if truncated != bool(selection_id):
+        raise ValueError("partial delivery requires a bound selection")
+
+
 def _validate_part(start: int, total: int, count: int) -> None:
     if not 0 <= start < total or not 0 < count <= total - start:
         raise ValueError("a result part must advance within its exact collection")
@@ -504,7 +537,185 @@ class MemberDeclarationRefsPart:
         _validate_part(self.start, self.total, len(self.items))
 
 
+@_dataclass(frozen=True)
+class ConclusionsPart:
+    start: int
+    total: int
+    items: tuple[ConclusionView, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class GroupsPart:
+    start: int
+    total: int
+    items: tuple[AnswerGroup, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class GroupConclusionsPart:
+    parent: str
+    start: int
+    total: int
+    items: tuple[ConclusionView, ...]
+
+    def __post_init__(self) -> None:
+        _require_non_empty("group question", self.parent)
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class GapsPart:
+    start: int
+    total: int
+    items: tuple[RecordedQuestionGap, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class HistoricalPart:
+    start: int
+    total: int
+    items: tuple[HistoricalConclusion, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ChangedEvidencePart:
+    start: int
+    total: int
+    items: tuple[EvidenceRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class MissingPart:
+    start: int
+    total: int
+    items: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class SourcePointersPart:
+    start: int
+    total: int
+    items: tuple[EvidenceRequest, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class PendingRefsPart:
+    start: int
+    total: int
+    items: tuple[PendingConclusionRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class StaleRefsPart:
+    start: int
+    total: int
+    items: tuple[StaleConclusionRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class DescendantsPart:
+    start: int
+    total: int
+    items: tuple[SurfaceStatusSummary, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class VerificationPart:
+    start: int
+    total: int
+    items: tuple[VerificationView, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AuditConclusionsPart:
+    start: int
+    total: int
+    items: tuple[AuditConclusion, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ChallengesPart:
+    start: int
+    total: int
+    items: tuple[ChallengeView, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class CurationsPart:
+    start: int
+    total: int
+    items: tuple[CurationDisposition, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AmbiguousCandidatesPart:
+    start: int
+    total: int
+    items: tuple[SurfaceReference, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
 ResultPart = _typing.Union[
+    ConclusionsPart,
+    GroupsPart,
+    GroupConclusionsPart,
+    GapsPart,
+    HistoricalPart,
+    ChangedEvidencePart,
+    MissingPart,
+    SourcePointersPart,
+    PendingRefsPart,
+    StaleRefsPart,
+    DescendantsPart,
+    VerificationPart,
+    AuditConclusionsPart,
+    ChallengesPart,
+    CurationsPart,
+    AmbiguousCandidatesPart,
     PlacementsPart,
     UnresolvedPart,
     MemberRepositoryIdsPart,
@@ -521,7 +732,39 @@ ResultPart = _typing.Union[
 
 def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
     if isinstance(part, (PlacementsPart, UnresolvedPart)):
-        return kind is ResultKind.FUNCTIONAL_PYRAMID_VIEW
+        return kind in (ResultKind.FUNCTIONAL_PYRAMID_VIEW, ResultKind.ANSWER, ResultKind.GAP)
+    if isinstance(part, ConclusionsPart):
+        return kind is ResultKind.ANSWER
+    if isinstance(part, GroupsPart):
+        return kind is ResultKind.ANSWER
+    if isinstance(part, GroupConclusionsPart):
+        return kind is ResultKind.ANSWER
+    if isinstance(part, GapsPart):
+        return kind in (ResultKind.ANSWER, ResultKind.RETRIEVED_UNDERSTANDING)
+    if isinstance(part, HistoricalPart):
+        return kind is ResultKind.GAP
+    if isinstance(part, ChangedEvidencePart):
+        return kind is ResultKind.GAP
+    if isinstance(part, MissingPart):
+        return kind is ResultKind.GAP
+    if isinstance(part, SourcePointersPart):
+        return kind is ResultKind.GAP
+    if isinstance(part, PendingRefsPart):
+        return kind in (ResultKind.ANSWER, ResultKind.GAP)
+    if isinstance(part, StaleRefsPart):
+        return kind in (ResultKind.ANSWER, ResultKind.GAP)
+    if isinstance(part, DescendantsPart):
+        return kind in (ResultKind.ANSWER, ResultKind.GAP)
+    if isinstance(part, VerificationPart):
+        return kind is ResultKind.ANSWER
+    if isinstance(part, AuditConclusionsPart):
+        return kind is ResultKind.RETRIEVED_UNDERSTANDING
+    if isinstance(part, ChallengesPart):
+        return kind is ResultKind.RETRIEVED_UNDERSTANDING
+    if isinstance(part, CurationsPart):
+        return kind is ResultKind.RETRIEVED_UNDERSTANDING
+    if isinstance(part, AmbiguousCandidatesPart):
+        return kind is ResultKind.AMBIGUOUS_SURFACE
     if isinstance(part, MemberRepositoryIdsPart):
         return kind in (
             ResultKind.FUNCTIONAL_PYRAMID_STATUS,

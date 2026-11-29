@@ -21,6 +21,7 @@ from span.ports.functional_pyramid import (
 )
 from span.service.bounds import encoded_size
 from span.service.ids import server_cursor_id, server_selection_id
+from span.service import ordinary_delivery as _ordinary
 
 __all__ = ["ContinuationService"]
 
@@ -107,11 +108,8 @@ def _omission(selection: m.DeliverySelection, delivered: int) -> tuple[str, ...]
 
 
 def _recovery(binding: m.ReadBinding) -> str:
-    if isinstance(binding, m.AnswerHistoryReadBinding):
-        return (
-            f"Repeat the original ask for {binding.surface.locator!r} "
-            "with no continuation"
-        )
+    if isinstance(binding, m.OrdinaryReadBinding):
+        return "Repeat the original ask selection with no continuation"
     selector = binding.selector
     if isinstance(selector, m.FunctionalPyramidDirectorySelector):
         return (
@@ -388,69 +386,91 @@ class ContinuationService:
             raise self.stale(selection)
         return bound
 
-    def issue_history(
+    def initial_ordinary(
         self,
-        binding: m.AnswerHistoryReadBinding,
-        fingerprint: m.ContentDigest,
-        *,
-        cursor_id: str | None = None,
-    ) -> str:
-        """Bind the exact answer whose verification history is deferred."""
-        now = self._clock()
-        selection = m.DeliverySelection(
-            selection_id=server_selection_id(),
-            created_at=now,
-            expires_at=now + self._state.retention.context_lifetime,
-            state_fingerprint=fingerprint,
-            binding=binding,
-        )
-        cursor_id = cursor_id or server_cursor_id()
-        with self._transaction() as transaction:
-            transaction.write_delivery_selection(selection)
-            return transaction.issue_delivery_cursor(
-                selection.selection_id,
-                m.DeliveryPosition(
-                    m.DeliveryCollection.VERIFICATION_HISTORY, 0, fingerprint
-                ),
-                cursor_id,
-            )
-
-    def history_page(
-        self,
-        selection: m.DeliverySelection,
-        position: m.DeliveryPosition,
+        request: m.AskRequest,
+        repository_id: str,
+        result: _ordinary.OrdinaryResult,
         history: tuple[m.VerificationView, ...],
         fingerprint: m.ContentDigest,
         limit: int,
-    ) -> m.ResultPage | m.Unavailable:
-        """Fit the exact remaining suffix, not the original collection size."""
+    ) -> m.AskResult:
+        if not history and encoded_size(result) <= limit:
+            return result
+        parts = _ordinary.collections(result, history)
+        binding = m.OrdinaryReadBinding(
+            repository_id, request, _ordinary.result_kind(result),
+            tuple(_ordinary.delivery_range(part) for part in parts),
+            tuple(item.facts.run_id for item in history),
+        )
+        now = self._clock()
+        selection = m.DeliverySelection(
+            server_selection_id(), now,
+            now + self._state.retention.context_lifetime, fingerprint, binding,
+        )
+        cursor_id = server_cursor_id()
+        maximum = _total(selection) - len(history)
+        minimum = 2 if isinstance(result, m.AmbiguousSurface) else int(bool(maximum))
+
+        def candidate(count: int) -> _ordinary.OrdinaryResult:
+            return _ordinary.initial_prefix(
+                result, count, selection.selection_id, cursor_id,
+                _omission(selection, count),
+            )
+
+        count = largest_fitting_prefix(
+            maximum,
+            lambda n: n >= minimum and n < _total(selection)
+            and encoded_size(candidate(n)) <= limit,
+        )
+        if count is None:
+            return self._ordinary_unavailable(selection, 0)
+        position = m.delivery_position(selection, count)
+        if position is None:
+            return self._ordinary_unavailable(selection, count)
+        fitted = candidate(count)
+        with self._transaction() as transaction:
+            transaction.write_delivery_selection(selection)
+            issued = transaction.issue_delivery_cursor(
+                selection.selection_id, position, cursor_id
+            )
+        return _dataclasses.replace(fitted, continuation=issued)
+
+    def resume_ordinary(
+        self,
+        bound: _BoundCursor,
+        result: _ordinary.OrdinaryResult,
+        history: tuple[m.VerificationView, ...],
+        fingerprint: m.ContentDigest,
+        limit: int,
+    ) -> m.AskResult:
+        selection, position = bound
         binding = selection.binding
-        if not isinstance(binding, m.AnswerHistoryReadBinding):
-            raise ValueError("the selection does not bind verification history")
+        parts = _ordinary.collections(result, history)
         if (
-            fingerprint != selection.state_fingerprint
-            or len(history) != binding.history_count
+            not isinstance(binding, m.OrdinaryReadBinding)
+            or fingerprint != selection.state_fingerprint
             or self._clock() >= selection.expires_at
+            or _ordinary.result_kind(result) is not binding.result_kind
+            or tuple(_ordinary.delivery_range(part) for part in parts) != binding.ranges
+            or tuple(item.facts.run_id for item in history) != binding.history_run_ids
         ):
             raise self.stale(selection)
         page = self._fit_page(
-            (selection, position),
-            m.ResultKind.ANSWER,
-            lambda count: m.VerificationHistoryPart(
-                position.offset,
-                len(history),
-                history[position.offset : position.offset + count],
-            ),
-            limit,
+            bound, binding.result_kind,
+            lambda count: _ordinary.part_at(parts, position, count), limit,
         )
         if page is None:
-            unavailable = _unavailable(selection, position.offset)
-            return m.Unavailable(
-                operation="ask",
-                failure=unavailable.failure,
-                recovery=unavailable.recovery,
-            )
+            delivered, _ = m.delivery_offset(selection, position)
+            return self._ordinary_unavailable(selection, delivered)
         return page
+
+    @staticmethod
+    def _ordinary_unavailable(
+        selection: m.DeliverySelection, delivered: int
+    ) -> m.Unavailable:
+        unavailable = _unavailable(selection, delivered)
+        return m.Unavailable("ask", unavailable.failure, unavailable.recovery)
 
     def issue_at(
         self, selection: m.DeliverySelection, position: m.DeliveryPosition

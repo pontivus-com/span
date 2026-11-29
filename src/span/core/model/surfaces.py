@@ -286,6 +286,7 @@ class SurfaceStatus:
     unexamined: int | None = None
     unexamined_limited: bool | None = None
     descendants: tuple[SurfaceStatusSummary, ...] = ()
+    partial: bool = False
 
     @property
     def surface(self) -> SurfaceKey:
@@ -303,11 +304,15 @@ class SurfaceStatus:
             or self.descendants
         ):
             raise ValueError("exact membership status has no boundary coverage")
-        if len(self.pending_refs) != self.pending:
+        if len(self.pending_refs) > self.pending or (
+            not self.partial and len(self.pending_refs) != self.pending
+        ):
             raise ValueError(
                 "SurfaceStatus.pending_refs must name every and only pending conclusion"
             )
-        if len(self.stale_refs) != self.stale:
+        if len(self.stale_refs) > self.stale or (
+            not self.partial and len(self.stale_refs) != self.stale
+        ):
             raise ValueError(
                 "SurfaceStatus.stale_refs must name every and only stale conclusion"
             )

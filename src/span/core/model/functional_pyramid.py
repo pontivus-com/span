@@ -821,7 +821,7 @@ class FunctionalPyramidView:
         if (
             self.status is FunctionalPyramidRouteStatus.UNRESOLVED
             and not self.unresolved
-            and self.selection_id is None
+            and not self.truncated
         ):
             raise ValueError("UNRESOLVED FunctionalPyramidView requires findings")
         if len(set(self.placements)) != len(self.placements):

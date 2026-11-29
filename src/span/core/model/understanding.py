@@ -544,6 +544,14 @@ class RetrievedUnderstanding:
     conclusions: tuple[AuditConclusion, ...]
     challenges: tuple[ChallengeView, ...] = ()
     curations: tuple[CurationDisposition, ...] = ()
+    selection_id: str | None = None
+    continuation: str | None = None
+    omitted: tuple[str, ...] = ()
+    truncated: bool = False
+
+    def __post_init__(self) -> None:
+        if self.truncated != bool(self.omitted) or self.truncated != bool(self.continuation) or self.truncated != bool(self.selection_id):
+            raise ValueError("partial snapshot requires a bound continuation")
 
 
 @_dataclass(frozen=True)

@@ -10,6 +10,7 @@ import datetime as _datetime
 import enum as _enum
 from dataclasses import dataclass as _dataclass
 
+from span.core.model.answers import ResultKind
 from span.core.model.commands import AskRequest
 from span.core.model.functional_pyramid import (
     FunctionalPyramidCandidateSelector,
@@ -26,7 +27,6 @@ from span.core.model.primitives import (
     _require_non_empty,
     _require_non_negative_int,
 )
-from span.core.model.surfaces import SurfaceKey
 
 
 class DeliveryCollection(_enum.Enum):
@@ -41,6 +41,22 @@ class DeliveryCollection(_enum.Enum):
     ACCEPTED_DEPENDENCY_EFFECTS = "accepted_dependency_effects"
     DEPENDENT_EFFECT_REFS = "dependent_effect_refs"
     VERIFICATION_HISTORY = "verification_history"
+    CONCLUSIONS = "conclusions"
+    GROUPS = "groups"
+    GROUP_CONCLUSIONS = "group_conclusions"
+    GAPS = "gaps"
+    HISTORICAL = "historical"
+    CHANGED_EVIDENCE = "changed_evidence"
+    MISSING = "missing"
+    SOURCE_POINTERS = "source_pointers"
+    PENDING_REFS = "pending_refs"
+    STALE_REFS = "stale_refs"
+    DESCENDANTS = "descendants"
+    VERIFICATION = "verification"
+    AUDIT_CONCLUSIONS = "audit_conclusions"
+    CHALLENGES = "challenges"
+    CURATIONS = "curations"
+    AMBIGUOUS_CANDIDATES = "ambiguous_candidates"
 
 
 GovernanceReadSelector = (
@@ -121,29 +137,47 @@ GovernanceReadBinding = (
 
 
 @_dataclass(frozen=True)
-class AnswerHistoryReadBinding:
-    """The exact selected answer whose remaining verification history is paged."""
+class DeliveryRange:
+    """One exact ordered collection occurrence; offsets are collection-local."""
 
-    repository_id: str
-    surface: SurfaceKey
-    request: AskRequest
-    history_run_ids: tuple[VerificationRunId, ...]
-
-    @property
-    def history_count(self) -> int:
-        return len(self.history_run_ids)
+    collection: DeliveryCollection
+    start: int
+    count: int
+    parent: str | None = None
 
     def __post_init__(self) -> None:
-        _require_non_empty("AnswerHistoryReadBinding.repository_id", self.repository_id)
+        _require_non_negative_int("range start", self.start)
+        if self.count <= 0:
+            raise ValueError("delivery range must advance")
+        if (self.collection is DeliveryCollection.GROUP_CONCLUSIONS) != (self.parent is not None):
+            raise ValueError("delivery range has the wrong parent")
+
+
+@_dataclass(frozen=True)
+class OrdinaryReadBinding:
+    """One exact ordinary obtain, including all selected verification history."""
+
+    repository_id: str
+    request: AskRequest
+    result_kind: ResultKind
+    ranges: tuple[DeliveryRange, ...]
+    history_run_ids: tuple[VerificationRunId, ...] = ()
+
+    def __post_init__(self) -> None:
+        _require_non_empty("OrdinaryReadBinding.repository_id", self.repository_id)
         if self.request.evidence is not None or self.request.continuation is not None:
-            raise ValueError("history requires a pure obtain selector")
-        if not self.history_run_ids or len(set(self.history_run_ids)) != len(
-            self.history_run_ids
+            raise ValueError("delivery requires a pure obtain selector")
+        if self.result_kind not in (
+            ResultKind.ANSWER, ResultKind.GAP,
+            ResultKind.AMBIGUOUS_SURFACE, ResultKind.RETRIEVED_UNDERSTANDING,
         ):
+            raise ValueError("ordinary read binding has an unsupported result")
+        if len(set(self.history_run_ids)) != len(self.history_run_ids):
             raise ValueError("history requires distinct exact run identities")
+        if sum(r.count for r in self.ranges if r.collection is DeliveryCollection.VERIFICATION_HISTORY) != len(self.history_run_ids):
+            raise ValueError("history membership differs from the delivery ranges")
 
 
-OrdinaryReadBinding = AnswerHistoryReadBinding
 ReadBinding = GovernanceReadBinding | OrdinaryReadBinding
 
 
@@ -174,6 +208,7 @@ class DeliveryPosition:
     collection: DeliveryCollection
     offset: int
     state_fingerprint: ContentDigest
+    parent: str | None = None
 
     def __post_init__(self) -> None:
         _require_non_negative_int("delivery offset", self.offset)
@@ -183,8 +218,8 @@ def delivery_extents(
     binding: ReadBinding,
 ) -> tuple[tuple[DeliveryCollection, int], ...]:
     """The exact ordered collections, with ordinal coordinates for findings."""
-    if isinstance(binding, AnswerHistoryReadBinding):
-        return ((DeliveryCollection.VERIFICATION_HISTORY, binding.history_count),)
+    if isinstance(binding, OrdinaryReadBinding):
+        return tuple((item.collection, item.count) for item in binding.ranges)
     if isinstance(binding, DirectoryReadBinding):
         return (
             (DeliveryCollection.PLACEMENTS, len(binding.placements)),
@@ -221,15 +256,28 @@ def delivery_extents(
     )
 
 
+def _delivery_ranges(binding: ReadBinding) -> tuple[DeliveryRange, ...]:
+    if isinstance(binding, OrdinaryReadBinding):
+        return binding.ranges
+    return tuple(
+        DeliveryRange(collection, 0, count)
+        for collection, count in delivery_extents(binding)
+        if count
+    )
+
+
 def delivery_position(
     selection: DeliverySelection, delivered: int
 ) -> DeliveryPosition | None:
     """Map a complete ordered prefix to its first undelivered coordinate."""
     _require_non_negative_int("delivered", delivered)
-    for collection, total in delivery_extents(selection.binding):
-        if delivered < total:
-            return DeliveryPosition(collection, delivered, selection.state_fingerprint)
-        delivered -= total
+    for item in _delivery_ranges(selection.binding):
+        if delivered < item.count:
+            return DeliveryPosition(
+                item.collection, item.start + delivered,
+                selection.state_fingerprint, item.parent,
+            )
+        delivered -= item.count
     if delivered:
         raise ValueError("delivery prefix exceeds its selection")
     return None
@@ -242,10 +290,15 @@ def delivery_offset(
     if position.state_fingerprint != selection.state_fingerprint:
         raise ValueError("delivery position belongs to a different evaluated state")
     preceding = 0
-    for collection, total in delivery_extents(selection.binding):
-        if collection is position.collection:
-            if position.offset >= total:
-                break
-            return preceding + position.offset, total - position.offset
-        preceding += total
+    for item in _delivery_ranges(selection.binding):
+        if (
+            item.collection is position.collection
+            and item.parent == position.parent
+            and item.start <= position.offset < item.start + item.count
+        ):
+            return (
+                preceding + position.offset - item.start,
+                item.start + item.count - position.offset,
+            )
+        preceding += item.count
     raise ValueError("delivery position is outside its selection")

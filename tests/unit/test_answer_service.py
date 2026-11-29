@@ -288,6 +288,7 @@ class AnswerServiceTest(unittest.TestCase):
             understand=UnderstandService(store=self.store, support=self.support),
             evidence=EvidenceService(store=self.store, evidence=self.evidence),
             functional_pyramid_orientation=orientation,
+            continuation=self.service._continuation,
         )
         result = service.ask(m.AskRequest(repository_id="repo-1", reference="src/c.py"))
         self.assertIsInstance(result, m.Gap)
@@ -1560,8 +1561,8 @@ class AnswerServiceTest(unittest.TestCase):
         answer = self._ask("src/a.py", None)
         assert isinstance(answer, m.Answer)
         self.assertEqual(len(answer.verification), 1)
-        self.assertTrue(answer.verification_history)
-        page = self.service.ask(m.AskRequest(continuation=answer.verification_history))
+        self.assertTrue(answer.continuation)
+        page = self.service.ask(m.AskRequest(continuation=answer.continuation))
         self.assertIsInstance(page, m.ResultPage)
         self.assertEqual(page.result_kind, m.ResultKind.ANSWER)
         self.assertEqual(len(page.parts), 1)
@@ -1581,10 +1582,10 @@ class AnswerServiceTest(unittest.TestCase):
             )
         answer = self._ask("src/a.py", None)
         assert isinstance(answer, m.Answer)
-        assert answer.verification_history is not None
+        assert answer.continuation is not None
         continuation = self.service._continuation
         assert continuation is not None
-        selected, initial = continuation.load(answer.verification_history)
+        selected, initial = continuation.load(answer.continuation)
         later = m.DeliveryPosition(initial.collection, 2, initial.state_fingerprint)
         token = continuation.issue_at(selected, later)
         page = self.service.ask(m.AskRequest(continuation=token))
@@ -1606,7 +1607,7 @@ class AnswerServiceTest(unittest.TestCase):
             )
         answer = self._ask("src/a.py", None)
         assert isinstance(answer, m.Answer)
-        assert answer.verification_history is not None
+        assert answer.continuation is not None
         self._record_verification_paths(
             "newer",
             ("src/a.py",),
@@ -1614,7 +1615,7 @@ class AnswerServiceTest(unittest.TestCase):
             observed_at=NOW + datetime.timedelta(minutes=1),
         )
         with self.assertRaises(RecordingValidationError):
-            self.service.ask(m.AskRequest(continuation=answer.verification_history))
+            self.service.ask(m.AskRequest(continuation=answer.continuation))
 
     def test_verification_selection_order_is_deterministic(self) -> None:
         first = self._record_verification_paths("req-order-a", ("src/a.py",))
@@ -1729,7 +1730,7 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertTrue(result.omitted)
         self.assertTrue(result.groups)
         self.assertTrue(result.groups[0].conclusions)
-        self.assertIn("u-wide", result.references)
+        self.assertIsNotNone(result.continuation)
 
     def test_enriched_status_and_gap_fit_the_default_budget(self) -> None:
         from span.service.answer import _encoded_size
@@ -1824,11 +1825,9 @@ class AnswerServiceTest(unittest.TestCase):
             recovery="base recovery",
             historical=(historical,),
         )
-        result = self.service._fit_gap(gap, _encoded_size(gap) - 1)
-        assert isinstance(result, m.Gap)
-        self.assertTrue(result.truncated)
-        self.assertEqual(result.historical, ())
-        self.assertIn("UnderstandingSnapshotSelector", result.recovery)
+        service = self._service(_encoded_size(gap) - 1)
+        result = service._fit(m.AskRequest(repository_id="repo-1", reference="src/a.py"), gap)
+        self.assertIsInstance(result, m.Unavailable)
 
     def test_budget_below_minimum_is_refused(self) -> None:
         result = self._service(10).ask(

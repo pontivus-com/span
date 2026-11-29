@@ -129,15 +129,16 @@ class BoundContinuationRoutingTest(unittest.TestCase):
     def test_history_routes_to_exact_bound_owner_before_context_open(self):
         owner = "z-owner"
         bound = self._bound(
-            m.AnswerHistoryReadBinding(
+            m.OrdinaryReadBinding(
                 owner,
-                m.SurfaceKey(owner, m.SurfaceKind.FILE, "src/a.py"),
                 m.AskRequest(repository_id=owner, reference="src/a.py"),
+                m.ResultKind.ANSWER,
+                (m.DeliveryRange(m.DeliveryCollection.VERIFICATION_HISTORY, 0, 1),),
                 (m.VerificationRunId("run-1"),),
             )
         )
         selected = dataclasses.replace(_context(), repository_id=owner)
-        selected.answer.resume_history.return_value = m.Unavailable(
+        selected.answer.resume_ordinary.return_value = m.Unavailable(
             "ask", "fixture result", "retry"
         )
         installation = mock.Mock()
@@ -151,7 +152,7 @@ class BoundContinuationRoutingTest(unittest.TestCase):
         )
         result = adapter.dispatch("ask", {"continuation": "issued-token"})
         self.assertFalse(result.is_error)
-        selected.answer.resume_history.assert_called_once_with(*bound)
+        selected.answer.resume_ordinary.assert_called_once_with(*bound)
         installation.continuation_service.return_value.load.assert_called_once_with(
             "issued-token"
         )
@@ -186,10 +187,11 @@ class BoundContinuationRoutingTest(unittest.TestCase):
 
     def test_unknown_bound_owner_does_not_fall_back_to_another_repository(self):
         bound = self._bound(
-            m.AnswerHistoryReadBinding(
+            m.OrdinaryReadBinding(
                 "missing",
-                m.SurfaceKey("missing", m.SurfaceKind.FILE, "src/a.py"),
                 m.AskRequest(repository_id="missing", reference="src/a.py"),
+                m.ResultKind.ANSWER,
+                (m.DeliveryRange(m.DeliveryCollection.VERIFICATION_HISTORY, 0, 1),),
                 (m.VerificationRunId("run-1"),),
             )
         )
