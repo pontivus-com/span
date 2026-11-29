@@ -164,7 +164,11 @@ class UnderstandService:
                 prior_conclusions=conclusions,
             )
         except (
-            OSError, RecordingValidationError, ValueError, TypeError, LookupError
+            OSError,
+            RecordingValidationError,
+            ValueError,
+            TypeError,
+            LookupError,
         ) + self._store.operational_errors:
             return accepted_detail_unavailable(receipt)
 

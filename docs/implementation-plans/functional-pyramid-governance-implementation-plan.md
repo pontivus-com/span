@@ -701,12 +701,12 @@ Heading retains inbound historical links; the following is the sole current exec
 | S-FIELD-01–03,05–07 | candidate increments; audit/fix only demonstrated gaps | OPEN exact candidate |
 | PUB-01 | owner-confirmed baseline | historical accepted |
 | PUB-02 | exact canonical support projection, mixed-loss/audit equivalence, recursive schema, historical stdio and exact membership verified at `1d67db00` | TASK-LOCAL COMPLETE; bounded delivery remains PUB-04 |
-| PUB-03 | active; locked ordinary/installation retention and concurrent writer exclusion verified at `4f6212ff`; pending ownership and replacement-lineage protection added in subsequent commits | final combined acceptance deferred to PUB-10 |
-| PUB-07A | source-side audit confirms non-equivalent 16/2 manifest/admission shapes; actual preview/archive custody and exact owner-authorized transition required | HOLD pending decision |
+| PUB-03 | locked ordinary/installation retention and concurrent writer exclusion verified at `4f6212ff`; subsequent pending ownership, replacement-lineage retention, shared transaction-bound cross-repository recording and premise evaluation, observational previews and atomic retained-effect context issuance implemented through `9ba8650a` | source increment implemented; combined acceptance and durable effect delivery/retention integration remain OPEN |
+| PUB-07A | source-side audit confirms non-equivalent 16/2 manifest/admission shapes; no actual preview/archive store available in the GitHub source tree; actual compatibility/custody evidence and exact owner-authorized offline transition required under TD §14 | HOLD: no format change, conversion or release authorization |
 | PUB-04 | proven orphan cleanup verified at `0f3096c1`; shared delivery requires exact consumer and persistence prerequisites | orphan slice green; remaining OPEN |
-| PUB-05 | pure FD-28 verification identity selection verified at `84e58f8b`; history binding/fingerprint/offset and shared delivery integration remain | pure selection slice green; remaining OPEN |
+| PUB-05 | pure FD-28 verification identity selection verified at `84e58f8b`; shared remaining-suffix fitter and ordinary Unavailable implemented at `e060aadd`; original selector/scope, semantic fingerprint and unified enclosing selection require PUB-07A/04 | pure selection slice green; new fitting increment and remaining integration OPEN |
 | PUB-06 | provider-free runtime verified at `0f3096c1`; durable cursor owner routing verified at `3f6453aa`; admission/arbitration requires PUB-07A | runtime and cursor-routing slices green; remaining OPEN |
-| PUB-07B | scalar acceptance envelope and precommit fit verified at `3f6453aa`; transport encoding/size recovery implemented in next increment; comprehensive postcommit recovery and installer provenance remain | OPEN |
+| PUB-07B | scalar acceptance envelope and precommit fit verified at `3f6453aa`; transport encoding/size recovery and committed participation/verification/challenge projection recovery implemented through `7c9a7d01`; installer provenance and complete nested acceptance delivery require PUB-07A/04 | OPEN |
 | PUB-08 | exact opening increment; nested delivery incomplete | OPEN |
 | PUB-09 | guidance/matrix/consumer reconciliation | OPEN |
 | PUB-10 / S-FIELD-04 | verification and release evidence | OPEN |

@@ -313,9 +313,7 @@ class ReconsiderServiceTest(unittest.TestCase):
             store=store_two,
         )
         remote = store_two.get_version("u-remote", 1).conclusions[0]
-        self._create(
-            "u-return", "src/b.py", "src/b.py", m.PremiseSupport(remote)
-        )
+        self._create("u-return", "src/b.py", "src/b.py", m.PremiseSupport(remote))
         returned = self.store.get_version("u-return", 1).conclusions[0]
         installation = FunctionalPyramidInstallationStore.create(
             functional_pyramid_installation_path(self._tmp.name),

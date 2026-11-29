@@ -322,7 +322,7 @@ class FunctionalPyramidArchitectureTest(unittest.TestCase):
         self.assertEqual(len(layer_calls), 1)
 
     def test_context_composition_wires_all_mandatory_pyramid_capabilities(self):
-        calls: dict[str, ast.Call] = {}
+        calls: dict[str, list[ast.Call]] = {}
         for owner in (
             "src/span/shell/context.py",
             "src/span/service/functional_pyramid.py",
@@ -338,7 +338,7 @@ class FunctionalPyramidArchitectureTest(unittest.TestCase):
                     "DependencyEffectService",
                     "AnswerService",
                 }:
-                    calls[node.func.id] = node
+                    calls.setdefault(node.func.id, []).append(node)
 
         expected = {
             "SupportService": {
@@ -358,12 +358,13 @@ class FunctionalPyramidArchitectureTest(unittest.TestCase):
         }
         self.assertEqual(set(calls), set(expected))
         for service, required in expected.items():
-            supplied = {keyword.arg for keyword in calls[service].keywords}
-            self.assertTrue(
-                required <= supplied,
-                f"{service} missing mandatory Functional Pyramid wiring: "
-                f"{sorted(required - supplied)}",
-            )
+            for call in calls[service]:
+                supplied = {keyword.arg for keyword in call.keywords}
+                self.assertTrue(
+                    required <= supplied,
+                    f"{service} missing mandatory Functional Pyramid wiring: "
+                    f"{sorted(required - supplied)}",
+                )
 
 
 class Beta2CurationArchitectureTest(unittest.TestCase):
