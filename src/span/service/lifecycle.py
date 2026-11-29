@@ -175,13 +175,10 @@ class LifecycleService:
         effects: DependencyEffectService | None = None,
         semantic_transaction: (
             _typing.Callable[
-                [], _typing.ContextManager[FunctionalPyramidStateTransaction]
-            ]
-            | None
-        ) = None,
-        transaction_effects: (
-            _typing.Callable[
-                [FunctionalPyramidStateTransaction], DependencyEffectService
+                [],
+                _typing.ContextManager[
+                    tuple[FunctionalPyramidStateTransaction, DependencyEffectService]
+                ],
             ]
             | None
         ) = None,
@@ -196,7 +193,6 @@ class LifecycleService:
         self._functional_pyramid_route = functional_pyramid_route
         self._effects = effects
         self._semantic_transaction = semantic_transaction
-        self._transaction_effects = transaction_effects
         self._policy = policy
 
     # -- context issuance --------------------------------------------------
@@ -527,9 +523,7 @@ class LifecycleService:
                 content_digest=content_digest,
                 current_confirmations=current_confirmations,
             )
-        if self._transaction_effects is None:
-            raise RuntimeError("transaction-bound effect service is required")
-        with self._semantic_transaction() as transaction:
+        with self._semantic_transaction() as (transaction, effects):
             store = transaction.repository_store(command.identity.repository_id)
             staged = store.stage_understanding(
                 command,
@@ -541,9 +535,7 @@ class LifecycleService:
                 roots = next(staged)
                 if isinstance(roots, m.RecordReceipt):
                     return roots
-                dependencies = self._transaction_effects(transaction).recording_effects(
-                    roots
-                )
+                dependencies = effects.recording_effects(roots)
                 accepted = staged.send(dependencies)
                 assert isinstance(accepted, m.RecordReceipt)
                 return accepted
@@ -897,24 +889,36 @@ class LifecycleService:
             dependent: tuple[m.ChangedSurface, ...] = ()
             contexts: tuple[m.InvestigationContextRef, ...] = ()
             if effect.dependency_effects.effects:
-                if self._effects is None:
+                if self._semantic_transaction is not None:
+                    with self._semantic_transaction() as (transaction, evaluator):
+                        required = frozenset(
+                            item.surface.repository_id
+                            for item in effect.dependency_effects.effects
+                            if transaction.active_pyramid_id(item.surface.repository_id)
+                            is not None
+                        )
+                        dependent, contexts = evaluator.retained_effects(
+                            effect.dependency_effects, required_governance=required
+                        )
+                elif self._effects is not None:
+                    dependent, contexts = self._effects.retained_effects(
+                        effect.dependency_effects
+                    )
+                else:
                     return accepted_detail_unavailable(receipt)
-                dependent, contexts = self._effects.retained_effects(
-                    effect.dependency_effects
-                )
-        except (StopIteration,) + operational_errors:
+            return m.UnderstandingRecorded(
+                receipt_selector=receipt.selector,
+                committed_at=receipt.committed_at,
+                understanding_id=effect.understanding_id,
+                version=effect.version,
+                surface=owner,
+                revision_effects=tuple(effects),
+                challenge_dispositions=tuple(dispositions),
+                dependent_effects=dependent,
+                reestablishment_contexts=contexts,
+            )
+        except (StopIteration, ValueError, TypeError) + operational_errors:
             return accepted_detail_unavailable(receipt)
-        return m.UnderstandingRecorded(
-            receipt_selector=receipt.selector,
-            committed_at=receipt.committed_at,
-            understanding_id=effect.understanding_id,
-            version=effect.version,
-            surface=owner,
-            revision_effects=tuple(effects),
-            challenge_dispositions=tuple(dispositions),
-            dependent_effects=dependent,
-            reestablishment_contexts=contexts,
-        )
 
     def qualify_verification(
         self, receipt: m.RecordReceipt

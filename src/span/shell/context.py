@@ -175,7 +175,6 @@ def compose_context(
         functional_pyramid_route=functional_pyramid.route,
         effects=effects,
         semantic_transaction=functional_pyramid.semantic_transaction,
-        transaction_effects=functional_pyramid.transaction_effects,
         policy=policy,
     )
     understand = UnderstandService(store=store, support=support)

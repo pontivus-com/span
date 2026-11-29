@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib as _contextlib
 import dataclasses as _dataclasses
 import datetime as _datetime
 import typing as _typing
@@ -1457,13 +1458,17 @@ class FunctionalPyramidService:
         with self._require_state().transaction(paths) as transaction:
             return self._project_receipt(transaction, receipt)
 
+    @_contextlib.contextmanager
     def semantic_transaction(
         self,
-    ) -> _typing.ContextManager[FunctionalPyramidStateTransaction]:
+    ) -> _typing.Iterator[
+        tuple[FunctionalPyramidStateTransaction, DependencyEffectService]
+    ]:
         """Reserve the installation and all registered owners for exact effects."""
-        return self._require_state().transaction(
+        with self._require_state().transaction(
             self._attached_paths(self.registered_repository_ids())
-        )
+        ) as transaction:
+            yield transaction, self.transaction_effects(transaction)
 
     def transaction_effects(
         self,

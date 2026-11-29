@@ -320,6 +320,7 @@ class ReconsiderServiceTest(unittest.TestCase):
         installation = FunctionalPyramidInstallationStore.create(
             functional_pyramid_installation_path(self._tmp.name),
             retention=RETENTION,
+            clock=lambda: NOW,
         )
         self.addCleanup(installation.close)
         runtimes = {
