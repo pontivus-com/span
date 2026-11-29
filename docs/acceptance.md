@@ -31,6 +31,15 @@ artifact custody or release acceptance. The separate retirement operation is
 exercised only against isolated fixtures; unverified legacy contents or
 package metadata remain conflicts, not deletion authorization.
 
+The initial offline retirement commit `f94f4a35cd6dc8e6159809d29062c0fe037c5968`
+[CI 46222143027](https://github.com/pontivus-com/span/actions/runs/46222143027)
+built successfully, but had two typing/format defects and two test failures
+(1,016 passed, 243 subtests). The installer bootstrap stdlib allowlist omitted
+`stat`; the process fixture encountered an unrelated unreadable runner process.
+Correct the typed variable collision, preserve the lazy store ownership import,
+format per the CI diagnostics, and restrict the subprocess fixture to its real
+child while preserving fail-closed production behavior on unreadable processes.
+
 ### Exact pre-retirement baseline (2026-11-29)
 
 Canonical head `28ffc3a2bc586fb0338a3b9753df0e9d95eb3efa` passed

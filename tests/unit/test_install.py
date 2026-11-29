@@ -55,6 +55,7 @@ class NoSpanImportTest(unittest.TestCase):
             "os",
             "shutil",
             "sqlite3",
+            "stat",
             "subprocess",
             "sys",
             "pathlib",

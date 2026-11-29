@@ -16,7 +16,6 @@ from typing import Iterator
 
 from span.shell.install.backup_io import logical_database_digest
 from span.shell.install.receipt import _validate_current_receipt
-from span.shell.sqlite_ownership import StoreHeldError, exclusive_ownership
 
 _PACKAGE = "@nanonets/graft"
 _VERSION = "0.25.0"
@@ -207,6 +206,10 @@ def _assert_legacy_quiescent(data: Path, tools: Path) -> None:
                     )
         except (FileNotFoundError, ProcessLookupError):
             continue
+        except PermissionError as exc:
+            raise ValueError(
+                f"cannot establish quiescence for PID {process.name}"
+            ) from exc
 
 
 def _tree(path: Path, *, device: int | None = None) -> dict[Path, os.stat_result]:
@@ -345,6 +348,8 @@ def _databases(data: Path) -> tuple[Path, ...]:
 def _connections(
     data: Path, *, dry_run: bool
 ) -> Iterator[dict[Path, sqlite3.Connection]]:
+    from span.shell.sqlite_ownership import exclusive_ownership
+
     with contextlib.ExitStack() as stack:
         result: dict[Path, sqlite3.Connection] = {}
         for path in _databases(data):
@@ -363,9 +368,8 @@ def _connections(
             else:
                 result[path] = stack.enter_context(exclusive_ownership(path))
             after = _entry(path)
-            if (
-                after is None
-                or _directory_identity(before) != _directory_identity(after)
+            if after is None or _directory_identity(before) != _directory_identity(
+                after
             ):
                 raise ValueError(f"database identity changed during inspection: {path}")
         yield result
@@ -483,6 +487,8 @@ def _remove_one(
 
 def retire_legacy_index(data_dir: Path, venv_dir: Path, *, dry_run: bool) -> None:
     """Retire only currently verified owned paths, pointer last."""
+    from span.shell.sqlite_ownership import StoreHeldError
+
     data, venv = _absolute(data_dir), _absolute(venv_dir)
     nodes: dict[Path, os.stat_result] = {}
     try:
@@ -537,10 +543,9 @@ def retire_legacy_index(data_dir: Path, venv_dir: Path, *, dry_run: bool) -> Non
                 database_identities[path] = _directory_identity(value)
 
             def verify_preserved() -> None:
-                if (
-                    _bytes(data / "install.json") != receipt
-                    or set(_databases(data)) != set(connections)
-                ):
+                if _bytes(data / "install.json") != receipt or set(
+                    _databases(data)
+                ) != set(connections):
                     raise ValueError("installation state changed during retirement")
                 for path, db in connections.items():
                     value = _entry(path)
@@ -561,8 +566,8 @@ def retire_legacy_index(data_dir: Path, venv_dir: Path, *, dry_run: bool) -> Non
             for path, expected in nodes.items():
                 if path != pointer:
                     _remove_one(path, expected, ancestors)
-            remaining, remaining_receipt = _plan(data, venv, connections)
-            if set(remaining) != {pointer} or remaining_receipt != receipt:
+            remaining_nodes, remaining_receipt = _plan(data, venv, connections)
+            if set(remaining_nodes) != {pointer} or remaining_receipt != receipt:
                 raise ValueError("legacy retirement absence is not established")
             verify_preserved()
             _remove_one(pointer, nodes[pointer], ancestors)
