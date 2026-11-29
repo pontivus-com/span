@@ -322,23 +322,32 @@ class FunctionalPyramidArchitectureTest(unittest.TestCase):
         self.assertEqual(len(layer_calls), 1)
 
     def test_context_composition_wires_all_mandatory_pyramid_capabilities(self):
-        path = REPO_ROOT / "src/span/shell/context.py"
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         calls: dict[str, ast.Call] = {}
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
-                continue
-            if node.func.id in {
-                "SupportService",
-                "LifecycleService",
-                "DependencyEffectService",
-                "AnswerService",
-            }:
-                calls[node.func.id] = node
+        for owner in (
+            "src/span/shell/context.py",
+            "src/span/service/functional_pyramid.py",
+        ):
+            path = REPO_ROOT / owner
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+                    continue
+                if node.func.id in {
+                    "SupportService",
+                    "LifecycleService",
+                    "DependencyEffectService",
+                    "AnswerService",
+                }:
+                    calls[node.func.id] = node
 
         expected = {
-            "SupportService": {"functional_route_resolver", "repository_runtime"},
-            "LifecycleService": {"functional_pyramid_route"},
+            "SupportService": {
+                "functional_route_resolver",
+                "repository_runtime",
+                "store_for_repository",
+                "premise_service",
+            },
+            "LifecycleService": {"functional_pyramid_route", "semantic_transaction"},
             "DependencyEffectService": {
                 "functional_route_impacts",
                 "repository_runtime",
@@ -384,7 +393,10 @@ class Beta2CurationArchitectureTest(unittest.TestCase):
         writers = []
         for path in sorted((REPO_ROOT / "src" / "span").rglob("*.py")):
             source = path.read_text(encoding="utf-8")
-            if "INSERT INTO conclusion_curations" in source:
+            if re.search(
+                r"INSERT INTO (?:\{self\._schema\}\.)?conclusion_curations\b",
+                source,
+            ):
                 writers.append(str(path.relative_to(REPO_ROOT)))
         self.assertEqual(writers, ["src/span/shell/sqlite_store/lifecycle.py"])
 

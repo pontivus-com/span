@@ -250,30 +250,29 @@ class LifecycleServiceTest(unittest.TestCase):
             evidence=_CurrentEvidence(),
             store=self.store,
         )
-        functional_pyramid = mock.Mock()
-        participation = m.FunctionalPyramidParticipation(
-            m.FunctionalPyramidParticipationState.UNCONFIGURED
-        )
-        functional_pyramid.orientation.return_value = participation
-        functional_pyramid.route.return_value = participation
-        functional_pyramid.support_route.return_value = (participation, None)
-        functional_pyramid.changed_route_identities.return_value = ()
-        functional_pyramid.registered_repository_ids.return_value = ("repo-1",)
-        from span.service.continuation import ContinuationService
+        from span.service.functional_pyramid import FunctionalPyramidService
         from span.shell.sqlite_store.functional_pyramid import (
             FunctionalPyramidInstallationStore,
         )
 
         install = FunctionalPyramidInstallationStore.create(
             pathlib.Path(self._tmp.name) / "mcp-install.db",
-            retention=m.LifecycleRetention(
-                context_lifetime=datetime.timedelta(hours=1),
-                replay_retention=datetime.timedelta(hours=4),
-            ),
+            retention=RETENTION,
+            clock=lambda: self.clock[0],
         )
         self.addCleanup(install.close)
-        functional_pyramid.continuation_service.return_value = ContinuationService(
-            install, lambda: NOW
+        roots = mock.Mock()
+        roots.repository_ids.return_value = ("repo-1",)
+        functional_pyramid = FunctionalPyramidService(
+            declarations=mock.Mock(),
+            authority=self.store,
+            state=install,
+            registered_roots=roots,
+            repository_paths=lambda repositories: tuple(
+                (repo, str(self.path)) for repo in repositories
+            ),
+            repository_runtime=lambda _repository_id: runtime,
+            clock=lambda: self.clock[0],
         )
         return compose_context(
             runtime=runtime,

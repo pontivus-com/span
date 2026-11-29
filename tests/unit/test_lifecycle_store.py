@@ -992,7 +992,7 @@ class LifecycleStoreTest(unittest.TestCase):
         self.assertIs(
             raised.exception.cause_kind, m.RejectionCauseKind.CONTEXT_REQUIRED
         )
-        self.assertEqual(self.store.get_receipt(_identity()), receipt)
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
 
     def test_reaping_preserves_accepted_history(self) -> None:
         self.store.put_context(_context(expires_at=NOW + RETENTION.context_lifetime))
@@ -1073,7 +1073,7 @@ class LifecycleStoreTest(unittest.TestCase):
             "SELECT COUNT(*) FROM context_evidence"
         ).fetchone()[0]
         self.assertEqual(remaining, 0)
-        self.assertEqual(self.store.get_receipt(_identity()), receipt)
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
         self.assertEqual(
             self.store.record_understanding(
                 _create_command(), understanding_id=m.UnderstandingId("u-1")
