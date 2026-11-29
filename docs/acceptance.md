@@ -207,10 +207,22 @@ The active transition and public delivery acceptance remain open.
 
 ## Remaining gates
 
-- S-DOC-01: close actual installed corpus/provider/migration/backup/log and
-  consumer-boundary audit; settle any necessary mechanism corrections and
-  TD §14 candidate-format decision before affected implementation. Missing
-  evidence or unresolved contamination is an open blocker, not a waiver;
+**IR-08–11 documentation reconciliation:** confirmed independent refactoring
+may proceed under the implementation plan §4 task-local gates. The provider
+retirement now uses TD §17.2's scoped offline maintenance option; obsolete
+pointer-publication tasks are retired, not ownership/recovery guarantees.
+FD-43 protects accepted pending administrative handoff independently of
+semantic effects; finalized provenance does not perpetually pin receipts.
+Historical conversion requires verified canonical acceptance/disposition or
+explicit unresolved custody. These are design decisions, not executed proof.
+
+- S-DOC-01: continue actual installed corpus/provider/migration/backup/log and
+  consumer-boundary audit in parallel. Settle consumer necessity before the
+  affected public changes, TD §14 candidate-format decision before persisted
+  changes, and historical acceptance/disposition before affected conversion.
+  Missing evidence, unverified retirement/custody or unresolved contamination
+  remains a non-waivable release blocker, not a blanket hold on independently
+  specified engineering or a release waiver;
 - PUB-02–10 and S-FIELD-04: complete the governing implementation plan and
   exact-head verification; no historical run substitutes for this gate;
 

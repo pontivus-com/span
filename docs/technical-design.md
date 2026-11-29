@@ -308,14 +308,10 @@ schema, store access, declared authority/provenance, participation and pending
 recovery state. Preserve host tooling dependencies required by actual host
 integration, not those used only to install the index. Fresh install must
 create no provider graph, signature/card/extraction cache or indexer pointer.
-For an existing installation, use the existing exclusive administrative and
-store-use ownership/recovery discipline to inventory and explicitly retire
-only proven Span-owned provider artifacts and pointer; no target-repository
-or host-owned index writes, no auto-purge or copying obsolete provider content
-into a new corpus. Until authorized retirement or isolated recovery custody is
-verified, report the content-custody blocker. Never build/refresh the old
-provider as part of migration or recovery; historical backup material is not
-an active runtime dependency. See §17.2/20 and the existing S-INIT-02/PUB tasks.
+For existing installations, retire obsolete provider artifacts only through
+the explicitly authorized offline maintenance procedure in §17.2; until
+verified retirement or isolated recovery custody, report the custody blocker.
+Historical backup material is not an active runtime dependency.
 
 The existing offline transition archive/raw export and verified rollback
 backup preserve historical bytes for recovery, not active understanding or
@@ -333,15 +329,12 @@ F5's investigator/reviewer ownership; no new semantic validation subsystem.
 per repository. The installer retains its exact accepted request/receipt
 selector, instance/version and provenance/owned-artifact digests required for
 recovery, not serialized FunctionalPyramidRecorded results, live effect
-qualification or context histories. The installation receipt remains the
-sole accepted semantic-effect owner; recover live effects through that owner
+qualification or context histories. The canonical participation receipt in the installation SQLite store remains
+the sole accepted semantic-effect owner (not administrative `install.json`); recover live effects through that owner
 and the common delivery/evaluation mechanism. Preserve pending-intent identity
-and original accepted facts across failures. For historical administrative
-copies, prove the exact canonical accepted receipt and obligations before
-projecting selector-only provenance; if the canonical owner lacks detail or
-receipt, stop and resolve custody/retention under §12–14, never discard sole
-surviving obligation evidence or manufacture acceptance. Historical backups
-stay isolated. An AcceptedDetailUnavailable from participation is committed
+and original accepted facts across failures. Historical administrative copies are converted under §17.2's exact
+pending/finalized distinction and FD-43; never discard sole surviving
+obligation evidence or manufacture acceptance. Historical backups stay isolated. An AcceptedDetailUnavailable from participation is committed
 acceptance, not candidate rejection: retain the accepted selector/time, recover
 exact receipt, and report blocked handoff until verification and obligations
 are satisfied; no repeat ACTIVATE/REVISE. Do not change the semantic writer.
@@ -803,9 +796,23 @@ recheck. For reference-dependent eligibility, acquire the existing §19
 transaction-bound repository capabilities before final qualification and
 keep the relevant semantic versions locked through deletion. Service owns
 that final evaluation; shell checks and deletes the approved identities.
-A changed candidate or unavailable qualification is retained. Do not
-call the semantic evaluator from a SQL store/reaper or introduce a second
-retention engine. Delete cursor rows with manifest; remove addressed request
+For installation participation receipts, the same eligibility decision also
+consumes the exact pending administrative request identity observed through
+an existing installation/receipt shell capability (§17.2). Read the current
+atomically published pending entry after acquiring the transaction-bound
+capabilities and before final eligibility/deletion; validate the pending
+request against the installation identity and canonical receipt key. Pending
+intent is durable before its new request can commit and remains until verified
+finalization, so an eligible old receipt cannot acquire a new pending owner:
+new intents allocate new request identities, resume preserves the original.
+No receipt lock acquired in reverse administrative order from runtime. Shared
+store-use ownership excludes administrative restore/retirement; an atomic
+finalization concurrent with reaping may conservatively retain a receipt.
+Pending receipt identity, malformed/unreadable administrative state, changed
+candidate or unavailable qualification retains affected receipts; never infer
+absence from unreadable state. Finalized provenance alone is not a retention
+hold (FD-43). The existing service decides; no duplicate receipt body, extra
+pin table, second retention policy or semantic evaluator in the SQL reaper. Delete cursor rows with manifest; remove addressed request
 binding only when neither bound context nor receipt remains. No new clock,
 independent reaper or arbitrary TTL. Hooks/readiness preview are observational:
 use the same complete semantic selection, no context, delivery manifest,
@@ -1656,7 +1663,39 @@ ownership defined above and existing store/CAS rules remain in force; no claim
 of atomicity across repository provisioning and participation is made.
 
 After acceptance, retain its receipt selector before finalization; on
-interruption it remains discoverable via the original pending request ID. Only
+interruption it remains discoverable via the original pending request ID.
+Apply FD-43/§13 to the existing pending intent, including a committed write
+whose detailed response was unavailable or never delivered. An unaccepted
+pending request has no receipt to protect. Before retry, establish
+nonacceptance using the existing exact state and original request evidence;
+a missing receipt alone does not prove it. Do not clear pending identity via
+uninstall, restore, reinstall or administrative receipt conversion while its
+accepted handoff remains unresolved. Finalization atomically releases only
+the administrative retention dependency; semantic obligations remain governed
+by FD-43. Verify finalized installation from canonical applied membership,
+root, authority and owned-artifact provenance, not from the continued presence
+of a replay receipt. A historical selector may legitimately cease resolving.
+
+**Historical administrative receipt conversion (FD-43).** In the existing
+verified offline transition/receipt owner, under administrative and exclusive
+store-use ownership, inspect all existing pending and finalized participation
+copies. Validate exact original request/accepted instance/version, applied
+provenance, canonical receipt where retained and outstanding effect coordinates.
+If retained canonical facts cover the copied facts, retain only exact receipt
+selector and required administrative provenance; retain unresolved pending
+intent, never copy live qualification. For a finalized entry whose receipt is
+absent, permit reference-only historical provenance only when independent
+retained canonical acceptance/version/provenance and verified disposition
+(or a verified retention/deletion record) establish no pending handoff or
+unresolved/unverifiable obligations. Mere elapsed time, empty copied results,
+current ACTIVE status or absent receipt are insufficient. Where exact proof
+is unavailable, hold affected conversion, retain the existing copy in isolated
+recovery custody and obtain owner disposition before any destructive change;
+never synthesize a receipt, replay a new write or erase sole surviving facts.
+Keep the verified preimage, atomically publish the corrected administrative
+receipt only after verification; test restart at every durable boundary.
+No new journal, permanent retention of all receipts or compatibility decoder
+in ordinary semantic runtime. Only
 after publication and strict verification of the intended configuration against
 observed state promote that configuration to the accepted installer provenance
 and clear the pending entry by atomic receipt replacement. Preserve outstanding
@@ -1763,7 +1802,63 @@ required for the new runtime. Resolve any pre-existing pending setup under
 its original verified recovery contract before retiring its owned artifacts.
 Never restore unrelated repository stores from that backup.
 
-At the current schema, `sqlite_store/lifecycle.py::register_repository` changes
+**Explicit legacy navigation retirement (F6/P2; S-INIT-02).** No existing
+maintenance verb removes only this obsolete capability: `--purge` also
+removes semantic stores and `--uninstall` removes host integration. Extend the
+existing installer maintenance dispatcher with one scoped administrative
+option `span-install --retire-legacy-index`, using the existing `--data-dir`,
+`--venv-dir` and `--dry-run` configuration. This is offline retirement, not
+an MCP operation, new installer or general deletion facility. Invocation
+is installation-wide and explicitly authorizes deletion of the verified
+Span-managed legacy index artifacts only; no arbitrary path argument.
+Reject combinations with setup, registration, restore, transition, purge,
+uninstall or other maintenance actions before effects. Dry-run reports exact
+managed paths, evidence and conflicts without writes (including no lock-file
+creation); it is advisory and never authorizes a later unchecked deletion.
+
+For actual retirement, require stopped old/new runtime and hook processes;
+acquire existing administrative then exclusive store-use ownership and
+verify legacy quiescence (§17.2), never infer that unsupported older runtimes
+honor those leases. Resolve pre-existing pending setup by verified resume or
+eligible restore first; unresolved, invalid or unverifiable pending blocks
+retirement. Under both leases identify the selected installation from its
+canonical roots, existing installer receipt/pointer, bound repository
+identities and managed tool installation metadata. Enumerate only
+`<data-dir>/structural/<verified legacy repository-id>` (using the legacy
+exact cache-path mapping; reject collisions), `<data-dir>/structural-indexer.json`
+and the Graft-owned package/bin artifacts under the verified installer-managed
+tools directory. Never traverse a target tree, an override binary path,
+global npm installation or host index. Validate all roots and descendants
+with no-follow safe-path checks; reject symlink escapes, unexpected entries,
+unknown ownership, conflicting mappings, or concurrent mutation before
+removal. Presence or a name alone is not ownership; an unreceipted cache
+requires separately established ownership or remains an explicit conflict.
+Retain existing verified recovery backups separately; do not create another
+copy of source-bearing cache content or use repository purge as retirement.
+
+Remove only verified managed cache/package artifacts (including their owned
+bin link without following it), with directory fsync at durable boundaries;
+retain the verified pointer and managed-package ownership metadata until
+their owned artifact sets are removed and verified; remove package metadata
+last within its package, then durably unlink the pointer last. A retry may
+use remaining independent ownership evidence, never assume a partially
+removed path is owned merely because it appeared in the initial inventory. Do not remove
+shared tools, unrelated packages, stores, semantic receipts, generated pyramid
+metadata, authority, or host registrations. A partial failure reports exact
+remaining/removed paths and retry of the same maintenance option, which
+rechecks ownership of the remaining subset; already absent verified paths
+are a no-op. A missing pointer with surviving unproved artifacts is a conflict,
+not authority to infer ownership; fully absent retired artifacts are an
+idempotent no-op. No separate retirement ledger. Verify absence of the
+retired artifacts and unchanged logical store/provenance/host state; then
+verify the corrected installed runtime without Graft using ordinary
+`--verify-only` and the installed lifecycle gate. Do not claim release
+acceptance from retirement alone. Historical provider-pointer recovery is
+limited to the original authorized preimage proof; never rebuild the index
+or republish its pointer as a new runtime prerequisite.
+
+**Pending-setup store proof (continued).** At the current schema,
+`sqlite_store/lifecycle.py::register_repository` changes
 only the selected `repositories` row (root, canonical seed and binding JSON).
 Fresh initialization can create the canonical schema/meta but not semantic
 rows. Under both leases compare the complete logical SQLite state against the

@@ -947,7 +947,7 @@ initialization obligation. Pending setup reports the existing recovery
 obligation; degraded or mismatched ACTIVE state reports the actual repair;
 EXCLUDED does not request activation; unavailable state names the operational
 blocker; only eligible UNCONFIGURED governed use requires initialization.
-Verification must not equate registration, successful structural setup or
+Verification must not equate registration, declared governance validity or
 semantic currency with each other, invent a participation state, or perform
 a write. Guidance is a projection of observed facts, never an unconditional
 request to install. Observe each relevant ACTIVE instance with its complete
@@ -1384,8 +1384,17 @@ A receipt is retained at least as long as the longest supported session
 suspension, so a caller that can resume can recover its identity. Completed
 change selections and receipts with outstanding actionable effects also
 retain their exact immutable obligation coordinates until disposed. Reaping
-requires both elapsed replay retention and no outstanding obligation; if
-qualification cannot be established, do not reap. No new arbitrary duration. That lower
+requires elapsed replay retention and no outstanding obligation, including
+an accepted participation needed by an unresolved governed administrative
+handoff (FD-88A). Protect that exact receipt while the original pending
+intent remains, even with no dependent semantic effects. Unknown pending
+ownership or unavailable qualification is not proof of eligibility.
+Finalized administrative provenance does not itself extend receipt lifetime;
+when the replay window elapses and all obligations are disposed, the receipt
+may expire without invalidating verified finalized provenance. A missing receipt for known accepted pending intent, or unverifiable
+acceptance/disposition, is a recovery conflict. An unaccepted pending
+intent can proceed only on positive proof of nonacceptance (FD-88A);
+absence alone is not permission to duplicate the write. No new arbitrary duration. That lower
 bound follows from A1 and A2 and applies equally to repository-scoped ordinary
 receipts and installation-scoped Functional Pyramid receipts. The concrete
 window is a deployment measurement recorded in layer 4, not a product choice.
@@ -1972,7 +1981,11 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
     retained changes; preserve unrelated stores and accepted obligations.
     Exclude live runtime admission throughout restoration and prove continuation
     at every durable mutation boundary, including absence restoration.
-    An accepted pending write remains recoverable with its receipt/effects.
+    An accepted pending write remains recoverable with its receipt/effects,
+    including beyond replay expiry with no semantic effects. Finalized,
+    fully disposed receipt expiry leaves valid administrative provenance;
+    absent/unverifiable pending receipt is not permission to repeat the write
+    (FD-43/88A).
     Ordinary install and observation modes do not activate. Observational
     guidance distinguishes healthy ACTIVE, degraded/mismatched ACTIVE,
     UNCONFIGURED, EXCLUDED, pending and unavailable state without a

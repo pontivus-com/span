@@ -176,11 +176,35 @@ It retains the recovery snapshot and restores the receipt last; unrelated
 repository stores are not rolled back. If interrupted during restoration,
 repeat the same confirmed restore, not another initialization or backup.
 
+Under FD-43, accepted pending handoff protects its canonical receipt even
+when the replay window has elapsed and there are no dependent effects.
+After verified finalization, administrative provenance remains valid when a
+fully disposed receipt legitimately expires. A missing known-accepted
+pending receipt or unverifiable acceptance is a recovery conflict, not a
+reason to issue a new participation write. An unaccepted pending operation
+requires positive proof of nonacceptance, not merely an absent receipt.
+
 Unknown ownership, changed independent state, missing verified preimages or
 unavailable ownership are conflicts. An older pending receipt created before
 preimage protection cannot establish safe abandonment; resume its original
 input if possible. Do not manually delete generated declarations or stores
 on the assumption that they belong to a failed operation.
+
+## Retire legacy managed navigation artifacts (Beta 5 target)
+
+Use the scoped maintenance procedure defined in TD §17.2 after it is
+implemented and verified. It is not repository purge or uninstall. Resolve
+pending setup first, stop all legacy/current Span processes and use the
+original installation paths. Review `span-install --retire-legacy-index
+--dry-run` before explicitly authorizing the same option without dry-run.
+The operation rechecks ownership under the existing exclusive recovery
+leases, removes only proven managed cache/package/pointer artifacts, and
+verifies that semantic stores, administrative provenance and host state are
+unchanged. Unverifiable paths, legacy quiescence or pending state block the
+operation. Retry interrupted retirement through the same maintenance option;
+never manually purge a repository to remove a cache. Historical backups
+remain subject to their separately authorized custody and retention rules.
+No actual retirement is authorized by this documentation.
 
 ## Integrity and compatibility
 

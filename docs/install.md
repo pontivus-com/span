@@ -423,6 +423,17 @@ explicit repository removal, not the provider-retirement procedure; never purge
 a repository merely to remove obsolete navigation artifacts. Repository IDs containing path separators or traversal
 are rejected.
 
+### Legacy index retirement (planned Beta 5 maintenance)
+
+The corrected installer will support `span-install --retire-legacy-index`
+with the existing installation paths and `--dry-run`. This option is not
+yet implemented. Stop Span processes and resolve pending setup first; use
+dry-run to review the exact ownership and scope, then explicitly invoke the
+option to authorize only verified legacy provider removal. It does not
+remove semantic stores or host integration. Unknown ownership or conflicting
+processes block retirement. See [Recovery](recovery.md#retire-legacy-managed-navigation-artifacts-beta-5-target)
+and TD §17.2. Do not use it until the corrected installed candidate is verified.
+
 To inspect unreceipted repository IDs without deleting anything:
 
 ```bash

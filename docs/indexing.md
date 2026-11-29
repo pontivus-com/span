@@ -30,6 +30,7 @@ See [Lifecycle contract](lifecycle-contract.md), [Technical design](technical-de
 and [Support currency and reassessment](freshness.md) for governing behavior.
 Legacy provider artifact retirement and receipt-custody verification are
 required by S-INIT-02/PUB-04/06/07A/07B. Existing provider-owned artifacts
-must not be deleted without verified ownership and operator authorization;
+must not be deleted without verified ownership and operator authorization
+through the TD §17.2 scoped retirement procedure;
 host-owned indexes are outside Span's scope. Historical recovery copies are
 handled under [Recovery](recovery.md), not active knowledge.

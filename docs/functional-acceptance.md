@@ -86,6 +86,17 @@ provenance and canonical accepted receipt recovery without copied full results
 or lost outstanding effects. Historical custody/format and live corpus checks
 remain OPEN; no test claim.
 
+**IR-08–11:** extend FA-70/73/75 at their existing owners for TD §17.2's
+scoped offline retirement, dry-run, ownership conflict, interrupted/repeated
+retirement and unchanged logical stores/provenance/host state; verify fresh
+setup has no provider-pointer publication. Retain interruption coverage at
+all remaining protected mutation boundaries. Exercise FD-43 pending accepted
+receipt beyond replay expiry with zero effects, unknown pending evidence,
+finalization/reaping race, finalized disposed receipt expiry without invalid
+provenance, finalized outstanding effects, and historical conversion with
+verified or unavailable disposition. An absent pending receipt alone does not prove nonacceptance. No new pass claimed. Task-local implementation prerequisites
+and non-waivable release gates follow the active plan §4.
+
 | ID | Functional acceptance case | Live test evidence |
 |---|---|---|
 | FA-01 | Unconfigured versus excluded | `test_status_projects_unconfigured_excluded_and_rejects_unknown`; `test_exclude_is_explicit_nonparticipation`; `test_descriptive_recording_does_not_gain_route_support` |
