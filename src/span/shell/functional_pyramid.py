@@ -212,9 +212,10 @@ def compose_functional_pyramid_service(
     clock: _typing.Callable[[], _datetime.datetime] | None = None,
     new_context_id: _typing.Callable[[], str] | None = None,
     policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
-    pending_participation: _typing.Callable[
-        [], tuple[bool, m.FunctionalPyramidReceiptSelector | None]
-    ] | None = None,
+    pending_participation: (
+        _typing.Callable[[], tuple[bool, m.FunctionalPyramidReceiptSelector | None]]
+        | None
+    ) = None,
 ) -> FunctionalPyramidService:
     """Compose the one installation-wide Functional Pyramid service."""
     return FunctionalPyramidService(

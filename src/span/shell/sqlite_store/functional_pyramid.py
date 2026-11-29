@@ -856,6 +856,14 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
                         f"writes: {repository_id}"
                     )
             with immediate_transaction(self._connection):
+                # Establish an explicit write reservation on every database
+                # before a service reads facts used in a write decision.
+                # The zero-row statements do not alter any retained state.
+                self._connection.execute("UPDATE main.meta SET value=value WHERE 0")
+                for _, alias in aliases:
+                    self._connection.execute(
+                        f'UPDATE "{alias}".meta SET value=value WHERE 0'
+                    )
                 yield FunctionalPyramidInstallationTransaction(
                     self._connection,
                     tuple(aliases),

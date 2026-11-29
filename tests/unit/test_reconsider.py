@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime
 import pathlib
@@ -335,9 +336,17 @@ class ReconsiderServiceTest(unittest.TestCase):
             # The final owner observation occurs with the repository and
             # installation write locks held. A competing writer cannot enter.
             for path in (self.store.path, installation.path):
-                with sqlite3.connect(path, timeout=0) as competitor:
-                    with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                with contextlib.closing(
+                    sqlite3.connect(path, timeout=0)
+                ) as competitor:
+                    with self.assertRaisesRegex(
+                        sqlite3.OperationalError, "locked", msg=str(path)
+                    ):
                         competitor.execute("BEGIN IMMEDIATE")
+                        competitor.execute(
+                            "UPDATE meta SET value='competing write' "
+                            "WHERE key='schema_version'"
+                        )
             return True, pending[0] if pending else None
 
         runtime = RepositoryRuntime("repo-1", str(self.root), evidence, self.store)
