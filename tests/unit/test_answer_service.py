@@ -60,6 +60,67 @@ def _continuation(tmp: str, filename: str = "install.db") -> ContinuationService
 
 
 class AnswerServiceTest(unittest.TestCase):
+    def test_blocked_completed_change_retains_first_position(self) -> None:
+        path = pathlib.Path(self._tmp.name) / "blocked.db"
+        state = FunctionalPyramidInstallationStore.create(path, retention=RETENTION)
+        self.addCleanup(state.close)
+        service = ContinuationService(state, lambda: NOW)
+        ref = m.ConclusionRevisionRef(
+            m.UnderstandingId("u-blocked"),
+            m.ConclusionId("c-blocked"),
+            m.ConclusionRevisionNumber(1),
+        )
+        key = m.SurfaceKey("repo-1", m.SurfaceKind.FILE, "src/a.py")
+        reasons = (m.ChangeReason.DIRECT,)
+        result = m.Changed(
+            reestablishment_contexts=(
+                m.InvestigationContextRef("repo-1", CONTEXT_ID),
+            ),
+            surfaces=(
+                m.ChangedSurface(
+                    key,
+                    reasons,
+                    (
+                        m.ChangedConclusion(
+                            ref,
+                            m.UnderstandingVersionNumber(1),
+                            reasons,
+                            m.SupportUnavailable("x" * 10000),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        blocked = service.initial_completed(result, PAGED_RESPONSE_BUDGET)
+        self.assertIsInstance(blocked, m.Unavailable)
+        assert isinstance(blocked, m.Unavailable)
+        self.assertIn(ref.label, blocked.failure)
+        cursor = blocked.recovery.split("continuation=", 1)[1]
+        bound = service.load(cursor)
+        again = service.resume_effect(bound, result, PAGED_RESPONSE_BUDGET)
+        self.assertIsInstance(again, m.Unavailable)
+        assert isinstance(again, m.Unavailable)
+        self.assertIn(ref.label, again.failure)
+        self.assertEqual(service.load(cursor), bound)
+        resolved = m.Changed(
+            surfaces=(
+                m.ChangedSurface(
+                    key,
+                    reasons,
+                    (
+                        m.EffectDisposition(
+                            ref, reasons, m.EffectDispositionState.WITHDRAWN, "withdrawn"
+                        ),
+                    ),
+                ),
+            ),
+        )
+        page = service.resume_effect(bound, resolved, PAGED_RESPONSE_BUDGET)
+        self.assertIsInstance(page, m.ResultPage)
+        assert isinstance(page, m.ResultPage)
+        self.assertIsNone(page.continuation)
+        self.assertEqual(page.parts[0].items, resolved.surfaces)
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)

@@ -164,6 +164,28 @@ def _unavailable(
     )
 
 
+def _effect_coordinate(part: m.ResultPart) -> str:
+    if isinstance(part, m.AffectedSurfacesPart):
+        surface = part.items[0]
+        key = surface.surface
+        coordinate = f"{key.repository_id}/{key.locator}"
+        if surface.conclusions:
+            coordinate += f": {surface.conclusions[0].ref.label}"
+        return coordinate
+    if isinstance(part, m.AffectedConclusionsPart):
+        return f"{part.parent.repository_id}/{part.parent.locator}: {part.items[0].ref.label}"
+    if isinstance(part, m.RecordedRevisionEffectsPart):
+        return part.items[0].effect.ref.label
+    if isinstance(part, m.PriorConclusionsPart):
+        return part.items[0].ref.label
+    if isinstance(part, m.ChallengeTargetsPart):
+        return part.items[0].label
+    if isinstance(part, m.ParticipationEffectsPart):
+        return part.items[0].repository_id
+    extent = _ordinary.delivery_range(part)
+    return f"{extent.collection.value}[{extent.start}]"
+
+
 def _receipt_effects(
     result: m.RetrievedFunctionalPyramidReceipt,
 ) -> tuple[m.AcceptedDependencyEffect, ...] | tuple[m.ConclusionRevisionRef, ...]:
@@ -534,12 +556,12 @@ class ContinuationService:
             return result
         binding = _ordinary.completed_binding(result)
         fitted = self._initial_effect(result, binding, limit)
-        if isinstance(fitted, m.Changed):
+        if isinstance(fitted, (m.Changed, m.Unavailable)):
             return fitted
         return m.Unavailable(
             "reconsider",
             "completed change cannot fit its minimum delivery envelope",
-            "select a narrower changed scope or resolve the indivisible result unit",
+            "resolve the indivisible result delivery blocker",
         )
 
     def _initial_effect(
@@ -547,7 +569,7 @@ class ContinuationService:
         result: _ordinary.EffectResult,
         binding: m.AcceptedWriteBinding | m.CompletedChangeBinding,
         limit: int,
-    ) -> _ordinary.EffectResult | None:
+    ) -> _ordinary.EffectResult | m.Unavailable | None:
         now = self._clock()
         selection = m.DeliverySelection(
             server_selection_id(),
@@ -558,7 +580,7 @@ class ContinuationService:
         )
         maximum = _total(selection) - 1
         if maximum < 1:
-            return None
+            return self._blocked_initial_effect(selection, result, limit)
         cursor_id = server_cursor_id()
 
         def candidate(count: int) -> _ordinary.EffectResult:
@@ -574,7 +596,7 @@ class ContinuationService:
             maximum - 1, lambda n: encoded_size(candidate(n + 1)) <= limit
         )
         if offset is None:
-            return None
+            return self._blocked_initial_effect(selection, result, limit)
         count = offset + 1
         position = m.delivery_position(selection, count)
         assert position is not None
@@ -585,6 +607,31 @@ class ContinuationService:
                 selection.selection_id, position, cursor_id
             )
         return _dataclasses.replace(fitted, continuation=issued)
+
+    def _blocked_initial_effect(
+        self,
+        selection: m.DeliverySelection,
+        result: _ordinary.EffectResult,
+        limit: int,
+    ) -> m.Unavailable | None:
+        if not isinstance(selection.binding, m.CompletedChangeBinding):
+            return None
+        position = m.delivery_position(selection, 0)
+        if position is None:
+            return None
+        part = _ordinary.part_at(_ordinary.effect_collections(result), position, 1)
+        cursor = server_cursor_id()
+        failure = f"Response budget cannot carry the required unit {_effect_coordinate(part)}"
+        recovery = "Resolve the named blocker, then retry ask with continuation="
+        unavailable = m.Unavailable("reconsider", failure, recovery + cursor)
+        if encoded_size(unavailable) > limit:
+            return None
+        with self._transaction() as transaction:
+            transaction.write_delivery_selection(selection)
+            issued = transaction.issue_delivery_cursor(
+                selection.selection_id, position, cursor
+            )
+        return m.Unavailable("reconsider", failure, recovery + issued)
 
     def resume_effect(
         self, bound: _BoundCursor, result: _ordinary.EffectResult, limit: int
@@ -623,8 +670,12 @@ class ContinuationService:
             contexts=contexts,
         )
         if page is None:
-            delivered, _ = m.delivery_offset(selection, position)
-            return self._ordinary_unavailable(selection, delivered)
+            blocked = _ordinary.part_at(parts, position, 1)
+            return m.Unavailable(
+                "ask",
+                f"Response budget cannot carry the required unit {_effect_coordinate(blocked)}",
+                _recovery(binding),
+            )
         return page
 
     def issue_at(
