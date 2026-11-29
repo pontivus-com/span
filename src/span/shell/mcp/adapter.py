@@ -81,9 +81,9 @@ class McpAdapter:
         ]
         | None
     ) = None
-    resume_accepted: _Callable[
-        [tuple[m.DeliverySelection, m.DeliveryPosition]], m.AskResult
-    ] | None = None
+    resume_accepted: (
+        _Callable[[tuple[m.DeliverySelection, m.DeliveryPosition]], m.AskResult] | None
+    ) = None
     policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY
 
     def register(self, repository_id: str, context: ServiceContext) -> None:

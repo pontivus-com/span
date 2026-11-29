@@ -58,7 +58,10 @@ class ReconsiderService:
         clock: _typing.Callable[[], _datetime.datetime] | None = None,
         new_context_id: _typing.Callable[[], str] | None = None,
         addressing: AddressingService | None = None,
-        continuation_for_transaction: _typing.Callable[[FunctionalPyramidStateTransaction], ContinuationService] | None = None,
+        continuation_for_transaction: (
+            _typing.Callable[[FunctionalPyramidStateTransaction], ContinuationService]
+            | None
+        ) = None,
         semantic_transaction: (
             _typing.Callable[
                 [],
@@ -93,9 +96,9 @@ class ReconsiderService:
                 with self._semantic_transaction() as (transaction, evaluator):
                     result = evaluator.repository_change(roots)
                     if self._continuation_for_transaction is not None:
-                        return self._continuation_for_transaction(transaction).initial_completed(
-                            result, self._policy.max_response_bytes
-                        )
+                        return self._continuation_for_transaction(
+                            transaction
+                        ).initial_completed(result, self._policy.max_response_bytes)
                     return result
             return self._effects.repository_change(roots)
         except (OSError,) + self._store.operational_errors:

@@ -371,12 +371,11 @@ class ContinuationService:
             ),
         )
         stale = (
-            (
-                not isinstance(selection.binding, (m.AcceptedWriteBinding, m.CompletedChangeBinding))
-                and self._clock() >= selection.expires_at
+            not isinstance(
+                selection.binding, (m.AcceptedWriteBinding, m.CompletedChangeBinding)
             )
-            or position.state_fingerprint != selection.state_fingerprint
-        )
+            and self._clock() >= selection.expires_at
+        ) or position.state_fingerprint != selection.state_fingerprint
         if selector is not None:
             if governance and isinstance(
                 selection.binding,
@@ -501,11 +500,15 @@ class ContinuationService:
         try:
             parts = _ordinary.effect_collections(result)
             binding = m.AcceptedWriteBinding(
-                result.receipt_selector, _ordinary.effect_kind(result),
+                result.receipt_selector,
+                _ordinary.effect_kind(result),
                 tuple(_ordinary.delivery_range(part) for part in parts),
             )
             fitted = self._initial_effect(result, binding, limit)
-            if isinstance(fitted, (m.UnderstandingRecorded, m.FunctionalPyramidRecorded, m.Challenged)):
+            if isinstance(
+                fitted,
+                (m.UnderstandingRecorded, m.FunctionalPyramidRecorded, m.Challenged),
+            ):
                 return fitted
         except (OSError, ValueError, TypeError, LookupError):
             pass
@@ -521,19 +524,24 @@ class ContinuationService:
         if isinstance(fitted, m.Changed):
             return fitted
         return m.Unavailable(
-            "reconsider", "completed change cannot fit its minimum delivery envelope",
+            "reconsider",
+            "completed change cannot fit its minimum delivery envelope",
             "retry the original changed-scope operation with a deliverable response budget",
         )
 
     def _initial_effect(
-        self, result: _ordinary.EffectResult,
-        binding: m.AcceptedWriteBinding | m.CompletedChangeBinding, limit: int,
+        self,
+        result: _ordinary.EffectResult,
+        binding: m.AcceptedWriteBinding | m.CompletedChangeBinding,
+        limit: int,
     ) -> _ordinary.EffectResult | None:
         now = self._clock()
         selection = m.DeliverySelection(
-            server_selection_id(), now,
+            server_selection_id(),
+            now,
             now + self._state.retention.replay_retention,
-            payload_digest(binding), binding,
+            payload_digest(binding),
+            binding,
         )
         maximum = _total(selection) - 1
         if maximum < 1:
@@ -542,7 +550,10 @@ class ContinuationService:
 
         def candidate(count: int) -> _ordinary.EffectResult:
             return _ordinary.effect_prefix(
-                result, count, selection.selection_id, cursor_id,
+                result,
+                count,
+                selection.selection_id,
+                cursor_id,
                 _omission(selection, count),
             )
 
@@ -576,15 +587,24 @@ class ContinuationService:
                 and kind is binding.result_kind
             )
         else:
-            valid = isinstance(binding, m.CompletedChangeBinding) and isinstance(result, m.Changed)
-        if not valid or not isinstance(binding, (m.AcceptedWriteBinding, m.CompletedChangeBinding)):
+            valid = isinstance(binding, m.CompletedChangeBinding) and isinstance(
+                result, m.Changed
+            )
+        if not valid or not isinstance(
+            binding, (m.AcceptedWriteBinding, m.CompletedChangeBinding)
+        ):
             raise self.stale(selection)
         if tuple(_ordinary.delivery_range(part) for part in parts) != binding.ranges:
             raise self.stale(selection)
-        contexts = () if isinstance(result, m.Challenged) else result.reestablishment_contexts
+        contexts = (
+            () if isinstance(result, m.Challenged) else result.reestablishment_contexts
+        )
         page = self._fit_page(
-            bound, kind, lambda n: _ordinary.part_at(parts, position, n),
-            limit, contexts=contexts,
+            bound,
+            kind,
+            lambda n: _ordinary.part_at(parts, position, n),
+            limit,
+            contexts=contexts,
         )
         if page is None:
             delivered, _ = m.delivery_offset(selection, position)

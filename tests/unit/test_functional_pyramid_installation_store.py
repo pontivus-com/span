@@ -163,7 +163,9 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
             reasons = (m.ChangeReason.DIRECT,)
             dispositions = tuple(
                 m.EffectDisposition(
-                    ref, reasons, m.EffectDispositionState.UNAVAILABLE,
+                    ref,
+                    reasons,
+                    m.EffectDispositionState.UNAVAILABLE,
                     "Unavailable retained evidence " + "detail " * 30,
                     "Restore the retained evidence",
                 )
@@ -195,7 +197,9 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
                     token = page.continuation
                 self.assertEqual(tuple(delivered), refs)
                 with state.transaction() as transaction:
-                    self.assertEqual(len(transaction.retained_completed_selections()), 1)
+                    self.assertEqual(
+                        len(transaction.retained_completed_selections()), 1
+                    )
                     self.assertEqual(transaction.reap_approved(NOW, ()), 0)
             finally:
                 state.close()

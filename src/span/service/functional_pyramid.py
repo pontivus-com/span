@@ -346,9 +346,13 @@ class FunctionalPyramidService:
                 binding = selection.binding
                 assert isinstance(binding, m.CompletedChangeBinding)
                 if selection.expires_at < now:
-                    pinned = m.AcceptedDependencyEffects(tuple(
-                        item for surface in binding.surfaces for item in surface.effects
-                    ))
+                    pinned = m.AcceptedDependencyEffects(
+                        tuple(
+                            item
+                            for surface in binding.surfaces
+                            for item in surface.effects
+                        )
+                    )
                     dispositions = effects.retained_dispositions(
                         pinned, required_governance=required_governance
                     )
@@ -407,10 +411,9 @@ class FunctionalPyramidService:
                     if not isinstance(receipt, m.RecordReceipt)
                     or receipt.key not in protected
                 ]
-            return (
-                transaction.reap_completed_selections(now, tuple(completed_approved))
-                + transaction.reap_approved(now, tuple(approved))
-            )
+            return transaction.reap_completed_selections(
+                now, tuple(completed_approved)
+            ) + transaction.reap_approved(now, tuple(approved))
 
     def continuation_service(
         self, transaction: FunctionalPyramidStateTransaction | None = None
@@ -609,6 +612,7 @@ class FunctionalPyramidService:
         | m.FunctionalPyramidUnavailable
         | m.FunctionalPyramidView
         | m.ResultPage
+        | m.Unavailable
     ):
         """Resolve the exact directory or its previously issued delivery position."""
         if selector.after is not None:
@@ -626,6 +630,7 @@ class FunctionalPyramidService:
         | m.FunctionalPyramidUnavailable
         | m.FunctionalPyramidView
         | m.ResultPage
+        | m.Unavailable
     ):
         bound = self.continuation_service().load(cursor_id, selector)
         return self.resume_delivery(bound)
@@ -645,15 +650,16 @@ class FunctionalPyramidService:
         binding = bound[0].binding
         if isinstance(binding, m.CompletedChangeBinding):
             with self.semantic_transaction() as (transaction, effects):
-                result = effects.completed_effects(
+                completed = effects.completed_effects(
                     binding,
                     required_governance=frozenset(
-                        owner for owner in transaction.repository_ids
+                        owner
+                        for owner in transaction.repository_ids
                         if transaction.active_pyramid_id(owner) is not None
                     ),
                 )
                 return self.continuation_service(transaction).resume_effect(
-                    bound, result, self._policy.max_response_bytes
+                    bound, completed, self._policy.max_response_bytes
                 )
         if isinstance(binding, m.AcceptedWriteBinding):
             if not isinstance(binding.selector, m.FunctionalPyramidReceiptSelector):
@@ -662,14 +668,15 @@ class FunctionalPyramidService:
                 retained = transaction.receipt(binding.selector.request_id)
                 if retained is None:
                     raise delivery.stale(bound[0])
-                result = self._project_receipt(transaction, retained)
-                if not isinstance(result, m.FunctionalPyramidRecorded):
+                accepted = self._project_receipt(transaction, retained)
+                if not isinstance(accepted, m.FunctionalPyramidRecorded):
                     return m.Unavailable(
-                        "ask", "accepted participation detail is unavailable",
+                        "ask",
+                        "accepted participation detail is unavailable",
                         "retrieve the named receipt or retry the continuation",
                     )
                 return self.continuation_service(transaction).resume_effect(
-                    bound, result, self._policy.max_response_bytes
+                    bound, accepted, self._policy.max_response_bytes
                 )
         if isinstance(binding, m.DirectoryReadBinding):
             return self._directory_obtain(binding.selector, bound)
@@ -1534,7 +1541,9 @@ class FunctionalPyramidService:
                 fitted = self.continuation_service().initial_accepted(
                     result, self._policy.max_response_bytes
                 )
-                assert isinstance(fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable))
+                assert isinstance(
+                    fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable)
+                )
                 return fitted
             return result
         except (OSError, ValueError, TypeError, LookupError):
@@ -1552,7 +1561,9 @@ class FunctionalPyramidService:
                 self._recorded(receipt, dependent, contexts),
                 self._policy.max_response_bytes,
             )
-            assert isinstance(fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable))
+            assert isinstance(
+                fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable)
+            )
             return fitted
         except (OSError, ValueError, TypeError, LookupError):
             return accepted_detail_unavailable(receipt)

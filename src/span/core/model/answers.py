@@ -388,9 +388,11 @@ class Challenged:
         _validate_enclosing_delivery(
             self.selection_id, self.continuation, self.omitted, self.truncated
         )
-        if not self.truncated and tuple(
-            item.ref for item in self.prior_conclusions
-        ) != self.challenge.target_conclusions:
+        if (
+            not self.truncated
+            and tuple(item.ref for item in self.prior_conclusions)
+            != self.challenge.target_conclusions
+        ):
             raise ValueError("challenge prior conclusions must match exact targets")
 
 

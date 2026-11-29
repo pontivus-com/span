@@ -166,7 +166,8 @@ class DeliveryRange:
         elif self.collection is DeliveryCollection.AFFECTED_CONCLUSIONS:
             valid = isinstance(self.parent, SurfaceKey)
         elif self.collection in (
-            DeliveryCollection.CHALLENGE_TARGETS, DeliveryCollection.CHALLENGE_EVIDENCE
+            DeliveryCollection.CHALLENGE_TARGETS,
+            DeliveryCollection.CHALLENGE_EVIDENCE,
         ):
             valid = isinstance(self.parent, ChallengeId)
         else:
@@ -222,7 +223,8 @@ class AcceptedWriteBinding:
             valid = self.result_kind is ResultKind.FUNCTIONAL_PYRAMID_RECORDED
         else:
             valid = self.result_kind in (
-                ResultKind.UNDERSTANDING_RECORDED, ResultKind.CHALLENGED
+                ResultKind.UNDERSTANDING_RECORDED,
+                ResultKind.CHALLENGED,
             )
         if not valid:
             raise ValueError("accepted selection does not match its receipt kind")
@@ -237,8 +239,12 @@ class ChangedSurfaceSelection:
     effects: tuple[AcceptedDependencyEffect, ...]
 
     def __post_init__(self) -> None:
-        if not self.reasons or any(item.surface != self.surface for item in self.effects):
-            raise ValueError("completed change must preserve its exact owner and causes")
+        if not self.reasons or any(
+            item.surface != self.surface for item in self.effects
+        ):
+            raise ValueError(
+                "completed change must preserve its exact owner and causes"
+            )
         if len({item.ref for item in self.effects}) != len(self.effects):
             raise ValueError("completed change has duplicate revision coordinates")
 
@@ -260,15 +266,21 @@ class CompletedChangeBinding:
         for index, surface in enumerate(self.surfaces):
             result.append(DeliveryRange(DeliveryCollection.AFFECTED_SURFACES, index, 1))
             if len(surface.effects) > 1:
-                result.append(DeliveryRange(
-                    DeliveryCollection.AFFECTED_CONCLUSIONS, 1,
-                    len(surface.effects) - 1, surface.surface,
-                ))
+                result.append(
+                    DeliveryRange(
+                        DeliveryCollection.AFFECTED_CONCLUSIONS,
+                        1,
+                        len(surface.effects) - 1,
+                        surface.surface,
+                    )
+                )
         return tuple(result)
 
     @property
     def refs(self) -> tuple[ConclusionRevisionRef, ...]:
-        return tuple(effect.ref for surface in self.surfaces for effect in surface.effects)
+        return tuple(
+            effect.ref for surface in self.surfaces for effect in surface.effects
+        )
 
 
 SelectionBinding = ReadBinding | AcceptedWriteBinding | CompletedChangeBinding
@@ -311,7 +323,9 @@ def delivery_extents(
     binding: SelectionBinding,
 ) -> tuple[tuple[DeliveryCollection, int], ...]:
     """The exact ordered collections, with ordinal coordinates for findings."""
-    if isinstance(binding, (OrdinaryReadBinding, AcceptedWriteBinding, CompletedChangeBinding)):
+    if isinstance(
+        binding, (OrdinaryReadBinding, AcceptedWriteBinding, CompletedChangeBinding)
+    ):
         return tuple((item.collection, item.count) for item in binding.ranges)
     if isinstance(binding, DirectoryReadBinding):
         return (
@@ -350,7 +364,9 @@ def delivery_extents(
 
 
 def _delivery_ranges(binding: SelectionBinding) -> tuple[DeliveryRange, ...]:
-    if isinstance(binding, (OrdinaryReadBinding, AcceptedWriteBinding, CompletedChangeBinding)):
+    if isinstance(
+        binding, (OrdinaryReadBinding, AcceptedWriteBinding, CompletedChangeBinding)
+    ):
         return binding.ranges
     return tuple(
         DeliveryRange(collection, 0, count)

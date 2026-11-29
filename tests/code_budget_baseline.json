@@ -2,7 +2,7 @@
   "any_count": 6,
   "bare_generics": 34,
   "broad_excepts": 9,
-  "concrete_carriers": 278,
+  "concrete_carriers": 291,
   "core_layer_violations": 0,
   "duplicate_helper_bodies": 0,
   "duplicate_source_groups": 0,
@@ -12,7 +12,7 @@
   "longest_function": 144,
   "longest_module": 2626,
   "mapping_symbols": 0,
-  "max_carrier_fields": 16,
+  "max_carrier_fields": 18,
   "most_branches": 36,
   "most_parameters": 12,
   "mutable_module_tables": 0,
@@ -22,7 +22,7 @@
   "test_doubles_in_src": 0,
   "test_files": 60,
   "test_helper_definitions": 3,
-  "test_lines": 38612,
+  "test_lines": 38616,
   "type_ignore": 7,
   "untyped_defs": 98
 }

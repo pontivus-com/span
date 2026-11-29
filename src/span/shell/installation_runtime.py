@@ -203,24 +203,32 @@ class InstallationRuntime:
         with service.semantic_transaction() as (transaction, _):
             context = compose_context(
                 runtime=self.repository_runtime(selector.repository_id),
-                functional_pyramid=service, repository_runtime=self.repository_runtime,
-                policy=self._policy, addressing=self.addressing,
-                observational=True, transaction=transaction,
+                functional_pyramid=service,
+                repository_runtime=self.repository_runtime,
+                policy=self._policy,
+                addressing=self.addressing,
+                observational=True,
+                transaction=transaction,
             )
-            receipt = context.store.get_receipt(m.RecordingKey(
-                selector.repository_id, m.RequestId(selector.request_id)
-            ))
+            receipt = context.store.get_receipt(
+                m.RecordingKey(selector.repository_id, m.RequestId(selector.request_id))
+            )
             delivery = service.continuation_service(transaction)
             if receipt is None:
                 raise delivery.stale(bound[0])
+            result: m.RecordResult | m.ReconsiderResult
             if binding.result_kind is m.ResultKind.CHALLENGED:
                 result = context.understand.challenge_opening(receipt)
             else:
                 result = context.lifecycle.replay(receipt)
             if isinstance(result, (m.Challenged, m.UnderstandingRecorded)):
-                return delivery.resume_effect(bound, result, self._policy.max_response_bytes)
+                return delivery.resume_effect(
+                    bound, result, self._policy.max_response_bytes
+                )
             return m.Unavailable(
-                "ask", "accepted result detail is unavailable", "retrieve the named receipt or retry the continuation"
+                "ask",
+                "accepted result detail is unavailable",
+                "retrieve the named receipt or retry the continuation",
             )
 
     @staticmethod

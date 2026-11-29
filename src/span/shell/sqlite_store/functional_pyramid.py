@@ -163,7 +163,9 @@ def _decode_selection(row: _sqlite3.Row) -> m.DeliverySelection:
         or row["selection_id"] != selection.selection_id
         or row["owner_repository_id"] != _selection_owner(selection.binding)
     ):
-        raise FunctionalPyramidInstallationStoreError("delivery selection metadata differs")
+        raise FunctionalPyramidInstallationStoreError(
+            "delivery selection metadata differs"
+        )
     return selection
 
 
@@ -670,7 +672,8 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
         self, receipt: m.RecordReceipt | m.FunctionalPyramidReceipt
     ) -> int:
         selector = (
-            receipt.selector if isinstance(receipt, m.RecordReceipt)
+            receipt.selector
+            if isinstance(receipt, m.RecordReceipt)
             else m.FunctionalPyramidReceiptSelector(receipt.request_id)
         )
         deleted = 0
@@ -679,7 +682,10 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
         ).fetchall():
             selection = _decode_selection(row)
             binding = selection.binding
-            if isinstance(binding, m.AcceptedWriteBinding) and binding.selector == selector:
+            if (
+                isinstance(binding, m.AcceptedWriteBinding)
+                and binding.selector == selector
+            ):
                 deleted += self._connection.execute(
                     "DELETE FROM delivery_selections WHERE selection_id=?",
                     (selection.selection_id,),
