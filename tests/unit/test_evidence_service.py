@@ -84,7 +84,9 @@ class EvidenceServiceTest(unittest.TestCase):
         )
         return self.service.admit(context, requests, BOUNDS)
 
-    def test_registered_descendants_are_excluded_from_every_evidence_operation(self) -> None:
+    def test_registered_descendants_are_excluded_from_every_evidence_operation(
+        self,
+    ) -> None:
         child = self.root / "nested"
         _write(child, "src/a.py", "child\n")
         sibling = self.root / "nested-other"
@@ -117,9 +119,7 @@ class EvidenceServiceTest(unittest.TestCase):
                 source.read_exact("repo-1", m.EvidenceRequest(locator), None),
                 m.EvidenceSourceFailure,
             )
-        member = FilesystemEvidenceSource(
-            "child", child, registered_roots=registry
-        )
+        member = FilesystemEvidenceSource("child", child, registered_roots=registry)
         pairs, _ = member.list_inventory_entries("child", m.EvidenceScope())
         self.assertEqual(tuple(path for path, _ in pairs), ("src/a.py",))
 

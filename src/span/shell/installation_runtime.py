@@ -190,9 +190,10 @@ class InstallationRuntime:
                     else:
                         assert isinstance(retained, m.InvestigationContext)
                         outcome = context.answer.recover_admission(retained)
-                    if context.store.find_context_by_request(
-                        owner, binding.request_id
-                    ) is None:
+                    if (
+                        context.store.find_context_by_request(owner, binding.request_id)
+                        is None
+                    ):
                         raise _UnacceptedOperation(outcome)
                 elif isinstance(retained, m.RecordReceipt):
                     accepted = retained
@@ -222,6 +223,7 @@ class InstallationRuntime:
             context = self.context_for_locator(
                 self._repository_locator(owner), observational=True
             )
+            result: m.RecordResult | m.ReconsiderResult
             if isinstance(receipt.accepted_effect, m.AcceptedChallengeOpeningEffect):
                 result = context.understand.challenge_opening(receipt)
             else:

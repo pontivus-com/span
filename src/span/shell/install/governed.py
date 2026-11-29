@@ -288,7 +288,10 @@ def _classify(roots: dict[str, Path], mapped: dict[str, str]) -> tuple[
 ]:
     from span.core import functional_pyramid as fp
     from span.core import model as m
-    from span.shell.filesystem_evidence import FilesystemEvidenceSource, FilesystemRegisteredRoots
+    from span.shell.filesystem_evidence import (
+        FilesystemEvidenceSource,
+        FilesystemRegisteredRoots,
+    )
 
     registry = FilesystemRegisteredRoots(
         lambda owner: str(roots[owner]), lambda: tuple(sorted(roots))
@@ -327,7 +330,9 @@ def _classify(roots: dict[str, Path], mapped: dict[str, str]) -> tuple[
         identity = m.FunctionalDocumentIdentity(row.repository_id, row.document_ref)
         if identity not in fingerprints:
             source = FilesystemEvidenceSource(
-                row.repository_id, str(roots[row.repository_id]), registered_roots=registry
+                row.repository_id,
+                str(roots[row.repository_id]),
+                registered_roots=registry,
             )
             result = source.read_exact(
                 row.repository_id, m.EvidenceRequest(row.document_ref), None

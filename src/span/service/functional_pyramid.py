@@ -1442,7 +1442,9 @@ class FunctionalPyramidService:
             )
         old_members = transaction.pyramid_members(pyramid_id, current)
         if not old_members:
-            raise RecordingValidationError("cannot deactivate an unknown Functional Pyramid")
+            raise RecordingValidationError(
+                "cannot deactivate an unknown Functional Pyramid"
+            )
         dependent, contexts, accepted = self._change_effects(
             transaction,
             m.FunctionalPyramidAction.DEACTIVATE,
@@ -1539,6 +1541,7 @@ class FunctionalPyramidService:
         self, receipt: m.FunctionalPyramidReceipt
     ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
         state = self._require_state()
+        operational_errors = (OSError,) + state.operational_errors
         try:
             repository_ids = tuple(
                 sorted(
@@ -1560,7 +1563,7 @@ class FunctionalPyramidService:
                 )
                 return fitted
             return result
-        except (OSError, *state.operational_errors):
+        except operational_errors:
             return accepted_detail_unavailable(receipt)
 
     def _committed_record(
@@ -1574,7 +1577,9 @@ class FunctionalPyramidService:
         if isinstance(result, m.AcceptedDetailUnavailable):
             return result
         fitted = self.fit_accepted(result)
-        assert isinstance(fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable))
+        assert isinstance(
+            fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable)
+        )
         return fitted
 
     def _accepted_projection(
@@ -1834,7 +1839,9 @@ class FunctionalPyramidService:
         if action is m.FunctionalPyramidAction.REVISE:
             current = transaction.pyramid_version(pyramid_id)
             if current is None:
-                raise RecordingValidationError("Functional Pyramid version is unavailable")
+                raise RecordingValidationError(
+                    "Functional Pyramid version is unavailable"
+                )
             route_ids = self._proposed_changed_route_identities(
                 pyramid_id=pyramid_id,
                 proposed_version=m.FunctionalPyramidVersion(current.value + 1),

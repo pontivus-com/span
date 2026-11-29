@@ -97,9 +97,7 @@ class AnswerServiceTest(unittest.TestCase):
         key = m.SurfaceKey("repo-1", m.SurfaceKind.FILE, "src/a.py")
         reasons = (m.ChangeReason.DIRECT,)
         result = m.Changed(
-            reestablishment_contexts=(
-                m.InvestigationContextRef("repo-1", CONTEXT_ID),
-            ),
+            reestablishment_contexts=(m.InvestigationContextRef("repo-1", CONTEXT_ID),),
             surfaces=(
                 m.ChangedSurface(
                     key,
@@ -133,7 +131,10 @@ class AnswerServiceTest(unittest.TestCase):
                     reasons,
                     (
                         m.EffectDisposition(
-                            ref, reasons, m.EffectDispositionState.WITHDRAWN, "withdrawn"
+                            ref,
+                            reasons,
+                            m.EffectDispositionState.WITHDRAWN,
+                            "withdrawn",
                         ),
                     ),
                 ),
@@ -167,7 +168,10 @@ class AnswerServiceTest(unittest.TestCase):
                     reasons,
                     (
                         m.EffectDisposition(
-                            ref, reasons, m.EffectDispositionState.WITHDRAWN, "withdrawn"
+                            ref,
+                            reasons,
+                            m.EffectDispositionState.WITHDRAWN,
+                            "withdrawn",
                         ),
                     ),
                 ),
@@ -1764,7 +1768,9 @@ class AnswerServiceTest(unittest.TestCase):
         with self.assertRaises(RecordingValidationError):
             self.service.ask(m.AskRequest(continuation=answer.continuation))
 
-    def test_addressed_history_binds_original_selection_and_rechecks_owner(self) -> None:
+    def test_addressed_history_binds_original_selection_and_rechecks_owner(
+        self,
+    ) -> None:
         from unittest.mock import Mock, patch
 
         for age in range(2):

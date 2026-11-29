@@ -85,7 +85,9 @@ class AddressingService:
     def __init__(
         self,
         roots: RegisteredRepositoryRoots,
-        runtime: _typing.Callable[[str], FunctionalPyramidRepositoryRuntime] | None = None,
+        runtime: (
+            _typing.Callable[[str], FunctionalPyramidRepositoryRuntime] | None
+        ) = None,
     ) -> None:
         self._roots = roots
         self._runtime = runtime

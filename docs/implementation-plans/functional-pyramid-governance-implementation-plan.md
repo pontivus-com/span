@@ -709,7 +709,7 @@ Heading retains inbound historical links; the following is the sole current exec
 | PUB-07B | preserve accepted receipt identity across contract/encoding/delivery projection failures at `61913695`; separate acceptance and projection, retain programming-error classification at `dc5fd96b`; participation replay isolates projection from evaluation | accumulated candidate verification and full failure/concurrency acceptance OPEN |
 | PUB-08 | exact challenge opening replay after subsequent disposition regression at `527f5265`; addressed opening commits before projection at `dc5fd96b` | accumulated candidate verification and full challenge replay/large nested matrix OPEN |
 | PUB-09 | qualified ambiguity consumer guidance and FA/invariant regression mappings reconciled | recursive contract/consumer and retained corpus audit OPEN |
-| PUB-10 / S-FIELD-04 | previous candidate `24b27996`: CI 46318436156 failed Black and two programming-error classification regressions (1070 passed, 249 subtests); remediated candidate submitted to existing full push CI | exact-head CI, comprehensive task gates, installed/native-host and custody acceptance OPEN |
+| PUB-10 / S-FIELD-04 | previous candidate `24b27996`: CI 46318436156 failed Black and two programming-error classification regressions (1070 passed, 249 subtests); remediated candidate `658fc715`: CI 46320557408 passed build, diff hygiene, Ruff, 1078 tests and 250 subtests; Black and four typing diagnostics corrected at their owners; plugin/coverage steps were skipped by failed upstream gates | exact-head full CI, comprehensive task gates, installed/native-host and custody acceptance OPEN |
 
 ## 4. Execution sequence and gates (IR-08–11)
 

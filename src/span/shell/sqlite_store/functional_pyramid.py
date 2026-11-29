@@ -974,7 +974,10 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
 class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
     """One installation-wide durable owner for Functional Pyramid state."""
 
-    operational_errors = (_sqlite3.OperationalError, FunctionalPyramidInstallationSchemaError)
+    operational_errors: tuple[type[Exception], ...] = (
+        _sqlite3.OperationalError,
+        FunctionalPyramidInstallationSchemaError,
+    )
 
     def __init__(
         self,

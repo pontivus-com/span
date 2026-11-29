@@ -2179,10 +2179,13 @@ class PubSchemaTransitionTest(unittest.TestCase):
                             state=m.ContextState.LIVE,
                             scope=scope,
                             created_at=NOW,
-                            expires_at=NOW + DEFAULT_LIFECYCLE_RETENTION.context_lifetime,
+                            expires_at=NOW
+                            + DEFAULT_LIFECYCLE_RETENTION.context_lifetime,
                         )
                     )
-                    lifecycle.add_context_evidence(context_id.value, observation_id.value)
+                    lifecycle.add_context_evidence(
+                        context_id.value, observation_id.value
+                    )
                     understanding_id = m.UnderstandingId("u-expired")
                     conclusion_id = m.ConclusionId("c-expired")
                     lifecycle.record_understanding(
@@ -2311,9 +2314,7 @@ class PubSchemaTransitionTest(unittest.TestCase):
                 ):
                     _convert_governed_receipt(paths, dict(admin), (str(root),), moment)
                 source.write_text("a\n", encoding="utf-8")
-            result = _convert_governed_receipt(
-                paths, dict(admin), (str(root),), moment
-            )
+            result = _convert_governed_receipt(paths, dict(admin), (str(root),), moment)
             self.assertEqual(
                 result[ACCEPTED]["demo"]["participation_receipts"],
                 [m.to_canonical(selector)],

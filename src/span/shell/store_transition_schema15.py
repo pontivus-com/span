@@ -674,9 +674,7 @@ def _archived_acceptance(
     )
     from span.shell.sqlite_store.functional_pyramid import INSTALLATION_STORE_RELATIVE
 
-    candidates = {
-        path for path, _ in _managed_backup_dirs(paths.data_dir / "backups")
-    }
+    candidates = {path for path, _ in _managed_backup_dirs(paths.data_dir / "backups")}
     named = receipt.get("data_backup")
     if isinstance(named, str) and _Path(named).is_absolute():
         candidates.add(_Path(named))
@@ -775,7 +773,9 @@ def _expired_dispositions(
             )
             resources.callback(lifecycle.close)
             if lifecycle.require_repository(repository_id) != root:
-                raise TransitionError("historical disposition repository binding differs")
+                raise TransitionError(
+                    "historical disposition repository binding differs"
+                )
             runtimes[repository_id] = RepositoryRuntime(
                 repository_id,
                 root,
