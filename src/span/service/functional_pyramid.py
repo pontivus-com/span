@@ -327,6 +327,8 @@ class FunctionalPyramidService:
         now = self._clock()
         with self._require_state().transaction(paths) as transaction:
             candidates = transaction.expired_receipts(now)
+            if not candidates:
+                return transaction.reap_approved(now, ())
             pending_verified, pending = (
                 self._pending_participation()
                 if self._pending_participation is not None

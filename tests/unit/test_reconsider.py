@@ -19,7 +19,7 @@ from span.service.effects import DependencyEffectService
 from span.service.reconsider import ReconsiderService
 from span.service.support import SupportService
 from span.service.understand import UnderstandService
-from span.shell.context import RepositoryRuntime
+from span.shell.context import RepositoryRuntime, compose_context
 from span.shell.filesystem_evidence import (
     FilesystemEvidenceSource,
     FilesystemRegisteredRoots,
@@ -265,6 +265,162 @@ class ReconsiderServiceTest(unittest.TestCase):
                 ),
             ),
             understanding_id=m.UnderstandingId(understanding_id),
+        )
+
+    def test_recording_pins_complete_cross_repository_effects_before_commit(self):
+        root_two = pathlib.Path(self._tmp.name) / "repo-two"
+        root_two.mkdir()
+        store_two = LifecycleStore(
+            pathlib.Path(self._tmp.name) / "repo-two.db",
+            retention=RETENTION,
+            clock=lambda: NOW,
+        )
+        self.addCleanup(store_two.close)
+        store_two.register_repository("repo-2", str(root_two))
+        context_two = m.InvestigationContextId("ctx-repo-2")
+        store_two.put_context(
+            dataclasses.replace(
+                self.store.get_context(CONTEXT_ID.value),
+                repository_id="repo-2",
+                context_id=context_two,
+                request_id=m.RequestId("req-repo-2"),
+            )
+        )
+        evidence = FilesystemEvidenceSource("repo-1", self.root)
+        source = self.store.get_source_observation("obs-a")
+        source = dataclasses.replace(
+            source,
+            observation_id=m.SourceObservationId("obs-recording-origin"),
+            content_digest=m.ContentDigest(
+                evidence.fingerprints("repo-1", ("src/a.py",))["src/a.py"]
+            ),
+        )
+        self.store.put_source_observation(source)
+        self._create(
+            "u-origin",
+            "src/a.py",
+            "src/a.py",
+            m.SourceSupport(source.observation_id),
+        )
+        origin = self.store.get_version("u-origin", 1).conclusions[0]
+        self._create(
+            "u-remote",
+            "src/remote.py",
+            "src/remote.py",
+            m.PremiseSupport(origin),
+            repository_id="repo-2",
+            context_id=context_two,
+            store=store_two,
+        )
+        remote = store_two.get_version("u-remote", 1).conclusions[0]
+        self._create(
+            "u-return", "src/b.py", "src/b.py", m.PremiseSupport(remote)
+        )
+        returned = self.store.get_version("u-return", 1).conclusions[0]
+        installation = FunctionalPyramidInstallationStore.create(
+            functional_pyramid_installation_path(self._tmp.name),
+            retention=RETENTION,
+        )
+        self.addCleanup(installation.close)
+        runtimes = {
+            "repo-1": RepositoryRuntime("repo-1", str(self.root), evidence, self.store),
+            "repo-2": RepositoryRuntime(
+                "repo-2",
+                str(root_two),
+                FilesystemEvidenceSource("repo-2", root_two),
+                store_two,
+            ),
+        }
+        service = compose_functional_pyramid_service(
+            state=installation,
+            repository_runtime=runtimes.__getitem__,
+            registered_roots=FilesystemRegisteredRoots(
+                lambda repo: runtimes[repo].root, lambda: tuple(sorted(runtimes))
+            ),
+            repository_paths=lambda ids: tuple(
+                (repo, str(runtimes[repo].store.path)) for repo in ids
+            ),
+            clock=lambda: NOW,
+            pending_participation=lambda: (True, None),
+        )
+        before = tuple(self.store._connection.iterdump())
+        before_two = tuple(store_two._connection.iterdump())
+        with mock.patch.object(service, "reap_expired") as reap:
+            context = compose_context(
+                runtime=runtimes["repo-1"],
+                functional_pyramid=service,
+                repository_runtime=runtimes.__getitem__,
+                observational=True,
+            )
+            reap.assert_not_called()
+        self.assertEqual(tuple(self.store._connection.iterdump()), before)
+        self.assertEqual(tuple(store_two._connection.iterdump()), before_two)
+        self.assertEqual(
+            service.support_for_repository("repo-2").evaluate_revision(remote).state,
+            m.SupportState.CURRENT,
+        )
+        self.assertEqual(
+            context.support.evaluate_revision(returned).state, m.SupportState.CURRENT
+        )
+        command = m.UpdateUnderstandingCommand(
+            identity=m.RecordingIdentity(
+                "repo-1", m.RequestId("req-cross-correct"), CONTEXT_ID
+            ),
+            understanding_id=origin.understanding_id,
+            expected_version=m.UnderstandingVersionNumber(1),
+            correct=(
+                m.CorrectConclusion(
+                    conclusion_id=origin.conclusion_id,
+                    statement="Corrected origin",
+                    assertion_nature=m.AssertionNature.DESCRIPTIVE,
+                    scope=m.EvidenceScope(paths=("src/a.py",)),
+                    support=(m.SourceSupport(source.observation_id),),
+                    basis=_basis(),
+                ),
+            ),
+        )
+        digest = m.ContentDigest("cross-correct")
+        original = LifecycleStore.support_dependents
+
+        def interrupted(store, kind, ref):
+            if kind == "PREMISE" and ref == remote.label:
+                raise OSError("interrupted cross-repository traversal")
+            return original(store, kind, ref)
+
+        with mock.patch.object(LifecycleStore, "support_dependents", interrupted):
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                context.lifecycle._accept_understanding(command, content_digest=digest)
+        self.assertEqual(tuple(self.store._connection.iterdump()), before)
+        self.assertEqual(tuple(store_two._connection.iterdump()), before_two)
+
+        receipt = context.lifecycle._accept_understanding(
+            command, content_digest=digest
+        )
+        self.assertIsInstance(receipt.accepted_effect, m.AcceptedUnderstandingEffect)
+        self.assertEqual(
+            {
+                item.ref: (item.surface.repository_id, item.reasons)
+                for item in receipt.accepted_effect.dependency_effects.effects
+            },
+            {
+                remote: ("repo-2", (m.ChangeReason.INDIRECT,)),
+                returned: ("repo-1", (m.ChangeReason.INDIRECT,)),
+            },
+        )
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
+        self.assertEqual(
+            context.lifecycle._accept_understanding(command, content_digest=digest),
+            receipt,
+        )
+        self.assertEqual(
+            service.support_for_repository("repo-2").evaluate_revision(remote).state,
+            m.SupportState.REASSESSMENT_REQUIRED,
+        )
+        projected = context.lifecycle.qualify_understanding(receipt)
+        self.assertIsInstance(projected, m.UnderstandingRecorded)
+        self.assertEqual(
+            {item.repository_id for item in projected.reestablishment_contexts},
+            {"repo-1", "repo-2"},
         )
 
     def test_receipt_retention_uses_locked_live_disposition_and_pending_owner(self):

@@ -412,6 +412,19 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
         ...,
     ]:
         """Decode exact retained facts under the existing attached write locks."""
+        try:
+            return self._read_receipt_candidates(before)
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            raise FunctionalPyramidInstallationStoreError(
+                "retained receipt identity or expiry cannot be verified"
+            ) from exc
+
+    def _read_receipt_candidates(
+        self, before: _datetime.datetime | None
+    ) -> tuple[
+        tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime | None],
+        ...,
+    ]:
         condition = "" if before is None else " WHERE replay_expires_at < ?"
         params = (
             ()

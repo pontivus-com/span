@@ -454,7 +454,8 @@ class SupportService:
         if self._repository_runtime is not None:
             runtime = self._repository_runtime(reference.repository_id)
             authority = (
-                runtime.store if self._store_for_repository is None
+                runtime.store
+                if self._store_for_repository is None
                 else self._store_for_repository(reference.repository_id)
             )
             evidence = runtime.evidence

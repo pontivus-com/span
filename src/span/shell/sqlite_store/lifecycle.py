@@ -869,6 +869,7 @@ class LifecycleStore:
                 repository_id=repository_id,
                 context_id=context_id,
                 observation_id=observation_id,
+                schema=self._schema,
             )
 
     def add_context_discovery_evidence(
@@ -881,6 +882,7 @@ class LifecycleStore:
                 repository_id=repository_id,
                 context_id=context_id,
                 observation_id=observation_id,
+                schema=self._schema,
             )
 
     def has_admitted_discovery(self, context_id: str, observation_id: str) -> bool:
@@ -1127,7 +1129,9 @@ class LifecycleStore:
         """Stage the one transition; receive complete effects before accepting."""
         connection = self._connection
         if not connection.in_transaction:
-            raise LifecycleStoreInvariantError("recording requires an owned transaction")
+            raise LifecycleStoreInvariantError(
+                "recording requires an owned transaction"
+            )
         digest = content_digest or record_content_digest(command)
         if isinstance(command, m.CreateUnderstandingCommand):
             if understanding_id is None:
