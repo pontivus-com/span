@@ -25,6 +25,7 @@ from span.shell.sqlite_store.lifecycle import (
 )
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
+    FunctionalPyramidInstallationStoreError,
     ensure_functional_pyramid_installation_store,
     functional_pyramid_installation_path,
 )
@@ -144,8 +145,12 @@ def compose_context(
     """Compose one repository context from raw + installation capabilities."""
     repository_id = runtime.repository_id
     store = runtime.store
-    # The installation transaction owns receipt retention in both namespaces.
-    functional_pyramid.reap_expired()
+    # Failure to acquire the complete retention transaction proves no receipt
+    # eligible. Context membership expiry remains independently authorized.
+    try:
+        functional_pyramid.reap_expired()
+    except FunctionalPyramidInstallationStoreError:
+        store.reap_expired()
     evidence = runtime.evidence
     seeds = store.load_authority_seeds(repository_id)
 

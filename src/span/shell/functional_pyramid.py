@@ -151,7 +151,7 @@ def _pending_participation(
             return False, None
         m.from_canonical(m.FunctionalPyramidCandidateSelector, candidate)
         return True, m.FunctionalPyramidReceiptSelector(m.RequestId(request))
-    except (OSError, ValueError, TypeError, SystemExit):
+    except (OSError, ValueError, TypeError, KeyError, SystemExit):
         return False, None
 
 

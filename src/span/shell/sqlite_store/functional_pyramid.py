@@ -400,7 +400,7 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
             )
         for repository_id, alias in self._aliases:
             rows = self._connection.execute(
-                f'SELECT repository_id, request_id, canonical_json, replay_expires_at'
+                "SELECT repository_id, request_id, canonical_json, replay_expires_at"
                 f' FROM "{alias}".record_receipts'
                 " WHERE replay_expires_at IS NOT NULL AND replay_expires_at < ?"
                 " ORDER BY repository_id, request_id",
@@ -418,7 +418,7 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
                     or receipt.replay_expires_at != expiry
                 ):
                     raise FunctionalPyramidInstallationStoreError(
-                        "expired receipt identity or expiry disagrees with canonical state"
+                        "expired receipt identity or expiry differs from canonical state"
                     )
                 candidates.append((receipt, expiry))
         return tuple(candidates)
@@ -456,7 +456,11 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
                 deleted += self._connection.execute(
                     f'DELETE FROM "{alias}".record_receipts'
                     " WHERE repository_id=? AND request_id=? AND replay_expires_at=?",
-                    (receipt.key.repository_id, receipt.key.request_id.value, timestamp),
+                    (
+                        receipt.key.repository_id,
+                        receipt.key.request_id.value,
+                        timestamp,
+                    ),
                 ).rowcount
         for repository_id, alias in self._aliases:
             deleted += self._connection.execute(

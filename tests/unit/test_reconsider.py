@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import pathlib
+import sqlite3
 import tempfile
 import unittest
 from unittest import mock
@@ -16,7 +18,16 @@ from span.service.effects import DependencyEffectService
 from span.service.reconsider import ReconsiderService
 from span.service.support import SupportService
 from span.service.understand import UnderstandService
-from span.shell.filesystem_evidence import FilesystemEvidenceSource
+from span.shell.context import RepositoryRuntime
+from span.shell.filesystem_evidence import (
+    FilesystemEvidenceSource,
+    FilesystemRegisteredRoots,
+)
+from span.shell.functional_pyramid import compose_functional_pyramid_service
+from span.shell.sqlite_store.functional_pyramid import (
+    FunctionalPyramidInstallationStore,
+    functional_pyramid_installation_path,
+)
 from span.shell.sqlite_store.lifecycle import LifecycleStore
 
 NOW = datetime.datetime(2026, 11, 1, 12, 0, tzinfo=datetime.timezone.utc)
@@ -252,6 +263,115 @@ class ReconsiderServiceTest(unittest.TestCase):
                 ),
             ),
             understanding_id=m.UnderstandingId(understanding_id),
+        )
+
+    def test_receipt_retention_uses_locked_live_disposition_and_pending_owner(self):
+        evidence = FilesystemEvidenceSource("repo-1", self.root)
+        fingerprint = evidence.fingerprints("repo-1", ("src/a.py",))["src/a.py"]
+        source = self.store.find_source_observation("obs-a")
+        assert source is not None
+        source = dataclasses.replace(
+            source,
+            observation_id=m.SourceObservationId("obs-exact-retention"),
+            content_digest=m.ContentDigest(fingerprint),
+        )
+        self.store.put_source_observation(source)
+        self._create(
+            "u-retention",
+            "src/a.py",
+            "src/a.py",
+            m.SourceSupport(source.observation_id),
+        )
+        key = m.RecordingKey("repo-1", m.RequestId("req-u-retention"))
+        original = self.store.get_receipt(key)
+        assert original is not None
+        assert isinstance(original.accepted_effect, m.AcceptedUnderstandingEffect)
+        ref = original.accepted_effect.revision_effects[0].ref
+        effect = m.AcceptedDependencyEffect(
+            self.store.get_understanding("u-retention").surface,
+            ref,
+            (m.ChangeReason.DIRECT,),
+        )
+        pinned = m.AcceptedDependencyEffects((effect,))
+        ordinary = dataclasses.replace(
+            original,
+            key=m.RecordingKey("repo-1", m.RequestId("pinned-ordinary")),
+            accepted_effect=dataclasses.replace(
+                original.accepted_effect, dependency_effects=pinned
+            ),
+        )
+        with self.store._connection:
+            self.store._write_receipt(self.store._connection, ordinary)
+        expiry = original.replay_expires_at
+        assert expiry is not None
+        moment = expiry + datetime.timedelta(seconds=1)
+        installation = FunctionalPyramidInstallationStore.create(
+            functional_pyramid_installation_path(self._tmp.name),
+            retention=RETENTION,
+        )
+        self.addCleanup(installation.close)
+        participation = m.FunctionalPyramidReceipt(
+            request_id=m.RequestId("pinned-participation"),
+            content_digest=m.ContentDigest("digest"),
+            committed_at=NOW,
+            action=m.FunctionalPyramidAction.EXCLUDE,
+            pyramid_id=None,
+            version=None,
+            members=(),
+            participation_effects=(),
+            dependency_effects=pinned,
+        )
+        pending_receipt = dataclasses.replace(
+            participation,
+            request_id=m.RequestId("pending"),
+            dependency_effects=m.AcceptedDependencyEffects(()),
+        )
+        with installation.transaction() as transaction:
+            for receipt in (participation, pending_receipt):
+                transaction.write_receipt(receipt, replay_expires_at=expiry)
+        pending = [m.FunctionalPyramidReceiptSelector(pending_receipt.request_id)]
+
+        def pending_owner():
+            # The final owner observation occurs with the repository and
+            # installation write locks held. A competing writer cannot enter.
+            for path in (self.store.path, installation.path):
+                with sqlite3.connect(path, timeout=0) as competitor:
+                    with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                        competitor.execute("BEGIN IMMEDIATE")
+            return True, pending[0] if pending else None
+
+        runtime = RepositoryRuntime("repo-1", str(self.root), evidence, self.store)
+        service = compose_functional_pyramid_service(
+            state=installation,
+            repository_runtime=lambda _repo: runtime,
+            registered_roots=FilesystemRegisteredRoots(
+                lambda _repo: str(self.root), lambda: ("repo-1",)
+            ),
+            repository_paths=lambda _ids: (("repo-1", str(self.store.path)),),
+            clock=lambda: moment,
+            pending_participation=pending_owner,
+        )
+        path = self.root / "src/a.py"
+        original_text = path.read_text()
+        path.write_text("changed\n")
+        service.reap_expired()
+        self.assertIsNone(self.store.get_receipt(key))
+        self.assertEqual(self.store.get_receipt(ordinary.key), ordinary)
+        self.assertEqual(installation.receipt(participation.request_id), participation)
+        self.assertEqual(
+            installation.receipt(pending_receipt.request_id), pending_receipt
+        )
+        path.write_text(original_text)
+        pending.clear()
+        service.reap_expired()
+        self.assertIsNone(self.store.get_receipt(ordinary.key))
+        self.assertIsNone(installation.receipt(participation.request_id))
+        self.assertIsNone(installation.receipt(pending_receipt.request_id))
+        self.assertEqual(
+            self.store._connection.execute(
+                "SELECT COUNT(*) FROM investigation_contexts"
+            ).fetchone()[0],
+            0,
         )
 
     def test_multi_root_change_has_one_projection_and_context_per_owner(self) -> None:

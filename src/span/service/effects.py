@@ -164,7 +164,9 @@ class DependencyEffectService:
         ] = {}
         for effect, disposition in zip(
             accepted.effects,
-            self.retained_dispositions(accepted, required_governance=required_governance),
+            self.retained_dispositions(
+                accepted, required_governance=required_governance
+            ),
             strict=True,
         ):
             affected.setdefault(effect.surface, []).append(disposition)
@@ -211,7 +213,12 @@ class DependencyEffectService:
             owner = self._store_for_repository(receipt.key.repository_id)
             for ref in receipt.obligation_refs:
                 if ref not in pinned:
-                    understanding = owner.get_understanding(ref.understanding_id.value)
+                    try:
+                        understanding = owner.get_understanding(
+                            ref.understanding_id.value
+                        )
+                    except (OSError,) + owner.operational_errors:
+                        return ()
                     if understanding.repository_id != receipt.key.repository_id:
                         raise RecordingValidationError("replacement owner differs")
                     pinned[ref] = m.AcceptedDependencyEffect(
