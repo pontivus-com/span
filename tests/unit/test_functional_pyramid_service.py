@@ -937,6 +937,39 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         self.assertEqual(tuple(refs), full.member_declaration_refs)
         self.assertEqual(tuple(participation), full.participation_effects)
 
+    def test_committed_participation_projection_failure_recovers_receipt(self) -> None:
+        request = m.RequestId("activation-detail-failure")
+        member = self._install_v3("repo-a")
+        with mock.patch.object(
+            self.admin_service, "_recorded", side_effect=ValueError("projection failed")
+        ):
+            result = self.admin_service.record(
+                request_id=request,
+                action=m.FunctionalPyramidAction.ACTIVATE,
+                members=(member,),
+            )
+            assert isinstance(result, m.AcceptedDetailUnavailable)
+            retained = self.state.receipt(request)
+            assert retained is not None
+            self.assertEqual(result.committed_at, retained.committed_at)
+            self.assertEqual(
+                result.receipt_selector, m.FunctionalPyramidReceiptSelector(request)
+            )
+            replay = self.admin_service.record(
+                request_id=request,
+                action=m.FunctionalPyramidAction.ACTIVATE,
+                members=(member,),
+            )
+            self.assertEqual(replay, result)
+        recovered = self.admin_service.record(
+            request_id=request,
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(member,),
+        )
+        assert isinstance(recovered, m.FunctionalPyramidRecorded)
+        self.assertEqual(recovered.version, m.FunctionalPyramidVersion(1))
+        self.assertEqual(self.state.receipt(request), retained)
+
     def test_activation_replay_is_idempotent_and_conflict_is_rejected(self) -> None:
         intent = self._install_v3("repo-a")
         first = self.admin_service.record(

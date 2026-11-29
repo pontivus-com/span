@@ -156,15 +156,17 @@ class UnderstandService:
             conclusions = self._audit_membership(
                 version, curations, selected=opening.target_conclusions
             )
-        except (OSError, RecordingValidationError) + self._store.operational_errors:
+            return m.Challenged(
+                receipt_selector=selector,
+                committed_at=receipt.committed_at,
+                challenge=m.challenge_view(opening),
+                context=receipt.context,
+                prior_conclusions=conclusions,
+            )
+        except (
+            OSError, RecordingValidationError, ValueError, TypeError, LookupError
+        ) + self._store.operational_errors:
             return accepted_detail_unavailable(receipt)
-        return m.Challenged(
-            receipt_selector=selector,
-            committed_at=receipt.committed_at,
-            challenge=m.challenge_view(opening),
-            context=receipt.context,
-            prior_conclusions=conclusions,
-        )
 
     def _audit_membership(
         self,

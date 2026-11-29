@@ -930,27 +930,27 @@ class LifecycleService:
         operational_errors = (OSError,) + self._store.operational_errors
         try:
             run = self._store.get_verification_run(run_id)
-        except operational_errors:
-            return accepted_detail_unavailable(receipt)
-        try:
-            qualification: m.VerificationQualification | m.SupportUnavailable = (
-                self._support.qualify_verification(
-                    self._support.evaluate_verification(run_id)
+            try:
+                qualification: m.VerificationQualification | m.SupportUnavailable = (
+                    self._support.qualify_verification(
+                        self._support.evaluate_verification(run_id)
+                    )
                 )
+            except operational_errors:
+                qualification = m.SupportUnavailable(
+                    "verification support evaluation is unavailable"
+                )
+            return m.VerificationRecorded(
+                receipt_selector=receipt.selector,
+                committed_at=receipt.committed_at,
+                run_id=run.facts.run_id,
+                command=run.facts.command,
+                scenario=run.facts.scenario,
+                outcome=run.facts.outcome,
+                qualification=qualification,
             )
-        except operational_errors:
-            qualification = m.SupportUnavailable(
-                "verification support evaluation is unavailable"
-            )
-        return m.VerificationRecorded(
-            receipt_selector=receipt.selector,
-            committed_at=receipt.committed_at,
-            run_id=run.facts.run_id,
-            command=run.facts.command,
-            scenario=run.facts.scenario,
-            outcome=run.facts.outcome,
-            qualification=qualification,
-        )
+        except (ValueError, TypeError, LookupError) + operational_errors:
+            return accepted_detail_unavailable(receipt)
 
     def qualify_challenge(self, receipt: m.RecordReceipt) -> m.ChallengeRecorded:
         effect = receipt.accepted_effect

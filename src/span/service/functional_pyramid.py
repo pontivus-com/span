@@ -1087,11 +1087,12 @@ class FunctionalPyramidService:
         )
         if action is m.FunctionalPyramidAction.EXCLUDE:
             assert repository_id is not None
-            return self._record_exclude(
+            receipt = self._record_exclude(
                 request_id=request_id,
                 digest=digest,
                 repository_id=repository_id,
             )
+            return self._committed_record(receipt, (), ())
 
         if action is m.FunctionalPyramidAction.ACTIVATE:
             repository_ids = tuple(sorted({item.repository_id for item in members}))
@@ -1112,19 +1113,19 @@ class FunctionalPyramidService:
                 None if replay is None else replay.content_digest,
                 digest,
             )
-            if transaction_decision is m.ReceiptDecisionKind.REPLAY:
-                assert replay is not None
-                return self._project_receipt(transaction, replay)
             if transaction_decision is m.ReceiptDecisionKind.CONFLICT:
                 raise RecordingConflict(
                     "this Functional Pyramid request identity already committed different content",
                     cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
                 )
-            if action in (
+            if transaction_decision is m.ReceiptDecisionKind.REPLAY:
+                assert replay is not None
+                acceptance = None
+            elif action in (
                 m.FunctionalPyramidAction.ACTIVATE,
                 m.FunctionalPyramidAction.REVISE,
             ):
-                return self._record_active(
+                acceptance = self._record_active(
                     transaction=transaction,
                     request_id=request_id,
                     digest=digest,
@@ -1134,16 +1135,21 @@ class FunctionalPyramidService:
                     expected_version=expected_version,
                     changed_authority_refs=changed_authority_refs,
                 )
-            assert action is m.FunctionalPyramidAction.DEACTIVATE
-            assert pyramid_id is not None
-            assert expected_version is not None
-            return self._record_deactivate(
-                transaction=transaction,
-                request_id=request_id,
-                digest=digest,
-                pyramid_id=pyramid_id,
-                expected_version=expected_version,
-            )
+            else:
+                assert action is m.FunctionalPyramidAction.DEACTIVATE
+                assert pyramid_id is not None
+                assert expected_version is not None
+                acceptance = self._record_deactivate(
+                    transaction=transaction,
+                    request_id=request_id,
+                    digest=digest,
+                    pyramid_id=pyramid_id,
+                    expected_version=expected_version,
+                )
+        if acceptance is None:
+            assert replay is not None
+            return self._replay_record(replay)
+        return self._committed_record(*acceptance)
 
     @staticmethod
     def _validate_record_shape(
@@ -1224,7 +1230,11 @@ class FunctionalPyramidService:
         pyramid_id: m.FunctionalPyramidId | None,
         expected_version: m.FunctionalPyramidVersion | None,
         changed_authority_refs: tuple[m.EvidenceRef, ...] = (),
-    ) -> m.FunctionalPyramidRecorded:
+    ) -> tuple[
+        m.FunctionalPyramidReceipt,
+        tuple[m.ChangedSurface, ...],
+        tuple[m.InvestigationContextRef, ...],
+    ]:
         selector = m.FunctionalPyramidCandidateSelector(
             action=action,
             members=members,
@@ -1326,7 +1336,7 @@ class FunctionalPyramidService:
             receipt,
             replay_expires_at=now + self._require_state().retention.replay_retention,
         )
-        return self._recorded(receipt, dependent, contexts)
+        return receipt, dependent, contexts
 
     def _record_deactivate(
         self,
@@ -1336,7 +1346,11 @@ class FunctionalPyramidService:
         digest: m.ContentDigest,
         pyramid_id: m.FunctionalPyramidId,
         expected_version: m.FunctionalPyramidVersion,
-    ) -> m.FunctionalPyramidRecorded:
+    ) -> tuple[
+        m.FunctionalPyramidReceipt,
+        tuple[m.ChangedSurface, ...],
+        tuple[m.InvestigationContextRef, ...],
+    ]:
         current = transaction.pyramid_version(pyramid_id)
         if current != expected_version:
             observed = None if current is None else current.value
@@ -1382,7 +1396,7 @@ class FunctionalPyramidService:
             receipt,
             replay_expires_at=now + self._require_state().retention.replay_retention,
         )
-        return self._recorded(receipt, dependent, contexts)
+        return receipt, dependent, contexts
 
     def _record_exclude(
         self,
@@ -1390,7 +1404,7 @@ class FunctionalPyramidService:
         request_id: m.RequestId,
         digest: m.ContentDigest,
         repository_id: str,
-    ) -> m.FunctionalPyramidRecorded:
+    ) -> m.FunctionalPyramidReceipt:
         if repository_id not in self._registered():
             raise ValueError("cannot exclude an unregistered repository")
         state = self._require_state()
@@ -1402,7 +1416,7 @@ class FunctionalPyramidService:
             )
             if decision is m.ReceiptDecisionKind.REPLAY:
                 assert replay is not None
-                return self._recorded(replay, (), ())
+                return replay
             if decision is m.ReceiptDecisionKind.CONFLICT:
                 raise RecordingConflict(
                     "this Functional Pyramid request identity already committed different content",
@@ -1439,24 +1453,39 @@ class FunctionalPyramidService:
                 replay_expires_at=now
                 + self._require_state().retention.replay_retention,
             )
-            return self._recorded(receipt, (), ())
+            return receipt
 
     def _replay_record(
         self, receipt: m.FunctionalPyramidReceipt
     ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
-        repository_ids = tuple(
-            sorted(
-                {member.repository_id for member in receipt.members}
-                | {effect.repository_id for effect in receipt.participation_effects}
-            )
-        )
-        if receipt.dependency_refs:
+        try:
             repository_ids = tuple(
-                sorted(set(repository_ids) | set(self._registered()))
+                sorted(
+                    {member.repository_id for member in receipt.members}
+                    | {effect.repository_id for effect in receipt.participation_effects}
+                )
             )
-        paths = self._attached_paths(repository_ids) if repository_ids else ()
-        with self._require_state().transaction(paths) as transaction:
-            return self._project_receipt(transaction, receipt)
+            if receipt.dependency_refs:
+                repository_ids = tuple(
+                    sorted(set(repository_ids) | set(self._registered()))
+                )
+            paths = self._attached_paths(repository_ids) if repository_ids else ()
+            with self._require_state().transaction(paths) as transaction:
+                return self._project_receipt(transaction, receipt)
+        except (OSError, ValueError, TypeError, LookupError):
+            return accepted_detail_unavailable(receipt)
+
+    def _committed_record(
+        self,
+        receipt: m.FunctionalPyramidReceipt,
+        dependent: tuple[m.ChangedSurface, ...],
+        contexts: tuple[m.InvestigationContextRef, ...],
+    ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
+        """Render only after durable acceptance; failure cannot undo it."""
+        try:
+            return self._recorded(receipt, dependent, contexts)
+        except (OSError, ValueError, TypeError, LookupError):
+            return accepted_detail_unavailable(receipt)
 
     @_contextlib.contextmanager
     def semantic_transaction(
