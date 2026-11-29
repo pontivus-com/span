@@ -350,6 +350,100 @@ def retained_successor(
     return None
 
 
+def effects_disposed(
+    refs: tuple[_m.ConclusionRevisionRef, ...],
+    dispositions: tuple[_m.ChangedConclusion | _m.EffectDisposition, ...],
+) -> bool:
+    """FD-43: exact pinned membership must have verified terminal disposition."""
+    if len(dispositions) != len(set(refs)):
+        return False
+    if {item.ref for item in dispositions} != set(refs):
+        return False
+    return all(
+        isinstance(item, _m.EffectDisposition)
+        and item.state is not _m.EffectDispositionState.UNAVAILABLE
+        for item in dispositions
+    )
+
+
+def _challenge_disposed(
+    opening: _m.AcceptedChallengeOpeningEffect,
+    challenge: _m.Challenge | None,
+) -> bool:
+    """A later verified resolution must belong to the accepted exact dispute."""
+    if challenge is None:
+        return False
+    facts = challenge.facts
+    return (
+        facts.challenge_id == opening.challenge_id
+        and facts.understanding_id == opening.understanding_id
+        and facts.target_version == opening.target_version
+        and challenge.target_conclusions == opening.target_conclusions
+        and facts.challenge_revision.value > opening.challenge_revision.value
+        and facts.state is _m.ChallengeState.RESOLVED
+    )
+
+
+def receipt_reap_eligible(
+    receipt: _m.RecordReceipt | _m.FunctionalPyramidReceipt,
+    *,
+    now: _datetime.datetime,
+    replay_expires_at: _datetime.datetime | None,
+    dispositions: tuple[_m.ChangedConclusion | _m.EffectDisposition, ...],
+    challenge: _m.Challenge | None = None,
+    pending_ownership_verified: bool = False,
+    pending_request: _m.FunctionalPyramidReceiptSelector | None = None,
+) -> bool:
+    """FD-43 / TD 13: decide eligibility from exact transaction-bound facts.
+
+    The service supplies qualified pinned effects and verified pending intent;
+    a missing or unreadable pending record is not proof of absence. Finalized
+    provenance is not a pin. No database, clock or second support evaluator.
+    """
+    if (
+        now.utcoffset() is None
+        or replay_expires_at is None
+        or replay_expires_at.utcoffset() is None
+        or replay_expires_at < receipt.committed_at
+        or replay_expires_at >= now
+    ):
+        return False
+    if isinstance(receipt, _m.FunctionalPyramidReceipt):
+        if (
+            not pending_ownership_verified
+            or pending_request == _m.FunctionalPyramidReceiptSelector(
+                receipt.request_id
+            )
+            or isinstance(
+                receipt.dependency_effects, _m.HistoricalAcceptanceDetailUnavailable
+            )
+        ):
+            return False
+        return effects_disposed(receipt.dependency_refs, dispositions)
+    if replay_expires_at != receipt.replay_expires_at:
+        return False
+    effect = receipt.accepted_effect
+    if isinstance(effect, _m.HistoricalAcceptanceDetailUnavailable):
+        return False
+    if isinstance(effect, _m.AcceptedChallengeOpeningEffect):
+        if not _challenge_disposed(effect, challenge):
+            return False
+    if isinstance(effect, _m.AcceptedUnderstandingEffect):
+        replaced = {
+            item.replaced_ref
+            for item in effect.revision_effects
+            if item.replaced_ref is not None
+        }
+        if any(
+            isinstance(item, _m.EffectDisposition)
+            and item.ref in replaced
+            and item.state is _m.EffectDispositionState.CURRENT
+            for item in dispositions
+        ):
+            return False
+    return effects_disposed(receipt.obligation_refs, dispositions)
+
+
 def premise_membership_state(
     *,
     exists: bool,
