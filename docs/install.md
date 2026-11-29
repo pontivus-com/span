@@ -426,8 +426,8 @@ are rejected.
 ### Legacy index retirement (Beta 5 maintenance)
 
 The installer supports `span-install --retire-legacy-index`
-with the existing installation paths and `--dry-run`. This option is not
-yet implemented. Stop Span processes and resolve pending setup first; use
+with the existing `--data-dir`, `--venv-dir` and `--dry-run` options.
+Exact-candidate acceptance remains required. Stop Span processes and resolve pending setup first; use
 dry-run to review the exact ownership and scope, then explicitly invoke the
 option to authorize only verified legacy provider removal. It does not
 remove semantic stores or host integration. Unknown ownership or conflicting

@@ -40,8 +40,8 @@ class Installation:
         self.venv.mkdir(parents=True)
         self.cache = self.data / "structural/target"
         _write(self.cache / ".graph/wiring.json", {"wiring": []})
-        _write(self.cache / ".cache/extract.json", {})
-        (self.cache / "card.md").write_text("card", encoding="utf-8")
+        (self.cache / "card.md").write_text("# card.py\n", encoding="utf-8")
+        (self.cache / "INDEX.md").write_text("# graft — repo map\n", encoding="utf-8")
         self.database = self.data / "target.db"
         self.installation_db = self.data / "installation/functional-pyramid.db"
         self.installation_db.parent.mkdir()
@@ -76,7 +76,9 @@ class Installation:
                 "binary": str(self.binary),
             },
         )
-        _write(self.tools / "package.json", {"dependencies": {"@nanonets/graft": "0.25.0"}})
+        _write(
+            self.tools / "package.json", {"dependencies": {"@nanonets/graft": "0.25.0"}}
+        )
         _write(
             self.tools / "package-lock.json",
             {"packages": {"node_modules/@nanonets/graft": {"version": "0.25.0"}}},
@@ -234,15 +236,47 @@ def test_new_artifact_before_deletion_refuses(installation, monkeypatch):
     assert item.pointer.exists() and item.cache.exists()
 
 
-def test_legacy_process_probe_detects_fixture_process(tmp_path):
+def test_legacy_process_probe_detects_fixture_process(tmp_path, monkeypatch):
     data = tmp_path / "data"
     data.mkdir()
     process = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(60)", str(data)]
+        [sys.executable, "-c", "import time; time.sleep(60)", f"--data-dir={data}"]
     )
     try:
+        monkeypatch.setattr(
+            retirement, "_processes", lambda: iter((Path(f"/proc/{process.pid}"),))
+        )
         with pytest.raises(ValueError, match="installation process is live"):
             retirement._assert_legacy_quiescent(data, tmp_path / "tools")
+    finally:
+        process.terminate()
+        process.wait(timeout=5)
+
+
+@pytest.mark.parametrize("entry", [".graph/extra.json", ".cache/extract.json", "foreign.md"])
+def test_unverified_cache_shapes_are_never_removed(installation, entry):
+    path = installation.cache / entry
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# unrelated source\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="legacy retirement conflict"):
+        installation.run()
+    assert path.is_file()
+    assert installation.pointer.exists()
+    assert installation.package.exists()
+
+
+def test_unreadable_legacy_process_evidence_is_a_conflict(tmp_path, monkeypatch):
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        proc = Path(f"/proc/{process.pid}")
+        monkeypatch.setattr(retirement, "_processes", lambda: iter((proc,)))
+
+        def denied(_path):
+            raise PermissionError("fixture process metadata unavailable")
+
+        monkeypatch.setattr(retirement.os, "readlink", denied)
+        with pytest.raises(ValueError, match="cannot establish quiescence"):
+            retirement._assert_legacy_quiescent(tmp_path / "data", tmp_path / "tools")
     finally:
         process.terminate()
         process.wait(timeout=5)

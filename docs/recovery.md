@@ -192,8 +192,8 @@ on the assumption that they belong to a failed operation.
 
 ## Retire legacy managed navigation artifacts (Beta 5 target)
 
-Use the scoped maintenance procedure defined in TD §17.2 after it is
-implemented and verified. It is not repository purge or uninstall. Resolve
+The candidate implements the scoped maintenance procedure defined in TD §17.2.
+Use it only after exact-candidate verification. It is not repository purge or uninstall. Resolve
 pending setup first, stop all legacy/current Span processes and use the
 original installation paths. Review `span-install --retire-legacy-index
 --dry-run` before explicitly authorizing the same option without dry-run.

@@ -40,6 +40,16 @@ Correct the typed variable collision, preserve the lazy store ownership import,
 format per the CI diagnostics, and restrict the subprocess fixture to its real
 child while preserving fail-closed production behavior on unreadable processes.
 
+The retirement ownership refinement preserves the conservative process
+quiescence requirement. Real fixture-child enumeration tests isolate only the
+process census; unreadable process metadata remains a conflict. Actual
+read-only inspection of the installed legacy pointer, npm package metadata,
+and both cache roots showed the pinned version and .graph/wiring.json plus
+generated Markdown cards. The candidate recognizes those verified shapes
+and rejects arbitrary Markdown, unknown graph entries and unverified cache
+formats; no speculative extraction-cache deletion. Dry-run explicitly does
+not certify quiescence. No live deletion or release acceptance is inferred.
+
 ### Exact pre-retirement baseline (2026-11-29)
 
 Canonical head `28ffc3a2bc586fb0338a3b9753df0e9d95eb3efa` passed

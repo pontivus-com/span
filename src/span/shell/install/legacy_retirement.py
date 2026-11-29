@@ -94,7 +94,9 @@ def _children(path: Path) -> tuple[Path, ...]:
 def _bytes(path: Path) -> bytes:
     with _directory_fd(path.parent) as parent:
         fd = os.open(
-            path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent
+            path.name,
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK,
+            dir_fd=parent,
         )
         with os.fdopen(fd, "rb") as stream:
             before = os.fstat(stream.fileno())
@@ -151,6 +153,10 @@ def _legacy_id(repository_id: str) -> str:
     return cleaned or "repo"
 
 
+def _processes() -> Iterator[Path]:
+    return Path("/proc").iterdir()
+
+
 def _assert_legacy_quiescent(data: Path, tools: Path) -> None:
     """Check same-user legacy processes independently of modern leases."""
     commands = {
@@ -171,7 +177,7 @@ def _assert_legacy_quiescent(data: Path, tools: Path) -> None:
             argument == root or argument.startswith(root + "/") for root in roots
         )
 
-    for process in Path("/proc").iterdir():
+    for process in _processes():
         if not process.name.isdecimal() or int(process.name) == os.getpid():
             continue
         try:
@@ -182,7 +188,9 @@ def _assert_legacy_quiescent(data: Path, tools: Path) -> None:
                 argument = os.fsdecode(raw)
                 if Path(argument).name in commands or argument in commands:
                     raise ValueError(f"legacy Span process is live: PID {process.name}")
-                if within(argument):
+                if within(argument) or (
+                    "=" in argument and within(argument.split("=", 1)[1])
+                ):
                     raise ValueError(
                         f"installation process is live: PID {process.name}"
                     )
@@ -228,32 +236,55 @@ def _tree(path: Path, *, device: int | None = None) -> dict[Path, os.stat_result
     return result
 
 
+def _cache_card(path: Path, expected: os.stat_result, relative: Path) -> None:
+    """Recognize generated card identity without retaining its source text."""
+    with _directory_fd(path.parent) as parent:
+        fd = os.open(
+            path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent
+        )
+        with os.fdopen(fd, "rb") as stream:
+            if _identity(os.fstat(stream.fileno())) != _identity(expected):
+                raise ValueError(f"cache card changed during inspection: {path}")
+            header = stream.readline().rstrip(b"\r\n")
+            if _identity(os.fstat(stream.fileno())) != _identity(expected):
+                raise ValueError(f"cache card changed during inspection: {path}")
+    if relative == Path("INDEX.md"):
+        if header != b"# graft \xe2\x80\x94 repo map":
+            raise ValueError(f"unknown generated index format: {path}")
+    elif not header.startswith(b"# "):
+        raise ValueError(f"unknown generated card format: {path}")
+    else:
+        source = Path(os.fsdecode(header[2:]))
+        if (
+            source.is_absolute()
+            or ".." in source.parts
+            or source.with_suffix(".md") != relative
+        ):
+            raise ValueError(f"unknown generated card identity: {path}")
+
+
 def _cache_nodes(path: Path) -> dict[Path, os.stat_result]:
     value = _entry(path)
-    if value is not None and not stat.S_ISDIR(value.st_mode):
+    if value is None or not stat.S_ISDIR(value.st_mode):
         raise ValueError(f"cache is not an owned directory: {path}")
     nodes = _tree(path)
     for child, identity in nodes.items():
         if child == path:
             continue
         relative = child.relative_to(path)
-        if stat.S_ISDIR(identity.st_mode):
-            if any(part.startswith(".") for part in relative.parts[1:]):
-                raise ValueError(f"unexpected hidden cache directory: {child}")
-            if relative.parts[0].startswith(".") and relative.parts[0] not in {
-                ".graph",
-                ".cache",
-            }:
-                raise ValueError(f"unexpected cache directory: {child}")
-            continue
-        if relative.parts[0] in {".graph", ".cache"}:
-            allowed = child.suffix in {".json", ".jsonl", ".md"}
-        else:
-            allowed = child.suffix == ".md" and not any(
-                part.startswith(".") for part in relative.parts
-            )
-        if not allowed:
-            raise ValueError(f"unexpected cache entry: {child}")
+        directory = stat.S_ISDIR(identity.st_mode)
+        if relative == Path(".graph"):
+            if not directory:
+                raise ValueError(f"unexpected graph entry type: {child}")
+        elif relative == Path(".graph/wiring.json"):
+            if directory:
+                raise ValueError(f"unexpected graph entry type: {child}")
+        elif any(part.startswith(".") for part in relative.parts):
+            raise ValueError(f"unverified cache entry: {child}")
+        elif not directory:
+            if child.suffix != ".md":
+                raise ValueError(f"unexpected cache entry: {child}")
+            _cache_card(child, identity, relative)
     return nodes
 
 
@@ -390,7 +421,7 @@ def _plan(
     receipt_bytes = _bytes(receipt_path) if _entry(receipt_path) is not None else b""
     receipt = (
         _validate_current_receipt(receipt_path, json.loads(receipt_bytes))
-        if receipt_bytes
+        if _entry(receipt_path) is not None
         else {}
     )
     if "pending_governed_initialization" in receipt:
@@ -517,6 +548,7 @@ def retire_legacy_index(data_dir: Path, venv_dir: Path, *, dry_run: bool) -> Non
                     json.dumps(
                         {
                             "status": "planned",
+                            "quiescence": "not_verified_in_dry_run",
                             "paths": paths,
                             "evidence": (
                                 "verified receipt, pointer, bindings and package metadata"
