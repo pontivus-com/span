@@ -20,6 +20,7 @@ from span.core.model.primitives import (
     HistoricalAcceptanceDetailUnavailable,
     UnderstandingVersionRef,
     RequestId,
+    RequestBinding as RequestBinding,
     VerificationRunId,
     _require_non_empty,
 )
@@ -57,18 +58,6 @@ class RecordingKey:
 
     def __post_init__(self) -> None:
         _require_non_empty("RecordingKey.repository_id", self.repository_id)
-
-
-@_dataclass(frozen=True)
-class RequestBinding:
-    """One initial request identity plus the canonical input digest."""
-
-    repository_id: str
-    request_id: RequestId
-    content_digest: ContentDigest
-
-    def __post_init__(self) -> None:
-        _require_non_empty("RequestBinding.repository_id", self.repository_id)
 
 
 @_dataclass(frozen=True)

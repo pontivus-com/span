@@ -366,6 +366,25 @@ class RequestId:
 
 
 @_dataclass(frozen=True)
+class RequestBinding:
+    """One initial request identity plus the canonical input digest."""
+
+    repository_id: str
+    request_id: RequestId
+    content_digest: ContentDigest
+
+    def __post_init__(self) -> None:
+        _require_non_empty("RequestBinding.repository_id", self.repository_id)
+
+
+class AddressBindingKind(_enum.Enum):
+    """The existing canonical owner of an addressed request key."""
+
+    ADMISSION = "admission"
+    RECORD = "record"
+
+
+@_dataclass(frozen=True)
 class SourceObservationId:
     """Identity of one immutable source-content observation."""
 

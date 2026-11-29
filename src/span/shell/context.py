@@ -9,12 +9,17 @@ as the effects/adapter owner and prevents a ServiceContext -> Functional Pyramid
 
 from __future__ import annotations
 
+import contextlib as _contextlib
 import pathlib as _pathlib
 import typing as _typing
 from dataclasses import dataclass as _dataclass
 
 from span.core import model as m
-from span.ports.functional_pyramid import FunctionalPyramidRepositoryRuntime
+from span.ports.functional_pyramid import (
+    FunctionalPyramidRepositoryRuntime,
+    FunctionalPyramidStateTransaction,
+)
+from span.ports.lifecycle import LifecycleStorePort
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
 from span.shell.mcp import ServiceContext
 from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
@@ -42,6 +47,7 @@ from span.service.evidence import EvidenceService
 from span.service.functional_pyramid import FunctionalPyramidService
 from span.service.lifecycle import LifecycleService
 from span.service.reconsider import ReconsiderService
+from span.service.support import SupportService
 from span.service.understand import UnderstandService
 
 __all__ = [
@@ -141,13 +147,19 @@ def compose_context(
     policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
     addressing: AddressingService | None = None,
     observational: bool = False,
+    transaction: FunctionalPyramidStateTransaction | None = None,
+    request_binding: m.RequestBinding | None = None,
 ) -> ServiceContext:
-    """Compose one repository context from raw + installation capabilities."""
+    """Compose the same lifecycle services over raw or transaction-bound ports."""
     repository_id = runtime.repository_id
-    store = runtime.store
+    store: LifecycleStorePort = (
+        runtime.store
+        if transaction is None
+        else transaction.repository_store(repository_id)
+    )
     # Failure to acquire the complete retention transaction proves no receipt
     # eligible. Context membership expiry remains independently authorized.
-    if not observational:
+    if not observational and transaction is None:
         try:
             functional_pyramid.reap_expired()
         except FunctionalPyramidInstallationStoreError:
@@ -155,23 +167,49 @@ def compose_context(
     evidence = runtime.evidence
     seeds = store.load_authority_seeds(repository_id)
 
-    support_for = functional_pyramid.support_for_repository
+    def store_for(repo: str) -> LifecycleStorePort:
+        if transaction is not None and repo in transaction.repository_ids:
+            return transaction.repository_store(repo)
+        return repository_runtime(repo).store
+
+    def support_for(repo: str) -> SupportService:
+        if transaction is None:
+            return functional_pyramid.support_for_repository(repo)
+        return functional_pyramid.support_for_repository(
+            repo, store_for_repository=store_for
+        )
 
     support = support_for(repository_id)
     evidence_service = EvidenceService(
         store=store,
         evidence=evidence,
         policy=policy,
-        transaction=lambda: functional_pyramid.repository_transaction(repository_id),
-    )
-    effects = DependencyEffectService(
-        repository_runtime=repository_runtime,
-        registered_repository_ids=lambda: tuple(
-            sorted(functional_pyramid.registered_repository_ids())
+        transaction=(
+            (lambda: functional_pyramid.repository_transaction(repository_id))
+            if transaction is None
+            else store.transaction
         ),
-        support_for_repository=support_for,
-        functional_route_impacts=functional_pyramid.changed_route_identities,
     )
+    if transaction is None:
+        effects = DependencyEffectService(
+            repository_runtime=repository_runtime,
+            registered_repository_ids=lambda: tuple(
+                sorted(functional_pyramid.registered_repository_ids())
+            ),
+            support_for_repository=support_for,
+            functional_route_impacts=functional_pyramid.changed_route_identities,
+        )
+        semantic_transaction = functional_pyramid.semantic_transaction
+    else:
+        effects = functional_pyramid.transaction_effects(transaction)
+
+        def bound_semantic_transaction() -> _typing.ContextManager[
+            tuple[FunctionalPyramidStateTransaction, DependencyEffectService]
+        ]:
+            assert transaction is not None
+            return _contextlib.nullcontext((transaction, effects))
+
+        semantic_transaction = bound_semantic_transaction
     lifecycle = LifecycleService(
         store=store,
         authority=store,
@@ -179,8 +217,9 @@ def compose_context(
         evidence=evidence_service,
         functional_pyramid_route=functional_pyramid.route,
         effects=effects,
-        semantic_transaction=functional_pyramid.semantic_transaction,
+        semantic_transaction=semantic_transaction,
         policy=policy,
+        request_binding=request_binding,
     )
     understand = UnderstandService(store=store, support=support)
     reconsider = ReconsiderService(
@@ -190,9 +229,13 @@ def compose_context(
         evidence=evidence_service,
         policy=policy,
         addressing=addressing,
-        semantic_transaction=functional_pyramid.semantic_transaction,
+        semantic_transaction=semantic_transaction,
     )
-    continuation = functional_pyramid.continuation_service()
+    continuation = (
+        functional_pyramid.continuation_service()
+        if transaction is None
+        else functional_pyramid.continuation_service(transaction)
+    )
     answer = AnswerService(
         store=store,
         support=support,

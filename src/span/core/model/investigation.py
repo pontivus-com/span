@@ -19,10 +19,13 @@ from span.core.model.primitives import (
     EvidenceScope,
     InvestigationContextId,
     RequestId,
+    RequestBinding,
     SourceObservationId,
     _require_non_empty,
     _require_positive_int,
 )
+
+from span.core.model.surfaces import SurfaceKey
 
 
 class ContextOrigin(_enum.Enum):
@@ -269,9 +272,20 @@ class InvestigationContext:
     recovery_ref: str | None = None
     expires_at: _datetime.datetime | None = None
     admission_outcomes: tuple[EvidenceAdmissionOutcome, ...] | None = None
+    addressing: RequestBinding | None = None
+    admission_surface: SurfaceKey | None = None
 
     def __post_init__(self) -> None:
         _require_non_empty("InvestigationContext.repository_id", self.repository_id)
+        if (self.addressing is None) != (self.admission_surface is None):
+            raise ValueError("addressed admission requires its exact surface and request")
+        if self.addressing is not None:
+            assert self.admission_surface is not None
+            if (
+                self.addressing.request_id != self.request_id
+                or self.admission_surface.repository_id != self.repository_id
+            ):
+                raise ValueError("admission binding differs from its canonical context")
         if self.created_at.tzinfo is None or self.created_at.utcoffset() is None:
             raise ValueError("InvestigationContext.created_at must be aware")
         if self.expires_at is not None:

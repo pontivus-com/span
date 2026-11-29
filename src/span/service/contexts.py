@@ -47,6 +47,26 @@ def _canonical_values(values: tuple[_T, ...]) -> tuple[_T, ...]:
     return tuple(keyed[key] for key in sorted(keyed))
 
 
+def canonical_source_requests(
+    requests: tuple[m.EvidenceRequest, ...],
+) -> tuple[m.EvidenceRequest, ...]:
+    """Canonical exact locator/range set, shared by origin and owner binding."""
+    return _canonical_values(
+        tuple(
+            m.EvidenceRequest(
+                request.locator,
+                tuple(
+                    sorted(
+                        set(request.ranges),
+                        key=lambda item: (item.start_line, item.end_line),
+                    )
+                ),
+            )
+            for request in requests
+        )
+    )
+
+
 def context_binding(
     *,
     scope: m.EvidenceScope,
@@ -60,20 +80,7 @@ def context_binding(
         scope=scope,
         origin=origin,
         question=question,
-        source_requests=_canonical_values(
-            tuple(
-                m.EvidenceRequest(
-                    request.locator,
-                    tuple(
-                        sorted(
-                            set(request.ranges),
-                            key=lambda item: (item.start_line, item.end_line),
-                        )
-                    ),
-                )
-                for request in source_requests
-            )
-        ),
+        source_requests=canonical_source_requests(source_requests),
         discovery_scopes=_canonical_values(discovery_scopes),
     )
 

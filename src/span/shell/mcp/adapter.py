@@ -74,6 +74,13 @@ class McpAdapter:
     context_loader: _Callable[[str], ServiceContext] | None = None
     functional_pyramid: FunctionalPyramidService | None = None
     addressing: AddressingService | None = None
+    addressed_operation: (
+        _Callable[
+            [m.AskRequest | _rw.RecordRequestWire | m.ReconsiderRequest],
+            m.AskResult | m.RecordResult | m.ReconsiderResult,
+        ]
+        | None
+    ) = None
     policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY
 
     def register(self, repository_id: str, context: ServiceContext) -> None:
@@ -196,6 +203,15 @@ class McpAdapter:
                 assert isinstance(request, m.AskRequest)
                 assert request.continuation is not None
                 outcome = self._continue_delivery(request.continuation)
+            elif self.addressed_operation is not None and (
+                (isinstance(request, m.AskRequest) and request.evidence is not None)
+                or isinstance(request, _rw.RecordRequestWire)
+                or (
+                    isinstance(request, m.ReconsiderRequest)
+                    and request.challenge is not None
+                )
+            ):
+                outcome = self.addressed_operation(request)
             else:
                 assert repository_id is not None
                 if (

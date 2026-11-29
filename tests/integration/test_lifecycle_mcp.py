@@ -1783,6 +1783,99 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         result = await self._session(journey, extra_repos=(child,))
         self.assertEqual(result["admission"]["context"]["repository_id"], child_id)
 
+    async def test_addressed_request_identity_survives_registry_change(self) -> None:
+        child = self.repo / "projects" / "child"
+        _write(child, "src/child.py", "child source\\n")
+        nested = child / "src"
+        for repository in (child, nested):
+            store = LifecycleStore(
+                self.data / f"{repository.name}.db",
+                retention=DEFAULT_LIFECYCLE_RETENTION,
+            )
+            store.register_repository(repository.name, str(repository.resolve()))
+            store.close()
+        path = "projects/child/src/child.py"
+        admission = {
+            "repository_id": REPOSITORY_ID,
+            "request_id": "addressed-admission",
+            "surface": {"kind": "FILE", "locator": path},
+            "evidence": [{"locator": path}],
+        }
+        recording = {
+            "repository_id": REPOSITORY_ID,
+            "request_id": "addressed-recording",
+            "kind": "understanding",
+            "question": "What is in the child?",
+            "scope_paths": [path],
+            "locator": path,
+            "conclusion": "The child source contains text.",
+        }
+
+        async def initial(session):
+            admitted = await self._call(session, "ask", admission)
+            recorded = await self._call(session, "record", recording)
+            self.assertEqual(
+                admitted["admission"]["context"]["repository_id"], "child"
+            )
+            self.assertEqual(recorded["$type"], "UnderstandingRecorded")
+            self.assertEqual(recorded["receipt_selector"]["repository_id"], "child")
+            return admitted["admission"], recorded["receipt_selector"]
+
+        original_admission, original_receipt = await self._session(
+            initial, extra_repos=(child,)
+        )
+
+        async def retry(session):
+            # A deeper registered owner is now available. Neither accepted
+            # identity may be translated again, or issue a replacement.
+            admitted = await self._call(
+                session,
+                "ask",
+                {**admission, "evidence": admission["evidence"] * 2},
+            )
+            self.assertEqual(admitted["admission"], original_admission)
+            replay = await self._call(session, "record", recording)
+            self.assertEqual(replay["receipt_selector"], original_receipt)
+            changed = await self._call(
+                session, "record", {**recording, "conclusion": "Different content."}
+            )
+            self.assertEqual(changed["$type"], "Rejected")
+            other_origin = await self._call(
+                session,
+                "ask",
+                {
+                    **admission,
+                    "repository_id": "child",
+                    "surface": {"kind": "FILE", "locator": "src/child.py"},
+                    "evidence": [{"locator": "src/child.py"}],
+                },
+            )
+            self.assertEqual(other_origin["$type"], "Rejected")
+            cross_operation = await self._call(
+                session,
+                "record",
+                {**recording, "request_id": admission["request_id"]},
+            )
+            self.assertEqual(cross_operation["$type"], "Rejected")
+
+        await self._session(retry, extra_repos=(child, nested))
+        store = LifecycleStore(
+            self.data / "child.db", retention=DEFAULT_LIFECYCLE_RETENTION
+        )
+        try:
+            receipt = store.get_receipt(
+                m.RecordingKey("child", m.RequestId("addressed-recording"))
+            )
+            assert receipt is not None
+            self.assertEqual(receipt.original_addressing_repository_id, REPOSITORY_ID)
+            context = store.find_context_by_request(
+                "child", m.RequestId("addressed-admission")
+            )
+            assert context is not None and context.addressing is not None
+            self.assertEqual(context.addressing.repository_id, REPOSITORY_ID)
+        finally:
+            store.close()
+
     async def test_live_context_cannot_be_misrouted_to_another_repository(self) -> None:
         other_id = "repo-other"
         other = self.repo.parent / other_id

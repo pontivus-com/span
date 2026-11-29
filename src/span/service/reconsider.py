@@ -28,6 +28,7 @@ from span.service.bounds import (
 )
 from span.service.contexts import context_binding, issue_context
 from span.service.evidence import EvidenceService
+from span.service.ids import server_context_id
 from span.service.effects import DependencyEffectService
 from span.service.understand import UnderstandService
 
@@ -183,6 +184,25 @@ class ReconsiderService:
             command, content_digest=record_content_digest(command)
         )
         return self._understand.challenge_opening(receipt)
+
+    @staticmethod
+    def challenge_binding(request: m.ReconsiderRequest) -> m.RequestBinding:
+        """Use the existing command-content digest before reserving its owner."""
+        challenge = request.challenge
+        assert challenge is not None
+        context_id = (
+            challenge.context.context_id
+            if challenge.context is not None
+            else m.InvestigationContextId(server_context_id())
+        )
+        command = ReconsiderService._challenge_command(
+            request.bound_repository_id, challenge, context_id
+        )
+        return m.RequestBinding(
+            request.bound_repository_id,
+            m.RequestId(challenge.request_id),
+            record_content_digest(command),
+        )
 
     @staticmethod
     def _challenge_command(

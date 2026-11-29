@@ -183,7 +183,9 @@ class LifecycleService:
             | None
         ) = None,
         policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
+        request_binding: m.RequestBinding | None = None,
     ) -> None:
+        self._request_binding = request_binding
         self._store = store
         self._authority = authority
         self._support = support
@@ -228,8 +230,25 @@ class LifecycleService:
             return self._record_verification_request(wire)
         return self._record_understanding_request(wire)
 
+    def _record_digest(self, wire: _rw.RecordRequestWire) -> m.ContentDigest:
+        binding = self._request_binding
+        if binding is None:
+            return _rw.wire_content_digest(wire)
+        if binding.request_id.value != wire.request_id:
+            raise ValueError("record differs from its reserved request")
+        return binding.content_digest
+
+    def replay(self, receipt: m.RecordReceipt) -> m.RecordResult:
+        """Render the retained acceptance, without re-resolving submitted paths."""
+        effect = receipt.accepted_effect
+        if isinstance(effect, m.AcceptedSurfaceEffect):
+            return self._qualify_surface(receipt)
+        if isinstance(effect, m.AcceptedVerificationEffect):
+            return self.qualify_verification(receipt)
+        return self.qualify_understanding(receipt)
+
     def _declare_surface(self, wire: _rw.RecordRequestWire) -> m.RecordResult:
-        digest = _rw.wire_content_digest(wire)
+        digest = self._record_digest(wire)
         receipt = self._replay_or_require_capacity(
             wire.bound_repository_id, wire.request_id, digest
         )
@@ -266,6 +285,12 @@ class LifecycleService:
                     cause_kind=RejectionCauseKind.SURFACE_CONFLICT,
                     current_boundary_version=exc.current_boundary_version,
                 ) from exc
+        return self._qualify_surface(receipt)
+
+    @staticmethod
+    def _qualify_surface(
+        receipt: m.RecordReceipt,
+    ) -> m.SurfaceDeclared | m.AcceptedDetailUnavailable:
         effect = receipt.accepted_effect
         if not isinstance(effect, m.AcceptedSurfaceEffect):
             return accepted_detail_unavailable(receipt)
@@ -425,7 +450,7 @@ class LifecycleService:
     def _record_understanding_request(
         self, wire: _rw.RecordRequestWire
     ) -> m.RecordResult:
-        digest = _rw.wire_content_digest(wire)
+        digest = self._record_digest(wire)
         replay = self._replay_or_require_capacity(
             wire.identity.repository_id, wire.identity.request_id, digest
         )
@@ -781,7 +806,7 @@ class LifecycleService:
         through the same command and admission checks. The two submissions
         never take a divergent route.
         """
-        digest = _rw.wire_content_digest(wire)
+        digest = self._record_digest(wire)
         replay = self._replay_or_require_capacity(
             wire.bound_repository_id, wire.request_id, digest
         )

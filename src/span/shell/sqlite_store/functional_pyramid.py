@@ -15,6 +15,8 @@ import sqlite3 as _sqlite3
 import typing as _typing
 
 from span.core import model as m
+from span.core.recording import RecordingConflict
+from span.core.rejection import RejectionCauseKind
 from span.shell.sqlite_store.contexts import (
     add_context_discovery_row,
     add_context_evidence_row,
@@ -327,6 +329,18 @@ class _FunctionalPyramidInstallationReader:
     def receipt(self, request_id: m.RequestId) -> m.FunctionalPyramidReceipt | None:
         return _receipt(self._connection, request_id)
 
+    def addressed_owner(
+        self, repository_id: str, request_id: m.RequestId
+    ) -> tuple[str, m.AddressBindingKind] | None:
+        row = self._connection.execute(
+            "SELECT owner_repository_id, binding_kind FROM addressed_requests"
+            " WHERE addressing_repository_id=? AND request_id=?",
+            (repository_id, request_id.value),
+        ).fetchone()
+        if row is None:
+            return None
+        return str(row["owner_repository_id"]), m.AddressBindingKind(row["binding_kind"])
+
     def load_delivery_cursor(
         self, cursor_id: str
     ) -> tuple[m.DeliverySelection, m.DeliveryPosition] | None:
@@ -373,6 +387,7 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
     ) -> None:
         self._connection = connection
         self._aliases = aliases
+        self._addressing: tuple[m.RequestBinding, str, m.AddressBindingKind] | None = None
         self._retention = retention
         self._clock = clock
 
@@ -384,12 +399,127 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
             f"repository is not attached to this pyramid transaction: {repository_id}"
         )
 
+    @property
+    def repository_ids(self) -> tuple[str, ...]:
+        return tuple(repository_id for repository_id, _ in self._aliases)
+
+    @staticmethod
+    def _request_conflict(kind: m.AddressBindingKind) -> RecordingConflict:
+        return RecordingConflict(
+            "this request identity is already bound to a different origin, owner or content",
+            cause_kind=(
+                RejectionCauseKind.CONTEXT_BINDING_CONFLICT
+                if kind is m.AddressBindingKind.ADMISSION
+                else RejectionCauseKind.REPLAY_CONFLICT
+            ),
+        )
+
+    def reserve_request(
+        self, binding: m.RequestBinding, owner: str, kind: m.AddressBindingKind
+    ) -> m.InvestigationContext | m.RecordReceipt | None:
+        """One locked arbitration of both namespaces, with no copied digest."""
+        origin, request = binding.repository_id, binding.request_id
+        retained = self.addressed_owner(origin, request)
+        if retained is not None and retained != (owner, kind):
+            raise self._request_conflict(kind)
+        if origin != owner:
+            origin_store = self.repository_store(origin)
+            if (
+                self.addressed_owner(owner, request) is not None
+                or origin_store.get_receipt(m.RecordingKey(origin, request)) is not None
+                or origin_store.find_context_by_request(origin, request) is not None
+            ):
+                raise self._request_conflict(kind)
+        other = self._connection.execute(
+            "SELECT 1 FROM addressed_requests WHERE owner_repository_id=?"
+            " AND request_id=? AND addressing_repository_id<>?",
+            (owner, request.value, origin),
+        ).fetchone()
+        if other is not None:
+            raise self._request_conflict(kind)
+        store = self.repository_store(owner)
+        receipt = store.get_receipt(m.RecordingKey(owner, request))
+        context = store.find_context_by_request(owner, request)
+        accepted = self._request_acceptance(binding, owner, kind, receipt, context)
+        if retained is not None and accepted is None:
+            raise FunctionalPyramidInstallationStoreError(
+                "addressed request has lost its canonical owner"
+            )
+        self._addressing = binding, owner, kind
+        return accepted
+
+    def _request_acceptance(
+        self,
+        binding: m.RequestBinding,
+        owner: str,
+        kind: m.AddressBindingKind,
+        receipt: m.RecordReceipt | None,
+        context: m.InvestigationContext | None,
+    ) -> m.InvestigationContext | m.RecordReceipt | None:
+        if receipt is not None:
+            if (
+                kind is not m.AddressBindingKind.RECORD
+                or receipt.original_addressing_repository_id != binding.repository_id
+                or receipt.content_digest != binding.content_digest
+            ):
+                raise self._request_conflict(kind)
+            return receipt
+        if context is None:
+            return None
+        if kind is not m.AddressBindingKind.ADMISSION:
+            raise self._request_conflict(kind)
+        if context.addressing is None:
+            if (
+                binding.repository_id != owner
+                or context.admission_outcomes is None
+            ):
+                raise self._request_conflict(kind)
+            # Historical direct admissions have no proven original selector.
+            # Preserve the binding; its detail is explicitly unavailable.
+            return context
+        if context.addressing != binding:
+            raise self._request_conflict(kind)
+        return context
+
+    def bind_request(
+        self, binding: m.RequestBinding, owner: str, kind: m.AddressBindingKind
+    ) -> None:
+        if self._addressing != (binding, owner, kind):
+            raise FunctionalPyramidInstallationStoreError("request was not reserved")
+        store = self.repository_store(owner)
+        accepted = self._request_acceptance(
+            binding,
+            owner,
+            kind,
+            store.get_receipt(m.RecordingKey(owner, binding.request_id)),
+            store.find_context_by_request(owner, binding.request_id),
+        )
+        if accepted is None:
+            raise FunctionalPyramidInstallationStoreError("request has not accepted")
+        if isinstance(accepted, m.InvestigationContext) and accepted.addressing is None:
+            return
+        self._connection.execute(
+            "INSERT OR IGNORE INTO addressed_requests"
+            "(addressing_repository_id, request_id, owner_repository_id, binding_kind)"
+            " VALUES(?,?,?,?)",
+            (binding.repository_id, binding.request_id.value, owner, kind.value),
+        )
+        if self.addressed_owner(binding.repository_id, binding.request_id) != (owner, kind):
+            raise self._request_conflict(kind)
+
     def repository_store(self, repository_id: str) -> LifecycleStore:
         return LifecycleStore.transaction_bound(
             self._connection,
             self._schema(repository_id),
             retention=self._retention,
             clock=self._clock,
+            request_binding=(
+                self._addressing[0]
+                if self._addressing is not None
+                and self._addressing[1] == repository_id
+                and self._addressing[2] is m.AddressBindingKind.RECORD
+                else None
+            ),
         )
 
     def retained_receipts(
@@ -878,54 +1008,62 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
     @_contextlib.contextmanager
     def transaction(
         self,
-        repository_paths: tuple[tuple[str, str], ...] = (),
+        repository_paths: (
+            tuple[tuple[str, str], ...]
+            | _typing.Callable[[], tuple[tuple[str, str], ...]]
+        ) = (),
     ) -> _typing.Iterator[FunctionalPyramidInstallationTransaction]:
-        """Serialize one installation write across deterministic repository attachments."""
-        ordered = tuple(sorted(repository_paths))
-        if len({repository_id for repository_id, _ in ordered}) != len(ordered):
-            raise ValueError("repository attachments must have unique repository IDs")
+        """Reserve installation before routing, then attach the exact owners."""
         aliases: list[tuple[str, str]] = []
         try:
-            for index, (repository_id, raw_path) in enumerate(ordered):
-                path = _pathlib.Path(raw_path)
-                if not path.is_file():
-                    raise FunctionalPyramidInstallationStoreError(
-                        f"repository lifecycle store is unavailable: {repository_id}"
-                    )
-                alias = f"repo_{index}"
-                self._connection.execute(
-                    f'ATTACH DATABASE ? AS "{alias}"',
-                    (str(path),),
-                )
-                aliases.append((repository_id, alias))
-                row = self._connection.execute(
-                    f'SELECT value FROM "{alias}".meta WHERE key="schema_version"'
-                ).fetchone()
-                if row is None or int(row["value"]) != REPOSITORY_SCHEMA_VERSION:
-                    raise FunctionalPyramidInstallationStoreError(
-                        f"repository store has incompatible schema: {repository_id}"
-                    )
-                require_format(
-                    self._connection,
-                    error_factory=FunctionalPyramidInstallationStoreError,
-                    schema=alias,
-                )
-                mode = str(
-                    self._connection.execute(
-                        f'PRAGMA "{alias}".journal_mode'
-                    ).fetchone()[0]
-                )
-                synchronous = int(
-                    self._connection.execute(
-                        f'PRAGMA "{alias}".synchronous'
-                    ).fetchone()[0]
-                )
-                if mode.lower() in {"wal", "off", "memory"} or synchronous == 0:
-                    raise FunctionalPyramidInstallationStoreError(
-                        "repository store does not support atomic Functional Pyramid "
-                        f"writes: {repository_id}"
-                    )
             with immediate_transaction(self._connection):
+                paths = (
+                    repository_paths() if callable(repository_paths) else repository_paths
+                )
+                ordered = tuple(sorted(paths))
+                if len({repository_id for repository_id, _ in ordered}) != len(ordered):
+                    raise ValueError(
+                        "repository attachments must have unique repository IDs"
+                    )
+                for index, (repository_id, raw_path) in enumerate(ordered):
+                    path = _pathlib.Path(raw_path)
+                    if not path.is_file():
+                        raise FunctionalPyramidInstallationStoreError(
+                            f"repository lifecycle store is unavailable: {repository_id}"
+                        )
+                    alias = f"repo_{index}"
+                    self._connection.execute(
+                        f'ATTACH DATABASE ? AS "{alias}"',
+                        (str(path),),
+                    )
+                    aliases.append((repository_id, alias))
+                    row = self._connection.execute(
+                        f'SELECT value FROM "{alias}".meta WHERE key="schema_version"'
+                    ).fetchone()
+                    if row is None or int(row["value"]) != REPOSITORY_SCHEMA_VERSION:
+                        raise FunctionalPyramidInstallationStoreError(
+                            f"repository store has incompatible schema: {repository_id}"
+                        )
+                    require_format(
+                        self._connection,
+                        error_factory=FunctionalPyramidInstallationStoreError,
+                        schema=alias,
+                    )
+                    mode = str(
+                        self._connection.execute(
+                            f'PRAGMA "{alias}".journal_mode'
+                        ).fetchone()[0]
+                    )
+                    synchronous = int(
+                        self._connection.execute(
+                            f'PRAGMA "{alias}".synchronous'
+                        ).fetchone()[0]
+                    )
+                    if mode.lower() in {"wal", "off", "memory"} or synchronous == 0:
+                        raise FunctionalPyramidInstallationStoreError(
+                            "repository store does not support atomic Functional Pyramid "
+                            f"writes: {repository_id}"
+                        )
                 # Establish an explicit write reservation on every database
                 # before a service reads facts used in a write decision.
                 # The zero-row statements do not alter any retained state.

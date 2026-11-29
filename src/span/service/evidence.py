@@ -105,20 +105,7 @@ class EvidenceService:
                 retained = store.resolve_context(
                     repository_id, request_id, digest, lambda: existing
                 )
-                if retained.admission_outcomes is None:
-                    raise RecordingValidationError(
-                        "original admission outcomes are historically unavailable"
-                    )
-                fitted = fit(self._admission_view(retained))
-                if isinstance(fitted, m.Unavailable):
-                    return _dataclasses.replace(
-                        fitted,
-                        recovery=(
-                            "the original admission remains bound; recover it using "
-                            "the identical request after resolving the response budget"
-                        ),
-                    )
-                return fitted
+                return self.recover_admission(retained, fit)
             context = factory()
             outcomes, observations = self._stage_admission(
                 store,
@@ -133,6 +120,42 @@ class EvidenceService:
             store.resolve_context(repository_id, request_id, digest, lambda: context)
             self._commit_admission(store, context, outcomes, observations)
             return fitted
+
+    def recover_admission(
+        self,
+        retained: m.InvestigationContext,
+        fit: _typing.Callable[[m.EvidenceAdmissionView], m.AskResult],
+    ) -> m.AskResult:
+        """A live accepted binding is never silently renewed or replaced."""
+        self._require_live(retained)
+        if retained.admission_outcomes is None:
+            fitted: m.AskResult = m.Unavailable(
+                operation="ask",
+                failure="original admission outcomes are historically unavailable",
+                recovery="recover historical detail",
+            )
+        else:
+            try:
+                fitted = fit(self._admission_view(retained))
+            except (OSError, ValueError, TypeError, LookupError) + (
+                self._store.operational_errors
+            ):
+                fitted = m.Unavailable(
+                    operation="ask",
+                    failure="bound admission detail or continuation is unavailable",
+                    recovery="restore delivery availability",
+                )
+        if isinstance(fitted, m.Unavailable):
+            return _dataclasses.replace(
+                fitted,
+                recovery=(
+                    f"original request {retained.request_id.value!r} remains bound "
+                    f"to context {retained.context_id.value!r} in "
+                    f"{retained.repository_id!r}; retry the identical request after "
+                    "resolving the named delivery blocker"
+                ),
+            )
+        return fitted
 
     @staticmethod
     def _admission_view(context: m.InvestigationContext) -> m.EvidenceAdmissionView:

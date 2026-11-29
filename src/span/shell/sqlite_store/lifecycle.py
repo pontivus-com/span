@@ -138,6 +138,7 @@ class LifecycleStore:
         self.path = _pathlib.Path(path)
         self._schema = "main"
         self._bound = False
+        self._request_binding: m.RequestBinding | None = None
         self.retention = retention
         self._clock = clock or _now
         database = (
@@ -173,6 +174,7 @@ class LifecycleStore:
         *,
         retention: m.LifecycleRetention,
         clock: _typing.Callable[[], _datetime.datetime],
+        request_binding: m.RequestBinding | None = None,
     ) -> LifecycleStore:
         """Bind the existing canonical store operations to an owned attachment."""
         if not connection.in_transaction:
@@ -191,6 +193,7 @@ class LifecycleStore:
         store.path = _pathlib.Path(path)
         store._schema = schema
         store._bound = True
+        store._request_binding = request_binding
         store.retention = retention
         store._clock = clock
         store._connection = connection
@@ -212,7 +215,11 @@ class LifecycleStore:
         """Use the existing writer under one caller-owned transaction."""
         with self._write_transaction() as connection:
             yield self.transaction_bound(
-                connection, self._schema, retention=self.retention, clock=self._clock
+                connection,
+                self._schema,
+                retention=self.retention,
+                clock=self._clock,
+                request_binding=self._request_binding,
             )
 
     def close(self) -> None:
@@ -548,7 +555,7 @@ class LifecycleStore:
                     action, accepted.key, accepted.boundary_version
                 ),
                 context=None,
-                original_addressing_repository_id=key.repository_id,
+                original_addressing_repository_id=self._receipt_origin(key, digest),
                 replay_expires_at=now + self.retention.replay_retention,
             )
             self._write_receipt(connection, receipt)
@@ -1985,6 +1992,14 @@ class LifecycleStore:
                 ),
             )
 
+    def _receipt_origin(self, key: m.RecordingKey, digest: m.ContentDigest) -> str:
+        binding = self._request_binding
+        if binding is None:
+            return key.repository_id
+        if binding.request_id != key.request_id or binding.content_digest != digest:
+            raise LifecycleStoreInvariantError("receipt differs from reserved request")
+        return binding.repository_id
+
     def _accepted_receipt(
         self,
         key: m.RecordingKey,
@@ -2001,7 +2016,7 @@ class LifecycleStore:
             context=m.InvestigationContextRef(
                 repository_id=context.repository_id, context_id=context.context_id
             ),
-            original_addressing_repository_id=key.repository_id,
+            original_addressing_repository_id=self._receipt_origin(key, digest),
             replay_expires_at=now + self.retention.replay_retention,
         )
 

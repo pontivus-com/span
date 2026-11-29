@@ -227,6 +227,7 @@ def main(argv: list[str] | None = None) -> None:
         adapter.context_loader = installation.context_for_locator
         adapter.functional_pyramid = installation.functional_pyramid
         adapter.addressing = installation.addressing
+        adapter.addressed_operation = installation.addressed_operation
         _asyncio.run(_serve(adapter))
 
 

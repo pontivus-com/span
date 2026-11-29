@@ -10,9 +10,11 @@ import dataclasses as _dataclasses
 import typing as _typing
 
 from span.core import model as m
+from span.core.identity import payload_digest
 from span.core.recording import RecordingValidationError
 from span.core.schema import record_wire as _rw
 from span.ports.evidence import RegisteredRepositoryRoots
+from span.service.contexts import canonical_source_requests
 
 
 _Action = _typing.TypeVar(
@@ -23,6 +25,28 @@ _Action = _typing.TypeVar(
     _rw.ReplaceActionWire,
     _rw.WithdrawActionWire,
 )
+
+
+def admission_request_binding(request: m.AskRequest) -> m.RequestBinding:
+    """Bind the decoded origin-relative selection before root translation."""
+    assert request.repository_id is not None
+    assert request.request_id is not None
+    assert request.evidence is not None
+    canonical = _dataclasses.replace(
+        request, evidence=canonical_source_requests(request.evidence)
+    )
+    return m.RequestBinding(
+        request.repository_id, m.RequestId(request.request_id), payload_digest(canonical)
+    )
+
+
+def recording_request_binding(request: _rw.RecordRequestWire) -> m.RequestBinding:
+    """Use the existing ordered recording digest at the original origin."""
+    return m.RequestBinding(
+        request.bound_repository_id,
+        m.RequestId(request.request_id),
+        _rw.wire_content_digest(request),
+    )
 
 
 class AddressingService:

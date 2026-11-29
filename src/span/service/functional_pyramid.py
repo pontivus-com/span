@@ -393,9 +393,17 @@ class FunctionalPyramidService:
                 ]
             return transaction.reap_approved(now, tuple(approved))
 
-    def continuation_service(self) -> ContinuationService:
-        """The one bound-delivery owner, for ordinary and governance results."""
-        return ContinuationService(self._require_state(), self._clock)
+    def continuation_service(
+        self, transaction: FunctionalPyramidStateTransaction | None = None
+    ) -> ContinuationService:
+        """The one bound-delivery owner, including transaction-bound admission."""
+        return ContinuationService(
+            self._require_state(),
+            self._clock,
+            transaction=(
+                None if transaction is None else lambda: _contextlib.nullcontext(transaction)
+            ),
+        )
 
     def _roots(self) -> RegisteredRepositoryRoots:
         if self._registered_roots is None:
@@ -1486,6 +1494,58 @@ class FunctionalPyramidService:
             return self._recorded(receipt, dependent, contexts)
         except (OSError, ValueError, TypeError, LookupError):
             return accepted_detail_unavailable(receipt)
+
+    @_contextlib.contextmanager
+    def addressed_transaction(
+        self,
+        binding: m.RequestBinding,
+        kind: m.AddressBindingKind,
+        new_owner: _typing.Callable[[], str],
+        *,
+        include_effects: bool = False,
+    ) -> _typing.Iterator[
+        tuple[
+            FunctionalPyramidStateTransaction,
+            str,
+            m.InvestigationContext | m.RecordReceipt | None,
+        ]
+    ]:
+        """Resolve retained origin first, reserve both keys and attach exact owners."""
+        state = self._require_state()
+        origin = binding.repository_id
+        owner: str | None = None
+
+        def paths() -> tuple[tuple[str, str], ...]:
+            nonlocal owner
+            retained = state.addressed_owner(origin, binding.request_id)
+            if retained is not None:
+                owner, retained_kind = retained
+                if retained_kind is not kind:
+                    raise RecordingConflict(
+                        "request identity belongs to a different operation",
+                        cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
+                    )
+            else:
+                # A pre-addressing direct binding retains its canonical owner.
+                store = self._runtime(origin).store
+                if (
+                    store.get_receipt(m.RecordingKey(origin, binding.request_id))
+                    is not None
+                    or store.find_context_by_request(origin, binding.request_id)
+                    is not None
+                ):
+                    owner = origin
+                else:
+                    owner = new_owner()
+            owners = {origin, owner}
+            if include_effects:
+                owners.update(self.registered_repository_ids())
+            return self._attached_paths(tuple(sorted(owners)))
+
+        with state.transaction(paths) as transaction:
+            assert owner is not None
+            retained = transaction.reserve_request(binding, owner, kind)
+            yield transaction, owner, retained
 
     @_contextlib.contextmanager
     def repository_transaction(

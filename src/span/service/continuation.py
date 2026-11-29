@@ -15,7 +15,10 @@ from span.core import model as m
 from span.core.paging import largest_fitting_prefix
 from span.core.recording import RecordingValidationError
 from span.core.rejection import RejectionCauseKind
-from span.ports.functional_pyramid import FunctionalPyramidStatePort
+from span.ports.functional_pyramid import (
+    FunctionalPyramidStatePort,
+    FunctionalPyramidStateTransaction,
+)
 from span.service.bounds import encoded_size
 from span.service.ids import server_cursor_id, server_selection_id
 
@@ -323,9 +326,17 @@ class ContinuationService:
         self,
         state: FunctionalPyramidStatePort,
         clock: _typing.Callable[[], _datetime.datetime],
+        *,
+        transaction: (
+            _typing.Callable[
+                [], _typing.ContextManager[FunctionalPyramidStateTransaction]
+            ]
+            | None
+        ) = None,
     ) -> None:
         self._state = state
         self._clock = clock
+        self._transaction = transaction or state.transaction
 
     @staticmethod
     def stale(selection: m.DeliverySelection) -> RecordingValidationError:
@@ -381,6 +392,8 @@ class ContinuationService:
         self,
         binding: m.AnswerHistoryReadBinding,
         fingerprint: m.ContentDigest,
+        *,
+        cursor_id: str | None = None,
     ) -> str:
         """Bind the exact answer whose verification history is deferred."""
         now = self._clock()
@@ -391,8 +404,8 @@ class ContinuationService:
             state_fingerprint=fingerprint,
             binding=binding,
         )
-        cursor_id = server_cursor_id()
-        with self._state.transaction() as transaction:
+        cursor_id = cursor_id or server_cursor_id()
+        with self._transaction() as transaction:
             transaction.write_delivery_selection(selection)
             return transaction.issue_delivery_cursor(
                 selection.selection_id,
@@ -444,7 +457,7 @@ class ContinuationService:
     ) -> str:
         """Issue one more opaque position on an already bound selection."""
         cursor_id = server_cursor_id()
-        with self._state.transaction() as transaction:
+        with self._transaction() as transaction:
             return transaction.issue_delivery_cursor(
                 selection.selection_id, position, cursor_id
             )
@@ -478,7 +491,7 @@ class ContinuationService:
         if position is None:
             return result
         candidate = _initial_prefix(result, selection, count, cursor_id)
-        with self._state.transaction() as transaction:
+        with self._transaction() as transaction:
             transaction.write_delivery_selection(selection)
             issued = transaction.issue_delivery_cursor(
                 selection.selection_id, position, cursor_id
@@ -558,7 +571,7 @@ class ContinuationService:
         next_position = m.delivery_position(selection, delivered + count)
         if next_position is None:
             return candidate
-        with self._state.transaction() as transaction:
+        with self._transaction() as transaction:
             issued = transaction.issue_delivery_cursor(
                 selection.selection_id, next_position, cursor_id
             )

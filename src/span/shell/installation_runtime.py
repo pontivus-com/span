@@ -7,6 +7,7 @@ import pathlib as _pathlib
 import typing as _typing
 
 from span.core import model as m
+from span.core.schema import record_wire as _rw
 from span.shell.context import (
     RepositoryRuntime,
     close_repository_runtime,
@@ -21,9 +22,25 @@ from span.shell.repository_identity import (
     canonical_root_from_config,
     repository_id_from_config,
 )
-from span.service.addressing import AddressingService
+from span.service.addressing import (
+    AddressingService,
+    admission_request_binding,
+    recording_request_binding,
+)
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
 from span.service.functional_pyramid import FunctionalPyramidService
+from span.service.reconsider import ReconsiderService
+
+_IdentityRequest = m.AskRequest | _rw.RecordRequestWire | m.ReconsiderRequest
+_IdentityResult = m.AskResult | m.RecordResult | m.ReconsiderResult
+
+
+class _UnacceptedOperation(Exception):
+    """Rollback an ordinary result that did not bind or accept anything."""
+
+    def __init__(self, outcome: _IdentityResult) -> None:
+        super().__init__("operation did not accept")
+        self.outcome = outcome
 
 
 class InstallationRuntime:
@@ -102,6 +119,91 @@ class InstallationRuntime:
         )
         self._contexts[repository_id] = context
         return context
+
+    def addressed_operation(self, request: _IdentityRequest) -> _IdentityResult:
+        """One installation transaction for an original request and canonical write."""
+        service = self._functional_pyramid
+        if service is None:
+            raise LifecycleStoreError("installation request ownership is unavailable")
+        if isinstance(request, m.AskRequest):
+            binding = admission_request_binding(request)
+            kind = m.AddressBindingKind.ADMISSION
+        elif isinstance(request, _rw.RecordRequestWire):
+            binding = recording_request_binding(request)
+            kind = m.AddressBindingKind.RECORD
+        else:
+            binding = ReconsiderService.challenge_binding(request)
+            kind = m.AddressBindingKind.RECORD
+        normalized: _IdentityRequest = request
+
+        def new_owner() -> str:
+            nonlocal normalized
+            if isinstance(request, m.AskRequest):
+                normalized = self.addressing.obtain(request)
+                assert normalized.repository_id is not None
+                return normalized.repository_id
+            if isinstance(request, _rw.RecordRequestWire):
+                normalized = self.addressing.record(request)
+                return normalized.bound_repository_id
+            return request.bound_repository_id
+
+        try:
+            with service.addressed_transaction(
+                binding,
+                kind,
+                new_owner,
+                include_effects=(
+                    isinstance(request, _rw.RecordRequestWire)
+                    and request.kind is m.RecordKind.UNDERSTANDING
+                ),
+            ) as (transaction, owner, retained):
+                context = compose_context(
+                    runtime=self.repository_runtime(owner),
+                    functional_pyramid=service,
+                    repository_runtime=self.repository_runtime,
+                    policy=self._policy,
+                    addressing=self.addressing,
+                    observational=True,
+                    transaction=transaction,
+                    request_binding=(
+                        binding if kind is m.AddressBindingKind.RECORD else None
+                    ),
+                )
+                outcome = self._apply_addressed(context, normalized, binding, retained)
+                accepted: m.InvestigationContext | m.RecordReceipt | None
+                if kind is m.AddressBindingKind.ADMISSION:
+                    accepted = context.store.find_context_by_request(
+                        owner, binding.request_id
+                    )
+                else:
+                    accepted = context.store.get_receipt(
+                        m.RecordingKey(owner, binding.request_id)
+                    )
+                if accepted is None:
+                    raise _UnacceptedOperation(outcome)
+                transaction.bind_request(binding, owner, kind)
+                return outcome
+        except _UnacceptedOperation as exc:
+            return exc.outcome
+
+    @staticmethod
+    def _apply_addressed(
+        context: ServiceContext,
+        request: _IdentityRequest,
+        binding: m.RequestBinding,
+        retained: m.InvestigationContext | m.RecordReceipt | None,
+    ) -> _IdentityResult:
+        if isinstance(request, m.AskRequest):
+            if retained is None:
+                return context.answer.ask(request, addressing=binding)
+            assert isinstance(retained, m.InvestigationContext)
+            return context.answer.recover_admission(retained)
+        if isinstance(request, _rw.RecordRequestWire):
+            if retained is None:
+                return context.lifecycle.record(request)
+            assert isinstance(retained, m.RecordReceipt)
+            return context.lifecycle.replay(retained)
+        return context.reconsider.reconsider(request)
 
     def close(self) -> None:
         self._contexts.clear()

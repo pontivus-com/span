@@ -82,6 +82,25 @@ class FunctionalPyramidStateTransaction(_typing.Protocol):
 
     def receipt(self, request_id: m.RequestId) -> m.FunctionalPyramidReceipt | None: ...
 
+    def addressed_owner(
+        self, repository_id: str, request_id: m.RequestId
+    ) -> tuple[str, m.AddressBindingKind] | None: ...
+
+    def reserve_request(
+        self, binding: m.RequestBinding, owner: str, kind: m.AddressBindingKind
+    ) -> m.InvestigationContext | m.RecordReceipt | None:
+        """Arbitrate origin and owner under one installation write reservation."""
+        ...
+
+    def bind_request(
+        self, binding: m.RequestBinding, owner: str, kind: m.AddressBindingKind
+    ) -> None:
+        """Index only an existing canonical acceptance in this transaction."""
+        ...
+
+    @property
+    def repository_ids(self) -> tuple[str, ...]: ...
+
     def repository_store(self, repository_id: str) -> LifecycleStorePort:
         """Canonical repository operations bound to this exact transaction."""
         ...
@@ -174,7 +193,14 @@ class FunctionalPyramidStatePort(_typing.Protocol):
         self, cursor_id: str
     ) -> tuple[m.DeliverySelection, m.DeliveryPosition] | None: ...
 
+    def addressed_owner(
+        self, repository_id: str, request_id: m.RequestId
+    ) -> tuple[str, m.AddressBindingKind] | None: ...
+
     def transaction(
         self,
-        repository_paths: tuple[tuple[str, str], ...] = (),
+        repository_paths: (
+            tuple[tuple[str, str], ...]
+            | _typing.Callable[[], tuple[tuple[str, str], ...]]
+        ) = (),
     ) -> _typing.ContextManager[FunctionalPyramidStateTransaction]: ...

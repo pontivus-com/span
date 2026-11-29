@@ -7,6 +7,7 @@ so callers keep one import surface (``from span.core import model as m``).
 from __future__ import annotations
 
 from span.core.model.primitives import (  # noqa: F401
+    AddressBindingKind,
     AnswerId,
     AuthorityApplicability,
     AuthorityBinding,
@@ -607,6 +608,7 @@ __all__ = [
     "RecordingIdentity",
     "RecordingKey",
     "RequestBinding",
+    "AddressBindingKind",
     "RecordReceipt",
     "ReceiptDecisionKind",
     "ReceiptDecision",

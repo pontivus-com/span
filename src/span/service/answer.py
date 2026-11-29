@@ -31,7 +31,7 @@ from span.service.bounds import (
 from span.service.contexts import build_context, context_binding
 from span.service.continuation import ContinuationService
 from span.service.evidence import EvidenceService
-from span.service.ids import server_context_id
+from span.service.ids import server_context_id, server_cursor_id
 from span.service.support import SupportService
 from span.service.understand import UnderstandService
 from span.service.surface_status import compose_surface_status
@@ -124,7 +124,12 @@ class AnswerService:
         self._new_context_id = new_context_id or server_context_id
         self._functional_pyramid_orientation = functional_pyramid_orientation
 
-    def ask(self, request: m.AskRequest) -> m.AskResult:
+    def ask(
+        self,
+        request: m.AskRequest,
+        *,
+        addressing: m.RequestBinding | None = None,
+    ) -> m.AskResult:
         if request.continuation is not None:
             if self._continuation is None:
                 raise RecordingValidationError.continuation_invalid(
@@ -154,12 +159,35 @@ class AnswerService:
             )
         result, history = self._obtain(request)
         if isinstance(result, (m.Answer, m.Gap)):
-            fitted = self._with_admission(request, result.surface, result)
-        else:
-            fitted = self._fit(request, result)
-        if isinstance(result, m.Answer) and isinstance(fitted, m.Answer):
-            return self._with_history(request, result, fitted, history)
-        return fitted
+            return self._with_admission(request, result, history, addressing)
+        return self._fit(request, result)
+
+    def recover_admission(self, context: m.InvestigationContext) -> m.AskResult:
+        """Recover the exact bound surface and outcomes without fresh routing."""
+        def fit(view: m.EvidenceAdmissionView) -> m.AskResult:
+            surface = context.admission_surface
+            if surface is None:
+                return m.Unavailable(
+                    operation="ask",
+                    failure="historical admission has no verified original surface",
+                    recovery="use a new explicit admission identity",
+                )
+            request = m.AskRequest(
+                repository_id=surface.repository_id,
+                surface=m.SurfaceReference(surface.kind, surface.locator),
+            )
+            result, history = self._obtain(request)
+            if not isinstance(result, (m.Answer, m.Gap)):
+                return m.Unavailable(
+                    operation="ask",
+                    failure="the original admission surface cannot be obtained",
+                    recovery="restore the bound surface and retry",
+                )
+            return self._fit_with_history(
+                request, _dataclasses.replace(result, admission=view), history
+            )
+
+        return self._evidence.recover_admission(context, fit)
 
     def _obtain(
         self, request: m.AskRequest
@@ -541,12 +569,14 @@ class AnswerService:
     def _with_admission(
         self,
         request: m.AskRequest,
-        surface: m.SurfaceKey,
         result: m.Answer | m.Gap,
+        history: tuple[m.VerificationView, ...],
+        addressing: m.RequestBinding | None,
     ) -> m.AskResult:
         evidence = request.evidence
         if evidence is None:
-            return self._fit(request, result)
+            return self._fit_with_history(request, result, history)
+        surface = result.surface
         repository_id = request.repository_id
         request_id = request.request_id
         assert repository_id is not None
@@ -560,16 +590,20 @@ class AnswerService:
             binding,
             repository_id,
             m.RequestId(request_id),
-            lambda: build_context(
-                retention=self._store.retention,
-                binding=binding,
-                repository_id=repository_id,
-                request_id=m.RequestId(request_id),
-                clock=self._clock,
-                new_context_id=self._new_context_id,
+            lambda: _dataclasses.replace(
+                build_context(
+                    retention=self._store.retention,
+                    binding=binding,
+                    repository_id=repository_id,
+                    request_id=m.RequestId(request_id),
+                    clock=self._clock,
+                    new_context_id=self._new_context_id,
+                ),
+                addressing=addressing,
+                admission_surface=surface if addressing is not None else None,
             ),
-            lambda view: self._fit(
-                request, _dataclasses.replace(result, admission=view)
+            lambda view: self._fit_with_history(
+                request, _dataclasses.replace(result, admission=view), history
             ),
         )
 
@@ -615,16 +649,15 @@ class AnswerService:
             candidates.append(m.verification_view(run, qualification))
         return selection.select_verification(tuple(candidates))
 
-    def _with_history(
+    def _fit_with_history(
         self,
         request: m.AskRequest,
-        result: m.Answer,
-        fitted: m.Answer,
+        result: m.Answer | m.Gap,
         history: tuple[m.VerificationView, ...],
     ) -> m.AskResult:
-        """Bind the original pure selector and its entire evaluated result."""
-        if not history:
-            return fitted
+        """Fit the complete delivery metadata before accepting new evidence."""
+        if not isinstance(result, m.Answer) or not history:
+            return self._fit(request, result)
         if self._continuation is None:
             return self._refuse(result, self._policy.max_response_bytes)
         pure = _dataclasses.replace(request, evidence=None, request_id=None)
@@ -634,12 +667,19 @@ class AnswerService:
             pure,
             tuple(item.facts.run_id for item in history),
         )
-        fingerprint = _history_fingerprint(result, history)
-        token = self._continuation.issue_history(binding, fingerprint)
-        candidate = _dataclasses.replace(fitted, verification_history=token)
-        if _encoded_size(candidate) > self._policy.max_response_bytes:
-            return self._refuse(result, self._policy.max_response_bytes)
-        return candidate
+        fingerprint = _history_fingerprint(
+            _dataclasses.replace(result, admission=None), history
+        )
+        token = server_cursor_id()
+        fitted = self._fit(
+            request, _dataclasses.replace(result, verification_history=token)
+        )
+        if not isinstance(fitted, m.Answer):
+            return fitted
+        issued = self._continuation.issue_history(
+            binding, fingerprint, cursor_id=token
+        )
+        return _dataclasses.replace(fitted, verification_history=issued)
 
     def resume_history(
         self, selection: m.DeliverySelection, position: m.DeliveryPosition
@@ -964,16 +1004,11 @@ def _replace_answer(
     references: tuple[str, ...],
     truncated: bool,
 ) -> m.Answer:
-    return m.Answer(
-        surface=answer.surface,
-        status=answer.status,
-        functional_pyramid=answer.functional_pyramid,
+    return _dataclasses.replace(
+        answer,
         conclusions=conclusions,
         groups=groups,
-        gaps=answer.gaps,
-        verification=answer.verification,
         references=references,
-        admission=answer.admission,
         omitted=omitted,
         truncated=truncated,
     )
