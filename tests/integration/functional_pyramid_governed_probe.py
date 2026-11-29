@@ -118,9 +118,10 @@ def _install(command, data_dir, repository_id):
             "governed install failed: " + (result.stderr or result.stdout)[-8000:]
         )
     receipt = json.loads((pathlib.Path(data_dir) / "install.json").read_text())
-    return receipt["governed_initialization"][repository_id]["participation_results"][
-        -1
-    ]
+    entry = receipt["governed_initialization"][repository_id]
+    assert "participation_results" not in entry
+    assert "pending_governed_initialization" not in receipt
+    return entry["participation_receipts"][-1]
 
 
 async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
@@ -252,9 +253,8 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 _value(pre_affected[0].get("conclusion_id")) if pre_affected else None
             )
 
-            activated = _install(command, data_dir, repo_a_id)
-            activated_error = False
-            activation_id = _value(activated["receipt_selector"]["request_id"])
+            accepted_selector = _install(command, data_dir, repo_a_id)
+            activation_id = _value(accepted_selector["request_id"])
             activation_receipt_before, activation_receipt_before_error = await _call(
                 session,
                 "ask",
@@ -284,8 +284,8 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                         "$type": "FunctionalPyramidCandidateSelector",
                         "action": "revise",
                         "members": members,
-                        "pyramid_id": activated["pyramid_id"],
-                        "expected_version": activated["version"],
+                        "pyramid_id": activation_receipt_before["pyramid_id"],
+                        "expected_version": activation_receipt_before["version"],
                     }
                 },
             )
@@ -300,6 +300,8 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                     "members": members,
                 },
             )
+            activated = activation_replay_before
+            activated_error = activation_replay_before_error
             activation_context_a = _context_for(activated, repo_a_id)
             pre_reestablished, pre_reestablished_error = await _call(
                 session,

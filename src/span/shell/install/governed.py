@@ -125,6 +125,10 @@ def pending_participation(
             selector.request_id, candidate
         )
         historical = members_for(accepted_id, accepted_version)
+        if "participation_receipt" in pending and (
+            pending["participation_receipt"] != m.to_canonical(selector)
+        ):
+            return False, None
         if accepted is not None:
             digest = functional_pyramid_record_digest(
                 action=candidate.action,
@@ -158,6 +162,7 @@ def pending_participation(
                 "accepted_pyramid_id",
                 "accepted_version",
                 "participation_result",
+                "participation_receipt",
             )
         ):
             return False, None
@@ -602,6 +607,12 @@ def _check_pending_participation(
             )
             if candidate.members != members:
                 raise ValueError("recovery conflict: candidate membership differs")
+            selector = m.FunctionalPyramidReceiptSelector(m.RequestId(_string(raw)))
+            if (
+                "participation_receipt" in pending
+                and pending["participation_receipt"] != m.to_canonical(selector)
+            ):
+                raise ValueError("recovery conflict: accepted receipt selector differs")
             historical = (
                 ()
                 if state is None
@@ -636,6 +647,7 @@ def _check_pending_participation(
                     "accepted_pyramid_id",
                     "accepted_version",
                     "participation_result",
+                    "participation_receipt",
                 )
             ):
                 raise ValueError("recovery conflict: accepted receipt unavailable")
@@ -786,18 +798,32 @@ def establish(data_dir: Path, pending: dict[str, object]) -> None:
                         raise ValueError(
                             "recovery conflict: accepted participation changed"
                         )
-            recorded = service.record(
-                request_id=request_id,
-                action=candidate.action,
-                members=candidate.members,
-                pyramid_id=candidate.pyramid_id,
-                expected_version=candidate.expected_version,
-                changed_authority_refs=_changed_authorities(pending),
-            )
-            if isinstance(recorded, m.AcceptedDetailUnavailable):
-                raise ValueError(recorded.recovery)
-            pyramid_id, version = recorded.pyramid_id, recorded.version
-            pending["participation_result"] = m.to_canonical(recorded)
+            selector = m.FunctionalPyramidReceiptSelector(request_id)
+            if existing is None:
+                recorded = service.record(
+                    request_id=request_id,
+                    action=candidate.action,
+                    members=candidate.members,
+                    pyramid_id=candidate.pyramid_id,
+                    expected_version=candidate.expected_version,
+                    changed_authority_refs=_changed_authorities(pending),
+                )
+                existing = service.receipt(selector)
+                if (
+                    existing is None
+                    or recorded.receipt_selector != selector
+                    or recorded.committed_at != existing.committed_at
+                ):
+                    raise ValueError("recovery conflict: accepted receipt unavailable")
+            _check_pending_participation(data_dir, pending, members)
+            pyramid_id, version = existing.pyramid_id, existing.version
+            pending["participation_receipt"] = m.to_canonical(selector)
+            # Publish acceptance provenance before further verification. The
+            # pending handoff remains protected even if detail delivery failed.
+            prior = read_receipt(data_dir)
+            if prior is None:
+                raise ValueError("pending installation receipt unavailable")
+            write_receipt(data_dir, {**prior, PENDING: pending})
             print("Governed participation accepted.")
         else:
             pyramid_id = m.FunctionalPyramidId(_string(pending["prior_pyramid_id"]))
@@ -855,11 +881,15 @@ def finalize(
             entry.pop("previous_bindings")
             entry.pop("prior_artifacts")
             old = _object(accepted.get(repository_id, {}))
-            results = _array(old.get("participation_results", []))
-            result = pending.get("participation_result")
-            if result is not None and result not in results:
-                results.append(result)
-            entry["participation_results"] = results
+            selectors = _array(old.get("participation_receipts", []))
+            selector = pending.get("participation_receipt")
+            if selector is not None and selector not in selectors:
+                selectors.append(selector)
+            entry["participation_receipts"] = selectors
+            # Historical rendered results require the verified offline
+            # conversion owner; never erase sole surviving evidence here.
+            if "participation_results" in old or "participation_result" in pending:
+                raise ValueError("historical participation copies require offline conversion")
             entry["pyramid_id"] = pending["accepted_pyramid_id"]
             entry["version"] = pending["accepted_version"]
             accepted[repository_id] = entry

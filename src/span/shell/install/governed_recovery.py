@@ -401,7 +401,11 @@ def _assert_unaccepted(
     request = pending.get("request_id")
     if request is None:
         return
-    if pending.get("accepted_pyramid_id") is not None:
+    if (
+        pending.get("accepted_pyramid_id") is not None
+        or "participation_receipt" in pending
+        or "participation_result" in pending
+    ):
         _conflict("participation was accepted; resume the original request")
     if connection is not None:
         connection.row_factory = sqlite3.Row
