@@ -1570,7 +1570,17 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertIsInstance(part, m.VerificationHistoryPart)
         self.assertEqual(part.total, 1)
         self.assertTrue(part.items)
-        self.assertIsNone(page.continuation)
+        continuation = self.service._continuation
+        assert continuation is not None and answer.continuation is not None
+        selection, _ = continuation.load(answer.continuation)
+        assert isinstance(selection.binding, m.OrdinaryReadBinding)
+        self.assertEqual(part.items[0].facts.run_id, selection.binding.history_run_ids[0])
+        token = page.continuation
+        while token is not None:
+            following = self.service.ask(m.AskRequest(continuation=token))
+            assert isinstance(following, m.ResultPage)
+            self.assertNotIsInstance(following.parts[0], m.VerificationHistoryPart)
+            token = following.continuation
 
     def test_verification_history_later_position_delivers_only_suffix(self) -> None:
         for age in range(4):
@@ -1593,7 +1603,13 @@ class AnswerServiceTest(unittest.TestCase):
         part = page.parts[0]
         assert isinstance(part, m.VerificationHistoryPart)
         self.assertEqual((part.start, part.total, len(part.items)), (2, 3, 1))
-        self.assertIsNone(page.continuation)
+        token = page.continuation
+        while token is not None:
+            following = self.service.ask(m.AskRequest(continuation=token))
+            assert isinstance(following, m.ResultPage)
+            self.assertNotIsInstance(following.parts[0], m.VerificationHistoryPart)
+            page = following
+            token = following.continuation
         self.assertFalse(page.truncated)
         self.assertEqual(page.omitted, ())
 
@@ -1921,8 +1937,8 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertEqual(result.receipt_selector.request_id, "req-u-a")
         self.assertEqual(result.committed_at, NOW)
         effect = result.accepted_effect
-        self.assertIsInstance(effect, m.AcceptedUnderstandingEffect)
-        assert isinstance(effect, m.AcceptedUnderstandingEffect)
+        self.assertIsInstance(effect, m.AcceptedUnderstandingReceipt)
+        assert isinstance(effect, m.AcceptedUnderstandingReceipt)
         self.assertEqual(effect.understanding_id, m.UnderstandingId("u-a"))
         self.assertEqual(effect.version, m.UnderstandingVersionNumber(1))
         self.assertEqual(len(effect.revision_effects), 1)

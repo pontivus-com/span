@@ -11,7 +11,7 @@ import typing as _typing
 
 from span.core import model as m
 
-OrdinaryResult = m.Answer | m.Gap | m.AmbiguousSurface | m.RetrievedUnderstanding
+OrdinaryResult = m.Answer | m.Gap | m.AmbiguousSurface | m.RetrievedUnderstanding | m.RetrievedReceipt
 AcceptedResult = m.UnderstandingRecorded | m.FunctionalPyramidRecorded | m.Challenged
 EffectResult = AcceptedResult | m.Changed
 _T = _typing.TypeVar("_T")
@@ -24,105 +24,29 @@ def result_kind(result: OrdinaryResult) -> m.ResultKind:
         return m.ResultKind.GAP
     if isinstance(result, m.AmbiguousSurface):
         return m.ResultKind.AMBIGUOUS_SURFACE
+    if isinstance(result, m.RetrievedReceipt):
+        return m.ResultKind.RETRIEVED_RECEIPT
     return m.ResultKind.RETRIEVED_UNDERSTANDING
 
 
-def collections(
-    result: OrdinaryResult, history: tuple[m.VerificationView, ...]
-) -> tuple[m.ResultPart, ...]:
-    """Select complete ordinary collections in their consumer order."""
-    if isinstance(result, m.AmbiguousSurface):
-        return (
-            m.AmbiguousCandidatesPart(0, len(result.candidates), result.candidates),
-        )
-    parts: list[m.ResultPart] = []
-    if isinstance(result, m.RetrievedUnderstanding):
-        if result.conclusions:
-            parts.append(
-                m.AuditConclusionsPart(0, len(result.conclusions), result.conclusions)
-            )
-        if result.gaps:
-            parts.append(m.GapsPart(0, len(result.gaps), result.gaps))
-        if result.challenges:
-            parts.append(m.ChallengesPart(0, len(result.challenges), result.challenges))
-        if result.curations:
-            parts.append(m.CurationsPart(0, len(result.curations), result.curations))
-        return tuple(parts)
-    if isinstance(result, m.Answer):
-        if result.conclusions:
-            parts.append(
-                m.ConclusionsPart(0, len(result.conclusions), result.conclusions)
-            )
-        for index, group in enumerate(result.groups):
-            head = _dataclasses.replace(group, conclusions=group.conclusions[:1])
-            parts.append(m.GroupsPart(index, len(result.groups), (head,)))
-            if len(group.conclusions) > 1:
-                parts.append(
-                    m.GroupConclusionsPart(
-                        group.question, 1, len(group.conclusions), group.conclusions[1:]
-                    )
-                )
-        if result.gaps:
-            parts.append(m.GapsPart(0, len(result.gaps), result.gaps))
-    else:
-        if result.historical:
-            parts.append(m.HistoricalPart(0, len(result.historical), result.historical))
-        if result.changed_evidence:
-            parts.append(
-                m.ChangedEvidencePart(
-                    0, len(result.changed_evidence), result.changed_evidence
-                )
-            )
-        if result.missing:
-            parts.append(m.MissingPart(0, len(result.missing), result.missing))
-        if result.source_pointers:
-            parts.append(
-                m.SourcePointersPart(
-                    0, len(result.source_pointers), result.source_pointers
-                )
-            )
-    view = result.functional_pyramid
-    if isinstance(view, m.FunctionalPyramidView):
-        if view.placements:
-            parts.append(m.PlacementsPart(0, len(view.placements), view.placements))
-        if view.unresolved:
-            parts.append(m.UnresolvedPart(0, len(view.unresolved), view.unresolved))
-    status = result.status
-    if status.pending_refs:
-        parts.append(
-            m.PendingRefsPart(0, len(status.pending_refs), status.pending_refs)
-        )
-    if status.stale_refs:
-        parts.append(m.StaleRefsPart(0, len(status.stale_refs), status.stale_refs))
-    if status.descendants:
-        parts.append(m.DescendantsPart(0, len(status.descendants), status.descendants))
-    if isinstance(result, m.Answer):
-        if result.verification:
-            parts.append(
-                m.VerificationPart(0, len(result.verification), result.verification)
-            )
-        if history:
-            parts.append(m.VerificationHistoryPart(0, len(history), history))
-    return tuple(parts)
-
-
 def delivery_range(part: m.ResultPart) -> m.DeliveryRange:
-    """The exact collection-local interval carried by a typed result part."""
+    """Exact collection-local coordinates, including typed nested parents."""
     if isinstance(part, m.ConclusionsPart):
         return m.DeliveryRange(
             m.DeliveryCollection.CONCLUSIONS, part.start, len(part.items)
         )
     if isinstance(part, m.GroupsPart):
-        return m.DeliveryRange(m.DeliveryCollection.GROUPS, part.start, len(part.items))
+        return m.DeliveryRange(
+            m.DeliveryCollection.GROUPS, part.start, len(part.items)
+        )
     if isinstance(part, m.GroupConclusionsPart):
         return m.DeliveryRange(
-            m.DeliveryCollection.GROUP_CONCLUSIONS,
-            part.start,
-            len(part.items),
-            part.parent,
+            m.DeliveryCollection.GROUP_CONCLUSIONS, part.start, len(part.items), part.parent
         )
     if isinstance(part, m.GapsPart):
-        return m.DeliveryRange(m.DeliveryCollection.GAPS, part.start, len(part.items))
+        return m.DeliveryRange(
+            m.DeliveryCollection.GAPS, part.start, len(part.items)
+        )
     if isinstance(part, m.HistoricalPart):
         return m.DeliveryRange(
             m.DeliveryCollection.HISTORICAL, part.start, len(part.items)
@@ -141,15 +65,15 @@ def delivery_range(part: m.ResultPart) -> m.DeliveryRange:
         )
     if isinstance(part, m.PendingRefsPart):
         return m.DeliveryRange(
-            m.DeliveryCollection.PENDING_REFS, part.start, len(part.items)
+            m.DeliveryCollection.PENDING_REFS, part.start, len(part.items), part.parent
         )
     if isinstance(part, m.StaleRefsPart):
         return m.DeliveryRange(
-            m.DeliveryCollection.STALE_REFS, part.start, len(part.items)
+            m.DeliveryCollection.STALE_REFS, part.start, len(part.items), part.parent
         )
     if isinstance(part, m.DescendantsPart):
         return m.DeliveryRange(
-            m.DeliveryCollection.DESCENDANTS, part.start, len(part.items)
+            m.DeliveryCollection.DESCENDANTS, part.start, len(part.items), part.parent
         )
     if isinstance(part, m.VerificationPart):
         return m.DeliveryRange(
@@ -177,11 +101,11 @@ def delivery_range(part: m.ResultPart) -> m.DeliveryRange:
         )
     if isinstance(part, m.PlacementsPart):
         return m.DeliveryRange(
-            m.DeliveryCollection.PLACEMENTS, part.start, len(part.items)
+            m.DeliveryCollection.PLACEMENTS, part.start, len(part.items), part.parent
         )
     if isinstance(part, m.UnresolvedPart):
         return m.DeliveryRange(
-            m.DeliveryCollection.UNRESOLVED, part.start, len(part.items)
+            m.DeliveryCollection.UNRESOLVED, part.start, len(part.items), part.parent
         )
     if isinstance(part, m.RecordedRevisionEffectsPart):
         return m.DeliveryRange(
@@ -189,9 +113,7 @@ def delivery_range(part: m.ResultPart) -> m.DeliveryRange:
         )
     if isinstance(part, m.AcceptedChallengeDispositionsPart):
         return m.DeliveryRange(
-            m.DeliveryCollection.ACCEPTED_CHALLENGE_DISPOSITIONS,
-            part.start,
-            len(part.items),
+            m.DeliveryCollection.ACCEPTED_CHALLENGE_DISPOSITIONS, part.start, len(part.items)
         )
     if isinstance(part, m.AffectedSurfacesPart):
         return m.DeliveryRange(
@@ -199,10 +121,7 @@ def delivery_range(part: m.ResultPart) -> m.DeliveryRange:
         )
     if isinstance(part, m.AffectedConclusionsPart):
         return m.DeliveryRange(
-            m.DeliveryCollection.AFFECTED_CONCLUSIONS,
-            part.start,
-            len(part.items),
-            part.parent,
+            m.DeliveryCollection.AFFECTED_CONCLUSIONS, part.start, len(part.items), part.parent
         )
     if isinstance(part, m.PriorConclusionsPart):
         return m.DeliveryRange(
@@ -210,29 +129,99 @@ def delivery_range(part: m.ResultPart) -> m.DeliveryRange:
         )
     if isinstance(part, m.ChallengeTargetsPart):
         return m.DeliveryRange(
-            m.DeliveryCollection.CHALLENGE_TARGETS,
-            part.start,
-            len(part.items),
-            part.parent,
+            m.DeliveryCollection.CHALLENGE_TARGETS, part.start, len(part.items), part.parent
         )
     if isinstance(part, m.ChallengeEvidencePart):
         return m.DeliveryRange(
-            m.DeliveryCollection.CHALLENGE_EVIDENCE,
-            part.start,
-            len(part.items),
-            part.parent,
+            m.DeliveryCollection.CHALLENGE_EVIDENCE, part.start, len(part.items), part.parent
         )
     if isinstance(part, m.ParticipationEffectsPart):
         return m.DeliveryRange(
             m.DeliveryCollection.PARTICIPATION_EFFECTS, part.start, len(part.items)
         )
-    raise ValueError("part is outside the supported collection projection")
+    return _nested_range(part)
+
+
+def _nested_range(part: m.ResultPart) -> m.DeliveryRange:
+    if isinstance(part, m.EvidenceRefsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.EVIDENCE_REFS, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.AuditBasisPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.AUDIT_BASIS, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.VerificationObservationsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.VERIFICATION_OBSERVATIONS, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.EnvironmentLimitationsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.ENVIRONMENT_LIMITATIONS, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.ObservationQualificationsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.OBSERVATION_QUALIFICATIONS, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.SupportFindingsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.SUPPORT_FINDINGS, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.LimitationsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.LIMITATIONS, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.ChallengeDispositionsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.CHALLENGE_DISPOSITIONS, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.ResolutionConclusionsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.RESOLUTION_CONCLUSIONS, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.ResolutionWithdrawnPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.RESOLUTION_WITHDRAWN, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.ResolutionEvidencePart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.RESOLUTION_EVIDENCE, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.VerificationRunsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.VERIFICATION_RUNS, part.start, len(part.items)
+        )
+    if isinstance(part, m.AcceptedRevisionEffectsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.ACCEPTED_REVISION_EFFECTS, part.start, len(part.items)
+        )
+    if isinstance(part, m.HistoricalUnderstandingVersionsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.HISTORICAL_UNDERSTANDING_VERSIONS, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.HistoricalVerificationRunIdsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.HISTORICAL_VERIFICATION_RUN_IDS, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.HistoricalChallengeIdsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.HISTORICAL_CHALLENGE_IDS, part.start, len(part.items), part.parent
+        )
+    if isinstance(part, m.AcceptedDependencyEffectsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.ACCEPTED_DEPENDENCY_EFFECTS, part.start, len(part.items), part.parent[0] if isinstance(part.parent[0], m.ReceiptRetrievalSelector) else None
+        )
+    if isinstance(part, m.DependentEffectRefsPart):
+        return m.DeliveryRange(
+            m.DeliveryCollection.DEPENDENT_EFFECT_REFS, part.start, len(part.items), part.parent[0] if isinstance(part.parent[0], m.ReceiptRetrievalSelector) else None
+        )
+    raise ValueError("part is outside the supported selection")
 
 
 def part_at(
     parts: tuple[m.ResultPart, ...], position: m.DeliveryPosition, count: int
 ) -> m.ResultPart:
-    """Return precisely the requested suffix at the bound collection occurrence."""
+    """Return precisely the requested suffix at the bound occurrence."""
     for part in parts:
         extent = delivery_range(part)
         if (
@@ -241,241 +230,116 @@ def part_at(
             and extent.start <= position.offset < extent.start + extent.count
         ):
             start = position.offset - extent.start
-            if isinstance(part, m.RecordedRevisionEffectsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.AcceptedChallengeDispositionsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.AffectedSurfacesPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.AffectedConclusionsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.PriorConclusionsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.ChallengeTargetsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.ChallengeEvidencePart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.ConclusionsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.GroupsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.GroupConclusionsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.GapsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.HistoricalPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.ChangedEvidencePart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.MissingPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.SourcePointersPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.PendingRefsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.StaleRefsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.DescendantsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.VerificationPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.AuditConclusionsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.ChallengesPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.CurationsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.AmbiguousCandidatesPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.PlacementsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.UnresolvedPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.MemberRepositoryIdsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.StatusFindingsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.ValidationFindingsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.GraphFindingsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.MemberDeclarationRefsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.ParticipationEffectsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.AcceptedDependencyEffectsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.DependentEffectRefsPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-            if isinstance(part, m.VerificationHistoryPart):
-                return _dataclasses.replace(
-                    part, start=position.offset, items=part.items[start : start + count]
-                )
-    raise ValueError("delivery position is outside the ordinary selection")
+            return _slice_part(part, position.offset, start, count)
+    raise ValueError("delivery position is outside the selection")
 
 
-def initial_prefix(
-    result: OrdinaryResult,
-    count: int,
-    selection_id: str,
-    cursor: str,
-    omitted: tuple[str, ...],
-) -> OrdinaryResult:
-    """Retain the original envelope and exactly the selected ordered prefix."""
-    remaining = count
+def _slice_part(part: m.ResultPart, offset: int, start: int, count: int) -> m.ResultPart:
+    if isinstance(part, m.ConclusionsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.GroupsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.GroupConclusionsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.GapsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.HistoricalPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.ChangedEvidencePart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.MissingPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.SourcePointersPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.PendingRefsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.StaleRefsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.DescendantsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.VerificationPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.AuditConclusionsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.ChallengesPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.CurationsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.AmbiguousCandidatesPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.VerificationHistoryPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.PlacementsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.UnresolvedPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.RecordedRevisionEffectsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.AcceptedChallengeDispositionsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.AffectedSurfacesPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.AffectedConclusionsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.PriorConclusionsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.ChallengeTargetsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.ChallengeEvidencePart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.ParticipationEffectsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    return _slice_nested(part, offset, start, count)
 
-    def take(items: tuple[_T, ...]) -> tuple[_T, ...]:
-        nonlocal remaining
-        prefix = items[:remaining]
-        remaining -= len(prefix)
-        return prefix
 
-    if isinstance(result, m.AmbiguousSurface):
-        return _dataclasses.replace(
-            result,
-            candidates=take(result.candidates),
-            selection_id=selection_id,
-            continuation=cursor,
-            omitted=omitted,
-            truncated=True,
-        )
-    if isinstance(result, m.RetrievedUnderstanding):
-        return _dataclasses.replace(
-            result,
-            conclusions=take(result.conclusions),
-            gaps=take(result.gaps),
-            challenges=take(result.challenges),
-            curations=take(result.curations),
-            selection_id=selection_id,
-            continuation=cursor,
-            omitted=omitted,
-            truncated=True,
-        )
-    if isinstance(result, m.Answer):
-        conclusions = take(result.conclusions)
-        groups = []
-        for group in result.groups:
-            selected = take(group.conclusions)
-            if not selected:
-                break
-            groups.append(_dataclasses.replace(group, conclusions=selected))
-        result = _dataclasses.replace(
-            result,
-            conclusions=conclusions,
-            groups=tuple(groups),
-            gaps=take(result.gaps),
-        )
-    else:
-        result = _dataclasses.replace(
-            result,
-            historical=take(result.historical),
-            changed_evidence=take(result.changed_evidence),
-            missing=take(result.missing),
-            source_pointers=take(result.source_pointers),
-        )
-    view = result.functional_pyramid
-    if isinstance(view, m.FunctionalPyramidView):
-        placements = take(view.placements)
-        unresolved = take(view.unresolved)
-        incomplete = placements != view.placements or unresolved != view.unresolved
-        if incomplete:
-            view = _dataclasses.replace(
-                view,
-                placements=placements,
-                unresolved=unresolved,
-                truncated=True,
-                omitted=("governance collection continues in the enclosing selection",),
-            )
-    status = result.status
-    pending = take(status.pending_refs)
-    stale = take(status.stale_refs)
-    descendants = take(status.descendants)
-    status = _dataclasses.replace(
-        status,
-        pending_refs=pending,
-        stale_refs=stale,
-        descendants=descendants,
-        partial=pending != status.pending_refs
-        or stale != status.stale_refs
-        or descendants != status.descendants,
-    )
-    if isinstance(result, m.Answer):
-        result = _dataclasses.replace(result, verification=take(result.verification))
-    return _dataclasses.replace(
-        result,
-        status=status,
-        functional_pyramid=view,
-        selection_id=selection_id,
-        continuation=cursor,
-        omitted=omitted,
-        truncated=True,
-    )
+def _slice_nested(part: m.ResultPart, offset: int, start: int, count: int) -> m.ResultPart:
+    if isinstance(part, m.EvidenceRefsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.AuditBasisPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.VerificationObservationsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.EnvironmentLimitationsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.ObservationQualificationsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.SupportFindingsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.LimitationsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.ChallengeDispositionsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.ResolutionConclusionsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.ResolutionWithdrawnPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.ResolutionEvidencePart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.VerificationRunsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.AcceptedRevisionEffectsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.HistoricalUnderstandingVersionsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.HistoricalVerificationRunIdsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.HistoricalChallengeIdsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.AcceptedDependencyEffectsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.DependentEffectRefsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.MemberRepositoryIdsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.StatusFindingsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.ValidationFindingsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.GraphFindingsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    if isinstance(part, m.MemberDeclarationRefsPart):
+        return _dataclasses.replace(part, start=offset, items=part.items[start : start + count])
+    raise ValueError("unknown result part")
 
 
 def effect_kind(result: EffectResult) -> m.ResultKind:
@@ -486,73 +350,6 @@ def effect_kind(result: EffectResult) -> m.ResultKind:
     if isinstance(result, m.UnderstandingRecorded):
         return m.ResultKind.UNDERSTANDING_RECORDED
     return m.ResultKind.FUNCTIONAL_PYRAMID_RECORDED
-
-
-def effect_collections(result: EffectResult) -> tuple[m.ResultPart, ...]:
-    """Stable accepted coordinates; live qualification is one indivisible item."""
-    parts: list[m.ResultPart] = []
-    if isinstance(result, m.Challenged):
-        challenge = result.challenge
-        parent = challenge.facts.challenge_id
-        if result.prior_conclusions:
-            parts.append(
-                m.PriorConclusionsPart(
-                    0, len(result.prior_conclusions), result.prior_conclusions
-                )
-            )
-        if challenge.target_conclusions:
-            parts.append(
-                m.ChallengeTargetsPart(
-                    parent,
-                    0,
-                    len(challenge.target_conclusions),
-                    challenge.target_conclusions,
-                )
-            )
-        if challenge.evidence:
-            parts.append(
-                m.ChallengeEvidencePart(
-                    parent, 0, len(challenge.evidence), challenge.evidence
-                )
-            )
-        return tuple(parts)
-    if isinstance(result, m.UnderstandingRecorded):
-        if result.revision_effects:
-            parts.append(
-                m.RecordedRevisionEffectsPart(
-                    0, len(result.revision_effects), result.revision_effects
-                )
-            )
-        if result.challenge_dispositions:
-            parts.append(
-                m.AcceptedChallengeDispositionsPart(
-                    0, len(result.challenge_dispositions), result.challenge_dispositions
-                )
-            )
-    elif (
-        isinstance(result, m.FunctionalPyramidRecorded) and result.participation_effects
-    ):
-        parts.append(
-            m.ParticipationEffectsPart(
-                0, len(result.participation_effects), result.participation_effects
-            )
-        )
-    surfaces = (
-        result.surfaces if isinstance(result, m.Changed) else result.dependent_effects
-    )
-    for index, surface in enumerate(surfaces):
-        head = _dataclasses.replace(surface, conclusions=surface.conclusions[:1])
-        parts.append(m.AffectedSurfacesPart(index, len(surfaces), (head,)))
-        if len(surface.conclusions) > 1:
-            parts.append(
-                m.AffectedConclusionsPart(
-                    surface.surface,
-                    1,
-                    len(surface.conclusions),
-                    surface.conclusions[1:],
-                )
-            )
-    return tuple(parts)
 
 
 def completed_binding(result: m.Changed) -> m.CompletedChangeBinding:
@@ -607,84 +404,388 @@ def _contexts_for_owners(
     return selected
 
 
-def effect_prefix(
-    result: EffectResult,
-    count: int,
-    selection_id: str,
-    cursor: str,
-    omitted: tuple[str, ...],
-) -> EffectResult:
-    """Project an accepted/completed prefix without modifying retained facts."""
-    remaining = count
 
-    def take(items: tuple[_T, ...]) -> tuple[_T, ...]:
-        nonlocal remaining
-        selected = items[:remaining]
-        remaining -= len(selected)
-        return selected
+class _Walk:
+    """A local ordered prefix walk; collect full coordinates independent of bounds."""
 
-    if isinstance(result, m.Challenged):
-        prior = take(result.prior_conclusions)
-        challenge = _dataclasses.replace(
-            result.challenge,
-            target_conclusions=take(result.challenge.target_conclusions),
-            evidence=take(result.challenge.evidence),
+    def __init__(self, count: int | None) -> None:
+        self.remaining = count
+        self.parts: list[m.ResultPart] = []
+
+    def include(self, part: m.ResultPart) -> int:
+        self.parts.append(part)
+        size = len(part.items)
+        if self.remaining is None:
+            return size
+        count = min(self.remaining, size)
+        self.remaining -= count
+        return count
+
+
+def _take(walk: _Walk, items: tuple[_T, ...], make: _typing.Callable[[tuple[_T, ...]], m.ResultPart]) -> tuple[_T, ...]:
+    if not items:
+        return ()
+    return items[:walk.include(make(items))]
+
+
+def _support_head(support: m.SupportQualification) -> m.SupportQualification:
+    return _dataclasses.replace(support, findings=(), limitations=())
+
+
+def _support_nested(walk: _Walk, support: m.SupportQualification, parent: m.SupportParent) -> m.SupportQualification:
+    findings = _take(walk, support.findings, lambda items: m.SupportFindingsPart(parent, 0, len(items), items))
+    limitations = _take(walk, support.limitations, lambda items: m.LimitationsPart(parent, 0, len(items), items))
+    return _dataclasses.replace(support, findings=findings, limitations=limitations)
+
+
+def _conclusion_head(value: m.ConclusionView) -> m.ConclusionView:
+    return _dataclasses.replace(value, evidence=(), support=_support_head(value.support))
+
+
+def _conclusion_nested(walk: _Walk, value: m.ConclusionView) -> m.ConclusionView:
+    evidence = _take(walk, value.evidence, lambda items: m.EvidenceRefsPart(value.ref, 0, len(items), items))
+    support = _support_nested(walk, value.support, (value.ref,))
+    return _dataclasses.replace(value, evidence=evidence, support=support)
+
+
+def _conclusions(walk: _Walk, values: tuple[m.ConclusionView, ...], question: str | None = None, start: int = 0) -> tuple[m.ConclusionView, ...]:
+    result: list[m.ConclusionView] = []
+    for index in range(start, len(values)):
+        value = values[index]
+        head = _conclusion_head(value)
+        part: m.ResultPart = (
+            m.ConclusionsPart(index, len(values), (head,))
+            if question is None
+            else m.GroupConclusionsPart(question, index, len(values), (head,))
         )
-        return _dataclasses.replace(
-            result,
-            prior_conclusions=prior,
-            challenge=challenge,
-            selection_id=selection_id,
-            continuation=cursor,
-            omitted=omitted,
-            truncated=True,
+        include = walk.include(part)
+        nested = _conclusion_nested(walk, value)
+        if include:
+            result.append(nested)
+    return tuple(result)
+
+
+def _groups(walk: _Walk, values: tuple[m.AnswerGroup, ...]) -> tuple[m.AnswerGroup, ...]:
+    result = []
+    for index, group in enumerate(values):
+        first = group.conclusions[0]
+        head = _dataclasses.replace(group, conclusions=(_conclusion_head(first),))
+        include = walk.include(m.GroupsPart(index, len(values), (head,)))
+        primary = _conclusion_nested(walk, first)
+        tail = _conclusions(walk, group.conclusions, group.question, start=1)
+        if include:
+            result.append(_dataclasses.replace(group, conclusions=(primary, *tail)))
+    return tuple(result)
+
+
+def _historical(walk: _Walk, values: tuple[m.HistoricalConclusion, ...]) -> tuple[m.HistoricalConclusion, ...]:
+    result = []
+    for index, value in enumerate(values):
+        head = _dataclasses.replace(value, evidence=())
+        include = walk.include(m.HistoricalPart(index, len(values), (head,)))
+        evidence = _take(walk, value.evidence, lambda items: m.EvidenceRefsPart(value.ref, 0, len(items), items))
+        if include:
+            result.append(_dataclasses.replace(value, evidence=evidence))
+    return tuple(result)
+
+
+def _audit_head(value: m.AuditConclusion, *, live_nested: bool) -> m.AuditConclusion:
+    content = value.content
+    if isinstance(content, m.SupportedAuditContent):
+        qualification = content.qualification
+        if live_nested and isinstance(qualification, m.SupportQualification):
+            qualification = _support_head(qualification)
+        content = _dataclasses.replace(content, evidence=(), qualification=qualification)
+    return _dataclasses.replace(value, content=content, basis=())
+
+
+def _audit_nested(walk: _Walk, value: m.AuditConclusion, *, live_nested: bool) -> m.AuditConclusion:
+    content = value.content
+    if isinstance(content, m.SupportedAuditContent):
+        evidence = _take(walk, content.evidence, lambda items: m.EvidenceRefsPart(value.ref, 0, len(items), items))
+        qualification = content.qualification
+        if live_nested and isinstance(qualification, m.SupportQualification):
+            qualification = _support_nested(walk, qualification, (value.ref,))
+        content = _dataclasses.replace(content, evidence=evidence, qualification=qualification)
+    basis = _take(walk, value.basis, lambda items: m.AuditBasisPart(value.ref, 0, len(items), items))
+    return _dataclasses.replace(value, content=content, basis=basis)
+
+
+def _audits(walk: _Walk, values: tuple[m.AuditConclusion, ...], *, live_nested: bool) -> tuple[m.AuditConclusion, ...]:
+    result = []
+    for index, value in enumerate(values):
+        head = _audit_head(value, live_nested=live_nested)
+        part: m.ResultPart = (
+            m.AuditConclusionsPart(index, len(values), (head,))
+            if live_nested else m.PriorConclusionsPart(index, len(values), (head,))
         )
-    if isinstance(result, m.UnderstandingRecorded):
-        result = _dataclasses.replace(
-            result,
-            revision_effects=take(result.revision_effects),
-            challenge_dispositions=take(result.challenge_dispositions),
+        include = walk.include(part)
+        nested = _audit_nested(walk, value, live_nested=live_nested)
+        if include:
+            result.append(nested)
+    return tuple(result)
+
+
+def _verification_head(value: m.VerificationView) -> m.VerificationView:
+    qualification = value.qualification
+    if isinstance(qualification, m.VerificationQualification):
+        qualification = _dataclasses.replace(qualification, observations=(), limitations=())
+    return _dataclasses.replace(value, observations=(), environment_limitations=(), qualification=qualification)
+
+
+def _verification_qualification(walk: _Walk, value: m.VerificationQualification, parent: m.VerificationRunId) -> m.VerificationQualification:
+    observations = []
+    for index, item in enumerate(value.observations):
+        head = _dataclasses.replace(item, evaluation=_support_head(item.evaluation))
+        include = walk.include(m.ObservationQualificationsPart(parent, index, len(value.observations), (head,)))
+        evaluated = _support_nested(walk, item.evaluation, (parent, item.observation_id))
+        if include:
+            observations.append(_dataclasses.replace(item, evaluation=evaluated))
+    limitations = _take(walk, value.limitations, lambda items: m.LimitationsPart((parent,), 0, len(items), items))
+    return _dataclasses.replace(value, observations=tuple(observations), limitations=limitations)
+
+
+def _verification_nested(walk: _Walk, value: m.VerificationView) -> m.VerificationView:
+    parent = value.facts.run_id
+    observations = _take(walk, value.observations, lambda items: m.VerificationObservationsPart(parent, 0, len(items), items))
+    limitations = _take(walk, value.environment_limitations, lambda items: m.EnvironmentLimitationsPart(parent, 0, len(items), items))
+    qualification = value.qualification
+    if isinstance(qualification, m.VerificationQualification):
+        qualification = _verification_qualification(walk, qualification, parent)
+    return _dataclasses.replace(value, observations=observations, environment_limitations=limitations, qualification=qualification)
+
+
+def _verifications(walk: _Walk, values: tuple[m.VerificationView, ...], collection: m.DeliveryCollection) -> tuple[m.VerificationView, ...]:
+    result = []
+    for index, value in enumerate(values):
+        head = _verification_head(value)
+        part: m.ResultPart
+        if collection is m.DeliveryCollection.VERIFICATION:
+            part = m.VerificationPart(index, len(values), (head,))
+        elif collection is m.DeliveryCollection.VERIFICATION_HISTORY:
+            part = m.VerificationHistoryPart(index, len(values), (head,))
+        else:
+            part = m.VerificationRunsPart(index, len(values), (head,))
+        include = walk.include(part)
+        nested = _verification_nested(walk, value)
+        if include:
+            result.append(nested)
+    return tuple(result)
+
+
+def _resolution_head(value: m.ChallengeResolutionView) -> m.ChallengeResolutionView:
+    return _dataclasses.replace(value, conclusions=(), withdrawn=(), evidence=())
+
+
+def _resolution_nested(walk: _Walk, value: m.ChallengeResolutionView, parent: m.AcceptedChallengeDispositionRef) -> m.ChallengeResolutionView:
+    conclusions = _take(walk, value.conclusions, lambda items: m.ResolutionConclusionsPart(parent, 0, len(items), items))
+    withdrawn = _take(walk, value.withdrawn, lambda items: m.ResolutionWithdrawnPart(parent, 0, len(items), items))
+    evidence = _take(walk, value.evidence, lambda items: m.ResolutionEvidencePart(parent, 0, len(items), items))
+    return _dataclasses.replace(value, conclusions=conclusions, withdrawn=withdrawn, evidence=evidence)
+
+
+def _dispositions(walk: _Walk, values: tuple[m.AcceptedChallengeDisposition, ...], parent: m.ChallengeId | None = None) -> tuple[m.AcceptedChallengeDisposition, ...]:
+    result: list[m.AcceptedChallengeDisposition] = []
+    for index, value in enumerate(values):
+        head: m.AcceptedChallengeDisposition = value
+        if isinstance(value, m.AcceptedResolvedChallengeDisposition):
+            head = _dataclasses.replace(value, resolution=_resolution_head(value.resolution))
+        part: m.ResultPart = (
+            m.AcceptedChallengeDispositionsPart(index, len(values), (head,))
+            if parent is None else m.ChallengeDispositionsPart(parent, index, len(values), (head,))
         )
-    elif isinstance(result, m.FunctionalPyramidRecorded):
-        result = _dataclasses.replace(
-            result,
-            participation_effects=take(result.participation_effects),
-        )
-    selected_surfaces = []
-    surfaces = (
-        result.surfaces if isinstance(result, m.Changed) else result.dependent_effects
-    )
-    for surface in surfaces:
-        if remaining == 0:
+        include = walk.include(part)
+        if isinstance(value, m.AcceptedResolvedChallengeDisposition):
+            coordinate = m.AcceptedChallengeDispositionRef(value.challenge_id, value.decision.challenge_revision)
+            value = _dataclasses.replace(value, resolution=_resolution_nested(walk, value.resolution, coordinate))
+        if include:
+            result.append(value)
+    return tuple(result)
+
+
+def _challenge_head(value: m.ChallengeView) -> m.ChallengeView:
+    return _dataclasses.replace(value, target_conclusions=(), evidence=(), dispositions=(),
+        resolution=None if value.resolution is None else _resolution_head(value.resolution))
+
+
+def _challenge_nested(walk: _Walk, value: m.ChallengeView) -> m.ChallengeView:
+    parent = value.facts.challenge_id
+    targets = _take(walk, value.target_conclusions, lambda items: m.ChallengeTargetsPart(parent, 0, len(items), items))
+    evidence = _take(walk, value.evidence, lambda items: m.ChallengeEvidencePart(parent, 0, len(items), items))
+    dispositions = _dispositions(walk, value.dispositions, parent)
+    resolution = value.resolution
+    if resolution is not None:
+        resolution = _resolution_nested(walk, resolution, m.AcceptedChallengeDispositionRef(parent, value.facts.challenge_revision))
+    return _dataclasses.replace(value, target_conclusions=targets, evidence=evidence, dispositions=dispositions, resolution=resolution)
+
+
+def _challenges(walk: _Walk, values: tuple[m.ChallengeView, ...]) -> tuple[m.ChallengeView, ...]:
+    result = []
+    for index, value in enumerate(values):
+        include = walk.include(m.ChallengesPart(index, len(values), (_challenge_head(value),)))
+        nested = _challenge_nested(walk, value)
+        if include:
+            result.append(nested)
+    return tuple(result)
+
+
+def _governance(walk: _Walk, result: m.Answer | m.Gap) -> m.FunctionalPyramidView | m.FunctionalPyramidUnavailable | m.FunctionalPyramidParticipation:
+    view = result.functional_pyramid
+    if not isinstance(view, m.FunctionalPyramidView):
+        return view
+    placements = _take(walk, view.placements, lambda items: m.PlacementsPart(0, len(items), items, parent=result.surface))
+    unresolved = _take(walk, view.unresolved, lambda items: m.UnresolvedPart(0, len(items), items, parent=result.surface))
+    incomplete = placements != view.placements or unresolved != view.unresolved
+    if not incomplete:
+        return view
+    return _dataclasses.replace(view, placements=placements, unresolved=unresolved, truncated=True,
+        omitted=("governance collection continues in the enclosing selection",))
+
+
+def _status(walk: _Walk, status: m.SurfaceStatus) -> m.SurfaceStatus:
+    parent = status.subject
+    pending = _take(walk, status.pending_refs, lambda items: m.PendingRefsPart(parent, 0, len(items), items))
+    stale = _take(walk, status.stale_refs, lambda items: m.StaleRefsPart(parent, 0, len(items), items))
+    descendants = _take(walk, status.descendants, lambda items: m.DescendantsPart(parent, 0, len(items), items))
+    return _dataclasses.replace(status, pending_refs=pending, stale_refs=stale, descendants=descendants,
+        partial=pending != status.pending_refs or stale != status.stale_refs or descendants != status.descendants)
+
+
+def _answer(walk: _Walk, value: m.Answer, history: tuple[m.VerificationView, ...]) -> m.Answer:
+    conclusions = _conclusions(walk, value.conclusions)
+    groups = _groups(walk, value.groups)
+    gaps = _take(walk, value.gaps, lambda items: m.GapsPart(0, len(items), items))
+    governance = _governance(walk, value)
+    status = _status(walk, value.status)
+    verification = _verifications(walk, value.verification, m.DeliveryCollection.VERIFICATION)
+    _verifications(walk, history, m.DeliveryCollection.VERIFICATION_HISTORY)
+    return _dataclasses.replace(value, conclusions=conclusions, groups=groups, gaps=gaps,
+        status=status, functional_pyramid=governance, verification=verification)
+
+
+def _gap(walk: _Walk, value: m.Gap) -> m.Gap:
+    historical = _historical(walk, value.historical)
+    changed_evidence = _take(walk, value.changed_evidence, lambda items: m.ChangedEvidencePart(0, len(items), items))
+    missing = _take(walk, value.missing, lambda items: m.MissingPart(0, len(items), items))
+    source_pointers = _take(walk, value.source_pointers, lambda items: m.SourcePointersPart(0, len(items), items))
+    governance = _governance(walk, value)
+    status = _status(walk, value.status)
+    return _dataclasses.replace(value, historical=historical, changed_evidence=changed_evidence,
+        missing=missing, source_pointers=source_pointers, functional_pyramid=governance, status=status)
+
+
+def _snapshot(walk: _Walk, value: m.RetrievedUnderstanding) -> m.RetrievedUnderstanding:
+    conclusions = _audits(walk, value.conclusions, live_nested=True)
+    gaps = _take(walk, value.gaps, lambda items: m.GapsPart(0, len(items), items))
+    challenges = _challenges(walk, value.challenges)
+    curations = _take(walk, value.curations, lambda items: m.CurationsPart(0, len(items), items))
+    return _dataclasses.replace(value, conclusions=conclusions, gaps=gaps, challenges=challenges, curations=curations)
+
+
+def _historical_receipt(walk: _Walk, effect: m.HistoricalAcceptanceDetailUnavailable, parent: m.ReceiptRetrievalSelector) -> m.HistoricalAcceptanceDetailUnavailable:
+    versions = _take(walk, effect.understanding_versions, lambda items: m.HistoricalUnderstandingVersionsPart(parent, 0, len(items), items))
+    runs = _take(walk, effect.verification_run_ids, lambda items: m.HistoricalVerificationRunIdsPart(parent, 0, len(items), items))
+    challenges = _take(walk, effect.challenge_ids, lambda items: m.HistoricalChallengeIdsPart(parent, 0, len(items), items))
+    refs = _take(walk, effect.dependent_effect_refs, lambda items: m.DependentEffectRefsPart((parent,), 0, len(items), items))
+    return _dataclasses.replace(effect, understanding_versions=versions, verification_run_ids=runs, challenge_ids=challenges, dependent_effect_refs=refs)
+
+
+def _receipt(walk: _Walk, value: m.RetrievedReceipt) -> m.RetrievedReceipt:
+    effect = value.accepted_effect
+    parent = value.receipt_selector
+    if isinstance(effect, m.AcceptedVerificationReceipt):
+        effect = _dataclasses.replace(effect, verification_runs=_verifications(walk, effect.verification_runs, m.DeliveryCollection.VERIFICATION_RUNS))
+    elif isinstance(effect, m.AcceptedUnderstandingReceipt):
+        revisions = _take(walk, effect.revision_effects, lambda items: m.AcceptedRevisionEffectsPart(0, len(items), items))
+        dispositions = _dispositions(walk, effect.challenge_dispositions)
+        dependencies = _take(walk, effect.dependency_effects.effects, lambda items: m.AcceptedDependencyEffectsPart((parent,), 0, len(items), items))
+        effect = _dataclasses.replace(effect, revision_effects=revisions, challenge_dispositions=dispositions,
+            dependency_effects=m.AcceptedDependencyEffects(dependencies))
+    elif isinstance(effect, m.AcceptedChallengeReceipt):
+        effect = _dataclasses.replace(effect, target_conclusions=_take(walk, effect.target_conclusions, lambda items: m.ChallengeTargetsPart(parent, 0, len(items), items)))
+    elif isinstance(effect, m.HistoricalAcceptanceDetailUnavailable):
+        effect = _historical_receipt(walk, effect, parent)
+    return _dataclasses.replace(value, accepted_effect=effect)
+
+
+def _project_ordinary(walk: _Walk, result: OrdinaryResult, history: tuple[m.VerificationView, ...]) -> OrdinaryResult:
+    if isinstance(result, m.Answer):
+        return _answer(walk, result, history)
+    if isinstance(result, m.Gap):
+        return _gap(walk, result)
+    if isinstance(result, m.RetrievedUnderstanding):
+        return _snapshot(walk, result)
+    if isinstance(result, m.RetrievedReceipt):
+        return _receipt(walk, result)
+    candidates = _take(walk, result.candidates, lambda items: m.AmbiguousCandidatesPart(0, len(items), items))
+    return _dataclasses.replace(result, candidates=candidates)
+
+
+def collections(result: OrdinaryResult, history: tuple[m.VerificationView, ...]) -> tuple[m.ResultPart, ...]:
+    walk = _Walk(None)
+    _project_ordinary(walk, result, history)
+    return tuple(walk.parts)
+
+
+def ordinary_limits(result: OrdinaryResult, parts: tuple[m.ResultPart, ...]) -> tuple[int, int]:
+    """Require one complete usable primary Answer conclusion; defer older history."""
+    minimum = 2 if isinstance(result, m.AmbiguousSurface) else int(bool(parts))
+    if isinstance(result, m.Answer):
+        for part in parts[1:]:
+            if not isinstance(part, (m.EvidenceRefsPart, m.SupportFindingsPart, m.LimitationsPart)):
+                break
+            minimum += len(part.items)
+    maximum = 0
+    for part in parts:
+        if isinstance(part, m.VerificationHistoryPart):
             break
-        conclusions = take(surface.conclusions)
-        if not surface.conclusions:
-            remaining -= 1
-        selected_surfaces.append(_dataclasses.replace(surface, conclusions=conclusions))
-    contexts = _contexts_for_owners(
-        result.reestablishment_contexts,
-        {
-            surface.surface.repository_id
-            for surface in selected_surfaces
-            if any(map(_actionable, surface.conclusions))
-        },
-    )
+        maximum += len(part.items)
+    return minimum, maximum
+
+
+def initial_prefix(result: OrdinaryResult, count: int, selection_id: str, cursor: str, omitted: tuple[str, ...]) -> OrdinaryResult:
+    marked = _dataclasses.replace(result, selection_id=selection_id, continuation=cursor, omitted=omitted, truncated=True)
+    return _project_ordinary(_Walk(count), marked, ())
+
+
+def _surfaces(walk: _Walk, values: tuple[m.ChangedSurface, ...]) -> tuple[m.ChangedSurface, ...]:
+    selected = []
+    for index, surface in enumerate(values):
+        head = _dataclasses.replace(surface, conclusions=surface.conclusions[:1])
+        include = walk.include(m.AffectedSurfacesPart(index, len(values), (head,)))
+        tail = surface.conclusions[1:]
+        if tail:
+            tail = tail[:walk.include(m.AffectedConclusionsPart(surface.surface, 1, len(surface.conclusions), tail))]
+        if include:
+            selected.append(_dataclasses.replace(surface, conclusions=surface.conclusions[:1] + tail))
+    return tuple(selected)
+
+
+def _project_effect(walk: _Walk, result: EffectResult) -> EffectResult:
+    if isinstance(result, m.Challenged):
+        prior = _audits(walk, result.prior_conclusions, live_nested=False)
+        challenge = _challenge_nested(walk, result.challenge)
+        return _dataclasses.replace(result, prior_conclusions=prior, challenge=challenge)
+    if isinstance(result, m.UnderstandingRecorded):
+        result = _dataclasses.replace(result,
+            revision_effects=_take(walk, result.revision_effects, lambda items: m.RecordedRevisionEffectsPart(0, len(items), items)),
+            challenge_dispositions=_dispositions(walk, result.challenge_dispositions))
+    elif isinstance(result, m.FunctionalPyramidRecorded):
+        result = _dataclasses.replace(result, participation_effects=_take(walk, result.participation_effects, lambda items: m.ParticipationEffectsPart(0, len(items), items)))
+    surfaces = _surfaces(walk, result.surfaces if isinstance(result, m.Changed) else result.dependent_effects)
+    contexts = _contexts_for_owners(result.reestablishment_contexts,
+        {surface.surface.repository_id for surface in surfaces if any(map(_actionable, surface.conclusions))})
     if isinstance(result, m.Changed):
-        return _dataclasses.replace(
-            result,
-            surfaces=tuple(selected_surfaces),
-            reestablishment_contexts=contexts,
-            selection_id=selection_id,
-            continuation=cursor,
-            omitted=omitted,
-            truncated=True,
-        )
-    return _dataclasses.replace(
-        result,
-        dependent_effects=tuple(selected_surfaces),
-        reestablishment_contexts=contexts,
-        selection_id=selection_id,
-        continuation=cursor,
-        omitted=omitted,
-        truncated=True,
-    )
+        return _dataclasses.replace(result, surfaces=surfaces, reestablishment_contexts=contexts)
+    return _dataclasses.replace(result, dependent_effects=surfaces, reestablishment_contexts=contexts)
+
+
+def effect_collections(result: EffectResult) -> tuple[m.ResultPart, ...]:
+    walk = _Walk(None)
+    _project_effect(walk, result)
+    return tuple(walk.parts)
+
+
+def effect_prefix(result: EffectResult, count: int, selection_id: str, cursor: str, omitted: tuple[str, ...]) -> EffectResult:
+    marked = _dataclasses.replace(result, selection_id=selection_id, continuation=cursor, omitted=omitted, truncated=True)
+    return _project_effect(_Walk(count), marked)

@@ -421,8 +421,7 @@ class ContinuationService:
             binding,
         )
         cursor_id = server_cursor_id()
-        maximum = _total(selection) - len(history)
-        minimum = 2 if isinstance(result, m.AmbiguousSurface) else int(bool(maximum))
+        minimum, maximum = _ordinary.ordinary_limits(result, parts)
 
         def candidate(count: int) -> _ordinary.OrdinaryResult:
             return _ordinary.initial_prefix(

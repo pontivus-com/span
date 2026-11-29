@@ -10,10 +10,10 @@ import datetime as _datetime
 import enum as _enum
 from dataclasses import dataclass as _dataclass
 
-from span.core.model.answers import ResultKind
+from span.core.model.answers import ResultKind, SupportParent, support_parent_valid
 from span.core.model.investigation import InvestigationContextRef
-from span.core.model.surfaces import AcceptedDependencyEffect, ChangeReason, SurfaceKey
-from span.core.model.understanding import ReceiptRetrievalSelector
+from span.core.model.surfaces import AcceptedDependencyEffect, ChangeReason, SurfaceKey, StatusSubject, SurfaceStatusSubject, QuestionStatusSubject, UnderstandingStatusSubject
+from span.core.model.understanding import AcceptedChallengeDispositionRef, ReceiptRetrievalSelector
 from span.core.model.commands import AskRequest
 from span.core.model.functional_pyramid import (
     FunctionalPyramidCandidateSelector,
@@ -46,6 +46,22 @@ class DeliveryCollection(_enum.Enum):
     ACCEPTED_DEPENDENCY_EFFECTS = "accepted_dependency_effects"
     DEPENDENT_EFFECT_REFS = "dependent_effect_refs"
     VERIFICATION_HISTORY = "verification_history"
+    EVIDENCE_REFS = "evidence_refs"
+    AUDIT_BASIS = "audit_basis"
+    VERIFICATION_OBSERVATIONS = "verification_observations"
+    ENVIRONMENT_LIMITATIONS = "environment_limitations"
+    OBSERVATION_QUALIFICATIONS = "observation_qualifications"
+    SUPPORT_FINDINGS = "support_findings"
+    LIMITATIONS = "limitations"
+    CHALLENGE_DISPOSITIONS = "challenge_dispositions"
+    RESOLUTION_CONCLUSIONS = "resolution_conclusions"
+    RESOLUTION_WITHDRAWN = "resolution_withdrawn"
+    RESOLUTION_EVIDENCE = "resolution_evidence"
+    VERIFICATION_RUNS = "verification_runs"
+    ACCEPTED_REVISION_EFFECTS = "accepted_revision_effects"
+    HISTORICAL_UNDERSTANDING_VERSIONS = "historical_understanding_versions"
+    HISTORICAL_VERIFICATION_RUN_IDS = "historical_verification_run_ids"
+    HISTORICAL_CHALLENGE_IDS = "historical_challenge_ids"
     RECORDED_REVISION_EFFECTS = "recorded_revision_effects"
     ACCEPTED_CHALLENGE_DISPOSITIONS = "accepted_challenge_dispositions"
     AFFECTED_SURFACES = "affected_surfaces"
@@ -155,23 +171,55 @@ class DeliveryRange:
     collection: DeliveryCollection
     start: int
     count: int
-    parent: str | SurfaceKey | ChallengeId | None = None
+    parent: str | SurfaceKey | ChallengeId | ConclusionRevisionRef | VerificationRunId | SupportParent | AcceptedChallengeDispositionRef | ReceiptRetrievalSelector | StatusSubject | None = None
 
     def __post_init__(self) -> None:
         _require_non_negative_int("range start", self.start)
         if self.count <= 0:
             raise ValueError("delivery range must advance")
-        if self.collection is DeliveryCollection.GROUP_CONCLUSIONS:
-            valid = isinstance(self.parent, str) and bool(self.parent)
-        elif self.collection is DeliveryCollection.AFFECTED_CONCLUSIONS:
-            valid = isinstance(self.parent, SurfaceKey)
-        elif self.collection in (
-            DeliveryCollection.CHALLENGE_TARGETS,
-            DeliveryCollection.CHALLENGE_EVIDENCE,
+        collection = self.collection
+        parent = self.parent
+        if collection is DeliveryCollection.GROUP_CONCLUSIONS:
+            valid = isinstance(parent, str) and bool(parent)
+        elif collection is DeliveryCollection.AFFECTED_CONCLUSIONS:
+            valid = isinstance(parent, SurfaceKey)
+        elif collection in (DeliveryCollection.PLACEMENTS, DeliveryCollection.UNRESOLVED):
+            valid = parent is None or isinstance(parent, SurfaceKey)
+        elif collection in (
+            DeliveryCollection.PENDING_REFS, DeliveryCollection.STALE_REFS,
+            DeliveryCollection.DESCENDANTS,
         ):
-            valid = isinstance(self.parent, ChallengeId)
+            valid = isinstance(parent, (SurfaceStatusSubject, QuestionStatusSubject, UnderstandingStatusSubject))
+        elif collection is DeliveryCollection.CHALLENGE_TARGETS:
+            valid = isinstance(parent, (ChallengeId, ReceiptRetrievalSelector))
+        elif collection in (DeliveryCollection.CHALLENGE_EVIDENCE, DeliveryCollection.CHALLENGE_DISPOSITIONS):
+            valid = isinstance(parent, ChallengeId)
+        elif collection in (DeliveryCollection.EVIDENCE_REFS, DeliveryCollection.AUDIT_BASIS):
+            valid = isinstance(parent, ConclusionRevisionRef)
+        elif collection in (
+            DeliveryCollection.VERIFICATION_OBSERVATIONS, DeliveryCollection.ENVIRONMENT_LIMITATIONS,
+            DeliveryCollection.OBSERVATION_QUALIFICATIONS,
+        ):
+            valid = isinstance(parent, VerificationRunId)
+        elif collection in (DeliveryCollection.SUPPORT_FINDINGS, DeliveryCollection.LIMITATIONS):
+            valid = isinstance(parent, tuple) and support_parent_valid(
+                parent, run_allowed=collection is DeliveryCollection.LIMITATIONS
+            )
+        elif collection in (
+            DeliveryCollection.RESOLUTION_CONCLUSIONS, DeliveryCollection.RESOLUTION_WITHDRAWN,
+            DeliveryCollection.RESOLUTION_EVIDENCE,
+        ):
+            valid = isinstance(parent, AcceptedChallengeDispositionRef)
+        elif collection in (
+            DeliveryCollection.HISTORICAL_UNDERSTANDING_VERSIONS,
+            DeliveryCollection.HISTORICAL_VERIFICATION_RUN_IDS,
+            DeliveryCollection.HISTORICAL_CHALLENGE_IDS,
+            DeliveryCollection.ACCEPTED_DEPENDENCY_EFFECTS,
+            DeliveryCollection.DEPENDENT_EFFECT_REFS,
+        ):
+            valid = parent is None or isinstance(parent, ReceiptRetrievalSelector)
         else:
-            valid = self.parent is None
+            valid = parent is None
         if not valid:
             raise ValueError("delivery range has the wrong parent")
 
@@ -195,6 +243,7 @@ class OrdinaryReadBinding:
             ResultKind.GAP,
             ResultKind.AMBIGUOUS_SURFACE,
             ResultKind.RETRIEVED_UNDERSTANDING,
+            ResultKind.RETRIEVED_RECEIPT,
         ):
             raise ValueError("ordinary read binding has an unsupported result")
         if len(set(self.history_run_ids)) != len(self.history_run_ids):
@@ -313,10 +362,11 @@ class DeliveryPosition:
     collection: DeliveryCollection
     offset: int
     state_fingerprint: ContentDigest
-    parent: str | SurfaceKey | ChallengeId | None = None
+    parent: str | SurfaceKey | ChallengeId | ConclusionRevisionRef | VerificationRunId | SupportParent | AcceptedChallengeDispositionRef | ReceiptRetrievalSelector | StatusSubject | None = None
 
     def __post_init__(self) -> None:
         _require_non_negative_int("delivery offset", self.offset)
+        DeliveryRange(self.collection, self.offset, 1, self.parent)
 
 
 def delivery_extents(

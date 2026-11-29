@@ -89,9 +89,9 @@ class UnderstandService:
         effect = receipt.accepted_effect
         accepted_effect: (
             m.AcceptedVerificationReceipt
-            | m.AcceptedUnderstandingEffect
+            | m.AcceptedUnderstandingReceipt
             | m.AcceptedSurfaceEffect
-            | m.AcceptedChallengeOpeningEffect
+            | m.AcceptedChallengeReceipt
             | m.HistoricalAcceptanceDetailUnavailable
         )
         if isinstance(effect, m.AcceptedVerificationEffect):
@@ -109,6 +109,31 @@ class UnderstandService:
                     failure="retained verification detail is currently unavailable",
                     recovery="restore repository availability and retrieve the receipt",
                 )
+        elif isinstance(effect, m.AcceptedUnderstandingEffect):
+            try:
+                dispositions = tuple(
+                    m.accepted_challenge_disposition(
+                        coordinate.challenge_id,
+                        next(record for record in self._store.get_challenge(
+                            coordinate.challenge_id.value
+                        ).dispositions if record.challenge_revision == coordinate.challenge_revision),
+                    )
+                    for coordinate in effect.challenge_dispositions
+                )
+            except (StopIteration, OSError) + self._store.operational_errors:
+                return m.Unavailable(
+                    "ask", "exact accepted challenge disposition is unavailable",
+                    "restore the retained disposition and retrieve the receipt",
+                )
+            accepted_effect = m.AcceptedUnderstandingReceipt(
+                effect.understanding_id, effect.version, effect.revision_effects,
+                dispositions, effect.dependency_effects,
+            )
+        elif isinstance(effect, m.AcceptedChallengeOpeningEffect):
+            accepted_effect = m.AcceptedChallengeReceipt(
+                effect.challenge_id, effect.challenge_revision, effect.understanding_id,
+                effect.target_version, effect.target_conclusions,
+            )
         else:
             accepted_effect = effect
         return m.RetrievedReceipt(

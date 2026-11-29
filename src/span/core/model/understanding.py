@@ -794,6 +794,28 @@ class AcceptedVerificationReceipt:
 
 
 @_dataclass(frozen=True)
+class AcceptedUnderstandingReceipt:
+    """Exact accepted understanding audit, resolving retained disposition facts."""
+
+    understanding_id: UnderstandingId
+    version: UnderstandingVersionNumber
+    revision_effects: tuple[AcceptedRevisionEffect, ...]
+    challenge_dispositions: tuple[AcceptedChallengeDisposition, ...]
+    dependency_effects: AcceptedDependencyEffects
+
+
+@_dataclass(frozen=True)
+class AcceptedChallengeReceipt:
+    """Exact opening identity and separately deliverable recorded target membership."""
+
+    challenge_id: ChallengeId
+    challenge_revision: ChallengeRevision
+    understanding_id: UnderstandingId
+    target_version: UnderstandingVersionNumber
+    target_conclusions: tuple[ConclusionRevisionRef, ...]
+
+
+@_dataclass(frozen=True)
 class RetrievedReceipt:
     """Public immutable acceptance audit; replay internals stay private."""
 
@@ -801,14 +823,25 @@ class RetrievedReceipt:
     committed_at: _datetime.datetime
     accepted_effect: (
         AcceptedVerificationReceipt
-        | AcceptedUnderstandingEffect
+        | AcceptedUnderstandingReceipt
         | AcceptedSurfaceEffect
-        | AcceptedChallengeOpeningEffect
+        | AcceptedChallengeReceipt
         | HistoricalAcceptanceDetailUnavailable
     )
 
+    selection_id: str | None = None
+    continuation: str | None = None
+    omitted: tuple[str, ...] = ()
+    truncated: bool = False
+
     def __post_init__(self) -> None:
         _require_aware("RetrievedReceipt.committed_at", self.committed_at)
+        if (
+            self.truncated != bool(self.selection_id)
+            or self.truncated != bool(self.continuation)
+            or self.truncated != bool(self.omitted)
+        ):
+            raise ValueError("partial receipt requires bound delivery")
 
 
 @_dataclass(frozen=True)

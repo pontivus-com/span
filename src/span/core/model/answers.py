@@ -41,6 +41,9 @@ from span.core.model.investigation import (
 )
 from span.core.model.primitives import (
     ChallengeId,
+    SourceObservationId,
+    VerificationRunId,
+    UnderstandingVersionRef,
     ConclusionRevisionRef,
     EvidenceRef,
     EvidenceScope,
@@ -50,6 +53,9 @@ from span.core.model.primitives import (
 )
 from span.core.model.support import (
     SupportQualification,
+    SupportFinding,
+    SupportBasis,
+    ObservationQualification,
     VerificationView,
 )
 from span.core.model.surfaces import (
@@ -58,12 +64,15 @@ from span.core.model.surfaces import (
     SurfaceKey,
     SurfaceReference,
     SurfaceStatus,
+    StatusSubject,
     PendingConclusionRef,
     StaleConclusionRef,
     SurfaceStatusSummary,
 )
 from span.core.model.understanding import (
     AcceptedChallengeDisposition,
+    AcceptedChallengeDispositionRef,
+    AcceptedRevisionEffect,
     AuditConclusion,
     ChallengeView,
     CurationDisposition,
@@ -456,6 +465,8 @@ class PlacementsPart:
     total: int
     items: tuple[FunctionalPyramidPlacementView, ...]
 
+    parent: SurfaceKey | None = None
+
     def __post_init__(self) -> None:
         _validate_part(self.start, self.total, len(self.items))
 
@@ -465,6 +476,8 @@ class UnresolvedPart:
     start: int
     total: int
     items: tuple[FunctionalPyramidPublicFinding, ...]
+
+    parent: SurfaceKey | None = None
 
     def __post_init__(self) -> None:
         _validate_part(self.start, self.total, len(self.items))
@@ -521,7 +534,7 @@ class ParticipationEffectsPart:
 
 
 def _validate_receipt_part(
-    parent: tuple[FunctionalPyramidReceiptSelector, ...],
+    parent: tuple[FunctionalPyramidReceiptSelector | ReceiptRetrievalSelector, ...],
     start: int,
     total: int,
     count: int,
@@ -533,7 +546,7 @@ def _validate_receipt_part(
 
 @_dataclass(frozen=True)
 class AcceptedDependencyEffectsPart:
-    parent: tuple[FunctionalPyramidReceiptSelector, ...]
+    parent: tuple[FunctionalPyramidReceiptSelector | ReceiptRetrievalSelector, ...]
     start: int
     total: int
     items: tuple[AcceptedDependencyEffect, ...]
@@ -544,7 +557,7 @@ class AcceptedDependencyEffectsPart:
 
 @_dataclass(frozen=True)
 class DependentEffectRefsPart:
-    parent: tuple[FunctionalPyramidReceiptSelector, ...]
+    parent: tuple[FunctionalPyramidReceiptSelector | ReceiptRetrievalSelector, ...]
     start: int
     total: int
     items: tuple[ConclusionRevisionRef, ...]
@@ -659,6 +672,7 @@ class SourcePointersPart:
 
 @_dataclass(frozen=True)
 class PendingRefsPart:
+    parent: StatusSubject
     start: int
     total: int
     items: tuple[PendingConclusionRef, ...]
@@ -669,6 +683,7 @@ class PendingRefsPart:
 
 @_dataclass(frozen=True)
 class StaleRefsPart:
+    parent: StatusSubject
     start: int
     total: int
     items: tuple[StaleConclusionRef, ...]
@@ -679,6 +694,7 @@ class StaleRefsPart:
 
 @_dataclass(frozen=True)
 class DescendantsPart:
+    parent: StatusSubject
     start: int
     total: int
     items: tuple[SurfaceStatusSummary, ...]
@@ -790,7 +806,7 @@ class PriorConclusionsPart:
 
 @_dataclass(frozen=True)
 class ChallengeTargetsPart:
-    parent: ChallengeId
+    parent: ChallengeId | ReceiptRetrievalSelector
     start: int
     total: int
     items: tuple[ConclusionRevisionRef, ...]
@@ -810,7 +826,216 @@ class ChallengeEvidencePart:
         _validate_part(self.start, self.total, len(self.items))
 
 
+SupportParent = tuple[ConclusionRevisionRef | VerificationRunId | SourceObservationId, ...]
+
+
+def support_parent_valid(parent: SupportParent, *, run_allowed: bool = False) -> bool:
+    if len(parent) == 1:
+        return isinstance(parent[0], ConclusionRevisionRef) or (
+            run_allowed and isinstance(parent[0], VerificationRunId)
+        )
+    return (
+        len(parent) == 2
+        and isinstance(parent[0], VerificationRunId)
+        and isinstance(parent[1], SourceObservationId)
+    )
+
+
+@_dataclass(frozen=True)
+class EvidenceRefsPart:
+    parent: ConclusionRevisionRef
+    start: int
+    total: int
+    items: tuple[EvidenceRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AuditBasisPart:
+    parent: ConclusionRevisionRef
+    start: int
+    total: int
+    items: tuple[SupportBasis, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class VerificationObservationsPart:
+    parent: VerificationRunId
+    start: int
+    total: int
+    items: tuple[SourceObservationId, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class EnvironmentLimitationsPart:
+    parent: VerificationRunId
+    start: int
+    total: int
+    items: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ObservationQualificationsPart:
+    parent: VerificationRunId
+    start: int
+    total: int
+    items: tuple[ObservationQualification, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class SupportFindingsPart:
+    parent: SupportParent
+    start: int
+    total: int
+    items: tuple[SupportFinding, ...]
+
+    def __post_init__(self) -> None:
+        if not support_parent_valid(self.parent):
+            raise ValueError("invalid qualification parent")
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class LimitationsPart:
+    parent: SupportParent
+    start: int
+    total: int
+    items: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not support_parent_valid(self.parent, run_allowed=True):
+            raise ValueError("invalid qualification parent")
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ChallengeDispositionsPart:
+    parent: ChallengeId
+    start: int
+    total: int
+    items: tuple[AcceptedChallengeDisposition, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ResolutionConclusionsPart:
+    parent: AcceptedChallengeDispositionRef
+    start: int
+    total: int
+    items: tuple[ConclusionRevisionRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ResolutionWithdrawnPart:
+    parent: AcceptedChallengeDispositionRef
+    start: int
+    total: int
+    items: tuple[ConclusionRevisionRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ResolutionEvidencePart:
+    parent: AcceptedChallengeDispositionRef
+    start: int
+    total: int
+    items: tuple[EvidenceRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class VerificationRunsPart:
+    start: int
+    total: int
+    items: tuple[VerificationView, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AcceptedRevisionEffectsPart:
+    start: int
+    total: int
+    items: tuple[AcceptedRevisionEffect, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class HistoricalUnderstandingVersionsPart:
+    parent: ReceiptRetrievalSelector
+    start: int
+    total: int
+    items: tuple[UnderstandingVersionRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class HistoricalVerificationRunIdsPart:
+    parent: ReceiptRetrievalSelector
+    start: int
+    total: int
+    items: tuple[VerificationRunId, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class HistoricalChallengeIdsPart:
+    parent: ReceiptRetrievalSelector
+    start: int
+    total: int
+    items: tuple[ChallengeId, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
 ResultPart = _typing.Union[
+    EvidenceRefsPart,
+    AuditBasisPart,
+    VerificationObservationsPart,
+    EnvironmentLimitationsPart,
+    ObservationQualificationsPart,
+    SupportFindingsPart,
+    LimitationsPart,
+    ChallengeDispositionsPart,
+    ResolutionConclusionsPart,
+    ResolutionWithdrawnPart,
+    ResolutionEvidencePart,
+    VerificationRunsPart,
+    AcceptedRevisionEffectsPart,
+    HistoricalUnderstandingVersionsPart,
+    HistoricalVerificationRunIdsPart,
+    HistoricalChallengeIdsPart,
     RecordedRevisionEffectsPart,
     AcceptedChallengeDispositionsPart,
     AffectedSurfacesPart,
@@ -849,17 +1074,44 @@ ResultPart = _typing.Union[
 
 
 def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
+    if isinstance(part, EvidenceRefsPart):
+        return kind in (
+            ResultKind.ANSWER,
+            ResultKind.GAP,
+            ResultKind.RETRIEVED_UNDERSTANDING,
+            ResultKind.CHALLENGED,
+        )
+    if isinstance(part, (AuditBasisPart, ChallengeDispositionsPart)):
+        return kind in (
+            ResultKind.RETRIEVED_UNDERSTANDING,
+            ResultKind.CHALLENGED,
+        )
+    if isinstance(part, (VerificationObservationsPart, EnvironmentLimitationsPart)):
+        return kind in (
+            ResultKind.ANSWER,
+            ResultKind.RETRIEVED_RECEIPT,
+        )
+    if isinstance(part, (ObservationQualificationsPart, ConclusionsPart, GroupsPart, GroupConclusionsPart, VerificationPart, VerificationHistoryPart)):
+        return kind is ResultKind.ANSWER
+    if isinstance(part, (SupportFindingsPart, LimitationsPart)):
+        return kind in (
+            ResultKind.ANSWER,
+            ResultKind.RETRIEVED_UNDERSTANDING,
+        )
+    if isinstance(part, (ResolutionConclusionsPart, ResolutionWithdrawnPart, ResolutionEvidencePart)):
+        return kind in (
+            ResultKind.RETRIEVED_UNDERSTANDING,
+            ResultKind.RETRIEVED_RECEIPT,
+            ResultKind.UNDERSTANDING_RECORDED,
+            ResultKind.CHALLENGED,
+        )
+    if isinstance(part, (VerificationRunsPart, AcceptedRevisionEffectsPart, HistoricalUnderstandingVersionsPart, HistoricalVerificationRunIdsPart, HistoricalChallengeIdsPart)):
+        return kind is ResultKind.RETRIEVED_RECEIPT
     if isinstance(part, RecordedRevisionEffectsPart):
         return kind is ResultKind.UNDERSTANDING_RECORDED
     if isinstance(part, AcceptedChallengeDispositionsPart):
-        return kind is ResultKind.UNDERSTANDING_RECORDED
-    if isinstance(part, AffectedSurfacesPart):
-        return kind in (
-            ResultKind.CHANGED,
-            ResultKind.UNDERSTANDING_RECORDED,
-            ResultKind.FUNCTIONAL_PYRAMID_RECORDED,
-        )
-    if isinstance(part, AffectedConclusionsPart):
+        return kind in (ResultKind.UNDERSTANDING_RECORDED, ResultKind.RETRIEVED_RECEIPT)
+    if isinstance(part, (AffectedSurfacesPart, AffectedConclusionsPart)):
         return kind in (
             ResultKind.CHANGED,
             ResultKind.UNDERSTANDING_RECORDED,
@@ -868,44 +1120,26 @@ def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
     if isinstance(part, PriorConclusionsPart):
         return kind is ResultKind.CHALLENGED
     if isinstance(part, ChallengeTargetsPart):
-        return kind is ResultKind.CHALLENGED
-    if isinstance(part, ChallengeEvidencePart):
-        return kind is ResultKind.CHALLENGED
-    if isinstance(part, (PlacementsPart, UnresolvedPart)):
-        return kind in (
-            ResultKind.FUNCTIONAL_PYRAMID_VIEW,
-            ResultKind.ANSWER,
-            ResultKind.GAP,
+        return (
+            kind is ResultKind.RETRIEVED_RECEIPT
+            if isinstance(part.parent, ReceiptRetrievalSelector)
+            else kind in (ResultKind.RETRIEVED_UNDERSTANDING, ResultKind.CHALLENGED)
         )
-    if isinstance(part, ConclusionsPart):
-        return kind is ResultKind.ANSWER
-    if isinstance(part, GroupsPart):
-        return kind is ResultKind.ANSWER
-    if isinstance(part, GroupConclusionsPart):
-        return kind is ResultKind.ANSWER
+    if isinstance(part, ChallengeEvidencePart):
+        return kind in (ResultKind.RETRIEVED_UNDERSTANDING, ResultKind.CHALLENGED)
+    if isinstance(part, (PlacementsPart, UnresolvedPart)):
+        return (
+            kind is ResultKind.FUNCTIONAL_PYRAMID_VIEW
+            if part.parent is None
+            else kind in (ResultKind.ANSWER, ResultKind.GAP)
+        )
     if isinstance(part, GapsPart):
         return kind in (ResultKind.ANSWER, ResultKind.RETRIEVED_UNDERSTANDING)
-    if isinstance(part, HistoricalPart):
+    if isinstance(part, (HistoricalPart, ChangedEvidencePart, MissingPart, SourcePointersPart)):
         return kind is ResultKind.GAP
-    if isinstance(part, ChangedEvidencePart):
-        return kind is ResultKind.GAP
-    if isinstance(part, MissingPart):
-        return kind is ResultKind.GAP
-    if isinstance(part, SourcePointersPart):
-        return kind is ResultKind.GAP
-    if isinstance(part, PendingRefsPart):
+    if isinstance(part, (PendingRefsPart, StaleRefsPart, DescendantsPart)):
         return kind in (ResultKind.ANSWER, ResultKind.GAP)
-    if isinstance(part, StaleRefsPart):
-        return kind in (ResultKind.ANSWER, ResultKind.GAP)
-    if isinstance(part, DescendantsPart):
-        return kind in (ResultKind.ANSWER, ResultKind.GAP)
-    if isinstance(part, VerificationPart):
-        return kind is ResultKind.ANSWER
-    if isinstance(part, AuditConclusionsPart):
-        return kind is ResultKind.RETRIEVED_UNDERSTANDING
-    if isinstance(part, ChallengesPart):
-        return kind is ResultKind.RETRIEVED_UNDERSTANDING
-    if isinstance(part, CurationsPart):
+    if isinstance(part, (AuditConclusionsPart, ChallengesPart, CurationsPart)):
         return kind is ResultKind.RETRIEVED_UNDERSTANDING
     if isinstance(part, AmbiguousCandidatesPart):
         return kind is ResultKind.AMBIGUOUS_SURFACE
@@ -923,9 +1157,13 @@ def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
             ResultKind.FUNCTIONAL_PYRAMID_RECORDED,
             ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT,
         )
-    if isinstance(part, VerificationHistoryPart):
-        return kind is ResultKind.ANSWER
-    return kind is ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT
+    if isinstance(part, (AcceptedDependencyEffectsPart, DependentEffectRefsPart)):
+        return (
+            kind is ResultKind.RETRIEVED_RECEIPT
+            if isinstance(part.parent[0], ReceiptRetrievalSelector)
+            else kind is ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT
+        )
+    return isinstance(part, MemberDeclarationRefsPart) and kind is ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT
 
 
 @_dataclass(frozen=True)
