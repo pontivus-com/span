@@ -288,7 +288,11 @@ def _classify(roots: dict[str, Path], mapped: dict[str, str]) -> tuple[
 ]:
     from span.core import functional_pyramid as fp
     from span.core import model as m
-    from span.shell.filesystem_evidence import FilesystemEvidenceSource
+    from span.shell.filesystem_evidence import FilesystemEvidenceSource, FilesystemRegisteredRoots
+
+    registry = FilesystemRegisteredRoots(
+        lambda owner: str(roots[owner]), lambda: tuple(sorted(roots))
+    )
 
     rows: list[m.FunctionalPyramidClassificationRow] = []
     entries: dict[str, dict[str, object]] = {}
@@ -323,7 +327,7 @@ def _classify(roots: dict[str, Path], mapped: dict[str, str]) -> tuple[
         identity = m.FunctionalDocumentIdentity(row.repository_id, row.document_ref)
         if identity not in fingerprints:
             source = FilesystemEvidenceSource(
-                row.repository_id, str(roots[row.repository_id])
+                row.repository_id, str(roots[row.repository_id]), registered_roots=registry
             )
             result = source.read_exact(
                 row.repository_id, m.EvidenceRequest(row.document_ref), None
@@ -535,7 +539,9 @@ def prepare(
     for repository_id, root in roots.items():
         if repository_id in registered and registered[repository_id] != str(root):
             raise ValueError(f"repository root conflict: {repository_id}")
-    classification, entries, fingerprints = _classify(roots, mapped)
+    classification, entries, fingerprints = _classify(
+        {**{owner: Path(root) for owner, root in registered.items()}, **roots}, mapped
+    )
     members, artifacts = _artifacts(classification)
     _configuration(data_dir, entries, classification, fingerprints, accepted, pending)
     for repository_id, entry in entries.items():

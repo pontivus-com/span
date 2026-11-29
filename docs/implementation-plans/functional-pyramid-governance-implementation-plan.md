@@ -702,14 +702,14 @@ Heading retains inbound historical links; the following is the sole current exec
 | PUB-01 | owner-confirmed baseline | historical accepted |
 | PUB-02 | exact canonical support projection, mixed-loss/audit equivalence, recursive schema, historical stdio and exact membership verified at `1d67db00` | TASK-LOCAL COMPLETE; bounded delivery remains PUB-04 |
 | PUB-03 | retained completed-selection/cursor regression added at `5b218474`; existing pinned effect/retention machinery preserved | new regression unexecuted; full matrix and exact candidate acceptance OPEN |
-| PUB-07A | expired finalized receipt proof conversion and fail-closed fixture at `404ba0b5`/`4f7859d9` | new fixture unexecuted; actual historical custody/conversion OPEN |
-| PUB-04 | initial blocked completed change retains first issued position; exact blocked effect identity at `d438630e` | new regression unexecuted; full family/parent matrix OPEN |
-| PUB-05 | history stability and conflicting current outcomes regressions at `68e847d4` | new regressions unexecuted; exact candidate acceptance OPEN |
-| PUB-06 | registered-boundary alias rejection and exact declared/path ambiguity at `ff752fce`/`9a21f333` | new regressions unexecuted; owner/host matrix and actual custody OPEN |
-| PUB-07B | preserve accepted receipt identity across contract/encoding/delivery projection failures at `61913695` | new regressions unexecuted; full failure/concurrency acceptance OPEN |
-| PUB-08 | exact challenge opening replay after subsequent disposition regression at `527f5265` | new regression unexecuted; full challenge replay/large nested matrix OPEN |
+| PUB-07A | expired finalized receipt proof conversion and fail-closed fixture at `404ba0b5`/`4f7859d9`; nonempty retained source obligation and drift/restoration fixture at `74ea236c` | accumulated candidate verification and actual historical custody/conversion OPEN |
+| PUB-04 | initial blocked completed change retains first issued position; exact blocked effect identity at `d438630e`; oversized label preserves bound cursor and bounded failure at `29cd9f23` | accumulated candidate verification and full family/parent matrix OPEN |
+| PUB-05 | history stability and conflicting current outcomes regressions at `68e847d4`; original obtain selector retained and owner rechecked at `36fa7608` | exact candidate acceptance OPEN |
+| PUB-06 | registered-boundary alias rejection and exact declared/path ambiguity at `ff752fce`/`9a21f333`; evidence producer enforces registered ownership at `36fa7608` | accumulated candidate verification, owner/host matrix and actual custody OPEN |
+| PUB-07B | preserve accepted receipt identity across contract/encoding/delivery projection failures at `61913695`; separate acceptance and projection, retain programming-error classification at `dc5fd96b`; participation replay isolates projection from evaluation | accumulated candidate verification and full failure/concurrency acceptance OPEN |
+| PUB-08 | exact challenge opening replay after subsequent disposition regression at `527f5265`; addressed opening commits before projection at `dc5fd96b` | accumulated candidate verification and full challenge replay/large nested matrix OPEN |
 | PUB-09 | qualified ambiguity consumer guidance and FA/invariant regression mappings reconciled | recursive contract/consumer and retained corpus audit OPEN |
-| PUB-10 / S-FIELD-04 | accumulated implementation candidate submitted to existing full push CI; no intermediate manual test/poll cycle | exact-head CI, comprehensive task gates, installed/native-host and custody acceptance OPEN |
+| PUB-10 / S-FIELD-04 | previous candidate `24b27996`: CI 46318436156 failed Black and two programming-error classification regressions (1070 passed, 249 subtests); remediated candidate submitted to existing full push CI | exact-head CI, comprehensive task gates, installed/native-host and custody acceptance OPEN |
 
 ## 4. Execution sequence and gates (IR-08–11)
 

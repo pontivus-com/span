@@ -155,6 +155,8 @@ class _Authority:
 
 
 class _State:
+    operational_errors: tuple[type[Exception], ...] = ()
+
     def __init__(self) -> None:
         self.retention = m.LifecycleRetention(
             context_lifetime=datetime.timedelta(hours=1),

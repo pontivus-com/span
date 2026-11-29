@@ -1538,6 +1538,7 @@ class FunctionalPyramidService:
     def _replay_record(
         self, receipt: m.FunctionalPyramidReceipt
     ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
+        state = self._require_state()
         try:
             repository_ids = tuple(
                 sorted(
@@ -1550,7 +1551,7 @@ class FunctionalPyramidService:
                     sorted(set(repository_ids) | set(self._registered()))
                 )
             paths = self._attached_paths(repository_ids) if repository_ids else ()
-            with self._require_state().transaction(paths) as transaction:
+            with state.transaction(paths) as transaction:
                 result = self._project_receipt(transaction, receipt)
             if isinstance(result, m.FunctionalPyramidRecorded):
                 fitted = self.fit_accepted(result)
@@ -1559,7 +1560,7 @@ class FunctionalPyramidService:
                 )
                 return fitted
             return result
-        except (OSError, ValueError, TypeError, LookupError):
+        except (OSError, *state.operational_errors):
             return accepted_detail_unavailable(receipt)
 
     def _committed_record(
@@ -1569,14 +1570,21 @@ class FunctionalPyramidService:
         contexts: tuple[m.InvestigationContextRef, ...],
     ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
         """Render only after durable acceptance; failure cannot undo it."""
+        result = self._accepted_projection(receipt, dependent, contexts)
+        if isinstance(result, m.AcceptedDetailUnavailable):
+            return result
+        fitted = self.fit_accepted(result)
+        assert isinstance(fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable))
+        return fitted
+
+    def _accepted_projection(
+        self,
+        receipt: m.FunctionalPyramidReceipt,
+        dependent: tuple[m.ChangedSurface, ...],
+        contexts: tuple[m.InvestigationContextRef, ...],
+    ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
         try:
-            fitted = self.fit_accepted(
-                self._recorded(receipt, dependent, contexts)
-            )
-            assert isinstance(
-                fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable)
-            )
-            return fitted
+            return self._recorded(receipt, dependent, contexts)
         except (OSError, ValueError, TypeError, LookupError):
             return accepted_detail_unavailable(receipt)
 
@@ -1708,7 +1716,7 @@ class FunctionalPyramidService:
         ):
             return accepted_detail_unavailable(receipt)
         if not receipt.dependency_effects.effects:
-            return self._recorded(receipt, (), ())
+            return self._accepted_projection(receipt, (), ())
         surfaces, contexts = self.transaction_effects(transaction).retained_effects(
             receipt.dependency_effects,
             retained_contexts=retained_contexts,
@@ -1719,7 +1727,7 @@ class FunctionalPyramidService:
                 is not None
             ),
         )
-        return self._recorded(receipt, surfaces, contexts)
+        return self._accepted_projection(receipt, surfaces, contexts)
 
     def _active_uses_version1(
         self, members: tuple[m.FunctionalPyramidMemberView, ...]

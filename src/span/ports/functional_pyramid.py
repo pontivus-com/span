@@ -184,6 +184,7 @@ class FunctionalPyramidStatePort(_typing.Protocol):
     """Installation-scoped durable Functional Pyramid state."""
 
     retention: m.LifecycleRetention
+    operational_errors: tuple[type[Exception], ...]
 
     def active_pyramid_id(self, repository_id: str) -> m.FunctionalPyramidId | None: ...
 
