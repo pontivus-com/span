@@ -65,6 +65,18 @@ paths are an explicit S-DOC-01 audit, not demonstrated by schema shape or a
 passing unit suite. PUB-09/10 map real tests and sanitized evidence at
 closeout; no test is claimed here.
 
+**IR-01–07 readiness amendments:** P2 §4.1's exact consumer/family/parent
+permissions are the delivery boundary; verify every permitted and forbidden
+combination, single enclosing history continuation and no omission-ref/
+unaffected inventory. Under FD-55 verify whole live qualification at pinned
+effect positions (variant switch, changed nested findings, too-large unit)
+and no skipped obligation. Under FD-2/57 verify equivalent admission replay,
+new refusal vs blocked existing binding, and minimal accepted receipt
+handoff for postcommit failure distinct from historical loss. TD §14 actual
+16/2 candidate compatibility or approved offline conversion is required
+before PUB-07A. The actual custody audit is non-waivable; unavailable evidence
+remains an open acceptance blocker. All added cases remain OPEN.
+
 | ID | Functional acceptance case | Live test evidence |
 |---|---|---|
 | FA-01 | Unconfigured versus excluded | `test_status_projects_unconfigured_excluded_and_rejects_unknown`; `test_exclude_is_explicit_nonparticipation`; `test_descriptive_recording_does_not_gain_route_support` |

@@ -136,19 +136,23 @@ Forms (exactly one):
   merged into current Answer content.
 - Selectors and `continuation` carry their own repository namespace. Do not add
   a top-level `repository_id` override to those forms.
-- `continuation` returns the next `ResultPage` for a selected result such as
-  deferred verification history. There is no source-content continuation.
+- `continuation` returns the next `ResultPage` for a selected result, including
+  deferred applicable verification history at the end of the same Answer
+  selection. There is no separate history token or source-content continuation.
+  Only the lifecycle contract's named consumer collections and parents may
+  be continued.
 
 Pure obtain creates no context. A context reference is returned only by evidence
 binding or by `reconsider`; treat it as an opaque
 `InvestigationContextRef` and copy it only into a declared `context` field.
 
 Results include `Answer`, `Gap`, `AmbiguousSurface`, `RetrievedUnderstanding`,
-`RetrievedReceipt`, `ResultPage`, `Changed`, `UnderstandingRecorded`,
-`VerificationRecorded`, `FunctionalPyramidRecorded`, `Challenged`,
-`FunctionalPyramidStatus`,
+`RetrievedReceipt`, `ResultPage`, `PendingCuration`,
+`FunctionalPyramidView`, `FunctionalPyramidParticipation`,
+`FunctionalPyramidUnavailable`, `FunctionalPyramidStatus`,
 `FunctionalPyramidCandidate`, `RetrievedFunctionalPyramidReceipt`, `Rejected`,
-or `Unavailable`.
+or `Unavailable`. Accepted/completed write and reconsideration results are
+returned by their owning operations, not as new initial ask families.
 
 - `Answer` carries current `ConclusionView` content, surface status, recorded
   gaps, applicable `VerificationView` values and explicit truncation state.
@@ -170,16 +174,22 @@ or `Unavailable`.
 
 ### Continuation
 
-A continuation is an opaque durable cursor bound to one selected result and its
-evaluated state. The same token against the same state returns the same page
-across restart. A page advances by at least one item in a selected collection.
-There is no source-content continuation and no line-level source paging.
+A continuation is an opaque durable cursor bound to one selected result.
+The same token against unchanged evaluation returns the same page across
+restart. For a pure obtain, changed evaluated state rejects the old cursor;
+repeat its original exact obtain. For completed change or accepted effects,
+the cursor keeps the original selected item position and re-evaluates the
+whole live qualification there; follow the returned continuation and use
+that page's context handles. Do not repeat changed paths to recover an issued
+selection, or reconstruct a write. A page advances by at least one item.
+No source-content or separate verification-history continuation exists.
 
-Malformed, wrong-binding, missing, expired, exhausted, or out-of-position
-continuation references return typed `Rejected` with recovery that repeats the
-original obtain. Genuine store/provider failure is `Unavailable`. A minimum
-response envelope that cannot fit the response budget is also `Unavailable`;
-that is not a continuation-reference rejection.
+Malformed, wrong-binding, missing, expired, or out-of-position cursor rejects
+with the applicable original pure obtain or exact accepted receipt recovery;
+for a retained completed-change selection do not invent a new traversal as
+recovery. Genuine operational failure or a required unit that cannot fit is
+`Unavailable` naming the exact blocker; it does not advance past the item or
+resolve its obligation.
 
 ## `record`
 
@@ -369,13 +379,14 @@ current boundary version when one exists; recognized lifecycle request-shape
 failures are also `Rejected` with their public field coordinates. It is a
 result, not a transport error.
 An accepted write is never reported as a rejection because present support
-could not be evaluated; that outcome is `SupportUnavailable`. Ordinary acceptance
-carries a receipt selector rather than nesting the full receipt. Accepted
-understanding also carries live status or `SurfaceStatusUnavailable`; exact receipt
-detail remains retrievable with `ReceiptRetrievalSelector`.
-If a write has committed but its exact historical acceptance detail cannot be
-served, `AcceptedDetailUnavailable` identifies that accepted receipt. This is not
-a failed write; do not repeat the semantic operation.
+could not be evaluated; that qualification is `SupportUnavailable`. Ordinary
+acceptance carries a receipt selector and exact accepted effects, not full
+owner status. If exact detail cannot be delivered after commit (including
+projection/cursor failure or missing migrated historical detail), the minimum
+`AcceptedDetailUnavailable` carries receipt_selector, committed_at, reason
+and recovery. Follow the exact receipt selector; do not repeat the semantic
+operation as a new request. Historical missing detail is represented only in
+exact receipt audit. A lost transport response is recovered by identical retry.
 
 ## `reconsider`
 

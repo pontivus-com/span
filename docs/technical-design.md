@@ -264,30 +264,28 @@ operations continue using their existing keys through the same issuance owner.
 This implements FD-2/FD-45 without a second context constructor or origin
 heuristic; lifecycle §4.3 owns the public guarantee.
 
-**Admission implementation.** Implement lifecycle §4.1's public support binding
-in core/model and construct it through EvidenceService. Canonicalize the requested
-references/ranges once using existing context binding order/deduplication;
-use the same selection for deterministic bounds, admission and replay. Resolve
-the original addressing origin before fresh observation. Within the existing
-installation/owner transaction, bind the context to exact observation IDs,
-admitted range coordinates, digests and ordered typed admission outcomes
-(including failures/omissions); persist only these facts and references. On
-identical retry recover those outcomes before source observation; present
-support currency is evaluated separately. Later context extensions do not
-replace the original binding. Preflight the complete admission view and minimum
-result before accepting a new binding; do not split admission into pages.
-AnswerService._with_admission projects that binding. Keep SourceObservation
-immutable; no source body or fragment is stored or returned, and no
-source-content delivery carrier, fitter or continuation exists.
+**Admission implementation (FD-2/57).** Use the canonical context-binding
+and §17.1 request arbitration owners. For new explicit ask admission, stage
+exact observation metadata and ordered typed outcomes through EvidenceService
+without writing. In the existing installation main + owning repository
+transaction arbitrate original and owner keys; preflight the complete admission
+view and minimum result; commit context, immutable original admission outcomes
+(reference/range coordinates, observation IDs and typed failure/omission facts
+inside the canonical context), observation rows and membership atomically.
+A concurrent accepted binding wins before staged observation is used; replay
+or conflict performs no observation write. Later extensions use existing
+membership rows, not replacement of original outcomes. Already-admitted
+status records issuance, never recomputed on replay. Operational observation
+bounds are independent of wire budget; justify any surviving bound, not by
+a former source-delivery limit. No admission selection manifest or second
+outcome store. AnswerService._with_admission retrieves original outcomes,
+independently evaluates current Answer/Gap and fits or refuses per FD-2/57.
 
-**Content custody.** The canonical record decoder accepts investigator-authored
-semantic text in existing fields and typed support references, not evidence
-bodies. Preserve semantic text only at its canonical semantic owner and use
-reference coordinates in receipts, manifests, indexes and continuations. Do not
-copy repository source or substantive canonical document text into semantic
-state, operational metadata, request/response logs, backups or caches as a new
-knowledge corpus. Transient reads for observation/range fingerprints and strict
-decoding of declaration/bootstrap metadata remain permitted. Structural facts
+**Content custody (F1, F5, P2 §4.2).** Decode only declared typed fields.
+Keep semantic statements at their canonical owner; receipts, manifests,
+indexes and continuations use exact reference coordinates. Do not persist
+transient source reads in logs or caches; observation computes identity and
+strict declaration decoding projects declared metadata. Structural facts
 are consumed through the existing provider port; the installer-managed provider
 cache is separate from semantic state, not a permission to create a secondary
 source or documentation corpus. Inspect actual wiring, extraction caches and
@@ -306,8 +304,8 @@ Audit both active and preserved artifacts for historical copied content; keep
 recovery artifacts isolated from semantic reads and distribution. Do not
 silently purge them or rewrite immutable records. Known contaminated deployable
 backups must not be promoted as clean knowledge; any cleanup or retention
-change requires owner disposition under the existing recovery procedure. No model, classifier, arbitrary
-string-length restriction or new validation subsystem is introduced.
+change requires owner disposition under the existing recovery procedure. Apply
+F5's investigator/reviewer ownership; no new semantic validation subsystem.
 
 **Compact implementation.** Implement only lifecycle §4.2's public field sets
 and qualification projections in core/model. Service composition projects the
@@ -367,9 +365,12 @@ store key and are not duplicated inside the digest. The binding contains the
 explicit `ContextOrigin`, the effective complete `EvidenceScope`, the exact
 source requests as locator plus inclusive ranges, the exact discovery scopes
 selected for admission, and `question` when it is part of caller-owned binding
-identity. Source requests and discovery scopes are canonicalized by their
-canonical value, deduplicated and sorted before hashing; caller order therefore
-cannot create another binding for the same selection. Origin is never inferred
+identity. One pure canonical selection function sorts/deduplicates exact
+inclusive range pairs within each request (no range merging or whole-file
+substitution), then sorts/deduplicates requests and discovery scopes by
+canonical value. Use that same projection before translation for §17.1
+original admission comparison and after translation for context scope and
+owner binding; no raw-wire order comparison for admission. Origin is never inferred
 from question presence. The binding excludes conclusion wording, update
 actions, challenge disposition text, verification outcome, submission digest,
 and every other semantic write field. `payload_digest(ContextBinding)` is the
@@ -377,8 +378,9 @@ sole `binding_digest`.
 
 `issue_context` receives that typed binding rather than an arbitrary payload.
 The persisted context stores `binding_digest`; repository/request uniqueness
-plus that digest is the recovery/conflict boundary. The complete write wire is
-still hashed independently at the receipt owner before context/evidence work.
+plus that digest is the recovery/conflict boundary. The complete canonical write wire is hashed at the receipt owner before
+context/evidence work; do not extend admission set-equivalence to ordered
+write actions.
 Explicit ask/source admission is `EVIDENCE_ONLY`. A context-free record is also
 `EVIDENCE_ONLY`; for a create its question participates in the binding digest so
 a changed semantic request under the same caller identity conflicts, but the
@@ -488,8 +490,9 @@ service/surface_status.py constructs StatusSubject from resolved selection
 and exact version, computes its distribution/ordinary immediate children per
 FD-28. Reuse canonical containment index/predicate; no recursive status tree.
 For verification evaluate candidate support once, group and select latest
-recorded and latest CURRENT per outcome according to FD-28, bind remaining
-run IDs in verification_history selection (§13).
+recorded and latest CURRENT per outcome according to FD-28; include remaining
+applicable run IDs last in the enclosing Answer selection (§13), not a
+separate history-binding branch/token.
 Exact snapshot reads get_version_conclusions, version-scoped curation and
 challenges targeting that version; construct AuditConclusion from retained
 content and typed basis via the same support projection, not store dataclass
@@ -663,9 +666,10 @@ inventory. No second member-record type or
 modified retained member payload. No indivisible retained aggregate is used to
 hide a pageable collection.
 Page subsequent typed parts using exact run/observation, challenge/revision,
-receipt or other existing public semantic coordinates. The part order is stable:
-initial required envelope, primary result, nested required evidence/causes,
-then auxiliary collections, following FD-29/55. Untyped or unknown collection
+receipt or other existing public semantic coordinates. Apply FD-29/55's ordering and P2 §4.1 exact family/parent permission.
+The one ResultPage model carries only the re-establishment handles required
+by that page's actionable effects; derive them from the same bound evaluation,
+not a separately pageable inventory. Untyped or unknown collection
 and parent/offset pairs reject. Use exact encoded size including the cursor,
 all part metadata and context handles; test both delivery channels. Strings
 and fields not independently pageable by P2 are indivisible semantic units;
@@ -681,10 +685,10 @@ store. Two tables:
   The canonical manifest is an internal closed typed selection union owned by
   the continuation model, not a serialized public result or copied semantic
   record. Pure-read branch holds normalized selector, exact selected version/
-  ordered coordinates, evaluated-state fingerprint and observed_at; the
-  verification-history branch binds the original exact answer selector and
-  semantic scope, ordered verification identities and evaluated-state signature;
-  no copied statements or history bodies. Evidence admission has no delivery manifest: it binds exact source
+  ordered coordinates, evaluated-state fingerprint and observed_at, including
+  exact Answer scope and ordered applicable verification identities when
+  selected; no separate history branch or copied history bodies. Evidence
+  admission has no delivery manifest: it binds exact source
   references/ranges and outcomes in the context transaction. Accepted-write
   branch holds only the canonical receipt selector and position binding:
   accepted effect facts are read from that receipt, never copied into the
@@ -705,7 +709,7 @@ store. Two tables:
   is only the opaque issued cursor ID; unknown or wrong selector/position
   rejects via the existing continuation rejection taxonomy.
 
-Before returning a first truncated read (or independent history cursor),
+Before returning a first truncated read (including when only history remains),
 commit the manifest and issued cursor; without durable binding do not claim recoverability. Bind evidence
 references in the existing context transaction, using installation main plus
 owning repository ATTACH under §19, with context lifetime. Bind exact reference
@@ -730,7 +734,11 @@ Pure-read positions bind the evaluated-state fingerprint used to fit them
 reject changed pure reads with their original exact obtain recovery. Effect
 positions instead bind immutable selection and exact parent/offset; on resume
 evaluate current qualification and context liveness at that same position,
-then fit the remaining suffix using shared pure fitting rules. Unchanged
+then fit the remaining suffix using shared pure fitting rules. Validate
+collection/parent against P2 §4.1's exact allowlist; no position under
+mutable effect qualification. The live qualifier is part of its owning
+item; fit its whole current representation or refuse without advancing
+(FD-55/57). Immutable nested positions remain stable. Unchanged
 evaluation yields the same slice/next position; changed evaluation can change
 the fitting prefix but never selected membership or starting position. Retain
 earlier effect positions while the selection is retained. The next position
@@ -772,12 +780,40 @@ before opening restored state. No runtime scan or silent missing-index
 fallback for an already bound request.
 
 Budget fitting does not constrain semantic traversal or administrative
-authority validation (§20). Preflight minimum acceptance envelope before
-commit; preserve committed receipt on postcommit detail failure. A single
+authority validation (§20). Preflight the minimal P2 §4.2 accepted-unavailable
+envelope using the same canonical encoder, receipt key and largest encoded
+size of its fixed reason/recovery variants and commit-time representation;
+no invented budget or unbounded diagnostic string. Once committed,
+compose this envelope directly from committed selector/time on detail or
+cursor failure, or failure encoding the richer result. Do not call the failed
+projection or historical migration branch to construct it. If even minimal
+transport delivery fails, receipt lookup/identical retry recovers the
+committed effect. Preserve accepted receipt and never reject a committed act. A single
 oversize indivisible semantic fact yields FD-57 unavailable with exact public
 coordinate; do not fabricate a progress token or raise the ceiling.
 
 ## 14. Offline schema transition
+
+**Candidate format gate (before PUB-07A).** The pushed candidate already
+identifies stores as 16/2. Inspect its DDL and canonical persisted types,
+including context outcomes, addressed-origin identity, obsolete admission
+manifest column, delivery selection/position and receipt branches; compare
+with the final typed contract. Exercise actual preview/development stores and
+representative archived fixtures, including outstanding effects and history.
+The version number alone is not proof of format compatibility. If old and
+final shapes are identical/strictly compatible, prove exact load, replay and
+retention without conversion. If incompatible, stop affected implementation
+until the release owner authorizes an exact offline source-to-target format
+transition with distinguishable format identity, verified archive, stage,
+activation/rollback and runtime refusal of incompatible stores. Use the
+existing transition owner and §19 transaction mechanism. Specify mapping of
+every retained fact and any ephemeral state invalidation before code changes;
+never invent lost admission outcomes or discard outstanding obligations. No
+runtime fallback/defaulting, same-number silent conversion, destructive reset
+or speculative schema-version bump. Retain 16/2 as the unreleased target until
+that evidence-backed decision; if the target changes, reconcile this section,
+release record and plan before implementation. A missing candidate-store audit
+is a hold, not a compatibility assertion.
 
 **Active target (PUB remediation): repository schema 16, installation schema 2.**
 The explicit offline owner remains shell/store_transition.py, target
@@ -1244,7 +1280,17 @@ NOT NULL, owner_repository_id TEXT NOT NULL, binding_kind TEXT NOT NULL,
 PRIMARY KEY(addressing_repository_id, request_id)). This is a lookup index of
 existing canonical admission or receipt owners, not a second receipt or
 request digest. Resolve it before path translation; verify original content
-against canonical owner's receipt/context binding. For new addressed
+against canonical owner's receipt/context binding. For explicit ask admission,
+compute the original semantic request digest from decoded origin-relative
+selector/scope and the §9 canonical locator/range set, before root translation.
+Include operation and all other semantic fields; preserve addressing origin
+and request key. Equivalent reorder/duplicates hash identically; changed
+selection or other semantic inputs conflict. Resolve retained origin first
+without re-resolving paths; only a new request derives the owner-relative
+context binding. Context binding_digest describes that effective selection,
+not a second competing origin digest. Keep the original digest at canonical
+context/receipt owner, never in the routing index. For existing ordered
+recording commands preserve their canonical action order and receipt identity. For new addressed
 admission/write, reserve the origin key and canonical owner key within the
 existing installation main + attached owning repository BEGIN IMMEDIATE
 transaction; check both origin binding and existing owner receipt/context.

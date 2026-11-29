@@ -48,10 +48,18 @@ investigation context merely because it is a write.
 Change-scope reconsider also issues the bounded re-establishment contexts required
 by F4, but their issuance identities are Span-owned and not caller retry keys. Any identity-bearing context
 is bound to `(repository, request identity, question when applicable, scope,
-source selection)`. Repeating a caller-identified request with the same identity
-and binding returns the same context; the same identity with a different binding
-is `CONTEXT_BINDING_CONFLICT`, unless a retained recording receipt has already
-resolved the request (FD-3). A repeated changed-scope reconsider is instead a new
+source selection)`. For explicit admission apply P2 §4.1 equivalence: resolve
+retained original-origin key first; compare canonical exact locator/range
+values (order and duplicate equality only) and other original semantic inputs
+before new routing. For a new binding resolve one owner/scope, use canonical
+selection order for observation/outcomes, and accept binding and outcomes
+atomically. Same identity plus equivalent binding recovers original context
+and outcomes; different binding is CONTEXT_BINDING_CONFLICT unless a retained
+receipt has resolved the request (FD-3). A retained expired context rejects
+with original expiry recovery; do not silently renew. Operational observation
+bounds apply deterministically to that selection; omitted refs remain
+unadmitted. Fit complete admission metadata and minimum result before new
+acceptance (FD-57). A repeated changed-scope reconsider is instead a new
 read and receives a usable live context even when an earlier one expired; its
 internal identity is never derived from the changed-scope payload. Recovery for
 caller-identified requests is original content or a new request identity, never a
@@ -430,11 +438,9 @@ references, their placements and layers, route status, the declared/absent layer
 summary and unresolved findings. It does not return governing edges, reverse
 dependencies, per-path provenance or authority-binding payloads; those are
 internal resolution state used by record-time authority support and
-reconsideration. A reverse-dependency projection is a separate document-scope
-selection under FD-88 and is never part of a directory or semantic-scope answer.
-It contains no rule IDs and does not copy, summarize, chunk, embed or cache
-document prose. The agent reads the canonical document with its own tools when substantive
-content is needed; evidence admission binds its exact reference. *(G6, F1, F11, L11, L12)*
+reconsideration. Resolve downstream dependencies only for internal effect
+analysis; public placement and finding projection is limited to P2 §4.1.
+*(G6, F1, F11, L11, L12)*
 
 **FD-75 — Normative support is server-derived from the complete route.**
 When a new or revised conclusion has `assertion_nature=NORMATIVE` and its
@@ -1096,11 +1102,11 @@ Surfaces are ordered narrowest to widest, then by identity; conclusions within a
 surface are ordered by their recorded sequence. The same change produces the same
 order. *(A2, L10)*
 
-**FD-22 — Unaffected is bounded and explicit.**
-A surface may be reported unaffected only within the examined boundary. An interrupted walk follows FD-20; it reports neither unaffected nor
-discharged obligations.
-Delivery paging never sets dependency traversal depth/node limits.
-*(F4, A8)*
+**FD-22 — Negative change analysis is bounded by complete examination.**
+An interrupted walk follows FD-20; it cannot establish absence of effects or
+discharge obligations. Complete traversal retains considered surface membership
+and exact causes; do not enumerate unrelated unaffected surfaces. Delivery
+paging never sets dependency traversal depth/node limits. *(F4, A8, L10)*
 
 ## 7. Response composition
 
@@ -1213,11 +1219,14 @@ Their role as the reuse paths
 is stated in `lifecycle-contract` §4.1. *(G2, F3, A4, L11)*
 
 **FD-29 — Result ordering is stable.**
-The selected subject, classification and mandatory qualification or
-participation/unresolved summary precede collections. Deliver the primary
-consumer result first (semantic conclusions, exact audit, validation findings
-or affected obligations), then necessary recovery refs and
-auxiliary status/verification/history. Group current conclusions by question;
+For the owning result and parent permitted by P2 §4.1, selected subject,
+classification and mandatory qualification or participation/unresolved summary
+precede collections. Deliver primary consumer result first (conclusions,
+exact audit, validation findings or affected obligations), then its required
+evidence/causes, applicable governance and recovery refs, then immediate child
+summaries/status and verification. Older applicable verification history is
+last in the one enclosing Answer selection. Context handles travel with
+actionable effects, not a collection to visit after them. Group current conclusions by question;
 do not evict them to retain unrelated descendant/verification inventory.
 Mandatory governance is complete or explicitly unresolved/incomplete with
 continuation; never imply applicability completion. Functional Pyramid internal ordering
@@ -1511,35 +1520,30 @@ including installation operations and writes, independently of semantic
 evaluation and commitment. *(F7)*
 
 **FD-55 — Truncation is explicit and recoverable.**
-For lifecycle §4.1 ResultPage, evaluate full selection once, order via FD-29
-and domain ordering, bind exact immutable semantic keys plus live-state
-signature (excluding clock-only variation). Select maximum fitting prefix of the first remaining pageable collection,
-advance by exact offset; visit independently pageable
-public nested collections immediately after their parent before later
-siblings. Use lifecycle §4.1's recorded-fact and nested-collection boundaries;
-never manufacture a partial retained record. Only collections the public
-contract declares independently pageable are paged; other facts stay with their
-parent and are never turned into parallel inventories.
-Always include required parent/owner and context coordinates. Initial Answer
-must contain usable conclusion content, not merely an auxiliary collection;
-continuation never returns Answer. If primary unit cannot fit, apply FD-57.
-Every delivered item belongs exactly once to the selected ordered sequence
-except required scalar parent/context references. Keep selection and issued
-positions immutable; repeat cursor yields same slice under unchanged binding.
-For pure read changes reject stale binding; for accepted/completed effects
-retain immutable keys and re-evaluate only those refs, report disposed/
-superseded ones without erasing their position. Recreate expired contexts
-only for still-actionable owners. Retention follows
-FD-43/45. Continuation performs no new semantic mutation or changed-scope
-traversal; validate the exact bound read as required by lifecycle §4.1.
-Source content is never delivered or paged by Span; the agent reads source with
-its own tools. The retained semantic fact, not its source artifact, is the
-indivisible delivery unit. An evidence admission view is not a pageable
-collection; fit its explicit reference outcomes with the minimum enclosing
-result before accepting a new binding. For completed/accepted effects an issued
-position identifies immutable membership, not a frozen qualification generation;
-re-qualify at that position and advance by the actual returned prefix. For pure
-reads retain strict stale-state rejection. *(A8, F1, F7, L4)*
+For P2 §4.1 ResultPage evaluate full consumer selection, order via FD-29 and
+domain ordering. Bind immutable keys and, for pure reads only, complete
+evaluated-state signature (exclude clock-only variation). Select maximum
+fitting prefix of first remaining authorized collection, advance by actual
+delivered count; visit permitted immutable/pure-read nested collections
+immediately after parent before later siblings. Use P2 exact family/parent
+allowlist, not stored aggregate shape; never manufacture partial retained
+records or a second inventory.
+Include required parent/owner and context coordinates. Initial Answer must
+include at least one complete usable conclusion (required qualification and
+cited evidence), not merely an auxiliary collection; later conclusion
+prefixes are not usable until required parts arrive. If first complete
+primary unit cannot fit, apply FD-57. Each delivered semantic item belongs
+exactly once to the selected ordered sequence except required scalar
+parent/context coordinates. Keep selection/issued positions immutable;
+repeat cursor yields same slice under unchanged binding. For pure reads
+reject changed state. For accepted/completed effect results, recompute each
+indivisible live qualification at its immutable owning item position (P2
+§4.1); changes in state, variant, number of findings or context cannot move
+that position. If current item cannot fit, refuse at that position under
+FD-57; never skip it. Immutable recorded nested facts may be fitted only at
+their allowed stable positions. Recreate expired contexts only for actionable
+owners; retention follows FD-43/45. No new semantic mutation or traversal.
+Admission preflight/replay follows FD-2/57. *(A8, F1, F7, L4)*
 
 **FD-56 — Truncation never substitutes stale content.**
 A budget limit never promotes historical content into answer content and never
@@ -1552,10 +1556,14 @@ Reserve result classification, exact subject, required qualification,
 participation/route state, accepted identity/receipt (if committed), and
 recovery indication before fitting collections. If a pure query cannot carry
 one required unit and safe envelope, refuse with supported narrower selection
-or other real recovery; never suggest raising a hard gate. Refuse a new write
-whose acceptance envelope cannot fit before mutation. After commit retain
-acceptance and receipt even when live detail is unavailable. No arbitrary new
-budget or change to semantic traversal. *(A7, A8, G1, L4, L12)*
+or other real recovery; never suggest raising a hard gate. Refuse a new write before mutation unless its minimum AcceptedDetailUnavailable
+envelope (P2 §4.2) fits, using known receipt selector, proposed commit time
+and bounded delivery-recovery message. Exact final commit time must fit that
+representation. After commit, detail/cursor/encoding failure returns that
+envelope from accepted identity alone; never manufacture historical loss.
+If response cannot be sent, identical retry recovers the receipt. For
+admission, refusal of new binding and blocked replay of existing binding are
+distinct per P2 §4.1/FD-2. No arbitrary new budget or change to traversal. *(A7, A8, G1, L4, L12)*
 
 **FD-59 — Recording context scope is fixed; derived operational scope is complete.**
 Source evidence admission requires membership in the supplied context's scope;
@@ -1640,11 +1648,9 @@ therefore belongs to exactly one Answer or pending population.
 A reviewer who finds captured meaning wrong, incomplete, duplicated or wrongly
 scoped uses challenge, correct, replace or withdraw as appropriate. No
 `rejected_curation` semantic state or second writer exists. Only a stable exact
-semantic revision can be curated. The external reviewer must refuse curation of
-copied source/document content, substitute governing summaries or raw artifacts,
-even when their references are CURRENT; disposition uses the same existing
-lifecycle. Span checks exact revision, support and disposition grammar, not
-semantic fitness by heuristic or model. *(F1, F5, F13, L17)*
+semantic revision can be curated. Review failure under P2 §4.2's input ownership
+rule uses this same disposition path; qualification checks remain FD-97.
+*(F1, F5, F13, L17)*
 
 ## 14. Derivation
 
@@ -2003,8 +2009,9 @@ executable evidence is mapped in the existing functional-acceptance matrix.
 - FA-24/25/38/41: deep/branching/cyclic cross-repo affected sets recoverable,
   exact per-revision causes, one context per actionable owner, replay only
   immutable accepted refs, no false completion when interrupted; effect cursors
-  retain exact membership across qualification/context changes; outstanding or
-  unverifiable obligations prevent receipt/selection expiry in both namespaces.
+  retain exact membership across qualification/context changes (variant switch,
+  growing/shrinking/reordered findings, oversized whole qualification at same
+  position); outstanding/unverifiable obligations prevent expiry in both namespaces.
 - FA-28/48/49/51/66: exact question/current selector status scoped to selected
   membership, no recursive descendant inventory, latest applicable verification
   including failures, older history recoverable, evidence admission exact
@@ -2018,7 +2025,11 @@ executable evidence is mapped in the existing functional-acceptance matrix.
 - FA-65/66/71/72: all advertised result branches and nested unions, real wire
   plus free text checked for private carrier/route/digest/diagnostic leakage;
   no increased response ceiling or weakened gate; every bounded collection
-  complete or explicitly recoverable, postcommit acceptance never lost.
+  complete or explicitly recoverable, postcommit acceptance never lost. Reject
+  disallowed family/parent/collection combinations, second history token,
+  orphan omission-ref inventory and mutable qualification offsets in effects.
+  Exercise transient postcommit delivery failure separately from historical
+  missing detail; exact accepted receipt remains recoverable.
 - FA-28/45/47/53–59/62/65/66/71/72: legitimate semantic inputs and references
   retain exact identity without source bodies, copied governing material or
   raw artifacts. Exercise rejection of undeclared content-bearing fields,

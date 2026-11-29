@@ -128,6 +128,30 @@ by this documentation rebaseline. The single implementation plan owns all
 remaining audit and implementation work (PUB-02–10, S-DOC-01, S-FIELD-04).
 Previous local/CI evidence is retained at its original scope and revision.
 
+**Implementation readiness reconciliation (IR-01–07, 2026-11-29).** Review
+of `d247dfbbf762775f54a7fcdd69f865e3440ada75` identified unresolved consumer scope, mutable nested effect
+qualification, postcommit fallback shape, admission equality, candidate-store
+format and custody gates. The design-side amendments establish the closed
+P2 family/parent/consumer table and one enclosing history continuation; the
+former Answer omission-reference inventory is produced only by the drop loop
+(answer.py:843–870), and the separate history token by answer.py:585–630.
+The affected-result producers inspected (effects.py/reconsider.py) contain
+no unaffected inventory producer. Retire these redundant outputs, not
+legitimate semantic content. Live effect qualification is indivisible; exact
+accepted fallback carries selector/time/reason/recovery, never false
+historical loss. FD-2/TD §§9.2/17.1 specify admission normalization and
+original outcome replay. Actual repository schema 16 and installation 2 are
+already declared; current installation DDL includes admission_context_id
+and current context schema does not explicitly retain original admission
+outcomes. TD §14 therefore requires evidence of final format compatibility or
+an authorized offline transition before persisted changes. Historical task
+obligations are restored at their original owners, with PUB-07A/07B mapping.
+No test run or installed artifact inspection was performed by this Git-only
+review. S-DOC-01 remains OPEN for actual corpus/provider/backup/log/consumer
+inspection and candidate-format decision; acknowledging missing evidence
+cannot satisfy the gate. Affected implementation is held until its governing
+audit/decision closes; no release authorization.
+
 ### Historical repository implementation candidate (Version 2)
 
 
@@ -181,7 +205,11 @@ The active transition and public delivery acceptance remain open.
 
 ## Remaining gates
 
-- S-DOC-01, PUB-02–10 and S-FIELD-04: complete the governing implementation plan and
+- S-DOC-01: close actual installed corpus/provider/migration/backup/log and
+  consumer-boundary audit; settle any necessary mechanism corrections and
+  TD §14 candidate-format decision before affected implementation. Missing
+  evidence or unresolved contamination is an open blocker, not a waiver;
+- PUB-02–10 and S-FIELD-04: complete the governing implementation plan and
   exact-head verification; no historical run substitutes for this gate;
 
 - task 14: adopter-owned approved classification input and isolated governed cutover

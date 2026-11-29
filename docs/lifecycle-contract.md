@@ -236,12 +236,25 @@ canonical observed/cited source identity. Source identities and ranges remain
 exact. Missing, unreadable and omitted sources remain explicit. Source or store
 failure is not semantic absence. The request identity binds the complete
 canonical selection and its admitted observation identities and outcomes;
-identical retries recover that binding, not a fresh admission. Equivalent input
-order and duplicate references cannot change admitted membership or outcomes.
-Later context additions do not change the original binding. The enclosing
-admission view is indivisible; if its required metadata and minimum result
-cannot fit, refuse a new admission before creating the binding, with a real
-narrower selection recovery. No admission page or source-content continuation.
+equivalent retries recover that binding, not a fresh admission. Equivalence
+means the same addressing origin, request identity, operation, exact selected
+surface and scope, and same set of exact locator/range requests in canonical
+order (duplicates and order alone have no meaning). Other semantic inputs must
+agree; different origin/path aliases are not silently equated. Later context
+additions do not change the original binding. One outcome per canonical request
+identifies admitted/already admitted observation or typed failure/omission;
+omitted refs are not admitted. A new admission whose complete outcome metadata
+and minimum enclosing result cannot fit is refused before binding. Recover
+with a smaller explicit selection under a new identity; no admission page.
+A retained, live binding is recovered before fresh observation or new routing;
+its outcomes remain unchanged, but Answer/Gap is evaluated now. Fit the
+original admission view and safe minimum current result first; continue only
+other authorized collections. If that minimum no longer fits or detail/cursor delivery fails after binding,
+return ordinary Unavailable naming the original request/context as already
+bound and the real blocker, not rejection, fresh admission or an empty Answer. Retry the identical
+request when the blocker is resolved; a separate narrower admission is a new
+act, never replacement of the old binding. Expired bindings follow FD-2/45 and
+are not silently renewed. No source-content continuation.
 Binding evidence
 does not imply the agent read the bytes or established meaning. The host owns
 structural navigation; Span never guesses relevant symbols/ranges. Evidence is
@@ -261,19 +274,28 @@ owner. Pure obtains have no context. Context inspection remains internal/admin.
 The initial result retains its semantic family. Subsequent collection delivery
 through existing `ask.continuation` returns
 `ResultPage{selection_id: str, result_kind: ResultKind, parts: tuple[ResultPart, ...],
-continuation: str | None, omitted: tuple[str, ...], truncated: bool}`.
+continuation: str | None, omitted: tuple[str, ...], truncated: bool,
+reestablishment_contexts: tuple[InvestigationContextRef, ...]}`.
+The context tuple is empty unless this page delivers actionable dependent
+effects; then it contains exactly one usable handle per such owner, ordered
+by repository identity. It is companion metadata, not a pageable collection;
+a handle may repeat across pages, never a second obligation.
 Selection IDs/tokens are opaque. Initial results with more data carry
 selection_id, continuation, omitted, truncated; directory initial result
 uses next_after instead of continuation (after returns ResultPage). An
 embedded directory/semantic view does not carry a second continuation. Pending curation retains
 exact keyset PendingCuration pages. EvidencePage is retired; the initial
 admission retains its context. No continued write, empty Answer or second
-copy of an initial result. ResultKind is the initial result discriminator
-(Answer, Gap, RetrievedUnderstanding, RetrievedReceipt,
-FunctionalPyramidView, FunctionalPyramidStatus, FunctionalPyramidCandidate,
-FunctionalPyramidRecorded, RetrievedFunctionalPyramidReceipt,
-UnderstandingRecorded, VerificationRecorded, SurfaceDeclared, Changed,
-Challenged, AmbiguousSurface, AcceptedDetailUnavailable).
+copy of an initial result. ResultKind names only initial families that own
+an independently pageable collection: Answer, Gap, RetrievedUnderstanding,
+RetrievedReceipt, FunctionalPyramidView, FunctionalPyramidStatus,
+FunctionalPyramidCandidate, FunctionalPyramidRecorded,
+RetrievedFunctionalPyramidReceipt, UnderstandingRecorded, Changed,
+Challenged, AmbiguousSurface. VerificationRecorded is a single accepted run
+with indivisible live qualification; SurfaceDeclared is scalar;
+AcceptedDetailUnavailable is the bounded receipt handoff (§4.2), not a page
+source. No independently issued verification-history token; history is the
+last authorized collection of the enclosing Answer selection.
 
 ResultPart is a closed typed collection slice. Its variant discriminator
 identifies one public collection below (the collection identity is not a
@@ -289,40 +311,53 @@ canonical ordered collection where no semantic ID exists. These are public
 selection coordinates, not internal storage/JSON paths. The discriminator
 binds the collection to its item type and allowed parent; no untyped item.
 
-| Collection | Item type |
-| --- | --- |
-| groups | AnswerGroup (nonempty fitting conclusion prefix) |
-| conclusions, group_conclusions | ConclusionView |
-| gaps | RecordedQuestionGap |
-| historical | HistoricalConclusion |
-| changed_evidence | EvidenceRef |
-| references, missing | str |
-| source_pointers | EvidenceRequest |
-| pending_refs, stale_refs | PendingConclusionRef, StaleConclusionRef respectively |
-| verification, verification_history | VerificationView |
-| observation_qualifications | ObservationQualification |
-| verification_runs | VerificationView (receipt audit, no live qualification) |
-| environment_limitations, limitations | str, str respectively |
-| support_findings | SupportFinding |
-| evidence_refs, audit_basis | EvidenceRef, SupportBasis respectively |
-| placements, unresolved, validation_findings, graph_findings, status_findings | FunctionalPyramidPlacementView, FunctionalPyramidPublicFinding, FunctionalPyramidValidationFinding, FunctionalPyramidPublicFinding, FunctionalPyramidPublicFinding respectively |
-| member_repository_ids, member_declaration_refs | str, EvidenceRef respectively |
-| audit_conclusions, challenges, curations | AuditConclusion, ChallengeView, CurationDisposition respectively |
-| challenge_dispositions | AcceptedChallengeDisposition |
-| challenge_targets, resolution_conclusions, resolution_withdrawn | ConclusionRevisionRef |
-| challenge_evidence, resolution_evidence | EvidenceRef |
-| historical_understanding_versions, historical_verification_run_ids, historical_challenge_ids | UnderstandingVersionRef, VerificationRunId, ChallengeId respectively |
-| accepted_revision_effects, recorded_revision_effects, accepted_challenge_dispositions | AcceptedRevisionEffect, RecordedRevisionEffect, AcceptedChallengeDisposition respectively |
-| affected_surfaces, affected_conclusions, dependent_effect_refs, participation_effects, reestablishment_contexts, unaffected | ChangedSurface, ChangedConclusion or EffectDisposition (tagged union), ConclusionRevisionRef, FunctionalPyramidParticipationEffect, InvestigationContextRef, SurfaceKey respectively |
-| accepted_dependency_effects | AcceptedDependencyEffect |
-| ambiguous_candidates | SurfaceKey |
-| prior_conclusions | AuditConclusion |
+The following closed delivery table is the consumer-purpose and parent allowlist,
+not an inventory of everything present in storage. A collection may be split
+only at the named public occurrence and only if needed to deliver that
+operation's selected semantic facts (A7–A9, F6–F8, L1–L4, L9–L17). Names in
+this table identify canonical part variants, not additional query selectors.
+P3 FD-29 owns priority and order. The initial family/parent must actually
+contain the named collection; no implicit recursive expansion.
 
-For nested parts, allowed parent coordinates are those of the actual named
-collection in the initial result schema (e.g. support_findings under exact
-revision or run/observation qualification; affected_conclusions under exact
-surface); no other parent can validate. A nested collection can be paged
-only when its owning public result expressly permits a partial delivery.
+| Collection / item type | Exact public owner and consumer purpose |
+| --- | --- |
+| groups / AnswerGroup (nonempty conclusion prefix); group_conclusions / ConclusionView | Ordinary surface Answer: reuse selected questions and conclusions; nested conclusions only under their exact group. |
+| conclusions / ConclusionView | Exact question/current-understanding Answer: reuse the selected conclusions, not unrelated surface knowledge. |
+| gaps / RecordedQuestionGap | Answer or RetrievedUnderstanding: identify unresolved recorded questions in the selected membership. |
+| historical / HistoricalConclusion; changed_evidence / EvidenceRef; missing / str; source_pointers / EvidenceRequest | Gap only: investigate exact missing or non-current knowledge; pointers are not admitted evidence or source delivery. |
+| pending_refs / PendingConclusionRef; stale_refs / StaleConclusionRef | Answer/Gap SurfaceStatus: recover exact selected maturity/support membership and owning update coordinates. |
+| descendants / SurfaceStatusSummary | Ordinary surface Answer/Gap SurfaceStatus only: choose an immediate child surface to investigate; no descendant refs or recursive tree. |
+| verification, verification_history / VerificationView | Answer only: applicable latest/current run set, then older applicable history in the same selection; no repository run inventory. |
+| verification_runs / VerificationView | RetrievedReceipt verification branch only: immutable accepted runs (no live qualification). |
+| verification_observations / SourceObservationId; environment_limitations / str | VerificationView within Answer or RetrievedReceipt: inspect exact recorded evidence IDs and execution constraints. |
+| observation_qualifications / ObservationQualification; support_findings / SupportFinding; limitations / str | Live qualification inside pure Answer or RetrievedUnderstanding only, including exact run/observation or conclusion parent as applicable: establish usability and causes. Not independently pageable in accepted/completed effect results or challenge opening. |
+| evidence_refs / EvidenceRef | Actual evidence tuple of ConclusionView, HistoricalConclusion or AuditConclusion: locate the cited source; exact parent only. |
+| audit_basis / SupportBasis | AuditConclusion in RetrievedUnderstanding or Challenged prior conclusion: inspect exact recorded support relationships. |
+| placements / FunctionalPyramidPlacementView; unresolved / FunctionalPyramidPublicFinding | FunctionalPyramidView, standalone or embedded in Answer/Gap: locate applicable authority and repair unresolved applicability. |
+| validation_findings / FunctionalPyramidValidationFinding; graph_findings / FunctionalPyramidPublicFinding | FunctionalPyramidCandidate only: repair proposed participation before acceptance. |
+| status_findings / FunctionalPyramidPublicFinding | FunctionalPyramidStatus only: repair present participation health. |
+| member_repository_ids / str | FunctionalPyramidStatus or RetrievedFunctionalPyramidReceipt: identify present members or exact accepted members, respectively. |
+| member_declaration_refs / EvidenceRef | RetrievedFunctionalPyramidReceipt only: recover accepted declaration inputs for governed revision. No status/candidate inventory. |
+| audit_conclusions / AuditConclusion; challenges / ChallengeView; curations / CurationDisposition | RetrievedUnderstanding: inspect exact selected revision membership, targeted challenge history, and version-as-of curation. |
+| challenge_dispositions / AcceptedChallengeDisposition; challenge_targets / ConclusionRevisionRef; challenge_evidence / EvidenceRef | ChallengeView under RetrievedUnderstanding or Challenged: inspect the named challenge's recorded disposition history, disputed refs and evidence. The challenge_targets variant also serves the exact accepted opening target tuple of RetrievedReceipt, not a live ChallengeView there. |
+| resolution_conclusions, resolution_withdrawn / ConclusionRevisionRef; resolution_evidence / EvidenceRef | Exact ChallengeResolutionView under the named challenge or accepted disposition in RetrievedUnderstanding, RetrievedReceipt, UnderstandingRecorded or Challenged: recover recorded resolution, not inferred later state. |
+| historical_understanding_versions / UnderstandingVersionRef; historical_verification_run_ids / VerificationRunId; historical_challenge_ids / ChallengeId; dependent_effect_refs / ConclusionRevisionRef | HistoricalAcceptanceDetailUnavailable within exact RetrievedReceipt or RetrievedFunctionalPyramidReceipt only, where that historical branch owns the coordinates: recover precisely the surviving accepted identities. |
+| accepted_revision_effects / AcceptedRevisionEffect | RetrievedReceipt understanding branch: audit exact accepted actions. |
+| recorded_revision_effects / RecordedRevisionEffect | UnderstandingRecorded only: identify accepted actions and present qualification; each revision effect includes its complete live qualification. |
+| accepted_challenge_dispositions / AcceptedChallengeDisposition | UnderstandingRecorded or RetrievedReceipt understanding branch: recover exact accepted dispositions. |
+| affected_surfaces / ChangedSurface; affected_conclusions / ChangedConclusion or EffectDisposition | Changed, UnderstandingRecorded or FunctionalPyramidRecorded dependent effects: complete selected obligations; nested conclusions only under their exact owning surface. |
+| participation_effects / FunctionalPyramidParticipationEffect | FunctionalPyramidRecorded or RetrievedFunctionalPyramidReceipt: recover exact accepted participation changes. |
+| accepted_dependency_effects / AcceptedDependencyEffect | RetrievedReceipt or RetrievedFunctionalPyramidReceipt: inspect immutable accepted dependency coordinates and causes. |
+| ambiguous_candidates / SurfaceReference | AmbiguousSurface only: select among exact candidate kinds/locators; initial prefix includes at least two distinct candidates, not a general surface search. |
+| prior_conclusions / AuditConclusion | Challenged only: inspect precisely disputed retained revisions, with complete present qualification if supported. |
+
+A context handle is required companion metadata on a page with an actionable
+effect for that owner, not a separately pageable inventory. Omission references
+from the former Answer drop loop are not an independent collection; use the
+existing bounded omission/continuation. No public unaffected-surface
+inventory: completed traversal reports considered/affected surfaces and exact
+obligations; an interrupted traversal never asserts a negative result.
+No collection or part not justified above is authorized by a stored field.
 Retained records are complete; never emit a fabricated partial retained
 VerificationRun, Challenge, ChallengeDispositionRecord or member record.
 Their public semantic results below use canonical recorded facts and their
@@ -346,8 +381,8 @@ remaining count, not a second full inventory. A page with actionable conclusions
 the handle may repeat, not the effect. A complete individual conclusion is
 usable when required evidence and qualification are delivered; if those
 collections are deferred, obtain them before relying on that conclusion.
-Initial selection_id is present whenever any continuation exists, including
-verification_history when primary delivery is complete. Counts are totals, not page lengths. Each page advances by an item;
+Initial selection_id is present whenever the enclosing result has a continuation,
+including when only applicable verification history remains. Counts are totals, not page lengths. Each page advances by an item;
 an empty page with next token is invalid. Final
 page has no token and truncated=false. Original classification never changes
 because of delivery. Nonpageable minimum fields remain complete.
@@ -367,9 +402,18 @@ invalidate the obligation coordinate or require repeating changed paths. Prior
 pages describe their own evaluation, not a frozen live verdict; consumers use
 the returned continuation and current qualification for action. No new restart
 token, initial effect-family response in ask, or traversal is added. An affected revision retains its original surface/ref position,
-whether represented by a ChangedConclusion or EffectDisposition. Refresh
-expired contexts only for still-actionable refs. No new write, silent rescan
-or lost obligation.
+whether represented by a ChangedConclusion or EffectDisposition. Every
+live qualification attached to an accepted/completed effect or accepted
+challenge opening is indivisible with its owning item; no nested cursor may
+address a mutable finding, limitation or observation-qualification list in
+these families. Immutable recorded evidence/basis and disposition collections
+may still use their explicitly allowed positions. Refresh expired contexts
+only for still-actionable refs. A previously issued item position remains
+valid even if its live variant or qualification changes. If its complete
+current unit cannot fit, return FD-57 Unavailable identifying that ref and
+its existing continuation recovery/blocker; do not advance past it or claim
+completion. Earlier pages remain observations at their evaluation time. No
+new write, silent rescan or lost obligation.
 
 Pure reads expire after existing context lifetime; evidence admission expires
 with its context. Accepted-effect and completed reconsider selections remain
@@ -491,9 +535,9 @@ remains `RESOLVED` even while global ACTIVE health is `DEGRADED`. Rule
 identifiers and rule anchors are not part of any declaration, route, finding,
 provenance or support carrier.
 
-A reverse-dependency projection exists only for a selected canonical document
-scope and is a separate selection; a directory or semantic-scope view never
-exposes downstream placements. Every directory in an ACTIVE member resolves to
+Reverse-dependency resolution is internal to change/effect analysis; a
+directory or semantic-scope view never exposes downstream placements. No
+public reverse-impact selector is authorized. Every directory in an ACTIVE member resolves to
 the declared placements whose scope contains it. A directory without a narrower
 placement still resolves to its declared ancestor placements, including the
 mandatory repository-root P0 placement; there is no empty-governance or
@@ -1057,8 +1101,9 @@ description, command, scenario and environment-limitation group. Include
 latest recorded run(s) and latest still-CURRENT run(s) of each distinct
 outcome, with all ties and explicit live qualification. A later stale or
 unavailable PASS must not hide a still-supported FAIL. Remaining runs are
-recoverable by Answer.verification_history (opaque ResultPage continuation,
-absent when none); history never masquerades as current verification.
+recoverable as the final verification_history collection through the same
+Answer continuation (absent when nothing remains); history never masquerades
+as current verification.
 FD-28 determines selection and ordering. A narrow run does not verify a broader
 service or unrelated question.
 Record the run against the surface it actually verifies. A run requires
@@ -1211,13 +1256,21 @@ version: UnderstandingVersionNumber}` (paired accepted facts), `verification_run
 `challenge_ids: tuple[ChallengeId, ...]`, `dependent_effect_refs: tuple[ConclusionRevisionRef, ...]`,
 `reason: str`, `recovery: str`. For a historical Functional Pyramid receipt,
 retain its exact action/identity/version/member/participation facts; only
-unretained dependent cause detail uses this alternative. For original retry
-whose required acceptance detail is unavailable, return
-`AcceptedDetailUnavailable{receipt_selector: ReceiptRetrievalSelector |
-FunctionalPyramidReceiptSelector, committed_at: datetime,
-detail: HistoricalAcceptanceDetailUnavailable}` in record/reconsider unions.
-It asserts acceptance, not completion or rejection; never replay a new write.
-Exact historical receipt recovery is available for its retention period.
+unretained dependent cause detail uses this alternative. For accepted writes whose required detail cannot be delivered (including an
+original retry), return the existing `AcceptedDetailUnavailable` result in
+record/reconsider unions, with exactly `receipt_selector:
+ReceiptRetrievalSelector | FunctionalPyramidReceiptSelector`, `committed_at:
+datetime`, `reason: str`, `recovery: str`. Both strings are nonempty fixed
+public messages derived from the closed failure categories, never diagnostics
+or a duplicate of the receipt selector. Reason distinguishes temporarily unavailable
+delivery from historical detail not retained; recovery names the exact receipt
+obtain or an actual blocker. The receipt's historical-detail alternative stays
+in exact receipt audit only. A new committed write has exact retained facts;
+projection/encoding failure never manufactures historical loss. This minimum
+accepted envelope contains no detail collection or live qualification and
+requires no reconstruction of the failed projection. It asserts acceptance,
+not completion or rejection; never replay a new write. Exact receipt recovery
+is available for its retention period.
 All exact audit collections remain recoverable; neither audit becomes Answer.
 
 ### 4.3 `reconsider` — re-align
