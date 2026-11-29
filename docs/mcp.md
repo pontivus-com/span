@@ -163,8 +163,10 @@ returned by their owning operations, not as new initial ask families.
   concrete `source_pointers`. It does not imply source bytes were admitted.
   When explicit evidence admission ran, the same optional `admission` field is
   present. A non-matching exact recorded-question selector is `unassessed`.
-- `AmbiguousSurface` carries exact candidates. Copy one into `surface`; do not
-  re-resolve the path.
+- `AmbiguousSurface` carries exact repository-qualified `SurfaceKey` candidates.
+  Copy the chosen candidate's `repository_id` into the enclosing request and its
+  `kind` and `locator` into `surface`; do not re-resolve the path or put
+  `repository_id` inside `surface`.
 - `ResultPage` carries typed collection slices of a bound initial result, such
   as `VerificationHistoryPart` for deferred verification history. It never
   repeats an `Answer` or performs a new semantic decision.
@@ -189,7 +191,9 @@ with the applicable original pure obtain or exact accepted receipt recovery;
 for a retained completed-change selection do not invent a new traversal as
 recovery. Genuine operational failure or a required unit that cannot fit is
 `Unavailable` naming the exact blocker; it does not advance past the item or
-resolve its obligation.
+resolve its obligation. If a completed reconsideration cannot fit its initial
+item, retain the issued continuation in the recovery guidance and retry it
+rather than repeat the traversal.
 
 ## `record`
 

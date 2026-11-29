@@ -89,7 +89,7 @@ remains separate under T14-H7.
 | I-36 | Qualified result with publicly retrievable detail | Test | `test_three_tool_journey_and_restart`; `test_current_content_is_an_answer`; `test_changed_source_is_an_invalidated_gap` (omitted content resolves through public retrieval) |
 | I-37 | Explicit withdrawal and supersession | Test | `LifecycleStoreTest`; `test_withdraw_creates_explicit_withdrawal_revision` |
 | I-38 | Changed-support investigation stays pre-change | Test | `UnderstandServiceTest` (reconsideration prepares, recording accepts) |
-| I-39 | Cursor routing and stable request binding | Test | `PageTokenTest`; `test_page_contexts_are_exact_and_only_for_actionable_effects`; `test_verification_receipt_nested_pages_reassemble_recorded_limitations` |
+| I-39 | Cursor routing and stable request binding | Test | `PageTokenTest`; `test_page_contexts_are_exact_and_only_for_actionable_effects`; `test_verification_receipt_nested_pages_reassemble_recorded_limitations`; `test_blocked_completed_change_retains_first_position`; `test_receipt_retention_uses_locked_live_disposition_and_pending_owner` |
 | I-40 | Canonical curation carrier singularity | Test | `test_curation_carriers_have_one_canonical_definition` |
 | I-41 | One curation persistence writer | Test | `test_curation_persistence_has_one_writer` |
 | I-42 | One pending/reuse Answer composer | Test | `test_pending_reuse_has_one_answer_composer` |

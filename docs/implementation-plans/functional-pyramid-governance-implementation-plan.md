@@ -701,15 +701,15 @@ Heading retains inbound historical links; the following is the sole current exec
 | S-FIELD-01–03,05–07 | candidate increments; audit/fix only demonstrated gaps | OPEN exact candidate |
 | PUB-01 | owner-confirmed baseline | historical accepted |
 | PUB-02 | exact canonical support projection, mixed-loss/audit equivalence, recursive schema, historical stdio and exact membership verified at `1d67db00` | TASK-LOCAL COMPLETE; bounded delivery remains PUB-04 |
-| PUB-03 | complete-effect position retention, pinned requalification, companion context refresh and disposition-aware completed-selection reaping implemented through `a7015713` | 1065 tests/246 subtests passed at that revision; full effect/retention matrix and exact candidate acceptance OPEN |
-| PUB-07A | repository 16/installation 2 target, offline retained-receipt conversion, selection persistence and addressed arbitration implemented; distinct final format marker at `a7015713` | isolated suite passed; finalized expired-receipt proof path, preview/adopter custody and actual conversion OPEN |
-| PUB-04 | shared ordinary/nested/accepted/completed typed delivery, exact positions and receipt audit implemented through `a7015713` | functional tests passed; every-family/parent reassembly and remaining contract audit OPEN |
-| PUB-05 | unified enclosing verification history, exact original selector, ordered membership, semantic fingerprint and stable pure observation time implemented through `a7015713` | functional suite passed; full task gate and exact candidate acceptance OPEN |
-| PUB-06 | provider-free owner routing, atomic request arbitration and immutable ordered admission outcomes implemented through `a7015713` | functional suite passed; complete owner/host matrix and actual custody OPEN |
-| PUB-07B | preflight acceptance envelope, transport recovery, exact accepted-effect selection and installer selector provenance integrated through `a7015713` | functional suite passed; complete failure/concurrency and exact candidate acceptance OPEN |
-| PUB-08 | exact prior challenge opening and immutable nested delivery integrated through `a7015713` | functional suite passed; full challenge replay/large nested acceptance matrix OPEN |
-| PUB-09 | recursive schema discriminators, selected skills and release guidance updated | remaining FA/invariant/consumer/corpus reconciliation OPEN |
-| PUB-10 / S-FIELD-04 | CI 46251066823: build, typing and 1065 Python tests/246 subtests passed; formatting failed | exact-head full CI, actual custody, native-host and field acceptance OPEN |
+| PUB-03 | retained completed-selection/cursor regression added at `5b218474`; existing pinned effect/retention machinery preserved | new regression unexecuted; full matrix and exact candidate acceptance OPEN |
+| PUB-07A | expired finalized receipt proof conversion and fail-closed fixture at `404ba0b5`/`4f7859d9` | new fixture unexecuted; actual historical custody/conversion OPEN |
+| PUB-04 | initial blocked completed change retains first issued position; exact blocked effect identity at `d438630e` | new regression unexecuted; full family/parent matrix OPEN |
+| PUB-05 | history stability and conflicting current outcomes regressions at `68e847d4` | new regressions unexecuted; exact candidate acceptance OPEN |
+| PUB-06 | registered-boundary alias rejection and exact declared/path ambiguity at `ff752fce`/`9a21f333` | new regressions unexecuted; owner/host matrix and actual custody OPEN |
+| PUB-07B | preserve accepted receipt identity across contract/encoding/delivery projection failures at `61913695` | new regressions unexecuted; full failure/concurrency acceptance OPEN |
+| PUB-08 | exact challenge opening replay after subsequent disposition regression at `527f5265` | new regression unexecuted; full challenge replay/large nested matrix OPEN |
+| PUB-09 | qualified ambiguity consumer guidance and FA/invariant regression mappings reconciled | recursive contract/consumer and retained corpus audit OPEN |
+| PUB-10 / S-FIELD-04 | accumulated implementation candidate submitted to existing full push CI; no intermediate manual test/poll cycle | exact-head CI, comprehensive task gates, installed/native-host and custody acceptance OPEN |
 
 ## 4. Execution sequence and gates (IR-08–11)
 
