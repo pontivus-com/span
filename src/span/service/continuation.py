@@ -418,13 +418,16 @@ class ContinuationService:
                 _omission(selection, count),
             )
 
-        count = largest_fitting_prefix(
-            maximum,
-            lambda n: n >= minimum and n < _total(selection)
-            and encoded_size(candidate(n)) <= limit,
-        )
-        if count is None:
+        maximum = min(maximum, _total(selection) - 1)
+        if maximum < minimum:
             return self._ordinary_unavailable(selection, 0)
+        offset = largest_fitting_prefix(
+            maximum - minimum,
+            lambda n: encoded_size(candidate(n + minimum)) <= limit,
+        )
+        if offset is None:
+            return self._ordinary_unavailable(selection, 0)
+        count = offset + minimum
         position = m.delivery_position(selection, count)
         if position is None:
             return self._ordinary_unavailable(selection, count)

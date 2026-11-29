@@ -163,7 +163,7 @@ def compose_context(
         try:
             functional_pyramid.reap_expired()
         except FunctionalPyramidInstallationStoreError:
-            store.reap_expired()
+            runtime.store.reap_expired()
     evidence = runtime.evidence
     seeds = store.load_authority_seeds(repository_id)
 
@@ -190,6 +190,11 @@ def compose_context(
             else store.transaction
         ),
     )
+    semantic_transaction: _typing.Callable[
+        [], _typing.ContextManager[
+            tuple[FunctionalPyramidStateTransaction, DependencyEffectService]
+        ]
+    ]
     if transaction is None:
         effects = DependencyEffectService(
             repository_runtime=repository_runtime,
