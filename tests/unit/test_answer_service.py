@@ -1596,6 +1596,26 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertFalse(page.truncated)
         self.assertEqual(page.omitted, ())
 
+    def test_verification_history_rejects_changed_selection(self) -> None:
+        for age in range(2):
+            self._record_verification_paths(
+                f"original-{age}",
+                ("src/a.py",),
+                description="Repeated scope",
+                observed_at=NOW - datetime.timedelta(minutes=age),
+            )
+        answer = self._ask("src/a.py", None)
+        assert isinstance(answer, m.Answer)
+        assert answer.verification_history is not None
+        self._record_verification_paths(
+            "newer",
+            ("src/a.py",),
+            description="Repeated scope",
+            observed_at=NOW + datetime.timedelta(minutes=1),
+        )
+        with self.assertRaises(RecordingValidationError):
+            self.service.ask(m.AskRequest(continuation=answer.verification_history))
+
     def test_verification_selection_order_is_deterministic(self) -> None:
         first = self._record_verification_paths("req-order-a", ("src/a.py",))
         second = self._record_verification_paths("req-order-b", ("src/a.py",))

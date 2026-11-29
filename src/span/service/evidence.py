@@ -121,7 +121,10 @@ class EvidenceService:
                 return fitted
             context = factory()
             outcomes, observations = self._stage_admission(
-                store, context, binding.source_requests, self._policy.default_query_bounds
+                store,
+                context,
+                binding.source_requests,
+                self._policy.default_query_bounds,
             )
             context = _dataclasses.replace(context, admission_outcomes=outcomes)
             fitted = fit(self._admission_view(context))

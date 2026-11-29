@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses as _dataclasses
 import datetime as _datetime
 import hashlib as _hashlib
+import json as _json
 import typing as _typing
 
 from span.core import containment
@@ -62,6 +63,34 @@ def gap_recovery(reason: m.GapReason) -> str:
             "when the meaning is stable for shared reuse"
         )
     return "re-read the cited evidence, then record against the current revision"
+
+
+def _history_fingerprint(
+    answer: m.Answer, history: tuple[m.VerificationView, ...]
+) -> m.ContentDigest:
+    """Ignore only live evaluation clocks; preserve recorded execution times."""
+    def normalized(value: object) -> object:
+        if isinstance(value, dict):
+            live = value.get("$type") in {
+                "SupportQualification",
+                "VerificationQualification",
+                "UnderstandingQualification",
+            }
+            return {
+                key: normalized(item)
+                for key, item in value.items()
+                if not (live and key == "observed_at")
+            }
+        if isinstance(value, list):
+            return [normalized(item) for item in value]
+        return value
+
+    encoded = _json.dumps(
+        normalized(m.to_canonical((answer, history))),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return m.ContentDigest("sha256:" + _hashlib.sha256(encoded.encode()).hexdigest())
 
 
 class AnswerService:
@@ -122,15 +151,28 @@ class AnswerService:
             raise RecordingValidationError.continuation_invalid(
                 "the continuation does not bind a supported result"
             )
+        result, history = self._obtain(request)
+        if isinstance(result, (m.Answer, m.Gap)):
+            fitted = self._with_admission(request, result.surface, result)
+        else:
+            fitted = self._fit(request, result)
+        if isinstance(result, m.Answer) and isinstance(fitted, m.Answer):
+            return self._with_history(request, result, fitted, history)
+        return fitted
+
+    def _obtain(
+        self, request: m.AskRequest
+    ) -> tuple[m.AskResult, tuple[m.VerificationView, ...]]:
+        """Evaluate the entire pure selection before fitting or admitting evidence."""
         selected_question: str | None = None
         selected_understanding: m.Understanding | None = None
         if isinstance(
             request.selector,
             (m.UnderstandingSnapshotSelector, m.ReceiptRetrievalSelector),
         ):
-            return self._exact_reference(request.selector)
+            return self._exact_reference(request.selector), ()
         if isinstance(request.selector, m.PendingCurationSelector):
-            return self._pending_curation(request.selector)
+            return self._pending_curation(request.selector), ()
         if isinstance(request.selector, m.RecordedQuestionSelector):
             repository_id = request.selector.repository_id
             selected_question = request.selector.question
@@ -173,7 +215,7 @@ class AnswerService:
                     )
                 resolved = self._resolve(repository_id, request.reference)
                 if isinstance(resolved, m.AmbiguousSurface):
-                    return self._fit(request, resolved)
+                    return resolved, ()
                 surface = resolved
         self._store.require_repository(repository_id)
         all_understandings = tuple(self._store.list_understandings(repository_id))
@@ -216,17 +258,14 @@ class AnswerService:
                 repository_id,
                 surface,
             )
-            result = self._document(
-                request,
+            return self._document(
                 surface,
                 understandings,
                 evaluations,
                 status,
                 functional_pyramid,
             )
-            return self._with_admission(request, surface, result)
         return self._question_result(
-            request,
             repository_id,
             surface,
             selected_question,
@@ -237,14 +276,13 @@ class AnswerService:
 
     def _question_result(
         self,
-        request: m.AskRequest,
         repository_id: str,
         surface: m.SurfaceKey,
         selected_question: str,
         understandings: tuple[m.Understanding, ...],
         evaluations: tuple[m.UnderstandingSupport, ...],
         status: m.SurfaceStatus,
-    ) -> m.AskResult:
+    ) -> tuple[m.Answer | m.Gap, tuple[m.VerificationView, ...]]:
         matched = understandings
         semantic_scope = self._matched_semantic_scope(matched) if matched else None
         functional_pyramid = self._functional_pyramid_projection(
@@ -260,7 +298,7 @@ class AnswerService:
                 m.GapReason.UNASSESSED,
                 missing=(selected_question,),
             )
-            return self._with_admission(request, surface, result)
+            return result, ()
 
         current: list[m.ConclusionView] = []
         historical: list[m.HistoricalConclusion] = []
@@ -304,8 +342,7 @@ class AnswerService:
                 gaps=tuple(gaps),
                 verification=selected,
             )
-            fitted = _typing.cast(m.Answer | m.Gap, self._fit(request, answer))
-            return self._with_history(fitted, surface, history)
+            return answer, history
 
         combined = support_rules.combine_states(tuple(states))
         reason = (
@@ -334,7 +371,7 @@ class AnswerService:
             missing=(selected_question,),
             source_pointers=self._source_pointers(surface),
         )
-        return self._with_admission(request, surface, result)
+        return result, ()
 
     def _surface_semantic_scope(self, surface: m.SurfaceKey) -> m.EvidenceScope:
         """Return the semantic scope selected by an ordinary surface obtain."""
@@ -579,30 +616,29 @@ class AnswerService:
 
     def _with_history(
         self,
-        result: m.Answer | m.Gap,
-        surface: m.SurfaceKey,
+        request: m.AskRequest,
+        result: m.Answer,
+        fitted: m.Answer,
         history: tuple[m.VerificationView, ...],
-    ) -> m.Answer | m.Gap:
-        """Bind remaining verification history to one opaque durable cursor."""
-        if (
-            not isinstance(result, m.Answer)
-            or not history
-            or self._continuation is None
-        ):
-            return result
-        fingerprint = m.ContentDigest(
-            "sha256:"
-            + _hashlib.sha256(
-                surface.locator.encode("utf-8")
-                + b"\x00"
-                + str(len(history)).encode("utf-8")
-            ).hexdigest()
+    ) -> m.AskResult:
+        """Bind the original pure selector and its entire evaluated result."""
+        if not history:
+            return fitted
+        if self._continuation is None:
+            return self._refuse(result, self._policy.max_response_bytes)
+        pure = _dataclasses.replace(request, evidence=None, request_id=None)
+        binding = m.AnswerHistoryReadBinding(
+            result.surface.repository_id,
+            result.surface,
+            pure,
+            tuple(item.facts.run_id for item in history),
         )
-        token = self._continuation.issue_history(
-            m.AnswerHistoryReadBinding(surface.repository_id, surface, len(history)),
-            fingerprint,
-        )
-        return _dataclasses.replace(result, verification_history=token)
+        fingerprint = _history_fingerprint(result, history)
+        token = self._continuation.issue_history(binding, fingerprint)
+        candidate = _dataclasses.replace(fitted, verification_history=token)
+        if _encoded_size(candidate) > self._policy.max_response_bytes:
+            return self._refuse(result, self._policy.max_response_bytes)
+        return candidate
 
     def resume_history(
         self, selection: m.DeliverySelection, position: m.DeliveryPosition
@@ -613,21 +649,23 @@ class AnswerService:
                 "the continuation does not bind verification history"
             )
         self._store.require_repository(binding.repository_id)
-        if binding.surface.repository_id != binding.repository_id:
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation surface does not belong to its owner"
-            )
-        history = self._verification(binding.surface)[1]
         assert self._continuation is not None
-        return _typing.cast(
-            m.AskResult,
-            self._continuation.history_page(
-                selection,
-                position,
-                history,
-                selection.state_fingerprint,
-                self._policy.max_response_bytes,
-            ),
+        try:
+            result, history = self._obtain(binding.request)
+        except RecordingValidationError as exc:
+            raise self._continuation.stale(selection) from exc
+        if (
+            not isinstance(result, m.Answer)
+            or result.surface != binding.surface
+            or tuple(item.facts.run_id for item in history) != binding.history_run_ids
+        ):
+            raise self._continuation.stale(selection)
+        return self._continuation.history_page(
+            selection,
+            position,
+            history,
+            _history_fingerprint(result, history),
+            self._policy.max_response_bytes,
         )
 
     def _exact_reference(
@@ -697,13 +735,12 @@ class AnswerService:
 
     def _document(
         self,
-        request: m.AskRequest,
         surface: m.SurfaceKey,
         understandings: tuple[m.Understanding, ...],
         evaluations: tuple[m.UnderstandingSupport, ...],
         status: m.SurfaceStatus,
         functional_pyramid: _FunctionalPyramidOrientation,
-    ) -> m.Answer | m.Gap:
+    ) -> tuple[m.Answer | m.Gap, tuple[m.VerificationView, ...]]:
         grouped: dict[str, list[m.ConclusionView]] = {}
         gaps: list[m.RecordedQuestionGap] = []
         historical: list[m.HistoricalConclusion] = []
@@ -762,7 +799,7 @@ class AnswerService:
                 historical=tuple(historical),
                 missing=("no current conclusion on this surface",),
                 source_pointers=self._source_pointers(surface),
-            )
+            ), ()
         selected, history = self._verification(surface)
         answer = m.Answer(
             surface=surface,
@@ -775,7 +812,7 @@ class AnswerService:
             gaps=tuple(gaps),
             verification=selected,
         )
-        return self._with_history(answer, surface, history)
+        return answer, history
 
     # -- bounded response (FD-54–FD-57) -----------------------------------
 

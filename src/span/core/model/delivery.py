@@ -10,6 +10,7 @@ import datetime as _datetime
 import enum as _enum
 from dataclasses import dataclass as _dataclass
 
+from span.core.model.commands import AskRequest
 from span.core.model.functional_pyramid import (
     FunctionalPyramidCandidateSelector,
     FunctionalPyramidDirectorySelector,
@@ -21,6 +22,7 @@ from span.core.model.functional_pyramid import (
 )
 from span.core.model.primitives import (
     ContentDigest,
+    VerificationRunId,
     _require_non_empty,
     _require_non_negative_int,
 )
@@ -124,11 +126,21 @@ class AnswerHistoryReadBinding:
 
     repository_id: str
     surface: SurfaceKey
-    history_count: int
+    request: AskRequest
+    history_run_ids: tuple[VerificationRunId, ...]
+
+    @property
+    def history_count(self) -> int:
+        return len(self.history_run_ids)
 
     def __post_init__(self) -> None:
         _require_non_empty("AnswerHistoryReadBinding.repository_id", self.repository_id)
-        _require_non_negative_int("history_count", self.history_count)
+        if self.request.evidence is not None or self.request.continuation is not None:
+            raise ValueError("history requires a pure obtain selector")
+        if not self.history_run_ids or len(set(self.history_run_ids)) != len(
+            self.history_run_ids
+        ):
+            raise ValueError("history requires distinct exact run identities")
 
 
 OrdinaryReadBinding = AnswerHistoryReadBinding
