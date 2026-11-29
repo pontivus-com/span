@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import datetime
 import json
 import pathlib
 import unittest
@@ -40,6 +42,99 @@ def _context():
 
 def _adapter(context):
     return McpAdapter(contexts={REPO: context})
+
+
+class BoundContinuationRoutingTest(unittest.TestCase):
+    def _bound(self, binding):
+        now = datetime.datetime(2026, 11, 29, tzinfo=datetime.timezone.utc)
+        fingerprint = m.ContentDigest("fingerprint")
+        selection = m.DeliverySelection(
+            "selection",
+            now,
+            now + datetime.timedelta(hours=1),
+            fingerprint,
+            binding,
+        )
+        position = m.DeliveryPosition(m.delivery_extents(binding)[0][0], 0, fingerprint)
+        return selection, position
+
+    def test_history_routes_to_exact_bound_owner_before_context_open(self):
+        owner = "z-owner"
+        bound = self._bound(
+            m.AnswerHistoryReadBinding(
+                owner, m.SurfaceKey(owner, m.SurfaceKind.FILE, "src/a.py"), 1
+            )
+        )
+        selected = dataclasses.replace(_context(), repository_id=owner)
+        selected.answer.resume_history.return_value = m.Unavailable(
+            "ask", "fixture result", "retry"
+        )
+        installation = mock.Mock()
+        installation.continuation_service.return_value.load.return_value = bound
+        loader = mock.Mock(side_effect=AssertionError("unrelated repository opened"))
+        adapter = McpAdapter(
+            contexts={owner: selected},
+            repository_locators={"a-first": "/first"},
+            context_loader=loader,
+            functional_pyramid=installation,
+        )
+        result = adapter.dispatch("ask", {"continuation": "issued-token"})
+        self.assertFalse(result.is_error)
+        selected.answer.resume_history.assert_called_once_with(*bound)
+        installation.continuation_service.return_value.load.assert_called_once_with(
+            "issued-token"
+        )
+        loader.assert_not_called()
+        installation.resume_delivery.assert_not_called()
+
+    def test_installation_continuation_needs_no_repository_context(self):
+        bound = self._bound(
+            m.PyramidStatusReadBinding(
+                m.FunctionalPyramidSelector(repository_id="repo-a"),
+                m.FunctionalPyramidId("pyramid"),
+                m.FunctionalPyramidVersion(1),
+                ("repo-a",),
+                1,
+            )
+        )
+        installation = mock.Mock()
+        installation.continuation_service.return_value.load.return_value = bound
+        installation.resume_delivery.return_value = m.FunctionalPyramidUnavailable(
+            failure="fixture result", recovery="retry"
+        )
+        loader = mock.Mock(side_effect=AssertionError("repository opened"))
+        adapter = McpAdapter(
+            repository_locators={"a-first": "/first"},
+            context_loader=loader,
+            functional_pyramid=installation,
+        )
+        result = adapter.dispatch("ask", {"continuation": "issued-token"})
+        self.assertFalse(result.is_error)
+        installation.resume_delivery.assert_called_once_with(bound)
+        loader.assert_not_called()
+
+    def test_unknown_bound_owner_does_not_fall_back_to_another_repository(self):
+        bound = self._bound(
+            m.AnswerHistoryReadBinding(
+                "missing",
+                m.SurfaceKey("missing", m.SurfaceKind.FILE, "src/a.py"),
+                1,
+            )
+        )
+        installation = mock.Mock()
+        installation.continuation_service.return_value.load.return_value = bound
+        loader = mock.Mock(side_effect=AssertionError("wrong owner opened"))
+        adapter = McpAdapter(
+            repository_locators={"a-first": "/first"},
+            context_loader=loader,
+            functional_pyramid=installation,
+        )
+        result = adapter.dispatch("ask", {"continuation": "issued-token"})
+        self.assertFalse(result.is_error)
+        self.assertEqual(
+            json.loads(result.content)["cause_kind"], "continuation_invalid"
+        )
+        loader.assert_not_called()
 
 
 class ToolListTest(unittest.TestCase):

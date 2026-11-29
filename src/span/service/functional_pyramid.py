@@ -498,8 +498,20 @@ class FunctionalPyramidService:
         | m.FunctionalPyramidView
         | m.ResultPage
     ):
-        delivery = ContinuationService(self._require_state(), self._clock)
-        bound = delivery.load(cursor_id, selector)
+        bound = self.continuation_service().load(cursor_id, selector)
+        return self.resume_delivery(bound)
+
+    def resume_delivery(
+        self,
+        bound: tuple[m.DeliverySelection, m.DeliveryPosition],
+    ) -> (
+        m.FunctionalPyramidParticipation
+        | m.FunctionalPyramidUnavailable
+        | m.FunctionalPyramidView
+        | m.ResultPage
+    ):
+        """Resume a selection already loaded by the installation delivery owner."""
+        delivery = self.continuation_service()
         binding = bound[0].binding
         if isinstance(binding, m.DirectoryReadBinding):
             return self._directory_obtain(binding.selector, bound)

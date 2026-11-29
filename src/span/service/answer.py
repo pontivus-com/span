@@ -102,7 +102,7 @@ class AnswerService:
                 )
             selection, position = self._continuation.load(request.continuation)
             if isinstance(selection.binding, m.AnswerHistoryReadBinding):
-                return self._history_page(selection, position)
+                return self.resume_history(selection, position)
             if isinstance(
                 selection.binding,
                 (
@@ -609,13 +609,18 @@ class AnswerService:
         )
         return _dataclasses.replace(result, verification_history=token)
 
-    def _history_page(
+    def resume_history(
         self, selection: m.DeliverySelection, position: m.DeliveryPosition
     ) -> m.AskResult:
         binding = selection.binding
         if not isinstance(binding, m.AnswerHistoryReadBinding):
             raise RecordingValidationError.continuation_invalid(
                 "the continuation does not bind verification history"
+            )
+        self._store.require_repository(binding.repository_id)
+        if binding.surface.repository_id != binding.repository_id:
+            raise RecordingValidationError.continuation_invalid(
+                "the continuation surface does not belong to its owner"
             )
         history = self._verification(binding.surface)[1]
         assert self._continuation is not None

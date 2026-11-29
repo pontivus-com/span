@@ -117,6 +117,29 @@ class McpAdapter:
             f"registered: {list(self.registered_repository_ids())}"
         )
 
+    def _continue_delivery(self, cursor_id: str) -> m.AskResult:
+        """Resolve the issued selection before opening any repository."""
+        if self.functional_pyramid is None:
+            raise RecordingValidationError.continuation_invalid(
+                "bound delivery is not configured"
+            )
+        bound = self.functional_pyramid.continuation_service().load(cursor_id)
+        selection, position = bound
+        binding = selection.binding
+        if isinstance(binding, m.AnswerHistoryReadBinding):
+            repository_id = binding.repository_id
+            if (
+                binding.surface.repository_id != repository_id
+                or repository_id not in self.registered_repository_ids()
+            ):
+                raise RecordingValidationError.continuation_invalid(
+                    "the bound selection owner is unavailable"
+                )
+            return self._context(repository_id).answer.resume_history(
+                selection, position
+            )
+        return self.functional_pyramid.resume_delivery(bound)
+
     def dispatch(self, tool_name: str, arguments: dict[str, object]) -> ToolResult:
         """Invoke one tool; every failure stays a typed envelope."""
         if tool_name not in TOOL_REQUEST_TYPES:
@@ -163,14 +186,11 @@ class McpAdapter:
                     request,
                     self.functional_pyramid,
                 )
+            elif bound_continuation:
+                assert isinstance(request, m.AskRequest)
+                assert request.continuation is not None
+                outcome = self._continue_delivery(request.continuation)
             else:
-                if repository_id is None and bound_continuation:
-                    registered = self.registered_repository_ids()
-                    if not registered:
-                        raise RecordingValidationError.continuation_invalid(
-                            "the bound continuation has no available context"
-                        )
-                    repository_id = registered[0]
                 assert repository_id is not None
                 if (
                     self.addressing is not None
