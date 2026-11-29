@@ -21,6 +21,7 @@ from span.core.recording import (
     RecordingValidationError,
     receipt_content_decision,
     accepted_detail_unavailable,
+    acceptance_envelope,
 )
 from span.core.rejection import RejectionCauseKind
 from span.ports.evidence import RegisteredRepositoryRoots
@@ -38,6 +39,7 @@ from span.service.bounds import (
     require_acceptance_capacity,
 )
 from span.service.continuation import ContinuationService
+from span.service.ordinary_delivery import AcceptedResult
 from span.service.contexts import ContextBinding, build_context
 from span.service.effects import DependencyEffectService
 from span.service.ids import server_context_id
@@ -428,6 +430,17 @@ class FunctionalPyramidService:
                 else lambda: _contextlib.nullcontext(transaction)
             ),
         )
+
+    def fit_accepted(
+        self, result: AcceptedResult
+    ) -> AcceptedResult | m.AcceptedDetailUnavailable:
+        """An already accepted receipt survives unavailable delivery composition."""
+        try:
+            return self.continuation_service().initial_accepted(
+                result, self._policy.max_response_bytes
+            )
+        except (OSError, ValueError, TypeError, LookupError):
+            return acceptance_envelope(result.receipt_selector, result.committed_at)
 
     def _roots(self) -> RegisteredRepositoryRoots:
         if self._registered_roots is None:
@@ -1540,9 +1553,7 @@ class FunctionalPyramidService:
             with self._require_state().transaction(paths) as transaction:
                 result = self._project_receipt(transaction, receipt)
             if isinstance(result, m.FunctionalPyramidRecorded):
-                fitted = self.continuation_service().initial_accepted(
-                    result, self._policy.max_response_bytes
-                )
+                fitted = self.fit_accepted(result)
                 assert isinstance(
                     fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable)
                 )
@@ -1559,9 +1570,8 @@ class FunctionalPyramidService:
     ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
         """Render only after durable acceptance; failure cannot undo it."""
         try:
-            fitted = self.continuation_service().initial_accepted(
-                self._recorded(receipt, dependent, contexts),
-                self._policy.max_response_bytes,
+            fitted = self.fit_accepted(
+                self._recorded(receipt, dependent, contexts)
             )
             assert isinstance(
                 fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable)

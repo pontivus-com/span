@@ -3528,10 +3528,23 @@ class LifecycleServiceTest(unittest.TestCase):
                 self.assertEqual(qualified.receipt_selector, result.receipt_selector)
                 self.assertEqual(qualified.committed_at, result.committed_at)
 
+    def test_postcommit_projection_contract_failure_preserves_accepted_receipt(self):
+        result = self.service.record(self._scope_create(locator="src/a.py"))
+        receipt = _receipt(self.store, result)
+        for error in (ValueError("bad contract"), TypeError("bad projection")):
+            with (
+                self.subTest(error=type(error).__name__),
+                mock.patch.object(self.store, "get_understanding", side_effect=error),
+            ):
+                outcome = self.service.qualify_understanding(receipt)
+                assert isinstance(outcome, m.AcceptedDetailUnavailable)
+                self.assertEqual(outcome.receipt_selector, receipt.selector)
+                self.assertEqual(outcome.committed_at, receipt.committed_at)
+                self.assertEqual(_receipt(self.store, outcome), receipt)
+
     def test_postcommit_programming_failures_are_not_operational_unavailability(self):
         result = self.service.record(self._scope_create(locator="src/a.py"))
         for error in (
-            ValueError("bad contract"),
             sqlite3.ProgrammingError("bad query"),
             sqlite3.IntegrityError("bad invariant"),
         ):

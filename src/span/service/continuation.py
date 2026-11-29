@@ -525,9 +525,9 @@ class ContinuationService:
     def initial_accepted(
         self, result: _ordinary.AcceptedResult, limit: int
     ) -> _ordinary.AcceptedResult | m.AcceptedDetailUnavailable:
-        if encoded_size(result) <= limit:
-            return result
         try:
+            if encoded_size(result) <= limit:
+                return result
             parts = _ordinary.effect_collections(result)
             binding = m.AcceptedWriteBinding(
                 result.receipt_selector,

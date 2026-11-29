@@ -185,9 +185,7 @@ class InstallationRuntime:
                     raise _UnacceptedOperation(outcome)
                 transaction.bind_request(binding, owner, kind)
             if isinstance(outcome, (m.UnderstandingRecorded, m.Challenged)):
-                return service.continuation_service().initial_accepted(
-                    outcome, self._policy.max_response_bytes
-                )
+                return service.fit_accepted(outcome)
             return outcome
         except _UnacceptedOperation as exc:
             return exc.outcome

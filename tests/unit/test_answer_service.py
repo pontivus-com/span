@@ -60,6 +60,30 @@ def _continuation(tmp: str, filename: str = "install.db") -> ContinuationService
 
 
 class AnswerServiceTest(unittest.TestCase):
+    def test_accepted_encoding_failure_preserves_receipt_identity(self) -> None:
+        from unittest.mock import patch
+
+        service = _continuation(self._tmp.name, "accepted-encoding.db")
+        selector = m.ReceiptRetrievalSelector("repo-1", "committed")
+        result = m.UnderstandingRecorded(
+            receipt_selector=selector,
+            committed_at=NOW,
+            understanding_id=m.UnderstandingId("u-committed"),
+            version=m.UnderstandingVersionNumber(1),
+            surface=m.SurfaceKey("repo-1", m.SurfaceKind.FILE, "src/a.py"),
+            revision_effects=(),
+            challenge_dispositions=(),
+            dependent_effects=(),
+            reestablishment_contexts=(),
+        )
+        with patch(
+            "span.service.continuation.encoded_size", side_effect=TypeError("encoding")
+        ):
+            outcome = service.initial_accepted(result, PAGED_RESPONSE_BUDGET)
+        assert isinstance(outcome, m.AcceptedDetailUnavailable)
+        self.assertEqual(outcome.receipt_selector, selector)
+        self.assertEqual(outcome.committed_at, NOW)
+
     def test_blocked_completed_change_retains_first_position(self) -> None:
         path = pathlib.Path(self._tmp.name) / "blocked.db"
         state = FunctionalPyramidInstallationStore.create(path, retention=RETENTION)
