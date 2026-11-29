@@ -464,7 +464,9 @@ class ContinuationService:
     ) -> m.AskResult:
         selection, position = bound
         binding = selection.binding
-        result, history = _ordinary.stable_observation(result, history, selection.created_at)
+        result, history = _ordinary.stable_observation(
+            result, history, selection.created_at
+        )
         parts = _ordinary.collections(result, history)
         if (
             not isinstance(binding, m.OrdinaryReadBinding)

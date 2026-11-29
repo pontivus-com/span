@@ -19,6 +19,25 @@ The live requirement-to-test mapping is the
 [Invariant audit matrix](invariants.md) records architectural enforcement.
 Neither matrix is a release receipt.
 
+### Accumulated public-lifecycle implementation (2026-11-29)
+
+Candidate `a7015713ac1d6f61057ad0ea8ff84ad5680600a4` ran
+[CI 46251066823](https://github.com/pontivus-com/span/actions/runs/46251066823).
+Distribution build, diff hygiene, zero-error typing and the full Python suite
+passed: 1,065 tests, 246 subtests, including the new nested verification receipt
+and completed-change restart regressions. Black reported formatting defects in
+three files; the workflow was not green and plugin notices/coverage upload were
+not executed. The following formatting correction preserves tested semantics.
+
+This candidate implements durable ordinary, accepted and completed-effect
+selections, typed nested parent positions, exact receipt audit, atomic addressed
+admission and effect-context refresh. The concrete carrier count is 309
+(previously 291), reflecting the sixteen typed nested parts and two public
+receipt projections; hard architecture checks remain unchanged. This evidence
+does not certify all PUB/FA gates, expired historical administrative conversion,
+actual adopter corpus and artifact custody, or native-host release readiness.
+No real conversion, deletion, publication or release authorization occurred.
+
 ### Provider-free verification (2026-11-29)
 
 Commit `d6eba80d86fe559f28856c2ff34e710fd414a0bf` passed

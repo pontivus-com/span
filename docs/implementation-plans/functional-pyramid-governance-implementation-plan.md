@@ -701,15 +701,15 @@ Heading retains inbound historical links; the following is the sole current exec
 | S-FIELD-01–03,05–07 | candidate increments; audit/fix only demonstrated gaps | OPEN exact candidate |
 | PUB-01 | owner-confirmed baseline | historical accepted |
 | PUB-02 | exact canonical support projection, mixed-loss/audit equivalence, recursive schema, historical stdio and exact membership verified at `1d67db00` | TASK-LOCAL COMPLETE; bounded delivery remains PUB-04 |
-| PUB-03 | locked ordinary/installation retention and concurrent writer exclusion verified at `4f6212ff`; subsequent pending ownership, replacement-lineage retention, shared transaction-bound cross-repository recording and premise evaluation, observational previews and atomic retained-effect context issuance implemented through `9ba8650a` | source increment implemented; combined acceptance and durable effect delivery/retention integration remain OPEN |
-| PUB-07A | owner authorizes implementation and fixture-based verification independently of unavailable actual-store evidence under amended TD §14; preview compatibility and actual conversion remain deployment obligations | OPEN: implement and verify, no operational conversion or release authorization |
-| PUB-04 | proven orphan cleanup verified at `0f3096c1`; shared delivery requires exact consumer and persistence prerequisites | orphan slice green; remaining OPEN |
-| PUB-05 | pure FD-28 verification identity selection verified at `84e58f8b`; shared remaining-suffix fitter and ordinary Unavailable implemented at `e060aadd`; original selector/scope, semantic fingerprint and unified enclosing selection require PUB-07A/04 | pure selection slice green; new fitting increment and remaining integration OPEN |
-| PUB-06 | provider-free runtime verified at `0f3096c1`; durable cursor owner routing verified at `3f6453aa`; admission/arbitration requires PUB-07A | runtime and cursor-routing slices green; remaining OPEN |
-| PUB-07B | scalar acceptance envelope and precommit fit verified at `3f6453aa`; transport encoding/size recovery and committed participation/verification/challenge projection recovery implemented through `7c9a7d01`; installer provenance and complete nested acceptance delivery require PUB-07A/04 | OPEN |
-| PUB-08 | exact opening increment; nested delivery incomplete | OPEN |
-| PUB-09 | guidance/matrix/consumer reconciliation | OPEN |
-| PUB-10 / S-FIELD-04 | verification and release evidence | OPEN |
+| PUB-03 | complete-effect position retention, pinned requalification, companion context refresh and disposition-aware completed-selection reaping implemented through `a7015713` | 1065 tests/246 subtests passed at that revision; full effect/retention matrix and exact candidate acceptance OPEN |
+| PUB-07A | repository 16/installation 2 target, offline retained-receipt conversion, selection persistence and addressed arbitration implemented; distinct final format marker at `a7015713` | isolated suite passed; finalized expired-receipt proof path, preview/adopter custody and actual conversion OPEN |
+| PUB-04 | shared ordinary/nested/accepted/completed typed delivery, exact positions and receipt audit implemented through `a7015713` | functional tests passed; every-family/parent reassembly and remaining contract audit OPEN |
+| PUB-05 | unified enclosing verification history, exact original selector, ordered membership, semantic fingerprint and stable pure observation time implemented through `a7015713` | functional suite passed; full task gate and exact candidate acceptance OPEN |
+| PUB-06 | provider-free owner routing, atomic request arbitration and immutable ordered admission outcomes implemented through `a7015713` | functional suite passed; complete owner/host matrix and actual custody OPEN |
+| PUB-07B | preflight acceptance envelope, transport recovery, exact accepted-effect selection and installer selector provenance integrated through `a7015713` | functional suite passed; complete failure/concurrency and exact candidate acceptance OPEN |
+| PUB-08 | exact prior challenge opening and immutable nested delivery integrated through `a7015713` | functional suite passed; full challenge replay/large nested acceptance matrix OPEN |
+| PUB-09 | recursive schema discriminators, selected skills and release guidance updated | remaining FA/invariant/consumer/corpus reconciliation OPEN |
+| PUB-10 / S-FIELD-04 | CI 46251066823: build, typing and 1065 Python tests/246 subtests passed; formatting failed | exact-head full CI, actual custody, native-host and field acceptance OPEN |
 
 ## 4. Execution sequence and gates (IR-08–11)
 

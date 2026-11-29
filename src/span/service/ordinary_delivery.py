@@ -78,7 +78,9 @@ def stable_observation(
     if isinstance(result, m.Answer):
         result = _dataclasses.replace(
             result,
-            conclusions=tuple(_stable_conclusion(item, at) for item in result.conclusions),
+            conclusions=tuple(
+                _stable_conclusion(item, at) for item in result.conclusions
+            ),
             groups=tuple(
                 _dataclasses.replace(
                     group,
@@ -94,7 +96,8 @@ def stable_observation(
         )
     elif isinstance(result, m.RetrievedUnderstanding):
         result = _dataclasses.replace(
-            result, conclusions=tuple(_stable_audit(item, at) for item in result.conclusions)
+            result,
+            conclusions=tuple(_stable_audit(item, at) for item in result.conclusions),
         )
     return result, tuple(_stable_verification(item, at) for item in history)
 

@@ -1858,7 +1858,9 @@ class AnswerServiceTest(unittest.TestCase):
             bound, gap, (), _read_fingerprint(gap, ()), _encoded_size(gap) - 1
         )
         assert isinstance(page, m.ResultPage)
-        self.assertEqual(page.parts, (m.EvidenceRefsPart(historical.ref, 0, 1, historical.evidence),))
+        self.assertEqual(
+            page.parts, (m.EvidenceRefsPart(historical.ref, 0, 1, historical.evidence),)
+        )
         self.assertFalse(page.truncated)
 
     def test_budget_below_minimum_is_refused(self) -> None:
@@ -1982,7 +1984,9 @@ class AnswerServiceTest(unittest.TestCase):
             m.AcceptedVerificationReceipt((m.verification_view(run, None),)),
         )
 
-    def test_verification_receipt_nested_pages_reassemble_recorded_limitations(self) -> None:
+    def test_verification_receipt_nested_pages_reassemble_recorded_limitations(
+        self,
+    ) -> None:
         limitations = tuple(
             f"Recorded execution constraint {index}: " + "x" * 180
             for index in range(40)
