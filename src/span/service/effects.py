@@ -752,7 +752,7 @@ class DependencyEffectService:
         for surface in surfaces:
             repository_id = surface.surface.repository_id
             for conclusion in surface.conclusions:
-                if isinstance(conclusion, m.ChangedConclusion) and self._is_actionable(
+                if isinstance(conclusion, m.ChangedConclusion) and m.effect_is_actionable(
                     conclusion
                 ):
                     actionable.setdefault(repository_id, []).append(conclusion)
@@ -907,13 +907,6 @@ class DependencyEffectService:
         return m.InvestigationContextRef(
             repository_id=repository_id,
             context_id=context.context_id,
-        )
-
-    @staticmethod
-    def _is_actionable(conclusion: m.ChangedConclusion) -> bool:
-        return not (
-            isinstance(conclusion.support, m.SupportQualification)
-            and conclusion.support.state is m.SupportState.CURRENT
         )
 
     def _conclusion_revision(

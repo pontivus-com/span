@@ -105,7 +105,8 @@ def _omission(selection: m.DeliverySelection, delivered: int) -> tuple[str, ...]
     if position is None:
         return ()
     remaining = _total(selection) - delivered
-    return (f"{position.collection.value}: {remaining} remaining selected items",)
+    owner = "" if position.parent is None else f" (parent {position.parent!r})"
+    return (f"{position.collection.value}{owner}: {remaining} remaining selected items",)
 
 
 def _recovery(binding: m.SelectionBinding) -> str:
@@ -150,6 +151,8 @@ def _unavailable(
         if position is None
         else f"{position.collection.value}[{position.offset}]"
     )
+    if position is not None and position.parent is not None:
+        coordinate += f" (parent {position.parent!r})"
     return m.FunctionalPyramidUnavailable(
         failure=f"Response budget cannot carry the required unit {coordinate}",
         recovery=(

@@ -71,6 +71,13 @@ class EffectDisposition:
             raise ValueError("non-current dispositions cannot carry a support verdict")
 
 
+def effect_is_actionable(item: ChangedConclusion | EffectDisposition) -> bool:
+    return isinstance(item, ChangedConclusion) and not (
+        isinstance(item.support, SupportQualification)
+        and item.support.state is SupportState.CURRENT
+    )
+
+
 @_dataclass(frozen=True)
 class ChangedSurface:
     """One surface that must be re-examined, with every reason (FD-20)."""

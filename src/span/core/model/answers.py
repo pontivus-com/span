@@ -12,7 +12,12 @@ import typing as _typing
 from dataclasses import dataclass as _dataclass
 
 from span.core.model.claims import AssertionNature
-from span.core.model.effects import ChangedConclusion, ChangedSurface, EffectDisposition
+from span.core.model.effects import (
+    ChangedConclusion,
+    ChangedSurface,
+    EffectDisposition,
+    effect_is_actionable,
+)
 from span.core.model.outcomes import (
     UnderstandingRecorded,
     RecordedRevisionEffect,
@@ -65,6 +70,7 @@ from span.core.model.surfaces import (
     SurfaceReference,
     SurfaceStatus,
     StatusSubject,
+    SurfaceStatusSubject,
     PendingConclusionRef,
     StaleConclusionRef,
     SurfaceStatusSummary,
@@ -351,7 +357,6 @@ class Changed:
 
     reestablishment_contexts: tuple[InvestigationContextRef, ...] = ()
     surfaces: tuple[ChangedSurface, ...] = ()
-    unaffected: tuple[SurfaceKey, ...] = ()
     selection_id: str | None = None
     continuation: str | None = None
     omitted: tuple[str, ...] = ()
@@ -361,8 +366,6 @@ class Changed:
         _validate_enclosing_delivery(
             self.selection_id, self.continuation, self.omitted, self.truncated
         )
-        if self.truncated and self.unaffected:
-            raise ValueError("a truncated walk cannot report surfaces as unaffected")
         repositories = tuple(
             context.repository_id for context in self.reestablishment_contexts
         )
@@ -434,12 +437,9 @@ class ResultKind(_enum.Enum):
     FUNCTIONAL_PYRAMID_RECORDED = "FunctionalPyramidRecorded"
     RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT = "RetrievedFunctionalPyramidReceipt"
     UNDERSTANDING_RECORDED = "UnderstandingRecorded"
-    VERIFICATION_RECORDED = "VerificationRecorded"
-    SURFACE_DECLARED = "SurfaceDeclared"
     CHANGED = "Changed"
     CHALLENGED = "Challenged"
     AMBIGUOUS_SURFACE = "AmbiguousSurface"
-    ACCEPTED_DETAIL_UNAVAILABLE = "AcceptedDetailUnavailable"
 
 
 def _validate_enclosing_delivery(
@@ -694,7 +694,7 @@ class StaleRefsPart:
 
 @_dataclass(frozen=True)
 class DescendantsPart:
-    parent: StatusSubject
+    parent: SurfaceStatusSubject
     start: int
     total: int
     items: tuple[SurfaceStatusSummary, ...]
@@ -1106,9 +1106,9 @@ def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
     ):
         return kind is ResultKind.ANSWER
     if isinstance(part, (SupportFindingsPart, LimitationsPart)):
-        return kind in (
-            ResultKind.ANSWER,
-            ResultKind.RETRIEVED_UNDERSTANDING,
+        return kind is ResultKind.ANSWER or (
+            kind is ResultKind.RETRIEVED_UNDERSTANDING
+            and isinstance(part.parent[0], ConclusionRevisionRef)
         )
     if isinstance(
         part,
@@ -1195,6 +1195,23 @@ def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
     )
 
 
+def affected_part_owners(part: ResultPart) -> set[str]:
+    """Only actionable affected items require a companion context."""
+    if isinstance(part, AffectedConclusionsPart):
+        return (
+            {part.parent.repository_id}
+            if any(map(effect_is_actionable, part.items))
+            else set()
+        )
+    if isinstance(part, AffectedSurfacesPart):
+        return {
+            surface.surface.repository_id
+            for surface in part.items
+            if any(map(effect_is_actionable, surface.conclusions))
+        }
+    return set()
+
+
 @_dataclass(frozen=True)
 class ResultPage:
     """An advancing slice of one bound selection, never a repeated obtain."""
@@ -1213,6 +1230,10 @@ class ResultPage:
             raise ValueError("a result page must advance")
         if any(not _part_belongs(part, self.result_kind) for part in self.parts):
             raise ValueError("result part does not belong to the bound result kind")
+        owners = set().union(*(affected_part_owners(part) for part in self.parts))
+        actual = tuple(item.repository_id for item in self.reestablishment_contexts)
+        if actual != tuple(sorted(owners)):
+            raise ValueError("result page must carry exactly its actionable owner contexts")
         if self.truncated != (self.continuation is not None):
             raise ValueError("truncation requires an exact continuation")
         if self.truncated != bool(self.omitted):

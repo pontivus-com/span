@@ -213,7 +213,6 @@ class DeliveryRange:
         elif collection in (
             DeliveryCollection.PENDING_REFS,
             DeliveryCollection.STALE_REFS,
-            DeliveryCollection.DESCENDANTS,
         ):
             valid = isinstance(
                 parent,
@@ -223,6 +222,8 @@ class DeliveryRange:
                     UnderstandingStatusSubject,
                 ),
             )
+        elif collection is DeliveryCollection.DESCENDANTS:
+            valid = isinstance(parent, SurfaceStatusSubject)
         elif collection is DeliveryCollection.CHALLENGE_TARGETS:
             valid = isinstance(parent, (ChallengeId, ReceiptRetrievalSelector))
         elif collection in (
@@ -258,6 +259,9 @@ class DeliveryRange:
             DeliveryCollection.HISTORICAL_UNDERSTANDING_VERSIONS,
             DeliveryCollection.HISTORICAL_VERIFICATION_RUN_IDS,
             DeliveryCollection.HISTORICAL_CHALLENGE_IDS,
+        ):
+            valid = isinstance(parent, ReceiptRetrievalSelector)
+        elif collection in (
             DeliveryCollection.ACCEPTED_DEPENDENCY_EFFECTS,
             DeliveryCollection.DEPENDENT_EFFECT_REFS,
         ):

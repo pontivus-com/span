@@ -338,6 +338,7 @@ from span.core.model.effects import (  # noqa: F401
     ChangedSurface,
     EffectDisposition,
     EffectDispositionState,
+    effect_is_actionable,
 )
 from span.core.model.answers import (  # noqa: F401
     AmbiguousSurface,
@@ -402,6 +403,7 @@ from span.core.model.answers import (  # noqa: F401
     ResultKind,
     ResultPart,
     ResultPage,
+    affected_part_owners,
     FunctionalPyramidRecorded,
     Gap,
     GapReason,
@@ -726,6 +728,7 @@ __all__ = [
     "ChangedConclusion",
     "EffectDisposition",
     "EffectDispositionState",
+    "effect_is_actionable",
     "ChangedSurface",
     "Challenged",
     "ConclusionView",
@@ -783,6 +786,7 @@ __all__ = [
     "ResultKind",
     "ResultPart",
     "ResultPage",
+    "affected_part_owners",
     "DeliveryCollection",
     "DeliveryPosition",
     "DirectoryReadBinding",

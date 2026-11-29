@@ -616,29 +616,10 @@ def completed_binding(result: m.Changed) -> m.CompletedChangeBinding:
     )
 
 
-def _actionable(item: m.ChangedConclusion | m.EffectDisposition) -> bool:
-    return isinstance(item, m.ChangedConclusion) and not (
-        isinstance(item.support, m.SupportQualification)
-        and item.support.state is m.SupportState.CURRENT
-    )
-
-
 def page_contexts(
     part: m.ResultPart, contexts: tuple[m.InvestigationContextRef, ...]
 ) -> tuple[m.InvestigationContextRef, ...]:
-    if isinstance(part, m.AffectedConclusionsPart):
-        owners = (
-            {part.parent.repository_id} if any(map(_actionable, part.items)) else set()
-        )
-    elif isinstance(part, m.AffectedSurfacesPart):
-        owners = {
-            surface.surface.repository_id
-            for surface in part.items
-            if any(map(_actionable, surface.conclusions))
-        }
-    else:
-        owners = set()
-    return _contexts_for_owners(contexts, owners)
+    return _contexts_for_owners(contexts, m.affected_part_owners(part))
 
 
 def _contexts_for_owners(
@@ -1061,11 +1042,13 @@ def _status(walk: _Walk, status: m.SurfaceStatus) -> m.SurfaceStatus:
         status.stale_refs,
         lambda items: m.StaleRefsPart(parent, 0, len(items), items),
     )
-    descendants = _take(
-        walk,
-        status.descendants,
-        lambda items: m.DescendantsPart(parent, 0, len(items), items),
-    )
+    descendants: tuple[m.SurfaceStatusSummary, ...] = ()
+    if isinstance(parent, m.SurfaceStatusSubject):
+        descendants = _take(
+            walk,
+            status.descendants,
+            lambda items: m.DescendantsPart(parent, 0, len(items), items),
+        )
     return _dataclasses.replace(
         status,
         pending_refs=pending,
@@ -1348,7 +1331,7 @@ def _project_effect(walk: _Walk, result: EffectResult) -> EffectResult:
         {
             surface.surface.repository_id
             for surface in surfaces
-            if any(map(_actionable, surface.conclusions))
+            if any(map(m.effect_is_actionable, surface.conclusions))
         },
     )
     if isinstance(result, m.Changed):
