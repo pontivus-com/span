@@ -2092,6 +2092,12 @@ class PubSchemaTransitionTest(unittest.TestCase):
             verified_participation_selector(copied, lambda _: receipt)
 
     def test_expired_finalized_copy_requires_independent_backup_and_disposition(self):
+        self._expired_finalized_copy(with_effect=False)
+
+    def test_expired_finalized_copy_preserves_outstanding_dependency(self):
+        self._expired_finalized_copy(with_effect=True)
+
+    def _expired_finalized_copy(self, *, with_effect: bool) -> None:
         from span.shell.install.constants import INSTALL_VERSION
         from span.shell.install.governed import ACCEPTED
         from span.shell.install.receipt import write_receipt
@@ -2102,6 +2108,7 @@ class PubSchemaTransitionTest(unittest.TestCase):
             INSTALLATION_STORE_RELATIVE,
         )
         from span.shell.store_transition_schema15 import _convert_governed_receipt
+        from span.shell.sqlite_store.lifecycle import LifecycleStore
 
         with tempfile.TemporaryDirectory() as tmp:
             data = pathlib.Path(tmp) / "data"
@@ -2126,6 +2133,105 @@ class PubSchemaTransitionTest(unittest.TestCase):
                     ),
                 ),
             )
+            accepted = m.AcceptedDependencyEffects(())
+            rendered_effects = ()
+            if with_effect:
+                repository = st.TransitionPaths(data, "demo", target_schema=16)
+                repository.staging.parent.mkdir(parents=True, exist_ok=True)
+                source = root / "a.py"
+                source.write_text("a\n", encoding="utf-8")
+                digest = hashlib.sha256(source.read_bytes()).hexdigest()
+                lifecycle = LifecycleStore(
+                    repository.staging,
+                    retention=DEFAULT_LIFECYCLE_RETENTION,
+                    clock=lambda: NOW,
+                )
+                surface = m.SurfaceKey("demo", m.SurfaceKind.FILE, "a.py")
+                scope = m.EvidenceScope(paths=("a.py",))
+                observation_id = m.SourceObservationId("obs-expired")
+                context_id = m.InvestigationContextId("ctx-expired")
+                try:
+                    lifecycle.register_repository("demo", str(root))
+                    lifecycle.put_source_observation(
+                        m.SourceObservation(
+                            observation_id=observation_id,
+                            repository_id="demo",
+                            evidence=m.EvidenceRef(
+                                m.EvidenceId("ev-a.py"),
+                                "demo",
+                                m.EvidenceSourceKind.SOURCE_CODE,
+                                "a.py",
+                                revision_or_fingerprint=digest,
+                            ),
+                            content_digest=m.ContentDigest(digest),
+                            captured_at=NOW,
+                            total_lines=1,
+                            whole_file=True,
+                        )
+                    )
+                    lifecycle.put_context(
+                        m.InvestigationContext(
+                            context_id=context_id,
+                            repository_id="demo",
+                            request_id=m.RequestId("context-expired"),
+                            binding_digest=m.ContentDigest("context"),
+                            origin=m.ContextOrigin.EVIDENCE_ONLY,
+                            state=m.ContextState.LIVE,
+                            scope=scope,
+                            created_at=NOW,
+                            expires_at=NOW + DEFAULT_LIFECYCLE_RETENTION.context_lifetime,
+                        )
+                    )
+                    lifecycle.add_context_evidence(context_id.value, observation_id.value)
+                    understanding_id = m.UnderstandingId("u-expired")
+                    conclusion_id = m.ConclusionId("c-expired")
+                    lifecycle.record_understanding(
+                        m.CreateUnderstandingCommand(
+                            identity=m.RecordingIdentity(
+                                "demo", m.RequestId("record-expired"), context_id
+                            ),
+                            surface=surface,
+                            target=m.ExplicitTarget(question="What is A?", scope=scope),
+                            conclusions=(
+                                m.ProposedConclusion(
+                                    conclusion_id=conclusion_id,
+                                    statement="A exists.",
+                                    assertion_nature=m.AssertionNature.DESCRIPTIVE,
+                                    scope=scope,
+                                    support=(m.SourceSupport(observation_id),),
+                                    basis=m.SemanticBasis(
+                                        derivation=m.DerivationKind.EXPLICIT_EVIDENCE,
+                                        summary="Source inspection",
+                                        input_refs=(),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        understanding_id=understanding_id,
+                    )
+                finally:
+                    lifecycle.close()
+                ref = m.ConclusionRevisionRef(
+                    understanding_id, conclusion_id, m.ConclusionRevisionNumber(1)
+                )
+                reasons = (m.ChangeReason.DIRECT,)
+                accepted = m.AcceptedDependencyEffects(
+                    (m.AcceptedDependencyEffect(surface, ref, reasons),)
+                )
+                rendered_effects = (
+                    m.ChangedSurface(
+                        surface,
+                        reasons,
+                        (
+                            m.ChangedConclusion(
+                                ref,
+                                m.UnderstandingVersionNumber(1),
+                                reasons,
+                                m.SupportUnavailable("historical qualification"),
+                            ),
+                        ),
+                    ),
+                )
             receipt = m.FunctionalPyramidReceipt(
                 request,
                 m.ContentDigest("digest"),
@@ -2139,7 +2245,7 @@ class PubSchemaTransitionTest(unittest.TestCase):
                         "demo", m.FunctionalPyramidParticipationState.ACTIVE
                     ),
                 ),
-                m.AcceptedDependencyEffects(()),
+                accepted,
             )
             expiry = NOW + datetime.timedelta(days=7)
             moment = expiry + datetime.timedelta(seconds=1)
@@ -2178,6 +2284,7 @@ class PubSchemaTransitionTest(unittest.TestCase):
                 pyramid,
                 version,
                 receipt.participation_effects,
+                dependent_effects=rendered_effects,
             )
             admin = {
                 "install_version": INSTALL_VERSION,
@@ -2197,6 +2304,13 @@ class PubSchemaTransitionTest(unittest.TestCase):
                 st.TransitionError, "disposition is not verified"
             ):
                 _convert_governed_receipt(paths, admin, (str(root),), expiry)
+            if with_effect:
+                source.write_text("changed\n", encoding="utf-8")
+                with self.assertRaisesRegex(
+                    st.TransitionError, "disposition is not verified"
+                ):
+                    _convert_governed_receipt(paths, dict(admin), (str(root),), moment)
+                source.write_text("a\n", encoding="utf-8")
             result = _convert_governed_receipt(
                 paths, dict(admin), (str(root),), moment
             )
