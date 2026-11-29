@@ -642,6 +642,12 @@ dispose();
         self.assertEqual(recovered["governed_initialization"]["repo-a"]["version"], 2)
         self.assertTrue(recovered["verify"]["acceptance_ok"])
 
+        # F6 / TD 17.2: governed setup and recovery need no managed
+        # structural corpus or provider pointer in a fresh installation.
+        for artifact in ("structural", "structural-indexer.json"):
+            with self.subTest(retired_artifact=artifact):
+                self.assertFalse((data_dir / artifact).exists())
+
     def test_installed_abandonment_and_interrupted_restore(self):
         for existing in (False, True):
             with self.subTest(existing=existing):

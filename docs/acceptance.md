@@ -19,6 +19,26 @@ The live requirement-to-test mapping is the
 [Invariant audit matrix](invariants.md) records architectural enforcement.
 Neither matrix is a release receipt.
 
+### Exact pre-retirement baseline (2026-11-29)
+
+Canonical head `28ffc3a2bc586fb0338a3b9753df0e9d95eb3efa` passed
+[push CI run 46216690222](https://github.com/pontivus-com/span/actions/runs/46216690222)
+(attempt 1; test job 141202310111, build job 141202309958).
+Diff hygiene, Ruff/Black, zero-error typing, Python tests, plugin notice
+delivery, coverage upload and distribution checks all passed. Python:
+1077 passed, 1 skipped, 253 subtests passed; coverage 84%. The skipped
+test has not been dispositioned by this record. CI still provisions Graft;
+this is baseline evidence, not S-INIT-02/PUB-04/06 or release acceptance.
+
+The next serial increment introduces a failure-before probe into the real
+installed document-only governed initialization/recovery journey (F6,
+P2, TD §§9.2/17.2): successful setup and recovery must not create
+a managed structural cache or indexer pointer in the fresh data directory.
+The probe requires exact-head CI evidence before the provider-retirement
+correction. Its expected failure is not yet an observed test result.
+No actual adopter artifacts are touched; S-DOC-01 and all outstanding
+implementation and release gates retain their existing dispositions.
+
 ### Current public-boundary implementation candidate (2026-11-28)
 
 Exact code head `053bc712e6bb5f113041dfedda04dbe114b56ddf` on the
