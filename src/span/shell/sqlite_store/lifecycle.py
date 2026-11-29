@@ -464,7 +464,7 @@ class LifecycleStore:
         """Commit the exact boundary and receipt in the same existing transaction."""
         with _transaction(self._connection) as connection:
             now = self._clock()
-            existing = self._get_receipt_in(connection, key, now)
+            existing = self._get_receipt_in(connection, key)
             decision = receipt_decision(existing, key, digest)
             if decision.kind is m.ReceiptDecisionKind.REPLAY:
                 assert decision.receipt is not None
@@ -998,7 +998,7 @@ class LifecycleStore:
         return tuple(effects)
 
     def get_receipt(self, key: m.RecordingKey) -> m.RecordReceipt | None:
-        return self._get_receipt_in(self._connection, key, self._clock())
+        return self._get_receipt_in(self._connection, key)
 
     def find_context_by_request(
         self, repository_id: str, request_id: m.RequestId
@@ -1014,8 +1014,9 @@ class LifecycleStore:
         self,
         connection: _sqlite3.Connection,
         key: m.RecordingKey,
-        now: _datetime.datetime,
     ) -> m.RecordReceipt | None:
+        # FD-43: expiry is eligibility input, not logical absence. Until the
+        # coordinated reaper deletes the row, it remains the replay owner.
         row = connection.execute(
             "SELECT canonical_json, replay_expires_at FROM record_receipts"
             " WHERE repository_id=? AND request_id=?",
@@ -1028,12 +1029,10 @@ class LifecycleStore:
             return None
         receipt = m.from_canonical(m.RecordReceipt, _json.loads(row["canonical_json"]))
         expiry = row["replay_expires_at"]
-        if (
-            expiry is not None
-            and _datetime.datetime.fromisoformat(expiry) < now
-            and not receipt.has_obligations
+        if receipt.key != key or receipt.replay_expires_at != (
+            None if expiry is None else _datetime.datetime.fromisoformat(expiry)
         ):
-            return None
+            raise LifecycleStoreDataError("receipt identity or expiry differs")
         return receipt
 
     # -- understanding recording ------------------------------------------
@@ -1065,7 +1064,7 @@ class LifecycleStore:
         with _transaction(self._connection) as connection:
             now = self._clock()
             key = recording_key(command.identity)
-            existing = self._get_receipt_in(connection, key, now)
+            existing = self._get_receipt_in(connection, key)
             decision = receipt_decision(existing, key, digest)
             if decision.kind is m.ReceiptDecisionKind.REPLAY:
                 if decision.receipt is None:
@@ -1184,7 +1183,7 @@ class LifecycleStore:
         with _transaction(self._connection) as connection:
             now = self._clock()
             key = recording_key(command.identity)
-            existing = self._get_receipt_in(connection, key, now)
+            existing = self._get_receipt_in(connection, key)
             decision = receipt_decision(existing, key, digest)
             if decision.kind is m.ReceiptDecisionKind.REPLAY:
                 if decision.receipt is None:
@@ -1653,7 +1652,7 @@ class LifecycleStore:
         with _transaction(self._connection) as connection:
             now = self._clock()
             key = recording_key(command.identity)
-            existing = self._get_receipt_in(connection, key, now)
+            existing = self._get_receipt_in(connection, key)
             decision = receipt_decision(existing, key, digest)
             if decision.kind is m.ReceiptDecisionKind.REPLAY:
                 if decision.receipt is None:

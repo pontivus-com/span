@@ -10,11 +10,15 @@ import threading
 import unittest
 from unittest import mock
 
-from span.core import model as m
+from span.core import model as m, support_rules
 from span.core.recording import (
     RecordingConflict,
     RecordingValidationError,
     create_challenge,
+)
+from span.shell.sqlite_store.functional_pyramid import (
+    FunctionalPyramidInstallationStore,
+    functional_pyramid_installation_path,
 )
 from span.shell.sqlite_store.lifecycle import (
     LifecycleStore,
@@ -1467,7 +1471,7 @@ class LifecycleStoreTest(unittest.TestCase):
             receipt,
         )
 
-    def test_receipt_is_not_retained_after_replay_expiry(self) -> None:
+    def test_receipt_expires_only_after_authorized_reaping(self) -> None:
         now = [NOW]
         store = LifecycleStore(
             pathlib.Path(self._tmp.name) / "expiry.db",
@@ -1481,6 +1485,34 @@ class LifecycleStoreTest(unittest.TestCase):
             _create_command(), understanding_id=m.UnderstandingId("u-1")
         )
         now[0] = NOW + RETENTION.replay_retention + datetime.timedelta(minutes=1)
+        # Crossing the deadline alone must not hide a retained acceptance
+        # or permit a new write against its still-occupied request key.
+        self.assertEqual(store.get_receipt(receipt.key), receipt)
+        self.assertEqual(
+            store.record_understanding(
+                _create_command(), understanding_id=m.UnderstandingId("u-1")
+            ),
+            receipt,
+        )
+        installation = FunctionalPyramidInstallationStore.create(
+            functional_pyramid_installation_path(self._tmp.name),
+            retention=RETENTION,
+        )
+        self.addCleanup(installation.close)
+        with installation.transaction((("repo-1", str(store.path)),)) as transaction:
+            candidates = transaction.expired_receipts(now[0])
+            self.assertEqual(candidates, ((receipt, receipt.replay_expires_at),))
+            approved = tuple(
+                (candidate, expiry)
+                for candidate, expiry in candidates
+                if support_rules.receipt_reap_eligible(
+                    candidate,
+                    now=now[0],
+                    replay_expires_at=expiry,
+                    dispositions=(),
+                )
+            )
+            transaction.reap_approved(now[0], approved)
         self.assertIsNone(store.get_receipt(receipt.key))
         with self.assertRaises(Exception):
             store.record_understanding(

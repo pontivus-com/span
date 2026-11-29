@@ -27,6 +27,7 @@ from span.shell.filesystem_evidence import (
 from span.shell.functional_pyramid import compose_functional_pyramid_service
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
+    FunctionalPyramidInstallationTransaction,
     functional_pyramid_installation_path,
 )
 from span.shell.sqlite_store.lifecycle import LifecycleStore
@@ -331,6 +332,7 @@ class ReconsiderServiceTest(unittest.TestCase):
             for receipt in (participation, pending_receipt):
                 transaction.write_receipt(receipt, replay_expires_at=expiry)
         pending = [m.FunctionalPyramidReceiptSelector(pending_receipt.request_id)]
+        verified = [True]
 
         def pending_owner():
             # The final owner observation occurs with the repository and
@@ -345,7 +347,7 @@ class ReconsiderServiceTest(unittest.TestCase):
                             "UPDATE meta SET value='competing write' "
                             "WHERE key='schema_version'"
                         )
-            return True, pending[0] if pending else None
+            return verified[0], pending[0] if pending else None
 
         runtime = RepositoryRuntime("repo-1", str(self.root), evidence, self.store)
         service = compose_functional_pyramid_service(
@@ -370,6 +372,33 @@ class ReconsiderServiceTest(unittest.TestCase):
         )
         path.write_text(original_text)
         pending.clear()
+        verified[0] = False
+        service.reap_expired()
+        self.assertIsNone(self.store.get_receipt(ordinary.key))
+        self.assertEqual(installation.receipt(participation.request_id), participation)
+        self.assertEqual(
+            installation.receipt(pending_receipt.request_id), pending_receipt
+        )
+
+        verified[0] = True
+        reap = FunctionalPyramidInstallationTransaction.reap_approved
+
+        def interrupted(transaction, now, approved):
+            reap(transaction, now, approved)
+            raise OSError("interrupted before retention commit")
+
+        with mock.patch.object(
+            FunctionalPyramidInstallationTransaction,
+            "reap_approved",
+            interrupted,
+        ):
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                service.reap_expired()
+        self.assertEqual(installation.receipt(participation.request_id), participation)
+        self.assertEqual(
+            installation.receipt(pending_receipt.request_id), pending_receipt
+        )
+
         service.reap_expired()
         self.assertIsNone(self.store.get_receipt(ordinary.key))
         self.assertIsNone(installation.receipt(participation.request_id))
