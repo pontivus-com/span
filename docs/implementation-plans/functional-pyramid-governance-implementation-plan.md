@@ -704,7 +704,7 @@ Heading retains inbound historical links; the following is the sole current exec
 | PUB-03 | partial effects; pure rules including FD-43 pending/finalized retention ready; dependent persistence gated | OPEN |
 | PUB-07A | 16/2 candidate; TD §14 compatibility/transition decision prerequisite | HOLD pending decision |
 | PUB-04 | proven orphan cleanup verified at `0f3096c1`; shared delivery requires exact consumer and persistence prerequisites | orphan slice green; remaining OPEN |
-| PUB-05 | history binding/offset defects confirmed | OPEN |
+| PUB-05 | pure FD-28 verification identity selection verified at `84e58f8b`; history binding/fingerprint/offset and shared delivery integration remain | pure selection slice green; remaining OPEN |
 | PUB-06 | provider-free runtime verified at `0f3096c1`; admission/arbitration requires PUB-07A | provider slice green; remaining OPEN |
 | PUB-07B | minimum envelope and postcommit recovery incomplete | OPEN |
 | PUB-08 | exact opening increment; nested delivery incomplete | OPEN |

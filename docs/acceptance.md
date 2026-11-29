@@ -92,6 +92,19 @@ arbitrarily selecting one. Preserve chronological selection, current outcome
 ties and applicable history. No persistence or public-carrier change;
 remaining PUB-05 delivery/selection binding integration is OPEN.
 
+The correction at `84e58f8b5ead37258967d1a69b1c29784ef12658`
+passed [CI 46223897597](https://github.com/pontivus-com/span/actions/runs/46223897597)
+(test job 141224502274, build job 141224502491): 1025 Python tests,
+243 subtests, 15 plugin tests, no failures or skips; 85% coverage,
+zero typing errors, diff hygiene, Ruff, Black, coverage upload, distribution
+build and verification all passed. The pure FD-28 verification selection
+now deduplicates run identities, rejects conflicting facts and preserves
+an earlier CURRENT failure and ties despite a later non-current pass.
+This evidence closes only the pure selection correction. The history
+selector/scope, exact semantic-state fingerprint, enclosing continuation
+and remaining-suffix fitting work remains OPEN under PUB-04/05 and §4's
+persistence/consumer prerequisites. No release or custody acceptance.
+
 ### Exact pre-retirement baseline (2026-11-29)
 
 Canonical head `28ffc3a2bc586fb0338a3b9753df0e9d95eb3efa` passed
