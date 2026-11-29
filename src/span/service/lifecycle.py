@@ -28,6 +28,7 @@ from span.core.recording import (
     RecordingConflict,
     RecordingValidationError,
     receipt_decision,
+    accepted_detail_unavailable,
 )
 from span.core.rejection import Rejection, RejectionCauseKind, SurfaceConflict
 from span.core.schema import record_wire as _rw
@@ -37,7 +38,6 @@ from span.service.contexts import context_binding, issue_context
 from span.service.evidence import EvidenceService
 from span.service.support import SupportService
 from span.service.ids import server_context_id
-from span.service.understand import UnderstandService
 from span.service.effects import DependencyEffectService
 
 __all__ = ["LifecycleService"]
@@ -250,7 +250,7 @@ class LifecycleService:
                 ) from exc
         effect = receipt.accepted_effect
         if not isinstance(effect, m.AcceptedSurfaceEffect):
-            return self._unavailable_acceptance(receipt)
+            return accepted_detail_unavailable(receipt)
         return m.SurfaceDeclared(
             receipt_selector=receipt.selector,
             committed_at=receipt.committed_at,
@@ -792,22 +792,12 @@ class LifecycleService:
             cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
         )
 
-    @staticmethod
-    def _unavailable_acceptance(
-        receipt: m.RecordReceipt,
-    ) -> m.AcceptedDetailUnavailable:
-        return m.AcceptedDetailUnavailable(
-            receipt_selector=receipt.selector,
-            committed_at=receipt.committed_at,
-            detail=UnderstandService.unavailable_acceptance(receipt),
-        )
-
     def qualify_understanding(
         self, receipt: m.RecordReceipt
     ) -> m.UnderstandingRecorded | m.AcceptedDetailUnavailable:
         effect = receipt.accepted_effect
         if not isinstance(effect, m.AcceptedUnderstandingEffect):
-            return self._unavailable_acceptance(receipt)
+            return accepted_detail_unavailable(receipt)
         operational_errors = (OSError,) + self._store.operational_errors
         try:
             owner = self._store.get_understanding(effect.understanding_id.value).surface
@@ -841,12 +831,12 @@ class LifecycleService:
             contexts: tuple[m.InvestigationContextRef, ...] = ()
             if effect.dependency_effects.effects:
                 if self._effects is None:
-                    return self._unavailable_acceptance(receipt)
+                    return accepted_detail_unavailable(receipt)
                 dependent, contexts = self._effects.retained_effects(
                     effect.dependency_effects
                 )
         except (StopIteration,) + operational_errors:
-            return self._unavailable_acceptance(receipt)
+            return accepted_detail_unavailable(receipt)
         return m.UnderstandingRecorded(
             receipt_selector=receipt.selector,
             committed_at=receipt.committed_at,
@@ -864,13 +854,13 @@ class LifecycleService:
     ) -> m.VerificationRecorded | m.AcceptedDetailUnavailable:
         effect = receipt.accepted_effect
         if not isinstance(effect, m.AcceptedVerificationEffect):
-            return self._unavailable_acceptance(receipt)
+            return accepted_detail_unavailable(receipt)
         run_id = effect.run_id.value
         operational_errors = (OSError,) + self._store.operational_errors
         try:
             run = self._store.get_verification_run(run_id)
         except operational_errors:
-            return self._unavailable_acceptance(receipt)
+            return accepted_detail_unavailable(receipt)
         try:
             qualification: m.VerificationQualification | m.SupportUnavailable = (
                 self._support.qualify_verification(

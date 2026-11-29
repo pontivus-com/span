@@ -9,6 +9,11 @@ from __future__ import annotations
 import datetime as _datetime
 from dataclasses import dataclass as _dataclass
 
+from span.core.model.answers import AcceptedDetailUnavailable
+from span.core.model.functional_pyramid import (
+    FunctionalPyramidReceipt,
+    FunctionalPyramidReceiptSelector,
+)
 from span.core.model.commands import (
     ChallengeDisposition,
     ConclusionContentDraft,
@@ -40,6 +45,7 @@ from span.core.model.primitives import (
     EvidenceRef,
     EvidenceScope,
     SemanticBasis,
+    HistoricalAcceptanceDetailUnavailable,
     UnderstandingId,
     UnderstandingVersionNumber,
     evidence_scope_contains,
@@ -72,12 +78,41 @@ from span.core.model.understanding import (
     UnresolvedChallengeRecord,
     ConclusionRevision,
     RecordedQuestionGap,
+    ReceiptRetrievalSelector,
     SupportedConclusion,
     Understanding,
     UnderstandingVersion,
     WithdrawnConclusion,
 )
 from span.core.rejection import Rejection, RejectionCauseKind
+
+
+def accepted_detail_unavailable(
+    receipt: RecordReceipt | FunctionalPyramidReceipt,
+) -> AcceptedDetailUnavailable:
+    """P2 §4.2 / FD-57: preserve commitment without manufacturing lost detail."""
+    if isinstance(receipt, RecordReceipt):
+        selector: ReceiptRetrievalSelector | FunctionalPyramidReceiptSelector = (
+            receipt.selector
+        )
+        historical = isinstance(
+            receipt.accepted_effect, HistoricalAcceptanceDetailUnavailable
+        )
+    else:
+        selector = FunctionalPyramidReceiptSelector(receipt.request_id)
+        historical = isinstance(
+            receipt.dependency_effects, HistoricalAcceptanceDetailUnavailable
+        )
+    return AcceptedDetailUnavailable(
+        receipt_selector=selector,
+        committed_at=receipt.committed_at,
+        reason=(
+            "exact historical acceptance detail was not retained"
+            if historical
+            else "accepted detail cannot currently be delivered"
+        ),
+        recovery="retrieve the named receipt or repeat the identical request",
+    )
 
 
 class RecordingConflict(Rejection):

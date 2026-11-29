@@ -2800,11 +2800,12 @@ class LifecycleServiceTest(unittest.TestCase):
             qualified = self.service.qualify_understanding(_receipt(self.store, result))
         self.assertEqual(_receipt(self.store, qualified), _receipt(self.store, result))
         self.assertIsInstance(qualified, m.AcceptedDetailUnavailable)
-        self.assertNotIn("store unavailable", qualified.detail.reason)
-        self.assertNotIn("OSError", qualified.detail.reason)
+        self.assertNotIn("store unavailable", qualified.reason)
+        self.assertNotIn("OSError", qualified.reason)
+        self.assertEqual(qualified.receipt_selector, result.receipt_selector)
+        self.assertEqual(qualified.committed_at, result.committed_at)
         self.assertEqual(
-            qualified.detail.understanding_versions,
-            _receipt(self.store, result).understanding_versions,
+            qualified.reason, "accepted detail cannot currently be delivered"
         )
 
     def test_complete_question_context_scope_refs_are_preserved(self):
@@ -3456,10 +3457,8 @@ class LifecycleServiceTest(unittest.TestCase):
                     _receipt(self.store, qualified), _receipt(self.store, result)
                 )
                 self.assertIsInstance(qualified, m.AcceptedDetailUnavailable)
-                self.assertEqual(
-                    qualified.detail.understanding_versions,
-                    _receipt(self.store, result).understanding_versions,
-                )
+                self.assertEqual(qualified.receipt_selector, result.receipt_selector)
+                self.assertEqual(qualified.committed_at, result.committed_at)
 
     def test_postcommit_programming_failures_are_not_operational_unavailability(self):
         result = self.service.record(self._scope_create(locator="src/a.py"))

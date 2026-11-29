@@ -15,6 +15,7 @@ from span.core.recording import (
     RecordingConflict,
     RecordingValidationError,
     receipt_content_decision,
+    accepted_detail_unavailable,
 )
 from span.core.rejection import RejectionCauseKind
 from span.ports.evidence import RegisteredRepositoryRoots
@@ -1401,11 +1402,7 @@ class FunctionalPyramidService:
         if isinstance(
             receipt.dependency_effects, m.HistoricalAcceptanceDetailUnavailable
         ):
-            return m.AcceptedDetailUnavailable(
-                m.FunctionalPyramidReceiptSelector(receipt.request_id),
-                receipt.committed_at,
-                receipt.dependency_effects,
-            )
+            return accepted_detail_unavailable(receipt)
         if not receipt.dependency_effects.effects:
             return self._recorded(receipt, (), ())
         surfaces, contexts = self._effect_service(transaction).retained_effects(

@@ -139,6 +139,24 @@ historical lost detail, and owner-approved distinguishable transition
 remain prerequisites. No version bump, same-number conversion or runtime
 compatibility fallback is authorized by this audit.
 
+The formatting correction `41ec44222f17425f24a590444953d9fc6ee3dc72`
+passed [CI 46225744099](https://github.com/pontivus-com/span/actions/runs/46225744099).
+This verifies the pure FD-43 increment, not transaction-bound retention.
+
+### PUB-07B minimum accepted-detail envelope
+
+The former public `AcceptedDetailUnavailable.detail` duplicated retained
+effect coordinates and misclassified operational projection failure as
+historical loss. P2 §4.2 specifies four scalar/selector fields. The candidate
+now projects that exact envelope at the shared pure receipt owner for
+ordinary, challenge and installation accepted outcomes; the governed
+installer consumes its recovery field. A temporary verification receipt
+read failure returns ordinary Unavailable without altering the retained
+acceptance facts. Exact public shape and constant size tests plus receipt
+read recovery tests are included. No persisted carrier changes. Minimum
+precommit fit using the actual commit-time representation and comprehensive
+postcommit/cursor/encoding fault recovery remain OPEN under PUB-07B.
+
 ### Exact pre-retirement baseline (2026-11-29)
 
 Canonical head `28ffc3a2bc586fb0338a3b9753df0e9d95eb3efa` passed

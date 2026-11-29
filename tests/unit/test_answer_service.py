@@ -1906,6 +1906,23 @@ class AnswerServiceTest(unittest.TestCase):
             m.AcceptedVerificationReceipt((m.verification_view(run, None),)),
         )
 
+    def test_receipt_read_failure_is_not_historical_loss(self) -> None:
+        from unittest import mock
+
+        receipt = self._record_verification_paths("receipt-fault", ("src/a.py",))
+        selector = m.ReceiptRetrievalSelector(
+            repository_id="repo-1", request_id="receipt-fault"
+        )
+        with mock.patch.object(
+            self.store, "get_verification_run", side_effect=OSError("private failure")
+        ):
+            result = self.service.ask(m.AskRequest(selector=selector))
+        self.assertIsInstance(result, m.Unavailable)
+        self.assertNotIn("private failure", str(result))
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
+        recovered = self.service.ask(m.AskRequest(selector=selector))
+        self.assertIsInstance(recovered, m.RetrievedReceipt)
+
     def test_binding_conflict_is_not_converted_to_a_semantic_gap(self) -> None:
         from unittest import mock
 

@@ -42,7 +42,6 @@ from span.core.model.primitives import (
     ConclusionRevisionRef,
     EvidenceRef,
     EvidenceScope,
-    HistoricalAcceptanceDetailUnavailable,
     UnderstandingVersionNumber,
     SupportState,
     _require_non_empty,
@@ -340,15 +339,18 @@ class Challenged:
 
 @_dataclass(frozen=True)
 class AcceptedDetailUnavailable:
-    """A committed write whose required historical detail cannot be served."""
+    """Minimal receipt handoff for an accepted write with unavailable detail."""
 
     receipt_selector: ReceiptRetrievalSelector | FunctionalPyramidReceiptSelector
     committed_at: _datetime.datetime
-    detail: HistoricalAcceptanceDetailUnavailable
+    reason: str
+    recovery: str
 
     def __post_init__(self) -> None:
         if self.committed_at.tzinfo is None or self.committed_at.utcoffset() is None:
             raise ValueError("acceptance commitment timestamp must be aware")
+        _require_non_empty("accepted detail reason", self.reason)
+        _require_non_empty("accepted detail recovery", self.recovery)
 
 
 class ResultKind(_enum.Enum):

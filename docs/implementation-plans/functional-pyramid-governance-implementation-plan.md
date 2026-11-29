@@ -701,12 +701,12 @@ Heading retains inbound historical links; the following is the sole current exec
 | S-FIELD-01–03,05–07 | candidate increments; audit/fix only demonstrated gaps | OPEN exact candidate |
 | PUB-01 | owner-confirmed baseline | historical accepted |
 | PUB-02 | partial audit/public projection | OPEN |
-| PUB-03 | pure FD-43 decision implemented; Python/typing/build green at `d9b30fd8`, full CI pending formatting correction; transaction-bound integration gated | OPEN |
-| PUB-07A | 16/2 candidate; TD §14 compatibility/transition decision prerequisite | HOLD pending decision |
+| PUB-03 | pure FD-43 decision verified at `41ec4422`; transaction-bound integration gated | pure retention slice green; remaining OPEN |
+| PUB-07A | source-side audit confirms non-equivalent 16/2 manifest/admission shapes; actual preview/archive custody and exact owner-authorized transition required | HOLD pending decision |
 | PUB-04 | proven orphan cleanup verified at `0f3096c1`; shared delivery requires exact consumer and persistence prerequisites | orphan slice green; remaining OPEN |
 | PUB-05 | pure FD-28 verification identity selection verified at `84e58f8b`; history binding/fingerprint/offset and shared delivery integration remain | pure selection slice green; remaining OPEN |
 | PUB-06 | provider-free runtime verified at `0f3096c1`; admission/arbitration requires PUB-07A | provider slice green; remaining OPEN |
-| PUB-07B | minimum envelope and postcommit recovery incomplete | OPEN |
+| PUB-07B | exact P2 §4.2 scalar acceptance envelope implemented; precommit fit and comprehensive postcommit recovery remain | OPEN exact CI |
 | PUB-08 | exact opening increment; nested delivery incomplete | OPEN |
 | PUB-09 | guidance/matrix/consumer reconciliation | OPEN |
 | PUB-10 / S-FIELD-04 | verification and release evidence | OPEN |

@@ -4,6 +4,8 @@ import datetime
 from dataclasses import replace
 
 from span.core import model as m, support_rules
+from span.core.recording import accepted_detail_unavailable
+from span.core.schema import canonical_result_payload, encode_result_payload
 
 NOW = datetime.datetime(2026, 11, 29, tzinfo=datetime.timezone.utc)
 EXPIRED = NOW - datetime.timedelta(seconds=1)
@@ -201,3 +203,52 @@ def test_challenge_requires_verified_resolution_of_exact_opening():
         receipt, challenge=replace(resolved, target_conclusions=(OTHER,))
     )
     assert _eligible(receipt, challenge=resolved)
+
+
+def test_minimum_acceptance_envelope_is_identity_only_for_both_namespaces():
+    ordinary = _ordinary(m.AcceptedVerificationEffect(m.VerificationRunId("run")))
+    installation = _participation(REF, OTHER)
+    for receipt in (ordinary, installation):
+        result = accepted_detail_unavailable(receipt)
+        payload = canonical_result_payload(result)
+        assert set(payload) == {
+            "$type",
+            "receipt_selector",
+            "committed_at",
+            "reason",
+            "recovery",
+        }
+        assert result.committed_at == COMMITTED
+        assert result.reason == "accepted detail cannot currently be delivered"
+        assert "run" not in str(payload)
+        assert "dependent_effects" not in str(payload)
+
+
+def test_historical_detail_handoff_does_not_copy_retained_coordinates():
+    receipt = _participation(REF)
+    historical = replace(
+        receipt,
+        dependency_effects=m.HistoricalAcceptanceDetailUnavailable(
+            (), (), (), (REF,), "old historical detail", "private historical reason"
+        ),
+    )
+    result = accepted_detail_unavailable(historical)
+    assert result.reason == "exact historical acceptance detail was not retained"
+    assert "private historical reason" not in str(result)
+    assert result.receipt_selector == m.FunctionalPyramidReceiptSelector(
+        historical.request_id
+    )
+
+
+def test_minimum_envelope_does_not_grow_with_effect_collection():
+    empty = _participation()
+    refs = tuple(
+        replace(REF, conclusion_id=m.ConclusionId(f"effect-{index}"))
+        for index in range(100)
+    )
+    populated = _participation(*refs)
+    assert encode_result_payload(
+        canonical_result_payload(accepted_detail_unavailable(empty))
+    ) == encode_result_payload(
+        canonical_result_payload(accepted_detail_unavailable(populated))
+    )

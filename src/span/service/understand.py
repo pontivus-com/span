@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from span.core import model as m
-from span.core.recording import RecordingValidationError, create_challenge
+from span.core.recording import (
+    RecordingValidationError,
+    accepted_detail_unavailable,
+    create_challenge,
+)
 from span.ports.lifecycle import LifecycleStorePort
 from span.service.support import SupportService
 
@@ -100,28 +104,17 @@ class UnderstandService:
                     )
                 )
             except (OSError,) + self._store.operational_errors:
-                accepted_effect = self.unavailable_acceptance(receipt)
+                return m.Unavailable(
+                    operation="ask",
+                    failure="retained verification detail is currently unavailable",
+                    recovery="restore repository availability and retrieve the receipt",
+                )
         else:
             accepted_effect = effect
         return m.RetrievedReceipt(
             receipt_selector=request,
             committed_at=receipt.committed_at,
             accepted_effect=accepted_effect,
-        )
-
-    @staticmethod
-    def unavailable_acceptance(
-        receipt: m.RecordReceipt,
-    ) -> m.HistoricalAcceptanceDetailUnavailable:
-        if isinstance(receipt.accepted_effect, m.HistoricalAcceptanceDetailUnavailable):
-            return receipt.accepted_effect
-        return m.HistoricalAcceptanceDetailUnavailable(
-            understanding_versions=receipt.understanding_versions,
-            verification_run_ids=receipt.verification_run_ids,
-            challenge_ids=receipt.challenge_ids,
-            dependent_effect_refs=receipt.dependency_refs,
-            reason="exact accepted detail is unavailable",
-            recovery="retrieve the named historical records; do not repeat the write",
         )
 
     def challenge_opening(
@@ -164,11 +157,7 @@ class UnderstandService:
                 version, curations, selected=opening.target_conclusions
             )
         except (OSError, RecordingValidationError) + self._store.operational_errors:
-            return m.AcceptedDetailUnavailable(
-                receipt_selector=selector,
-                committed_at=receipt.committed_at,
-                detail=self.unavailable_acceptance(receipt),
-            )
+            return accepted_detail_unavailable(receipt)
         return m.Challenged(
             receipt_selector=selector,
             committed_at=receipt.committed_at,

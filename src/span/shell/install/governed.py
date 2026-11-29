@@ -646,7 +646,7 @@ def establish(data_dir: Path, pending: dict[str, object]) -> None:
                 changed_authority_refs=_changed_authorities(pending),
             )
             if isinstance(recorded, m.AcceptedDetailUnavailable):
-                raise ValueError(recorded.detail.recovery)
+                raise ValueError(recorded.recovery)
             pyramid_id, version = recorded.pyramid_id, recorded.version
             pending["participation_result"] = m.to_canonical(recorded)
             print("Governed participation accepted.")
