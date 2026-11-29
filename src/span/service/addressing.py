@@ -7,11 +7,22 @@ Identity-bound selectors are not translated.
 from __future__ import annotations
 
 import dataclasses as _dataclasses
+import typing as _typing
 
 from span.core import model as m
 from span.core.recording import RecordingValidationError
 from span.core.schema import record_wire as _rw
 from span.ports.evidence import RegisteredRepositoryRoots
+
+
+_Action = _typing.TypeVar(
+    "_Action",
+    _rw.AddConclusionWire,
+    _rw.ConfirmConclusionWire,
+    _rw.CorrectConclusionWire,
+    _rw.ReplaceActionWire,
+    _rw.WithdrawActionWire,
+)
 
 
 class AddressingService:
@@ -83,16 +94,15 @@ class AddressingService:
         return request
 
     def record(self, request: _rw.RecordRequestWire) -> _rw.RecordRequestWire:
-        """Resolve the one owning repository before any ordinary write.
-
-        Context- and identity-addressed forms keep their declared owner: only
-        path-bearing fields are rebased, and a cross-owner batch is rejected
-        before the store is opened.
-        """
-        declared = request.repository_id
-        if declared is None:
+        """Resolve all local paths once; never reinterpret semantic identities."""
+        if request.kind is m.RecordKind.FUNCTIONAL_PYRAMID:
             return request
-        resolved: str | None = None
+        declared = request.bound_repository_id
+        resolved: str | None = (
+            declared
+            if request.context is not None or request.understanding_id is not None
+            else None
+        )
 
         def take(owner: str, locator: str) -> str:
             nonlocal resolved
@@ -109,39 +119,88 @@ class AddressingService:
                 )
             return locator
 
+        def path(locator: str) -> str:
+            return take(*self._locator(declared, locator))
+
+        def surface_locator(kind: m.SurfaceKind, locator: str) -> str:
+            return take(declared, locator) if kind.is_declared else path(locator)
+
+        def support(value: _rw.SupportWire) -> _rw.SupportWire:
+            if isinstance(value, _rw.SourceSupportWire):
+                return _dataclasses.replace(value, locator=path(value.locator))
+            if isinstance(value, _rw.DiscoveryBoundarySupportWire):
+                return _dataclasses.replace(
+                    value,
+                    scope=_dataclasses.replace(
+                        value.scope, paths=tuple(path(p) for p in value.scope.paths)
+                    ),
+                )
+            return value
+
+        def action(value: _Action) -> _Action:
+            value = _dataclasses.replace(
+                value,
+                locator=None if value.locator is None else path(value.locator),
+                support=tuple(support(item) for item in value.support),
+            )
+            if isinstance(
+                value,
+                (_rw.AddConclusionWire, _rw.CorrectConclusionWire, _rw.ReplaceActionWire),
+            ):
+                return _dataclasses.replace(
+                    value, scope_paths=tuple(path(p) for p in value.scope_paths)
+                )
+            return value
+
         surface = request.surface
         if surface is not None:
-            owner, locator = self._locator(declared, surface.locator)
-            surface = _dataclasses.replace(surface, locator=take(owner, locator))
-        locator_field = request.locator
-        if locator_field is not None:
-            owner, locator = self._locator(declared, locator_field)
-            locator_field = take(owner, locator)
-        paths = tuple(
-            take(*self._locator(declared, path)) for path in request.scope_paths
-        )
+            locator = surface_locator(surface.kind, surface.locator)
+            boundary = surface.boundary
+            if boundary is not None:
+                boundary = _dataclasses.replace(
+                    boundary,
+                    paths=tuple(path(p) for p in boundary.paths),
+                    symbols=tuple(path(p) for p in boundary.symbols),
+                )
+            parent = surface.parent
+            if parent is not None:
+                parent = _dataclasses.replace(
+                    parent, locator=surface_locator(parent.kind, parent.locator)
+                )
+            surface = _dataclasses.replace(
+                surface, locator=locator, boundary=boundary, parent=parent
+            )
+        locator_field = None if request.locator is None else path(request.locator)
+        paths = tuple(path(p) for p in request.scope_paths)
+        dependencies = tuple(support(item) for item in request.support)
+        actions = request.actions
+        if actions is not None:
+            actions = _dataclasses.replace(
+                actions,
+                add=tuple(action(item) for item in actions.add),
+                confirm=tuple(action(item) for item in actions.confirm),
+                correct=tuple(action(item) for item in actions.correct),
+                replace=tuple(action(item) for item in actions.replace),
+                withdraw=tuple(action(item) for item in actions.withdraw),
+            )
         run = request.run
         if run is not None:
-            run_paths = tuple(
-                take(*self._locator(declared, path)) for path in run.scope_paths
-            )
-            evidence = tuple(
-                _dataclasses.replace(
-                    item, locator=take(*self._locator(declared, item.locator))
-                )
-                for item in run.evidence
-            )
             run = _dataclasses.replace(
-                run, scope_paths=run_paths or run.scope_paths, evidence=evidence
+                run,
+                scope_paths=tuple(path(p) for p in run.scope_paths),
+                evidence=tuple(
+                    _dataclasses.replace(item, locator=path(item.locator))
+                    for item in run.evidence
+                ),
             )
-        if resolved is None:
-            return request
         return _dataclasses.replace(
             request,
-            repository_id=resolved,
+            repository_id=None if request.context is not None else resolved or declared,
             surface=surface,
             locator=locator_field,
-            scope_paths=paths or request.scope_paths,
+            scope_paths=paths,
+            support=dependencies,
+            actions=actions,
             run=run,
         )
 

@@ -8,10 +8,12 @@ from unittest import mock
 
 from span.core import model as m
 from span.core.recording import RecordingConflict, RecordingValidationError
+from span.core.schema import record_wire as rw
 from span.ports.functional_pyramid import (
     FunctionalPyramidDeclarationInvalid,
     FunctionalPyramidRepositoryUnavailable,
 )
+from span.service.addressing import AddressingService
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY, encoded_size
 from span.service.functional_pyramid import FunctionalPyramidService
 from span.shell.filesystem_evidence import FilesystemRegisteredRoots
@@ -629,6 +631,64 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             tuple(item.document_repository_id for item in child.placements),
             ("repo-b", "repo-b"),
         )
+
+    def test_record_addressing_keeps_semantic_ids_and_checks_nested_paths(self):
+        roots = {"parent": "/repos/parent", "child": "/repos/parent/nested"}
+        addressing = AddressingService(
+            FilesystemRegisteredRoots(roots.__getitem__, lambda: tuple(roots))
+        )
+        create = rw.RecordRequestWire(
+            request_id="child-create",
+            kind=m.RecordKind.UNDERSTANDING,
+            repository_id="parent",
+            question="What does this file do?",
+            scope_paths=("nested/src/a.py",),
+            conclusion="A supported conclusion.",
+            support=(rw.SourceSupportWire("nested/src/a.py"),),
+        )
+        addressed = addressing.record(create)
+        self.assertEqual(addressed.repository_id, "child")
+        self.assertEqual(addressed.scope_paths, ("src/a.py",))
+        self.assertEqual(addressed.support, (rw.SourceSupportWire("src/a.py"),))
+        with self.assertRaises(RecordingValidationError):
+            addressing.record(
+                dataclasses.replace(
+                    create, support=(rw.SourceSupportWire("src/parent.py"),)
+                )
+            )
+        with self.assertRaises(RecordingValidationError):
+            addressing.record(
+                dataclasses.replace(
+                    create, surface=rw.SurfaceWire(m.SurfaceKind.SERVICE, "nested")
+                )
+            )
+        update = rw.RecordRequestWire(
+            request_id="parent-update",
+            kind=m.RecordKind.UNDERSTANDING,
+            repository_id="parent",
+            understanding_id="u-parent",
+            expected_version=1,
+            actions=rw.RecordActionsWire(
+                correct=(
+                    rw.CorrectConclusionWire(
+                        conclusion_id="c",
+                        conclusion="Corrected content.",
+                        support=(rw.SourceSupportWire("nested/src/a.py"),),
+                    ),
+                ),
+            ),
+        )
+        with self.assertRaises(RecordingValidationError):
+            addressing.record(update)
+        bound = dataclasses.replace(
+            update,
+            repository_id=None,
+            context=m.InvestigationContextRef(
+                "parent", m.InvestigationContextId("ctx")
+            ),
+        )
+        with self.assertRaises(RecordingValidationError):
+            addressing.record(bound)
 
     def test_equal_registered_roots_are_ambiguous(self) -> None:
         self.declarations.roots["repo-b"] = self.declarations.roots["repo-a"]

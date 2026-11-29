@@ -206,15 +206,15 @@ class McpAdapter:
                 ):
                     request = self.addressing.obtain(request)
                     repository_id = repository_route(tool_name, request, None)
-                context = self._context(repository_id)
                 if (
                     self.addressing is not None
                     and tool_name == "record"
                     and isinstance(request, _rw.RecordRequestWire)
+                    and repository_id in self.registered_repository_ids()
                 ):
                     request = self.addressing.record(request)
-                    repository_id = request.repository_id or repository_id
-                    context = self._context(repository_id)
+                    repository_id = request.bound_repository_id
+                context = self._context(repository_id)
                 outcome = _call_operation(tool_name, request, context)
         except RecordingConflict as exc:
             if tool_name in _RESULT_UNION_TOOLS:
