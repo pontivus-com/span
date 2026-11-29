@@ -1245,6 +1245,7 @@ class AnswerServiceTest(unittest.TestCase):
         description: str | None = None,
         observed_at: datetime.datetime = NOW,
         environment_limitations: tuple[str, ...] = (),
+        outcome: m.VerificationOutcome = m.VerificationOutcome.PASS,
     ) -> m.RecordReceipt:
         verification_context = m.InvestigationContextId(f"ctx-{request_id}")
         self.store.put_context(
@@ -1276,7 +1277,7 @@ class AnswerServiceTest(unittest.TestCase):
                     observations=(m.SourceObservationId("obs-a"),),
                     command="python3 -m unittest",
                     scenario=None,
-                    outcome=m.VerificationOutcome.PASS,
+                    outcome=outcome,
                     observed_at=observed_at,
                     observer="test",
                     environment_limitations=environment_limitations,
@@ -1697,6 +1698,48 @@ class AnswerServiceTest(unittest.TestCase):
         )
         with self.assertRaises(RecordingValidationError):
             self.service.ask(m.AskRequest(continuation=answer.continuation))
+
+    def test_verification_history_ignores_unrelated_growth_and_live_clock(self) -> None:
+        for age in range(2):
+            self._record_verification_paths(
+                f"stable-history-{age}",
+                ("src/a.py",),
+                description="Repeated scope",
+                observed_at=NOW - datetime.timedelta(minutes=age),
+            )
+        answer = self._ask("src/a.py", None)
+        assert isinstance(answer, m.Answer)
+        assert answer.continuation is not None
+        request = m.AskRequest(continuation=answer.continuation)
+        before = self.service.ask(request)
+        assert isinstance(before, m.ResultPage)
+        self._record_verification_paths("unrelated-growth", ("src/b.py",))
+        self.support._clock = lambda: NOW + datetime.timedelta(minutes=1)
+        after = self.service.ask(request)
+        assert isinstance(after, m.ResultPage)
+        self.assertEqual(before.parts, after.parts)
+        self.assertEqual(before.omitted, after.omitted)
+
+    def test_verification_retains_current_failure_alongside_later_pass(self) -> None:
+        failure = self._record_verification_paths(
+            "current-failure",
+            ("src/a.py",),
+            description="Same scenario",
+            observed_at=NOW - datetime.timedelta(minutes=1),
+            outcome=m.VerificationOutcome.FAIL,
+        )
+        success = self._record_verification_paths(
+            "later-pass",
+            ("src/a.py",),
+            description="Same scenario",
+        )
+        answer = self._ask("src/a.py", None)
+        assert isinstance(answer, m.Answer)
+        self.assertEqual(
+            tuple(view.facts.run_id for view in answer.verification),
+            (success.verification_run_ids[0], failure.verification_run_ids[0]),
+        )
+        self.assertIsNone(answer.continuation)
 
     def test_verification_selection_order_is_deterministic(self) -> None:
         first = self._record_verification_paths("req-order-a", ("src/a.py",))
