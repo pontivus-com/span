@@ -19,6 +19,18 @@ The live requirement-to-test mapping is the
 [Invariant audit matrix](invariants.md) records architectural enforcement.
 Neither matrix is a release receipt.
 
+### Provider-free verification (2026-11-29)
+
+Commit `d6eba80d86fe559f28856c2ff34e710fd414a0bf` passed
+[CI 46221591072](https://github.com/pontivus-com/span/actions/runs/46221591072):
+1,004 Python tests and 243 subtests, no skips; 15 plugin tests, no
+skips; 85% coverage; strict typing, lint, formatting, distribution build
+and inspection all passed without provisioning Graft. This establishes
+provider-free runtime and installed lifecycle evidence, not actual legacy
+artifact custody or release acceptance. The separate retirement operation is
+exercised only against isolated fixtures; unverified legacy contents or
+package metadata remain conflicts, not deletion authorization.
+
 ### Exact pre-retirement baseline (2026-11-29)
 
 Canonical head `28ffc3a2bc586fb0338a3b9753df0e9d95eb3efa` passed

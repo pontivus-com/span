@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 
 
 def _add_transition_arguments(parser) -> None:
@@ -209,6 +210,7 @@ def _validate_classification_options(
         "uninstall",
         "purge",
         "verify_only",
+        "retire_legacy_index",
         "snapshot_census",
         "compare_census",
     )
@@ -340,6 +342,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Remove one repository ID's data (`<id>.db` and "
         "`<data-dir>/structural/<id>/`). Explicit ID only.",
     )
+    parser.add_argument(
+        "--retire-legacy-index",
+        action="store_true",
+        help="Offline retirement of verified Span-managed legacy navigation artifacts only.",
+    )
     _add_transition_arguments(parser)
     _add_recovery_arguments(parser)
     _add_repository_recovery_arguments(parser)
@@ -351,4 +358,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     args = parser.parse_args(argv)
     _validate_classification_options(parser, args)
+    if args.retire_legacy_index:
+        allowed = {"--retire-legacy-index", "--data-dir", "--venv-dir", "--dry-run"}
+        raw = sys.argv[1:] if argv is None else argv
+        conflicts = [
+            item
+            for item in raw
+            if item.startswith("--") and item.split("=", 1)[0] not in allowed
+        ]
+        if conflicts:
+            parser.error(
+                "--retire-legacy-index cannot be combined with " + ", ".join(conflicts)
+            )
     return args

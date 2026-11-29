@@ -128,7 +128,12 @@ class _RuntimeState:
 def _environment(args: argparse.Namespace) -> _Environment:
     paths = platform_paths()
     venv_dir = Path(args.venv_dir) if args.venv_dir else paths["venv_dir"]
-    data_dir = (Path(args.data_dir) if args.data_dir else paths["data_dir"]).resolve()
+    raw_data_dir = Path(args.data_dir) if args.data_dir else paths["data_dir"]
+    if args.retire_legacy_index:
+        from span.shell.install.legacy_retirement import validate_locations
+
+        validate_locations(raw_data_dir, venv_dir)
+    data_dir = raw_data_dir.resolve()
     bin_dir = Path(args.bin_dir) if args.bin_dir else paths["bin_dir"]
     span_repo = Path(args.span_repo).resolve()
     targets = tuple(Path(r).resolve() for r in args.repo)
@@ -242,6 +247,11 @@ def _run_recovery_command(env: _Environment) -> bool:
 def _run_one_shot(env: _Environment) -> bool:
     """Run a maintenance command that exits without a full install."""
     args = env.args
+    if args.retire_legacy_index:
+        from span.shell.install.legacy_retirement import retire_legacy_index
+
+        retire_legacy_index(env.data_dir, env.venv_dir, dry_run=env.dry)
+        return True
     if args.list_orphans:
         list_orphans(env.data_dir)
         return True
@@ -937,6 +947,7 @@ def _mutating_invocation(env: _Environment) -> bool:
         return False
     if any(
         (
+            args.retire_legacy_index,
             args.backup,
             args.backup_repository is not None,
             args.load_repository_backup is not None,
@@ -964,6 +975,9 @@ def _mutating_invocation(env: _Environment) -> bool:
 
 def _execute(env: _Environment) -> None:
     args = env.args
+    if args.retire_legacy_index:
+        _run_one_shot(env)
+        return
     prior_receipt = read_receipt(env.data_dir)
     prior = prior_receipt or {}
     mappings = args.functional_pyramid_classification_file
@@ -1048,7 +1062,10 @@ def main(argv=None):
 
     try:
         with administrative_ownership(env.data_dir):
-            if env.args.restore_backup is not None or env.args.transition_phase in (
+            if env.args.retire_legacy_index:
+                with store_use_ownership(env.data_dir, exclusive=True):
+                    _execute(env)
+            elif env.args.restore_backup is not None or env.args.transition_phase in (
                 "apply",
                 "rollback",
             ):
