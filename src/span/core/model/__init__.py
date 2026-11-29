@@ -211,6 +211,7 @@ from span.core.model.support import (  # noqa: F401
     SupportFinding,
     basis_evidence,
     compact_support,
+    project_support_basis,
 )
 from span.core.model.understanding import (  # noqa: F401
     Challenge,
@@ -536,6 +537,7 @@ __all__ = [
     "SupportBasis",
     "SupportFinding",
     "basis_evidence",
+    "project_support_basis",
     "RecordedQuestionGap",
     "CurationState",
     "AcceptedRevisionEffect",

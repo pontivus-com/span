@@ -167,63 +167,20 @@ class SupportService:
         )
 
     def support_basis(self, dependency: m.SupportDependency) -> m.SupportBasis:
-        """Read only the immutable facts named by an already-recorded dependency."""
-        if isinstance(dependency, m.SourceSupport):
-            try:
+        """Load only the exact immutable facts required by the core projection."""
+        observation: m.SourceObservation | m.DiscoveryObservation | None = None
+        try:
+            if isinstance(dependency, m.SourceSupport):
                 observation = self._store.find_source_observation(
                     dependency.observation_id.value
                 )
-            except (OSError,) + self._store.operational_errors:
-                observation = None
-            if observation is None:
-                return m.UnavailableSupportBasis(
-                    reference=dependency.observation_id,
-                    reason="recorded source observation is unavailable",
-                    recovery="re-establish support from the source",
-                )
-            return m.SourceSupportBasis(
-                evidence=observation.evidence,
-                observation_id=observation.observation_id,
-                ranges=observation.delivered_ranges,
-                captured_at=observation.captured_at,
-                whole_file=observation.whole_file,
-            )
-        if isinstance(dependency, m.DiscoverySupport):
-            try:
-                discovery = self._store.find_discovery_observation(
+            elif isinstance(dependency, m.DiscoverySupport):
+                observation = self._store.find_discovery_observation(
                     dependency.observation_id.value
                 )
-            except (OSError,) + self._store.operational_errors:
-                discovery = None
-            if discovery is None:
-                return m.UnavailableSupportBasis(
-                    reference=dependency.observation_id,
-                    reason="recorded discovery observation is unavailable",
-                    recovery="re-establish support from the discovery scope",
-                )
-            return m.DiscoverySupportBasis(
-                repository_id=discovery.repository_id,
-                scope=discovery.scope,
-                captured_at=discovery.captured_at,
-            )
-        if isinstance(dependency, m.AuthoritySupportDependency):
-            authority = dependency.authority
-            return m.AuthoritySupportBasis(
-                evidence=authority.evidence_ref,
-                authority_kind=authority.authority_kind,
-                status=authority.status,
-                applicability=authority.applicability,
-                declared_precedence=authority.declared_precedence,
-            )
-        if isinstance(dependency, m.PremiseSupport):
-            return m.PremiseSupportBasis(ref=dependency.premise)
-        if isinstance(dependency, m.FunctionalRouteSupport):
-            return m.GovernanceSupportBasis(
-                repository_id=dependency.repository_id,
-                pyramid_id=dependency.pyramid_id,
-                scope=dependency.semantic_scope,
-            )
-        _typing.assert_never(dependency)
+        except (OSError,) + self._store.operational_errors:
+            observation = None
+        return m.project_support_basis(dependency, observation)
 
     def qualify_support(self, value: m.SupportEvaluation) -> m.SupportQualification:
         bases = tuple(

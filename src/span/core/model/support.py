@@ -18,7 +18,11 @@ from span.core.model.functional_pyramid import (
     FunctionalPyramidId,
     FunctionalRouteSupport,
 )
-from span.core.model.investigation import SourceRange
+from span.core.model.investigation import (
+    DiscoveryObservation,
+    SourceObservation,
+    SourceRange,
+)
 from span.core.model.primitives import (
     AuthorityApplicability,
     AuthorityBinding,
@@ -249,6 +253,69 @@ SupportBasis = _typing.Union[
     GovernanceSupportBasis,
     UnavailableSupportBasis,
 ]
+
+
+def project_support_basis(
+    dependency: SupportDependency,
+    observation: SourceObservation | DiscoveryObservation | None = None,
+) -> SupportBasis:
+    """Project recorded support facts, without lookup or live qualification."""
+    if isinstance(dependency, SourceSupport):
+        if observation is None:
+            return UnavailableSupportBasis(
+                reference=dependency.observation_id,
+                reason="recorded source observation is unavailable",
+                recovery="re-establish support from the source",
+            )
+        if (
+            not isinstance(observation, SourceObservation)
+            or observation.observation_id != dependency.observation_id
+        ):
+            raise ValueError("source basis requires the exact recorded observation")
+        return SourceSupportBasis(
+            evidence=observation.evidence,
+            observation_id=observation.observation_id,
+            ranges=observation.delivered_ranges,
+            captured_at=observation.captured_at,
+            whole_file=observation.whole_file,
+        )
+    if isinstance(dependency, DiscoverySupport):
+        if observation is None:
+            return UnavailableSupportBasis(
+                reference=dependency.observation_id,
+                reason="recorded discovery observation is unavailable",
+                recovery="re-establish support from the discovery scope",
+            )
+        if (
+            not isinstance(observation, DiscoveryObservation)
+            or observation.observation_id != dependency.observation_id
+        ):
+            raise ValueError("discovery basis requires the exact recorded observation")
+        return DiscoverySupportBasis(
+            repository_id=observation.repository_id,
+            scope=observation.scope,
+            captured_at=observation.captured_at,
+        )
+    if observation is not None:
+        raise ValueError("this dependency does not name an observation")
+    if isinstance(dependency, AuthoritySupportDependency):
+        authority = dependency.authority
+        return AuthoritySupportBasis(
+            evidence=authority.evidence_ref,
+            authority_kind=authority.authority_kind,
+            status=authority.status,
+            applicability=authority.applicability,
+            declared_precedence=authority.declared_precedence,
+        )
+    if isinstance(dependency, PremiseSupport):
+        return PremiseSupportBasis(ref=dependency.premise)
+    if isinstance(dependency, FunctionalRouteSupport):
+        return GovernanceSupportBasis(
+            repository_id=dependency.repository_id,
+            pyramid_id=dependency.pyramid_id,
+            scope=dependency.semantic_scope,
+        )
+    _typing.assert_never(dependency)
 
 
 @_dataclass(frozen=True)

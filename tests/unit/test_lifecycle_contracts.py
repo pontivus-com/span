@@ -266,6 +266,86 @@ class CanonicalRoundTripTest(unittest.TestCase):
 
 
 class RecordedAuditProjectionTest(unittest.TestCase):
+    def test_support_basis_projection_preserves_exact_supplied_facts(self) -> None:
+        source = m.SourceObservation(
+            observation_id=m.SourceObservationId("obs-source"),
+            repository_id="repo-1",
+            evidence=_evidence(),
+            content_digest=m.ContentDigest("sha256:private-source"),
+            captured_at=NOW,
+            total_lines=9,
+            delivered_ranges=(m.SourceRange(2, 4),),
+        )
+        discovery = m.DiscoveryObservation(
+            observation_id=m.DiscoveryObservationId("obs-discovery"),
+            repository_id="repo-1",
+            scope=_scope(),
+            membership_fingerprint="sha256:private-discovery",
+            captured_at=LATER,
+        )
+        authority = m.AuthorityBinding(
+            evidence_ref=_evidence("docs/adr.md"),
+            authority_kind=m.AuthorityKind.REPOSITORY_RULE,
+            status=m.AuthorityStatus.SUPERSEDED,
+            applicability=m.AuthorityApplicability(description="Recorded scope"),
+            declared_precedence=None,
+        )
+        _, version, _ = _created()
+        premise = version.conclusions[0]
+        route = m.FunctionalRouteSupport(
+            repository_id="repo-1",
+            pyramid_id=m.FunctionalPyramidId("fp-audit"),
+            semantic_scope=_scope(),
+            route_identity=m.FunctionalRouteIdentity("private-route"),
+        )
+        source_dependency = m.SourceSupport(source.observation_id)
+        discovery_dependency = m.DiscoverySupport(discovery.observation_id)
+        self.assertEqual(
+            m.project_support_basis(source_dependency, source),
+            m.SourceSupportBasis(
+                source.evidence,
+                source.observation_id,
+                source.delivered_ranges,
+                NOW,
+                False,
+            ),
+        )
+        self.assertEqual(
+            m.project_support_basis(discovery_dependency, discovery),
+            m.DiscoverySupportBasis("repo-1", discovery.scope, LATER),
+        )
+        self.assertEqual(
+            m.project_support_basis(m.AuthoritySupportDependency(authority)),
+            m.AuthoritySupportBasis(
+                authority.evidence_ref,
+                authority.authority_kind,
+                authority.status,
+                authority.applicability,
+                authority.declared_precedence,
+            ),
+        )
+        self.assertEqual(
+            m.project_support_basis(m.PremiseSupport(premise)),
+            m.PremiseSupportBasis(premise),
+        )
+        self.assertEqual(
+            m.project_support_basis(route),
+            m.GovernanceSupportBasis("repo-1", route.pyramid_id, route.semantic_scope),
+        )
+        for dependency in (source_dependency, discovery_dependency):
+            missing = m.project_support_basis(dependency)
+            assert isinstance(missing, m.UnavailableSupportBasis)
+            self.assertEqual(missing.reference, dependency.observation_id)
+        with self.assertRaisesRegex(ValueError, "exact recorded observation"):
+            m.project_support_basis(source_dependency, discovery)
+        with self.assertRaisesRegex(ValueError, "exact recorded observation"):
+            m.project_support_basis(
+                discovery_dependency,
+                dataclasses.replace(
+                    discovery, observation_id=m.DiscoveryObservationId("other")
+                ),
+            )
+
     def test_verification_keeps_all_recorded_facts_without_live_support(self):
         run = m.VerificationRun(
             facts=m.VerificationRunFacts(
