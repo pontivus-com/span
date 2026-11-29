@@ -514,9 +514,25 @@ class ReconsiderServiceTest(unittest.TestCase):
             request_id=m.RequestId("pending"),
             dependency_effects=m.AcceptedDependencyEffects(()),
         )
+        completed = m.DeliverySelection(
+            "completed-retention",
+            NOW,
+            expiry,
+            m.ContentDigest("completed-selection"),
+            m.CompletedChangeBinding(
+                (m.ChangedSurfaceSelection(effect.surface, effect.reasons, (effect,)),),
+                (),
+            ),
+        )
+        position = m.delivery_position(completed, 0)
+        assert position is not None
         with installation.transaction() as transaction:
             for receipt in (participation, pending_receipt):
                 transaction.write_receipt(receipt, replay_expires_at=expiry)
+            transaction.write_delivery_selection(completed)
+            cursor = transaction.issue_delivery_cursor(
+                completed.selection_id, position, "completed-retention-cursor"
+            )
         pending = [m.FunctionalPyramidReceiptSelector(pending_receipt.request_id)]
         verified = [True]
 
@@ -556,11 +572,17 @@ class ReconsiderServiceTest(unittest.TestCase):
         self.assertEqual(
             installation.receipt(pending_receipt.request_id), pending_receipt
         )
-        path.write_text(original_text)
+        self.assertEqual(
+            installation.load_delivery_cursor(cursor), (completed, position)
+        )
         pending.clear()
         verified[0] = False
         service.reap_expired()
-        self.assertIsNone(self.store.get_receipt(ordinary.key))
+        self.assertEqual(
+            installation.load_delivery_cursor(cursor), (completed, position)
+        )
+        self.assertEqual(self.store.get_receipt(ordinary.key), ordinary)
+        path.write_text(original_text)
         self.assertEqual(installation.receipt(participation.request_id), participation)
         self.assertEqual(
             installation.receipt(pending_receipt.request_id), pending_receipt
@@ -585,7 +607,11 @@ class ReconsiderServiceTest(unittest.TestCase):
             installation.receipt(pending_receipt.request_id), pending_receipt
         )
 
+        self.assertEqual(
+            installation.load_delivery_cursor(cursor), (completed, position)
+        )
         service.reap_expired()
+        self.assertIsNone(installation.load_delivery_cursor(cursor))
         self.assertIsNone(self.store.get_receipt(ordinary.key))
         self.assertIsNone(installation.receipt(participation.request_id))
         self.assertIsNone(installation.receipt(pending_receipt.request_id))

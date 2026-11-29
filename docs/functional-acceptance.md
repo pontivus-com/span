@@ -122,7 +122,7 @@ and non-waivable release gates follow the active plan §4.
 | FA-21 | Authority-content change | `test_authority_currency_does_not_change_route_identity_or_health`; `test_authority_source_change_is_considered_not_forced_stale`; `test_authority_support_status_and_presence` |
 | FA-22 | Applicability change | `test_material_applicability_change_changes_route_identity`; `test_functional_route_support_distinguishes_route_states`; `test_governance_only_change_crosses_physical_repository_boundary` |
 | FA-23 | Internal reverse dependency traversal; no public impact selector | `test_installed_cross_repository_governance_journey`; preserve the Beta-5 over-fetch remediation R-1–R-6 (no reverse/internal fields on public views) |
-| FA-24 | Cross-repository reconsideration | `test_governance_only_change_crosses_physical_repository_boundary` |
+| FA-24 | Cross-repository reconsideration | `test_governance_only_change_crosses_physical_repository_boundary`; `test_receipt_retention_uses_locked_live_disposition_and_pending_owner` (completed selection retention and rollback; execution OPEN) |
 | FA-25 | Implementation change | `test_changed_path_maps_containment_direct_and_indirect`; `test_discovery_membership_change_is_direct` |
 | FA-26 | Mixed answer | `test_descriptive_answer_survives_unresolved_governing_route`; `test_mixed_answer_excludes_noncurrent_normative_conclusion`; `test_unresolved_governance_is_retained_but_qualified_unverifiable` |
 | FA-27 | Canonical-source singularity | `test_valid_declaration_round_trips_canonical_carriers`; `test_installed_cross_repository_governance_journey` |
