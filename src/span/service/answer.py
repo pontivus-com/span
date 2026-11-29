@@ -23,6 +23,7 @@ from span.core import model as m
 from span.core import support_rules, selection
 from span.core.recording import RecordingValidationError
 from span.ports.lifecycle import LifecycleStorePort
+from span.service.addressing import AddressingService, resolve_surface_reference
 from span.service.bounds import (
     DEFAULT_SERVICE_BOUNDS_POLICY,
     encoded_size as _encoded_size,
@@ -111,6 +112,7 @@ class AnswerService:
         ) = None,
         continuation: ContinuationService | None = None,
         governance_continuation: _typing.Callable[[str], object] | None = None,
+        addressing: AddressingService | None = None,
     ) -> None:
         self._store = store
         self._support = support
@@ -119,6 +121,7 @@ class AnswerService:
         self._policy = policy
         self._continuation = continuation
         self._governance_continuation = governance_continuation
+        self._addressing = addressing
         self._clock = clock or (lambda: _datetime.datetime.now(_datetime.timezone.utc))
         self._new_context_id = new_context_id or server_context_id
         self._functional_pyramid_orientation = functional_pyramid_orientation
@@ -461,24 +464,17 @@ class AnswerService:
     def _resolve(
         self, repository_id: str, reference: str
     ) -> m.SurfaceKey | m.AmbiguousSurface:
-        surfaces = self._store.list_surfaces(repository_id)
-        for surface in surfaces:
-            if surface.key.kind.is_declared and surface.key.locator == reference:
-                return surface.key
+        if self._addressing is not None:
+            return self._addressing.resolve_reference(repository_id, reference)
+        surfaces = tuple(self._store.list_surfaces(repository_id))
         member = containment.path_surface(repository_id, reference)
-        candidates = containment.containing_surfaces(surfaces, member)
-        if len(candidates) > 1:
-            return m.AmbiguousSurface(
-                reference=reference,
-                candidates=tuple(
-                    m.SurfaceReference(kind=item.kind, locator=item.locator)
-                    for item in candidates
-                ),
-                missing_decision=(
-                    "choose the file, symbol, service, or domain surface"
-                ),
-            )
-        return candidates[0]
+        return resolve_surface_reference(
+            reference,
+            member,
+            surfaces,
+            surfaces,
+            self._evidence.is_servable(repository_id, reference),
+        )
 
     def _view(
         self,

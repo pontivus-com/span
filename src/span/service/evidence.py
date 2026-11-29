@@ -49,6 +49,10 @@ class EvidenceService:
 
     # -- context start / extension ----------------------------------------
 
+    def is_servable(self, repository_id: str, locator: str) -> bool:
+        """Check one path without reading its source content."""
+        return self._evidence.is_servable(repository_id, locator)
+
     def inventory_paths(
         self, repository_id: str, scope: m.EvidenceScope
     ) -> tuple[str, ...]:

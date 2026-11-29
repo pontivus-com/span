@@ -67,7 +67,6 @@ from span.core.model.surfaces import (
     AcceptedDependencyEffect,
     SurfaceAction,
     SurfaceKey,
-    SurfaceReference,
     SurfaceStatus,
     StatusSubject,
     SurfaceStatusSubject,
@@ -254,7 +253,7 @@ class AmbiguousSurface:
     """A reference resolves to more than one granularity (FD-26)."""
 
     reference: str
-    candidates: tuple[SurfaceReference, ...]
+    candidates: tuple[SurfaceKey, ...]
     missing_decision: str
     selection_id: str | None = None
     continuation: str | None = None
@@ -747,7 +746,7 @@ class CurationsPart:
 class AmbiguousCandidatesPart:
     start: int
     total: int
-    items: tuple[SurfaceReference, ...]
+    items: tuple[SurfaceKey, ...]
 
     def __post_init__(self) -> None:
         _validate_part(self.start, self.total, len(self.items))

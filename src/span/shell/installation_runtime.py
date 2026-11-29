@@ -60,7 +60,9 @@ class InstallationRuntime:
             lambda identity: canonical_root_from_config(repository_locator(identity)),
             registered_repository_ids,
         )
-        self.addressing = AddressingService(self.registered_roots)
+        self.addressing = AddressingService(
+            self.registered_roots, self.repository_runtime
+        )
         self._policy = policy
         self._runtimes: dict[str, RepositoryRuntime] = {}
         self._contexts: dict[str, ServiceContext] = {}

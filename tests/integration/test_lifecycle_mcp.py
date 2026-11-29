@@ -1727,6 +1727,23 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         )
         store.register_repository(child_id, str(child.resolve()))
         store.close()
+        parent_store = LifecycleStore(
+            self.data / f"{REPOSITORY_ID}.db",
+            retention=DEFAULT_LIFECYCLE_RETENTION,
+        )
+        try:
+            parent_store.put_surface(
+                m.Surface(
+                    key=m.SurfaceKey(
+                        REPOSITORY_ID,
+                        m.SurfaceKind.SERVICE,
+                        f"projects/{child_id}/src/child.py",
+                    ),
+                    boundary=m.SurfaceBoundary(paths=("src/app.py",)),
+                )
+            )
+        finally:
+            parent_store.close()
 
         async def journey(session: ClientSession) -> dict:
             member = await self._call(
@@ -1747,6 +1764,22 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                 },
             )
             self.assertEqual(parent["surface"], member["surface"])
+            ambiguous = await self._call(
+                session,
+                "ask",
+                {"repository_id": REPOSITORY_ID, "reference": parent_path},
+            )
+            self.assertEqual(ambiguous["$type"], "AmbiguousSurface")
+            self.assertEqual(
+                {
+                    (item["repository_id"], item["kind"], item["locator"])
+                    for item in ambiguous["candidates"]
+                },
+                {
+                    (REPOSITORY_ID, "SERVICE", parent_path),
+                    (child_id, "FILE", "src/child.py"),
+                },
+            )
             rejected = await self._call(
                 session,
                 "ask",

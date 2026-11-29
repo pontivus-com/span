@@ -9,11 +9,12 @@ from __future__ import annotations
 import dataclasses as _dataclasses
 import typing as _typing
 
-from span.core import model as m
+from span.core import containment, model as m
 from span.core.identity import payload_digest
 from span.core.recording import RecordingValidationError
 from span.core.schema import record_wire as _rw
 from span.ports.evidence import RegisteredRepositoryRoots
+from span.ports.functional_pyramid import FunctionalPyramidRepositoryRuntime
 from span.service.contexts import canonical_source_requests
 
 _Action = _typing.TypeVar(
@@ -50,9 +51,66 @@ def recording_request_binding(request: _rw.RecordRequestWire) -> m.RequestBindin
     )
 
 
+def resolve_surface_reference(
+    reference: str,
+    member: m.SurfaceKey,
+    origin_surfaces: tuple[m.Surface, ...],
+    owner_surfaces: tuple[m.Surface, ...],
+    path_exists: bool,
+) -> m.SurfaceKey | m.AmbiguousSurface:
+    """Combine exact declared names and path membership without guessing."""
+    declared = {
+        item.key
+        for surfaces, name in (
+            (origin_surfaces, reference),
+            (owner_surfaces, member.locator),
+        )
+        for item in surfaces
+        if item.key.kind.is_declared and item.key.locator == name
+    }
+    path_matches = containment.containing_surfaces(owner_surfaces, member)
+    candidates = containment.order_surfaces(
+        (*declared, *path_matches) if not declared or path_exists else declared
+    )
+    if len(candidates) == 1:
+        return candidates[0]
+    return m.AmbiguousSurface(
+        reference=reference,
+        candidates=candidates,
+        missing_decision="choose the exact repository, kind, and surface locator",
+    )
+
+
 class AddressingService:
-    def __init__(self, roots: RegisteredRepositoryRoots) -> None:
+    def __init__(
+        self,
+        roots: RegisteredRepositoryRoots,
+        runtime: _typing.Callable[[str], FunctionalPyramidRepositoryRuntime] | None = None,
+    ) -> None:
         self._roots = roots
+        self._runtime = runtime
+
+    def resolve_reference(
+        self, repository_id: str, reference: str
+    ) -> m.SurfaceKey | m.AmbiguousSurface:
+        assert self._runtime is not None
+        owner, locator = self._locator(repository_id, reference)
+        origin_runtime = self._runtime(repository_id)
+        owner_runtime = self._runtime(owner)
+        origin_surfaces = tuple(origin_runtime.store.list_surfaces(repository_id))
+        owner_surfaces = (
+            origin_surfaces
+            if owner == repository_id
+            else tuple(owner_runtime.store.list_surfaces(owner))
+        )
+        member = containment.path_surface(owner, locator)
+        return resolve_surface_reference(
+            reference,
+            member,
+            origin_surfaces,
+            owner_surfaces,
+            owner_runtime.evidence.is_servable(owner, locator),
+        )
 
     def _locator(self, repository_id: str, locator: str) -> tuple[str, str]:
         path, separator, symbol = locator.partition(":")
@@ -76,7 +134,16 @@ class AddressingService:
 
     def obtain(self, request: m.AskRequest) -> m.AskRequest:
         """Canonicalize path-addressed obtain and admission before dispatch."""
-        selected = self._selection(request)
+        if request.reference is not None and self._runtime is not None:
+            assert request.repository_id is not None
+            match = self.resolve_reference(request.repository_id, request.reference)
+            if isinstance(match, m.AmbiguousSurface):
+                return request
+            selected = _dataclasses.replace(
+                request, repository_id=match.repository_id, reference=match.locator
+            )
+        else:
+            selected = self._selection(request)
         if request.evidence is None:
             return selected
         assert request.repository_id is not None

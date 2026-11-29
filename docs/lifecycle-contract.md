@@ -351,7 +351,7 @@ contain the named collection; no implicit recursive expansion.
 | affected_surfaces / ChangedSurface; affected_conclusions / ChangedConclusion or EffectDisposition | Changed, UnderstandingRecorded or FunctionalPyramidRecorded dependent effects: complete selected obligations; nested conclusions only under their exact owning surface. |
 | participation_effects / FunctionalPyramidParticipationEffect | FunctionalPyramidRecorded or RetrievedFunctionalPyramidReceipt: recover exact accepted participation changes. |
 | accepted_dependency_effects / AcceptedDependencyEffect | RetrievedReceipt or RetrievedFunctionalPyramidReceipt: inspect immutable accepted dependency coordinates and causes. |
-| ambiguous_candidates / SurfaceReference | AmbiguousSurface only: select among exact candidate kinds/locators; initial prefix includes at least two distinct candidates, not a general surface search. |
+| ambiguous_candidates / SurfaceKey | AmbiguousSurface only: select among exact repository-qualified candidate kinds/locators; initial prefix includes at least two distinct candidates, not a general surface search. |
 | prior_conclusions / AuditConclusion | Challenged only: inspect precisely disputed retained revisions, with complete present qualification if supported. |
 
 A context handle is required companion metadata on a page with an actionable

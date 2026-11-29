@@ -254,6 +254,7 @@ def compose_context(
         functional_pyramid_orientation=functional_pyramid.orientation,
         continuation=continuation,
         governance_continuation=functional_pyramid.continue_delivery,
+        addressing=addressing,
     )
     return ServiceContext(
         repository_id=repository_id,
