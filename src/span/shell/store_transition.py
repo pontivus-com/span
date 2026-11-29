@@ -1886,6 +1886,10 @@ def _prepare_cutover_locked(
                 config, paths, inspection, _member_root(config), source
             )
         manifests.append(manifest)
+    from span.shell.store_transition_schema15 import stage_group_governed_receipt
+
+    config, paths, _, _ = _group_member(members)
+    stage_group_governed_receipt(paths, _require_group(members, create=False), config)
     return tuple(manifests)
 
 
@@ -1905,6 +1909,9 @@ def _apply_installation_cutover(
         manifests = _prepare_cutover_locked(members, resume_publication=True)
         group = _require_group(members, create=False)
         _mark_group(members, group, "coordinated-publication")
+        from span.shell.store_transition_schema15 import publish_group_governed_receipt
+
+        publish_group_governed_receipt(_group_member(members)[1], group)
         # Close every former journal before the first database replacement.
         for _, paths, inspection, source in members:
             if inspection.schema_version != paths.target_schema:
@@ -1945,6 +1952,9 @@ def _rollback_installation_cutover(
                 _verify_archive(paths, manifest)
                 _verify_previous(paths, manifest)
         _mark_group(members, group, "coordinated-rollback")
+        from span.shell.store_transition_schema15 import publish_group_governed_receipt
+
+        publish_group_governed_receipt(_group_member(members)[1], group, rollback=True)
         restored: dict[_pathlib.Path, TransitionManifest] = {}
         for config, paths, inspection, source in sorted(
             members, key=lambda member: member[1].installation

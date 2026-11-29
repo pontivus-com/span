@@ -527,6 +527,10 @@ def prepare(
     pending = None if pending_value is None else _object(pending_value)
     if pending is not None and "restore_intent" in pending:
         raise ValueError("restore is in progress; resume the authorized restore")
+    if any(
+        "participation_results" in _object(entry) for entry in accepted.values()
+    ) or (pending is not None and "participation_result" in pending):
+        raise ValueError("historical participation copies require offline conversion")
     registered = _existing_roots(data_dir, pending)
     for repository_id, root in roots.items():
         if repository_id in registered and registered[repository_id] != str(root):

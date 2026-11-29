@@ -2057,6 +2057,40 @@ class InstallerCommandTest(unittest.TestCase):
 
 
 class PubSchemaTransitionTest(unittest.TestCase):
+    def test_governed_receipt_copy_requires_exact_retained_acceptance(self):
+        from span.shell.store_transition_schema15 import verified_participation_selector
+
+        request_id = m.RequestId("governed-acceptance")
+        selector = m.FunctionalPyramidReceiptSelector(request_id)
+        receipt = m.FunctionalPyramidReceipt(
+            request_id=request_id,
+            content_digest=m.ContentDigest("sha256:accepted"),
+            committed_at=NOW,
+            action=m.FunctionalPyramidAction.EXCLUDE,
+            pyramid_id=None,
+            version=None,
+            members=(),
+            participation_effects=(),
+            dependency_effects=m.AcceptedDependencyEffects(()),
+        )
+        result = m.FunctionalPyramidRecorded(
+            receipt_selector=selector,
+            committed_at=NOW,
+            action=receipt.action,
+            pyramid_id=None,
+            version=None,
+            participation_effects=(),
+        )
+        copied = m.to_canonical(result)
+        self.assertEqual(
+            verified_participation_selector(copied, lambda _: receipt), selector
+        )
+        with self.assertRaisesRegex(st.TransitionError, "not fully retained"):
+            verified_participation_selector(copied, lambda _: None)
+        copied["committed_at"] = (NOW + datetime.timedelta(seconds=1)).isoformat()
+        with self.assertRaisesRegex(st.TransitionError, "differs"):
+            verified_participation_selector(copied, lambda _: receipt)
+
     def test_coordinated_staging_preserves_all_active_sources(self):
         from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
         from span.shell.sqlite_store.functional_pyramid import (

@@ -17,7 +17,9 @@ from span.core import model as m
 from span.shell.sqlite_store.functional_pyramid import SCHEMA2_DDL
 from span.shell.sqlite_store.schema import FORMAT_IDENTITY, mark_format
 from span.shell.store_transition import (
+    TransitionConfig,
     TransitionError,
+    TransitionManifest,
     TransitionPaths,
     _canonical_row,
     _catalog,
@@ -569,3 +571,178 @@ def verify_installation_schema1_staging(paths: TransitionPaths) -> None:
         },
         SCHEMA2_DDL,
     )
+
+
+def verified_participation_selector(
+    copied: object,
+    receipt_for: _Callable[[m.RequestId], m.FunctionalPyramidReceipt | None],
+) -> m.FunctionalPyramidReceiptSelector:
+    """Discard a rendered copy only when canonical immutable facts cover it."""
+    try:
+        result = m.from_canonical(m.FunctionalPyramidRecorded, copied)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise TransitionError("historical participation copy cannot be decoded") from exc
+    receipt = receipt_for(result.receipt_selector.request_id)
+    if receipt is None or not isinstance(
+        receipt.dependency_effects, m.AcceptedDependencyEffects
+    ):
+        raise TransitionError("historical participation acceptance is not fully retained")
+    effects = tuple(
+        m.AcceptedDependencyEffect(surface.surface, conclusion.ref, conclusion.reasons)
+        for surface in result.dependent_effects
+        for conclusion in surface.conclusions
+    )
+    if (
+        result.receipt_selector.request_id != receipt.request_id
+        or result.committed_at != receipt.committed_at
+        or result.action != receipt.action
+        or result.pyramid_id != receipt.pyramid_id
+        or result.version != receipt.version
+        or result.participation_effects != receipt.participation_effects
+        or set(effects) != set(receipt.dependency_effects.effects)
+        or len(effects) != len(receipt.dependency_effects.effects)
+    ):
+        raise TransitionError("historical participation copy differs from acceptance")
+    return result.receipt_selector
+
+
+def _convert_governed_receipt(
+    paths: TransitionPaths, receipt: dict[str, object]
+) -> dict[str, object]:
+    from span.shell.install import governed
+    from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
+    from span.shell.sqlite_store.functional_pyramid import (
+        FunctionalPyramidInstallationStore,
+    )
+
+    accepted = governed._object(receipt.get(governed.ACCEPTED, {}))
+    raw_pending = receipt.get(governed.PENDING)
+    pending = None if raw_pending is None else governed._object(raw_pending)
+    store = FunctionalPyramidInstallationStore(
+        paths.staging, retention=DEFAULT_LIFECYCLE_RETENTION, read_only=True
+    )
+    try:
+        for repository_id, raw_entry in accepted.items():
+            entry = governed._object(raw_entry)
+            if "participation_results" not in entry:
+                continue
+            selectors = governed._array(entry.get("participation_receipts", []))
+            for copied in governed._array(entry.pop("participation_results")):
+                selector = verified_participation_selector(copied, store.receipt)
+                retained = store.receipt(selector.request_id)
+                assert retained is not None
+                if (
+                    retained.pyramid_id is None
+                    or retained.version is None
+                    or retained.members
+                    != store.pyramid_members(retained.pyramid_id, retained.version)
+                    or repository_id not in {
+                        member.repository_id for member in retained.members
+                    }
+                ):
+                    raise TransitionError("historical participation membership differs")
+                encoded = m.to_canonical(selector)
+                if encoded not in selectors:
+                    selectors.append(encoded)
+            entry["participation_receipts"] = selectors
+            accepted[repository_id] = entry
+        if pending is not None and "participation_result" in pending:
+            verified, selector = governed.pending_participation(
+                paths.data_dir, store.receipt, store.pyramid_members
+            )
+            copied_selector = verified_participation_selector(
+                pending["participation_result"], store.receipt
+            )
+            if not verified or selector != copied_selector:
+                raise TransitionError("historical pending participation cannot be verified")
+            pending["participation_receipt"] = m.to_canonical(copied_selector)
+            del pending["participation_result"]
+            receipt[governed.PENDING] = pending
+    finally:
+        store.close()
+    receipt[governed.ACCEPTED] = accepted
+    return receipt
+
+
+def stage_governed_receipt(paths: TransitionPaths) -> tuple[str, str] | None:
+    """Prepare verified administrative preimage and selector-only replacement."""
+    from span.shell.install import governed
+    from span.shell.install.receipt import publish_install_bytes
+    from span.shell.store_transition import _sha256_file
+
+    active = paths.data_dir / "install.json"
+    if not active.exists():
+        return None
+    preimage = paths.transition_dir / "install-before.json"
+    staged = paths.transition_dir / "install-after.json"
+    original = active.read_bytes()
+    receipt = _json.loads(original)
+    accepted = governed._object(receipt.get(governed.ACCEPTED, {}))
+    raw_pending = receipt.get(governed.PENDING)
+    pending = None if raw_pending is None else governed._object(raw_pending)
+    if not any(
+        "participation_results" in governed._object(entry)
+        for entry in accepted.values()
+    ) and (pending is None or "participation_result" not in pending):
+        return None
+    if preimage.exists():
+        if preimage.read_bytes() != original:
+            raise TransitionError("installation receipt preimage changed")
+    else:
+        publish_install_bytes(preimage, original, replace=False)
+    converted = _convert_governed_receipt(paths, receipt)
+    encoded = (_json.dumps(converted, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    if staged.exists():
+        if staged.read_bytes() != encoded:
+            raise TransitionError("unbound staged installation receipt differs")
+    else:
+        publish_install_bytes(staged, encoded, replace=False)
+    return _sha256_file(preimage), _sha256_file(staged)
+
+
+def stage_group_governed_receipt(
+    paths: TransitionPaths, group: TransitionManifest, config: TransitionConfig
+) -> None:
+    from span.shell.store_transition import _advance, _group_has_step, _write_manifest
+
+    if _group_has_step(group, "governed-receipt-staged"):
+        return
+    digests = stage_governed_receipt(paths)
+    if digests is not None:
+        _write_manifest(
+            paths,
+            _advance(
+                group,
+                group.state,
+                "governed-receipt-staged",
+                clock=config.clock,
+                detail=":".join(digests),
+            ),
+        )
+
+
+def publish_group_governed_receipt(
+    paths: TransitionPaths, group: TransitionManifest, *, rollback: bool = False
+) -> None:
+    """Publish or reverse an exact manifest-bound receipt replacement."""
+    from span.shell.install.receipt import publish_install_bytes
+    from span.shell.store_transition import _sha256_file
+
+    steps = tuple(step for step in group.steps if step.name == "governed-receipt-staged")
+    if not steps:
+        return
+    if len(steps) != 1:
+        raise TransitionError("ambiguous governed receipt transition")
+    digests = tuple(steps[0].detail.split(":"))
+    active = paths.data_dir / "install.json"
+    before = paths.transition_dir / "install-before.json"
+    after = paths.transition_dir / "install-after.json"
+    if (_sha256_file(before), _sha256_file(after)) != digests:
+        raise TransitionError("verified installation receipt artifacts changed")
+    source, target = (after, before) if rollback else (before, after)
+    actual = active.read_bytes()
+    if actual == target.read_bytes():
+        return
+    if actual != source.read_bytes():
+        raise TransitionError("installation receipt changed after staging; preserve it")
+    publish_install_bytes(active, target.read_bytes(), replace=True)
