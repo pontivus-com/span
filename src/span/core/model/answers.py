@@ -1233,7 +1233,9 @@ class ResultPage:
         owners = set().union(*(affected_part_owners(part) for part in self.parts))
         actual = tuple(item.repository_id for item in self.reestablishment_contexts)
         if actual != tuple(sorted(owners)):
-            raise ValueError("result page must carry exactly its actionable owner contexts")
+            raise ValueError(
+                "result page must carry exactly its actionable owner contexts"
+            )
         if self.truncated != (self.continuation is not None):
             raise ValueError("truncation requires an exact continuation")
         if self.truncated != bool(self.omitted):

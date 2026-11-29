@@ -298,21 +298,14 @@ class ChangeCarrierTest(unittest.TestCase):
                 reasons=(m.ChangeReason.DIRECT, m.ChangeReason.DIRECT),
             )
 
-    def test_truncated_walk_cannot_claim_unaffected(self) -> None:
-        context = m.InvestigationContextRef(
-            repository_id="repo-1",
-            context_id=m.InvestigationContextId("ctx-1"),
-        )
-        m.Changed(
-            reestablishment_contexts=(context,),
+    def test_changed_cannot_claim_unaffected(self) -> None:
+        changed = m.Changed(
             surfaces=(m.ChangedSurface(KEY, (m.ChangeReason.DIRECT,)),),
         )
-        with self.assertRaises(ValueError):
-            m.Changed(
-                reestablishment_contexts=(context,),
-                truncated=True,
-                unaffected=(FILE_KEY,),
-            )
+        canonical = m.to_canonical(changed)
+        self.assertNotIn("unaffected", canonical)
+        with self.assertRaises((TypeError, ValueError)):
+            m.from_canonical(m.Changed, {**canonical, "unaffected": []})
 
     def test_result_unions_are_closed(self) -> None:
         ask = set(typing.get_args(m.AskResult))

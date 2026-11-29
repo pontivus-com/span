@@ -106,7 +106,9 @@ def _omission(selection: m.DeliverySelection, delivered: int) -> tuple[str, ...]
         return ()
     remaining = _total(selection) - delivered
     owner = "" if position.parent is None else f" (parent {position.parent!r})"
-    return (f"{position.collection.value}{owner}: {remaining} remaining selected items",)
+    return (
+        f"{position.collection.value}{owner}: {remaining} remaining selected items",
+    )
 
 
 def _recovery(binding: m.SelectionBinding) -> str:

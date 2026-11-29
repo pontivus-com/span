@@ -1827,7 +1827,7 @@ class AnswerServiceTest(unittest.TestCase):
                     evidence_id=m.EvidenceId("ev-src/a.py"),
                     repository_id="repo-1",
                     source_kind=m.EvidenceSourceKind.SOURCE_CODE,
-                    locator="src/a.py",
+                    locator="src/" + "nested/" * 80 + "a.py",
                 ),
             ),
         )

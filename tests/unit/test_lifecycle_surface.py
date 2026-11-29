@@ -239,6 +239,8 @@ class ToolListTest(unittest.TestCase):
         text = json.dumps(TOOL_OUTPUT_SCHEMAS["record"])
         for variant in (
             "SurfaceDeclared",
+            "VerificationRecorded",
+            "AcceptedDetailUnavailable",
             "Rejected",
             "Unavailable",
         ):
@@ -251,11 +253,16 @@ class ToolListTest(unittest.TestCase):
             "Answer",
             "Gap",
             "UnderstandingRecorded",
-            "VerificationRecorded",
             "RetrievedUnderstanding",
         ):
             self.assertIn(variant, ask)
-        self.assertNotIn("EvidencePage", ask)
+        for variant in (
+            "EvidencePage",
+            "VerificationRecorded",
+            "SurfaceDeclared",
+            "AcceptedDetailUnavailable",
+        ):
+            self.assertNotIn(variant, ask)
         reconsider = json.dumps(TOOL_OUTPUT_SCHEMAS["reconsider"])
         for variant in ("Changed", "Challenged", "Rejected", "Unavailable"):
             self.assertIn(variant, reconsider)

@@ -752,9 +752,9 @@ class DependencyEffectService:
         for surface in surfaces:
             repository_id = surface.surface.repository_id
             for conclusion in surface.conclusions:
-                if isinstance(conclusion, m.ChangedConclusion) and m.effect_is_actionable(
-                    conclusion
-                ):
+                if isinstance(
+                    conclusion, m.ChangedConclusion
+                ) and m.effect_is_actionable(conclusion):
                     actionable.setdefault(repository_id, []).append(conclusion)
 
         pending: list[tuple[str, ContextBinding, tuple[str, ...], tuple[str, ...]]] = []

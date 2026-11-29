@@ -771,6 +771,42 @@ class ExactEffectProjectionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.RecordedRevisionEffect(withdrawn, current)
 
+    def test_page_contexts_are_exact_and_only_for_actionable_effects(self) -> None:
+        understanding, version, _ = _created()
+        surface = understanding.surface
+        effect = m.ChangedConclusion(
+            version.conclusions[0],
+            version.version,
+            (m.ChangeReason.DIRECT,),
+            m.SupportUnavailable("source unavailable"),
+        )
+        part = m.AffectedConclusionsPart(surface, 0, 1, (effect,))
+        context = m.InvestigationContextRef(
+            surface.repository_id, m.InvestigationContextId("ctx-owner")
+        )
+        page = m.ResultPage(
+            "selection",
+            m.ResultKind.CHANGED,
+            (part,),
+            None,
+            (),
+            False,
+            (context,),
+        )
+        self.assertEqual(m.from_canonical(m.ResultPage, m.to_canonical(page)), page)
+        for contexts in ((), (context, context)):
+            with self.subTest(contexts=contexts), self.assertRaises(ValueError):
+                dataclasses.replace(page, reestablishment_contexts=contexts)
+        with self.assertRaises(ValueError):
+            dataclasses.replace(page, result_kind=m.ResultKind.ANSWER)
+        with self.assertRaises(ValueError):
+            m.DeliveryRange(
+                m.DeliveryCollection.DESCENDANTS,
+                0,
+                1,
+                m.QuestionStatusSubject(surface, "question"),
+            )
+
     def test_pinned_disposition_requires_real_support_or_recovery(self):
         _, version, _ = _created()
         ref = version.conclusions[0]
