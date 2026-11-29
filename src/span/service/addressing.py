@@ -145,10 +145,23 @@ class AddressingService:
             )
             if isinstance(
                 value,
-                (_rw.AddConclusionWire, _rw.CorrectConclusionWire, _rw.ReplaceActionWire),
+                (
+                    _rw.AddConclusionWire,
+                    _rw.CorrectConclusionWire,
+                    _rw.ReplaceActionWire,
+                ),
             ):
-                return _dataclasses.replace(
-                    value, scope_paths=tuple(path(p) for p in value.scope_paths)
+                scoped = _typing.cast(
+                    _rw.AddConclusionWire
+                    | _rw.CorrectConclusionWire
+                    | _rw.ReplaceActionWire,
+                    value,
+                )
+                return _typing.cast(
+                    _Action,
+                    _dataclasses.replace(
+                        scoped, scope_paths=tuple(path(p) for p in scoped.scope_paths)
+                    ),
                 )
             return value
 

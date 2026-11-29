@@ -581,12 +581,16 @@ def verified_participation_selector(
     try:
         result = m.from_canonical(m.FunctionalPyramidRecorded, copied)
     except (ValueError, TypeError, KeyError) as exc:
-        raise TransitionError("historical participation copy cannot be decoded") from exc
+        raise TransitionError(
+            "historical participation copy cannot be decoded"
+        ) from exc
     receipt = receipt_for(result.receipt_selector.request_id)
     if receipt is None or not isinstance(
         receipt.dependency_effects, m.AcceptedDependencyEffects
     ):
-        raise TransitionError("historical participation acceptance is not fully retained")
+        raise TransitionError(
+            "historical participation acceptance is not fully retained"
+        )
     effects = tuple(
         m.AcceptedDependencyEffect(surface.surface, conclusion.ref, conclusion.reasons)
         for surface in result.dependent_effects
@@ -647,14 +651,16 @@ def _convert_governed_receipt(
             entry["participation_receipts"] = selectors
             accepted[repository_id] = entry
         if pending is not None and "participation_result" in pending:
-            verified, selector = governed.pending_participation(
+            verified, pending_selector = governed.pending_participation(
                 paths.data_dir, store.receipt, store.pyramid_members
             )
             copied_selector = verified_participation_selector(
                 pending["participation_result"], store.receipt
             )
-            if not verified or selector != copied_selector:
-                raise TransitionError("historical pending participation cannot be verified")
+            if not verified or pending_selector != copied_selector:
+                raise TransitionError(
+                    "historical pending participation cannot be verified"
+                )
             pending["participation_receipt"] = m.to_canonical(copied_selector)
             del pending["participation_result"]
             receipt[governed.PENDING] = pending
@@ -728,7 +734,9 @@ def publish_group_governed_receipt(
     from span.shell.install.receipt import publish_install_bytes
     from span.shell.store_transition import _sha256_file
 
-    steps = tuple(step for step in group.steps if step.name == "governed-receipt-staged")
+    steps = tuple(
+        step for step in group.steps if step.name == "governed-receipt-staged"
+    )
     if not steps:
         return
     if len(steps) != 1:

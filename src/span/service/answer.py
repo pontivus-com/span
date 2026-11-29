@@ -69,6 +69,7 @@ def _history_fingerprint(
     answer: m.Answer, history: tuple[m.VerificationView, ...]
 ) -> m.ContentDigest:
     """Ignore only live evaluation clocks; preserve recorded execution times."""
+
     def normalized(value: object) -> object:
         if isinstance(value, dict):
             live = value.get("$type") in {

@@ -543,7 +543,7 @@ dispose();
             },
         )
         self.assertEqual(len(observed["repos"]), 2)
-        before = entries["repo-a"]["participation_results"]
+        before = entries["repo-a"]["participation_receipts"]
         # The sole input may be reformatted without creating another version.
         path = repo_a / "docs/classification.json"
         path.write_text(_json.dumps(_json.loads(path.read_text()), indent=2))
@@ -551,7 +551,7 @@ dispose();
         repeated = _json.loads((data_dir / "install.json").read_text())
         entry = repeated["governed_initialization"]["repo-a"]
         self.assertEqual(entry["version"], 1)
-        self.assertEqual(entry["participation_results"], before)
+        self.assertEqual(entry["participation_receipts"], before)
         self.assertTrue(repeated["verify"]["acceptance_ok"])
         self.assertTrue(_pathlib.Path(runtime_exe).is_file())
 
@@ -909,7 +909,7 @@ dispose();
         self.assertEqual(repeated["version"], entry["version"])
         self.assertEqual(repeated["bindings"], bindings)
         self.assertEqual(
-            repeated["participation_results"], entry["participation_results"]
+            repeated["participation_receipts"], entry["participation_receipts"]
         )
 
         # A late invalid locator must fail before modifying accepted state.

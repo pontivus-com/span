@@ -503,12 +503,41 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 classification_path.write_text(
                     json.dumps(classification, sort_keys=True) + "\n"
                 )
-            revision_result = _install(command, data_dir, repo_a_id)
+            revision_selector = _install(command, data_dir, repo_a_id)
+            revision_id = _value(revision_selector["request_id"])
+            revision_receipt, receipt_error = await _call(
+                session,
+                "ask",
+                {"selector": revision_selector},
+            )
+            assert not receipt_error
+            revision_members = [
+                {
+                    "repository_id": member,
+                    "declaration_sources": [
+                        {"locator": ref["locator"], "ranges": []}
+                        for ref in revision_receipt["member_declaration_refs"]
+                        if ref["repository_id"] == member
+                    ],
+                }
+                for member in revision_receipt["member_repository_ids"]
+            ]
+            revision_result, changed_error = await _call(
+                session,
+                "record",
+                {
+                    "request_id": revision_id,
+                    "kind": "functional_pyramid",
+                    "action": "revise",
+                    "members": revision_members,
+                    "pyramid_id": activated["pyramid_id"],
+                    "expected_version": activated["version"],
+                },
+            )
             changed = {
                 "surfaces": revision_result["dependent_effects"],
                 "reestablishment_contexts": revision_result["reestablishment_contexts"],
             }
-            changed_error = False
             context_a = _context_for(changed, repo_a_id)
             reestablished, reestablished_error = await _call(
                 session,

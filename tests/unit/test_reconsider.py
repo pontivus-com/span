@@ -734,7 +734,9 @@ class ReconsiderServiceTest(unittest.TestCase):
                         assertion_nature=m.AssertionNature.DESCRIPTIVE,
                         scope=scope,
                         support=(
-                            m.SourceSupport(observation_id=m.SourceObservationId("obs-a")),
+                            m.SourceSupport(
+                                observation_id=m.SourceObservationId("obs-a")
+                            ),
                         ),
                         basis=_basis(),
                     )

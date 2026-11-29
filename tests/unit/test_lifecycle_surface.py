@@ -130,7 +130,10 @@ class BoundContinuationRoutingTest(unittest.TestCase):
         owner = "z-owner"
         bound = self._bound(
             m.AnswerHistoryReadBinding(
-                owner, m.SurfaceKey(owner, m.SurfaceKind.FILE, "src/a.py"), 1
+                owner,
+                m.SurfaceKey(owner, m.SurfaceKind.FILE, "src/a.py"),
+                m.AskRequest(repository_id=owner, reference="src/a.py"),
+                (m.VerificationRunId("run-1"),),
             )
         )
         selected = dataclasses.replace(_context(), repository_id=owner)
@@ -186,7 +189,8 @@ class BoundContinuationRoutingTest(unittest.TestCase):
             m.AnswerHistoryReadBinding(
                 "missing",
                 m.SurfaceKey("missing", m.SurfaceKind.FILE, "src/a.py"),
-                1,
+                m.AskRequest(repository_id="missing", reference="src/a.py"),
+                (m.VerificationRunId("run-1"),),
             )
         )
         installation = mock.Mock()

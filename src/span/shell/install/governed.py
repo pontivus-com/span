@@ -893,7 +893,9 @@ def finalize(
             # Historical rendered results require the verified offline
             # conversion owner; never erase sole surviving evidence here.
             if "participation_results" in old or "participation_result" in pending:
-                raise ValueError("historical participation copies require offline conversion")
+                raise ValueError(
+                    "historical participation copies require offline conversion"
+                )
             entry["pyramid_id"] = pending["accepted_pyramid_id"]
             entry["version"] = pending["accepted_version"]
             accepted[repository_id] = entry
