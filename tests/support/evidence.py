@@ -34,4 +34,3 @@ class FixtureEvidenceSource(EvidenceSourceBase):
         if content is None:
             raise ValueError(f"unknown evidence locator: {locator}")
         return content.encode("utf-8")
-

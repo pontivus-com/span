@@ -74,6 +74,18 @@ absence probe, host ownership, exact evidence and root binding tests;
 the semantic lifecycle tests and ordinary CI gates remain in force.
 Scoped offline artifact retirement and adopter custody remain open.
 
+The provider-free code/CI removal commit
+`ce0ee00d637801064630afdc4e6f5ff9924a90b3` ran
+[CI 46221009393](https://github.com/pontivus-com/span/actions/runs/46221009393):
+build and typing passed; 1002 tests and 243 subtests passed without skips
+and without provisioning Graft. Diff hygiene failed on one extra blank
+line at EOF in the fixture evidence source; lint/format, plugin notices
+and coverage upload were skipped. The next correction preserves the
+explicitly required `enumerate_target_inventory` through the existing
+metadata-only membership port (not the orphan source-delivery pager),
+tests complete membership without source reads and identity conflicts,
+and corrects EOF hygiene. Exact-head CI remains required.
+
 ### Current public-boundary implementation candidate (2026-11-28)
 
 Exact code head `053bc712e6bb5f113041dfedda04dbe114b56ddf` on the

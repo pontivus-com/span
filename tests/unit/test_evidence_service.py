@@ -10,6 +10,7 @@ import unittest
 from span.core import model as m
 from span.service.contexts import context_binding, issue_context
 from span.service.evidence import EvidenceService
+from span.service.discovery import enumerate_target_inventory
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
 from span.shell.sqlite_store.lifecycle import LifecycleStore
 
@@ -79,6 +80,39 @@ class EvidenceServiceTest(unittest.TestCase):
             new_context_id=lambda: "ctx-ev-1",
         )
         return self.service.admit(context, requests, BOUNDS)
+
+    def test_exact_inventory_membership_does_not_read_source(self) -> None:
+        from unittest.mock import patch
+
+        with patch.object(
+            self.evidence, "_read_bytes", side_effect=AssertionError("source read")
+        ):
+            entries, fingerprints = enumerate_target_inventory(
+                "repo-1", m.EvidenceScope(paths=("src",)), evidence=self.evidence
+            )
+        self.assertEqual(entries, (("src/app.py", "ev-src/app.py"),))
+        self.assertEqual(fingerprints, {})
+
+    def test_exact_inventory_deduplicates_and_rejects_identity_conflict(self) -> None:
+        from unittest.mock import patch
+
+        entry = ("src/app.py", "ev-src/app.py")
+        with patch.object(
+            self.evidence, "list_inventory_entries", return_value=((entry, entry), {})
+        ):
+            entries, _ = enumerate_target_inventory(
+                "repo-1", m.EvidenceScope(), evidence=self.evidence
+            )
+        self.assertEqual(entries, (entry,))
+        with patch.object(
+            self.evidence,
+            "list_inventory_entries",
+            return_value=((entry, ("other.py", entry[1])), {}),
+        ):
+            with self.assertRaisesRegex(ValueError, "conflicting evidence identity"):
+                enumerate_target_inventory(
+                    "repo-1", m.EvidenceScope(), evidence=self.evidence
+                )
 
     def test_cross_file_batch_binds_each_source_in_request_order(self) -> None:
         outcomes = self._bind(

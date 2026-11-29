@@ -11,6 +11,30 @@ from span.core import model as m
 from span.ports.evidence import EvidenceSource
 
 
+def enumerate_target_inventory(
+    repository_id: str,
+    scope: m.EvidenceScope,
+    *,
+    evidence: EvidenceSource,
+    fingerprint_locators: tuple[str, ...] = (),
+) -> tuple[tuple[tuple[str, str], ...], dict[str, str]]:
+    """Enumerate complete exact membership through the metadata-only port.
+
+    Identical identities deduplicate; conflicting identity/locator mappings
+    fail closed. Fingerprints are requested separately, never implied by
+    enumerating membership.
+    """
+    entries, fingerprints = evidence.list_inventory_entries(
+        repository_id, scope, fingerprint_locators
+    )
+    locators: dict[str, str] = {}
+    for locator, evidence_id in entries:
+        previous = locators.setdefault(evidence_id, locator)
+        if previous != locator:
+            raise ValueError(f"conflicting evidence identity for {evidence_id!r}")
+    return tuple(sorted((loc, eid) for eid, loc in locators.items())), fingerprints
+
+
 def _inventory_snapshot(
     repository_id: str,
     discovery_scope: m.EvidenceScope,
@@ -42,10 +66,11 @@ def _inventory_snapshot(
         # One walk per scope: the caller already produced this scope's
         # membership fingerprint and per-seed map.
         return precomputed
-    entries, fingerprints = evidence.list_inventory_entries(
+    entries, fingerprints = enumerate_target_inventory(
         repository_id,
         discovery_scope,
-        tuple(loc for loc, _ in seeds),
+        evidence=evidence,
+        fingerprint_locators=tuple(loc for loc, _ in seeds),
     )
     pairs = sorted(eid for _, eid in entries)
     membership = _hashlib.sha256(repr(pairs).encode("utf-8")).hexdigest()
