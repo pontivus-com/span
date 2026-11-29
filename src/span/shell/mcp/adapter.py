@@ -141,9 +141,7 @@ class McpAdapter:
         binding = selection.binding
         if isinstance(binding, m.OrdinaryReadBinding):
             repository_id = binding.repository_id
-            if (
-                repository_id not in self.registered_repository_ids()
-            ):
+            if repository_id not in self.registered_repository_ids():
                 raise RecordingValidationError.continuation_invalid(
                     "the bound selection owner is unavailable"
                 )

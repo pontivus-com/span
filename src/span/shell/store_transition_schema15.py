@@ -640,9 +640,8 @@ def _convert_governed_receipt(
                     or retained.version is None
                     or retained.members
                     != store.pyramid_members(retained.pyramid_id, retained.version)
-                    or repository_id not in {
-                        member.repository_id for member in retained.members
-                    }
+                    or repository_id
+                    not in {member.repository_id for member in retained.members}
                 ):
                     raise TransitionError("historical participation membership differs")
                 encoded = m.to_canonical(selector)

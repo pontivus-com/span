@@ -257,9 +257,8 @@ class EvidenceService:
                 delivered,
                 whole_file,
             )
-            existed = (
-                observation_id in observations
-                or store.has_source_observation(observation_id.value)
+            existed = observation_id in observations or store.has_source_observation(
+                observation_id.value
             )
             if not existed:
                 observations[observation_id] = m.SourceObservation(

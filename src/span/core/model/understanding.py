@@ -550,7 +550,11 @@ class RetrievedUnderstanding:
     truncated: bool = False
 
     def __post_init__(self) -> None:
-        if self.truncated != bool(self.omitted) or self.truncated != bool(self.continuation) or self.truncated != bool(self.selection_id):
+        if (
+            self.truncated != bool(self.omitted)
+            or self.truncated != bool(self.continuation)
+            or self.truncated != bool(self.selection_id)
+        ):
             raise ValueError("partial snapshot requires a bound continuation")
 
 

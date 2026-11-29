@@ -534,7 +534,9 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                     "expected_version": _value(activated["version"]),
                 },
             )
-            assert revision_result.get("$type") == "FunctionalPyramidRecorded", revision_result
+            assert (
+                revision_result.get("$type") == "FunctionalPyramidRecorded"
+            ), revision_result
             changed = {
                 "surfaces": revision_result["dependent_effects"],
                 "reestablishment_contexts": revision_result["reestablishment_contexts"],

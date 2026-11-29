@@ -16,7 +16,6 @@ from span.core.schema import record_wire as _rw
 from span.ports.evidence import RegisteredRepositoryRoots
 from span.service.contexts import canonical_source_requests
 
-
 _Action = _typing.TypeVar(
     "_Action",
     _rw.AddConclusionWire,
@@ -36,7 +35,9 @@ def admission_request_binding(request: m.AskRequest) -> m.RequestBinding:
         request, evidence=canonical_source_requests(request.evidence)
     )
     return m.RequestBinding(
-        request.repository_id, m.RequestId(request.request_id), payload_digest(canonical)
+        request.repository_id,
+        m.RequestId(request.request_id),
+        payload_digest(canonical),
     )
 
 

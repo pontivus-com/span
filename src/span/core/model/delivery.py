@@ -149,7 +149,9 @@ class DeliveryRange:
         _require_non_negative_int("range start", self.start)
         if self.count <= 0:
             raise ValueError("delivery range must advance")
-        if (self.collection is DeliveryCollection.GROUP_CONCLUSIONS) != (self.parent is not None):
+        if (self.collection is DeliveryCollection.GROUP_CONCLUSIONS) != (
+            self.parent is not None
+        ):
             raise ValueError("delivery range has the wrong parent")
 
 
@@ -168,13 +170,19 @@ class OrdinaryReadBinding:
         if self.request.evidence is not None or self.request.continuation is not None:
             raise ValueError("delivery requires a pure obtain selector")
         if self.result_kind not in (
-            ResultKind.ANSWER, ResultKind.GAP,
-            ResultKind.AMBIGUOUS_SURFACE, ResultKind.RETRIEVED_UNDERSTANDING,
+            ResultKind.ANSWER,
+            ResultKind.GAP,
+            ResultKind.AMBIGUOUS_SURFACE,
+            ResultKind.RETRIEVED_UNDERSTANDING,
         ):
             raise ValueError("ordinary read binding has an unsupported result")
         if len(set(self.history_run_ids)) != len(self.history_run_ids):
             raise ValueError("history requires distinct exact run identities")
-        if sum(r.count for r in self.ranges if r.collection is DeliveryCollection.VERIFICATION_HISTORY) != len(self.history_run_ids):
+        if sum(
+            r.count
+            for r in self.ranges
+            if r.collection is DeliveryCollection.VERIFICATION_HISTORY
+        ) != len(self.history_run_ids):
             raise ValueError("history membership differs from the delivery ranges")
 
 
@@ -274,8 +282,10 @@ def delivery_position(
     for item in _delivery_ranges(selection.binding):
         if delivered < item.count:
             return DeliveryPosition(
-                item.collection, item.start + delivered,
-                selection.state_fingerprint, item.parent,
+                item.collection,
+                item.start + delivered,
+                selection.state_fingerprint,
+                item.parent,
             )
         delivered -= item.count
     if delivered:

@@ -339,7 +339,9 @@ class _FunctionalPyramidInstallationReader:
         ).fetchone()
         if row is None:
             return None
-        return str(row["owner_repository_id"]), m.AddressBindingKind(row["binding_kind"])
+        return str(row["owner_repository_id"]), m.AddressBindingKind(
+            row["binding_kind"]
+        )
 
     def load_delivery_cursor(
         self, cursor_id: str
@@ -387,7 +389,9 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
     ) -> None:
         self._connection = connection
         self._aliases = aliases
-        self._addressing: tuple[m.RequestBinding, str, m.AddressBindingKind] | None = None
+        self._addressing: tuple[m.RequestBinding, str, m.AddressBindingKind] | None = (
+            None
+        )
         self._retention = retention
         self._clock = clock
 
@@ -469,10 +473,7 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
         if kind is not m.AddressBindingKind.ADMISSION:
             raise self._request_conflict(kind)
         if context.addressing is None:
-            if (
-                binding.repository_id != owner
-                or context.admission_outcomes is None
-            ):
+            if binding.repository_id != owner or context.admission_outcomes is None:
                 raise self._request_conflict(kind)
             # Historical direct admissions have no proven original selector.
             # Preserve the binding; its detail is explicitly unavailable.
@@ -504,7 +505,10 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
             " VALUES(?,?,?,?)",
             (binding.repository_id, binding.request_id.value, owner, kind.value),
         )
-        if self.addressed_owner(binding.repository_id, binding.request_id) != (owner, kind):
+        if self.addressed_owner(binding.repository_id, binding.request_id) != (
+            owner,
+            kind,
+        ):
             raise self._request_conflict(kind)
 
     def repository_store(self, repository_id: str) -> LifecycleStore:
@@ -1018,7 +1022,9 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
         try:
             with immediate_transaction(self._connection):
                 paths = (
-                    repository_paths() if callable(repository_paths) else repository_paths
+                    repository_paths()
+                    if callable(repository_paths)
+                    else repository_paths
                 )
                 ordered = tuple(sorted(paths))
                 if len({repository_id for repository_id, _ in ordered}) != len(ordered):

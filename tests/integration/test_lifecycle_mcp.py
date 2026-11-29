@@ -1814,9 +1814,7 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         async def initial(session):
             admitted = await self._call(session, "ask", admission)
             recorded = await self._call(session, "record", recording)
-            self.assertEqual(
-                admitted["admission"]["context"]["repository_id"], "child"
-            )
+            self.assertEqual(admitted["admission"]["context"]["repository_id"], "child")
             self.assertEqual(recorded["$type"], "UnderstandingRecorded")
             self.assertEqual(recorded["receipt_selector"]["repository_id"], "child")
             return admitted["admission"], recorded["receipt_selector"]

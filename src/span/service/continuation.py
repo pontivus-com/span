@@ -399,14 +399,19 @@ class ContinuationService:
             return result
         parts = _ordinary.collections(result, history)
         binding = m.OrdinaryReadBinding(
-            repository_id, request, _ordinary.result_kind(result),
+            repository_id,
+            request,
+            _ordinary.result_kind(result),
             tuple(_ordinary.delivery_range(part) for part in parts),
             tuple(item.facts.run_id for item in history),
         )
         now = self._clock()
         selection = m.DeliverySelection(
-            server_selection_id(), now,
-            now + self._state.retention.context_lifetime, fingerprint, binding,
+            server_selection_id(),
+            now,
+            now + self._state.retention.context_lifetime,
+            fingerprint,
+            binding,
         )
         cursor_id = server_cursor_id()
         maximum = _total(selection) - len(history)
@@ -414,7 +419,10 @@ class ContinuationService:
 
         def candidate(count: int) -> _ordinary.OrdinaryResult:
             return _ordinary.initial_prefix(
-                result, count, selection.selection_id, cursor_id,
+                result,
+                count,
+                selection.selection_id,
+                cursor_id,
                 _omission(selection, count),
             )
 
@@ -460,8 +468,10 @@ class ContinuationService:
         ):
             raise self.stale(selection)
         page = self._fit_page(
-            bound, binding.result_kind,
-            lambda count: _ordinary.part_at(parts, position, count), limit,
+            bound,
+            binding.result_kind,
+            lambda count: _ordinary.part_at(parts, position, count),
+            limit,
         )
         if page is None:
             delivered, _ = m.delivery_offset(selection, position)

@@ -278,7 +278,9 @@ class InvestigationContext:
     def __post_init__(self) -> None:
         _require_non_empty("InvestigationContext.repository_id", self.repository_id)
         if (self.addressing is None) != (self.admission_surface is None):
-            raise ValueError("addressed admission requires its exact surface and request")
+            raise ValueError(
+                "addressed admission requires its exact surface and request"
+            )
         if self.addressing is not None:
             assert self.admission_surface is not None
             if (

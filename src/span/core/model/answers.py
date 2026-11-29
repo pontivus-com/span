@@ -137,10 +137,16 @@ class Answer:
     continuation: str | None = None
 
     def __post_init__(self) -> None:
-        _validate_enclosing_delivery(self.selection_id, self.continuation, self.omitted, self.truncated)
+        _validate_enclosing_delivery(
+            self.selection_id, self.continuation, self.omitted, self.truncated
+        )
         if self.status.partial and not self.truncated:
             raise ValueError("partial status requires an enclosing continuation")
-        if isinstance(self.functional_pyramid, FunctionalPyramidView) and self.functional_pyramid.truncated and not self.truncated:
+        if (
+            isinstance(self.functional_pyramid, FunctionalPyramidView)
+            and self.functional_pyramid.truncated
+            and not self.truncated
+        ):
             raise ValueError("partial governance requires an enclosing continuation")
         if not self.conclusions and not self.groups:
             raise ValueError("an Answer requires at least one current conclusion")
@@ -198,10 +204,16 @@ class Gap:
     continuation: str | None = None
 
     def __post_init__(self) -> None:
-        _validate_enclosing_delivery(self.selection_id, self.continuation, self.omitted, self.truncated)
+        _validate_enclosing_delivery(
+            self.selection_id, self.continuation, self.omitted, self.truncated
+        )
         if self.status.partial and not self.truncated:
             raise ValueError("partial status requires an enclosing continuation")
-        if isinstance(self.functional_pyramid, FunctionalPyramidView) and self.functional_pyramid.truncated and not self.truncated:
+        if (
+            isinstance(self.functional_pyramid, FunctionalPyramidView)
+            and self.functional_pyramid.truncated
+            and not self.truncated
+        ):
             raise ValueError("partial governance requires an enclosing continuation")
         _require_non_empty("Gap.recovery", self.recovery)
         if self.status.surface != self.surface:
@@ -232,7 +244,9 @@ class AmbiguousSurface:
     truncated: bool = False
 
     def __post_init__(self) -> None:
-        _validate_enclosing_delivery(self.selection_id, self.continuation, self.omitted, self.truncated)
+        _validate_enclosing_delivery(
+            self.selection_id, self.continuation, self.omitted, self.truncated
+        )
         _require_non_empty("AmbiguousSurface.reference", self.reference)
         _require_non_empty("AmbiguousSurface.missing_decision", self.missing_decision)
         if len(self.candidates) < 2:
@@ -732,7 +746,11 @@ ResultPart = _typing.Union[
 
 def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
     if isinstance(part, (PlacementsPart, UnresolvedPart)):
-        return kind in (ResultKind.FUNCTIONAL_PYRAMID_VIEW, ResultKind.ANSWER, ResultKind.GAP)
+        return kind in (
+            ResultKind.FUNCTIONAL_PYRAMID_VIEW,
+            ResultKind.ANSWER,
+            ResultKind.GAP,
+        )
     if isinstance(part, ConclusionsPart):
         return kind is ResultKind.ANSWER
     if isinstance(part, GroupsPart):

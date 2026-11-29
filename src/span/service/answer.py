@@ -163,6 +163,7 @@ class AnswerService:
 
     def recover_admission(self, context: m.InvestigationContext) -> m.AskResult:
         """Recover the exact bound surface and outcomes without fresh routing."""
+
         def fit(view: m.EvidenceAdmissionView) -> m.AskResult:
             surface = context.admission_surface
             if surface is None:
@@ -670,11 +671,16 @@ class AnswerService:
             result, history = self._obtain(binding.request)
         except RecordingValidationError as exc:
             raise self._continuation.stale(selection) from exc
-        if not isinstance(result, (m.Answer, m.Gap, m.AmbiguousSurface, m.RetrievedUnderstanding)):
+        if not isinstance(
+            result, (m.Answer, m.Gap, m.AmbiguousSurface, m.RetrievedUnderstanding)
+        ):
             raise self._continuation.stale(selection)
         return self._continuation.resume_ordinary(
-            (selection, position), result, history,
-            _read_fingerprint(result, history), self._policy.max_response_bytes,
+            (selection, position),
+            result,
+            history,
+            _read_fingerprint(result, history),
+            self._policy.max_response_bytes,
         )
 
     def _exact_reference(
@@ -799,16 +805,19 @@ class AnswerService:
                     )
                 )
             )
-            return m.Gap(
-                surface=surface,
-                reason=reason,
-                status=status,
-                functional_pyramid=functional_pyramid,
-                recovery=gap_recovery(reason),
-                historical=tuple(historical),
-                missing=("no current conclusion on this surface",),
-                source_pointers=self._source_pointers(surface),
-            ), ()
+            return (
+                m.Gap(
+                    surface=surface,
+                    reason=reason,
+                    status=status,
+                    functional_pyramid=functional_pyramid,
+                    recovery=gap_recovery(reason),
+                    historical=tuple(historical),
+                    missing=("no current conclusion on this surface",),
+                    source_pointers=self._source_pointers(surface),
+                ),
+                (),
+            )
         selected, history = self._verification(surface)
         answer = m.Answer(
             surface=surface,
@@ -826,7 +835,9 @@ class AnswerService:
     # -- bounded response (FD-54–FD-57) -----------------------------------
 
     def _fit(
-        self, request: m.AskRequest, result: m.AskResult,
+        self,
+        request: m.AskRequest,
+        result: m.AskResult,
         history: tuple[m.VerificationView, ...] = (),
     ) -> m.AskResult:
         """Fit the complete selection before evidence binding or publication."""
@@ -844,11 +855,16 @@ class AnswerService:
                 raise ValueError("ordinary selection requires a repository owner")
             selected = (
                 _dataclasses.replace(result, admission=None)
-                if isinstance(result, (m.Answer, m.Gap)) else result
+                if isinstance(result, (m.Answer, m.Gap))
+                else result
             )
             return self._continuation.initial_ordinary(
-                pure, repository_id, result, history,
-                _read_fingerprint(selected, history), limit,
+                pure,
+                repository_id,
+                result,
+                history,
+                _read_fingerprint(selected, history),
+                limit,
             )
         return self._refuse(result, limit)
 

@@ -191,9 +191,10 @@ def compose_context(
         ),
     )
     semantic_transaction: _typing.Callable[
-        [], _typing.ContextManager[
+        [],
+        _typing.ContextManager[
             tuple[FunctionalPyramidStateTransaction, DependencyEffectService]
-        ]
+        ],
     ]
     if transaction is None:
         effects = DependencyEffectService(
@@ -208,9 +209,11 @@ def compose_context(
     else:
         effects = functional_pyramid.transaction_effects(transaction)
 
-        def bound_semantic_transaction() -> _typing.ContextManager[
-            tuple[FunctionalPyramidStateTransaction, DependencyEffectService]
-        ]:
+        def bound_semantic_transaction() -> (
+            _typing.ContextManager[
+                tuple[FunctionalPyramidStateTransaction, DependencyEffectService]
+            ]
+        ):
             assert transaction is not None
             return _contextlib.nullcontext((transaction, effects))
 

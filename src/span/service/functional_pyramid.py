@@ -401,7 +401,9 @@ class FunctionalPyramidService:
             self._require_state(),
             self._clock,
             transaction=(
-                None if transaction is None else lambda: _contextlib.nullcontext(transaction)
+                None
+                if transaction is None
+                else lambda: _contextlib.nullcontext(transaction)
             ),
         )
 

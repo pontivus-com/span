@@ -612,10 +612,9 @@ def _check_pending_participation(
             if candidate.members != members:
                 raise ValueError("recovery conflict: candidate membership differs")
             selector = m.FunctionalPyramidReceiptSelector(m.RequestId(_string(raw)))
-            if (
-                "participation_receipt" in pending
-                and pending["participation_receipt"] != m.to_canonical(selector)
-            ):
+            if "participation_receipt" in pending and pending[
+                "participation_receipt"
+            ] != m.to_canonical(selector):
                 raise ValueError("recovery conflict: accepted receipt selector differs")
             historical = (
                 ()

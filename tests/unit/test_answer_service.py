@@ -1826,7 +1826,9 @@ class AnswerServiceTest(unittest.TestCase):
             historical=(historical,),
         )
         service = self._service(_encoded_size(gap) - 1)
-        result = service._fit(m.AskRequest(repository_id="repo-1", reference="src/a.py"), gap)
+        result = service._fit(
+            m.AskRequest(repository_id="repo-1", reference="src/a.py"), gap
+        )
         self.assertIsInstance(result, m.Unavailable)
 
     def test_budget_below_minimum_is_refused(self) -> None:
