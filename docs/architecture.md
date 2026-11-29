@@ -9,7 +9,7 @@ flowchart LR
   I --> S[Repository lifecycle services]
   S --> C[Pure core rules]
   S --> P[Typed ports]
-  P --> E[Filesystem and structural evidence]
+  P --> E[Exact filesystem evidence]
   P --> D[Repository SQLite store]
   I --> F[Installation Functional Pyramid store]
   S --> M
@@ -34,7 +34,7 @@ A change belongs at the lowest layer that actually owns the decision.
 | `src/span/core/support_rules.py` and Functional Pyramid core rules | Pure support/state/graph decisions |
 | `src/span/ports/` | Typed capabilities for evidence, structure, stores, authority, declarations, and repository-qualified governance |
 | `src/span/service/` | Lifecycle composition across core rules and ports |
-| `src/span/shell/` | Filesystem, clocks, Git, structural provider, SQLite transactions, installation, host integration, MCP transport |
+| `src/span/shell/` | Filesystem, clocks, Git, SQLite transactions, installation, host integration, MCP transport |
 
 The functional core imports no filesystem, database, MCP SDK, network client, or
 model provider.
@@ -154,7 +154,7 @@ silently migrates them.
 
 - [Repository overview](overview.md) — where code and tests live.
 - [Port contracts](ports.md) — exact typed capability boundaries.
-- [Structural evidence and indexing](indexing.md) — structural-provider role.
+- [Structural navigation and demand-driven understanding](indexing.md) — host ownership and provider retirement target.
 - [MCP reference](mcp.md) — public transport grammar.
 - [Contributing](contributing.md) — development and verification workflow.
 

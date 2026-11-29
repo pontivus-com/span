@@ -64,7 +64,7 @@ remains separate under T14-H7.
 | I-11 | Version history integrity | Test | `LifecycleStoreTest`; `test_update_cas_and_history` |
 | I-12 | Verification integrity | Test | `SupportServiceTest`; `test_verification_runs_are_independent_and_source_aware`, `test_verification_accepts_evidence_only` |
 | I-13 | Structural separation | Review | Store holds canonical JSON plus query columns only; no graph duplication |
-| I-14 | Provider neutrality | Test | `GraftMappingTest`; `StructuralCoverageConformanceTest` |
+| I-14 | Host ownership of structural navigation (F6; target; replacement evidence OPEN) | Test | Historical `GraftMappingTest`; `StructuralCoverageConformanceTest`; S-INIT-02/PUB-09 must replace these retired-provider checks with actual installed no-provider/content-custody and exact evidence/host ownership tests before deleting them. |
 | I-15 | No semantic reconstruction | Review | Composers project stored state; transport/store add no judgments |
 | I-16 | Boundedness | Test | `test_missing_and_unreadable_are_distinct_and_success_survives`; `test_locator_outside_scope_is_omitted`; `test_result_bound_does_not_cut_dependency_discovery` |
 | I-17 | Publication isolation | Test | `IsolationGateTest` (hermetic tree; no enclosing-workspace coupling) |

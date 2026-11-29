@@ -77,6 +77,15 @@ handoff for postcommit failure distinct from historical loss. TD §14 actual
 before PUB-07A. The actual custody audit is non-waivable; unavailable evidence
 remains an open acceptance blocker. All added cases remain OPEN.
 
+**S-DOC-01 operational findings:** FA-31/67–75 and relevant ordinary lifecycle
+cases must exercise the actual installed target without a managed navigation
+provider, preserving real readiness and recovery failures. Verify no generated
+signatures/cards/wiring/indexer pointer or provider execution; exact evidence,
+discovery and governing routes remain correct. Verify administrative receipt
+provenance and canonical accepted receipt recovery without copied full results
+or lost outstanding effects. Historical custody/format and live corpus checks
+remain OPEN; no test claim.
+
 | ID | Functional acceptance case | Live test evidence |
 |---|---|---|
 | FA-01 | Unconfigured versus excluded | `test_status_projects_unconfigured_excluded_and_rejects_unknown`; `test_exclude_is_explicit_nonparticipation`; `test_descriptive_recording_does_not_gain_route_support` |

@@ -285,16 +285,37 @@ independently evaluates current Answer/Gap and fits or refuses per FD-2/57.
 Keep semantic statements at their canonical owner; receipts, manifests,
 indexes and continuations use exact reference coordinates. Do not persist
 transient source reads in logs or caches; observation computes identity and
-strict declaration decoding projects declared metadata. Structural facts
-are consumed through the existing provider port; the installer-managed provider
-cache is separate from semantic state, not a permission to create a secondary
-source or documentation corpus. Inspect actual wiring, extraction caches and
-provider-generated cards. Retain only justified structural coordinates and
-fingerprints; if provider execution creates source bodies or substitute
-prose, correct the producing invocation or resolve its mechanism at this
-layer before changing providers. Do not assume unused generated material is
-harmless simply because MCP does not expose it. Remove orphaned content-delivery
-helpers only after proving no legitimate consumer.
+strict declaration decoding projects declared metadata. Under F6 and P2,
+retire the Span-managed Graft index entirely: the observed installer-managed
+wiring and Markdown cards contain source signatures, and no active semantic
+service consumes the graph. The retained locate/neighbors entry points are
+not public lifecycle operations; installer provisioning and presence probes
+are the remaining active index consumers, not semantic requirements. Do not
+replace Graft with a different index or retain a reduced provider graph.
+Preserve repository-qualified locators, declared surfaces/symbol coordinates,
+filesystem evidence/range fingerprints, inventory membership fingerprints,
+route resolution and premise/effect traversal at their existing owners.
+Remove the dead navigation operations, their carriers/exports/codecs/ports
+and source-content fitting helper only after checking reachability of each
+shared primitive; filesystem inventory for discovery/authority and exact
+transient read remain required. Host navigation is independent of Span.
+
+Remove provider provisioning, index loading, structural status/presence
+probes, and provider-only prerequisites from the installer/runtime/host
+readiness owners. Do not replace them with an invented success state. Strict
+readiness must still establish actual executable identity, canonical root,
+schema, store access, declared authority/provenance, participation and pending
+recovery state. Preserve host tooling dependencies required by actual host
+integration, not those used only to install the index. Fresh install must
+create no provider graph, signature/card/extraction cache or indexer pointer.
+For an existing installation, use the existing exclusive administrative and
+store-use ownership/recovery discipline to inventory and explicitly retire
+only proven Span-owned provider artifacts and pointer; no target-repository
+or host-owned index writes, no auto-purge or copying obsolete provider content
+into a new corpus. Until authorized retirement or isolated recovery custody is
+verified, report the content-custody blocker. Never build/refresh the old
+provider as part of migration or recovery; historical backup material is not
+an active runtime dependency. See §17.2/20 and the existing S-INIT-02/PUB tasks.
 
 The existing offline transition archive/raw export and verified rollback
 backup preserve historical bytes for recovery, not active understanding or
@@ -306,6 +327,24 @@ silently purge them or rewrite immutable records. Known contaminated deployable
 backups must not be promoted as clean knowledge; any cleanup or retention
 change requires owner disposition under the existing recovery procedure. Apply
 F5's investigator/reviewer ownership; no new semantic validation subsystem.
+
+**Administrative receipt custody (§17.2).** The installed receipt and
+`governed.establish/finalize` demonstrate copied participation-result histories
+per repository. The installer retains its exact accepted request/receipt
+selector, instance/version and provenance/owned-artifact digests required for
+recovery, not serialized FunctionalPyramidRecorded results, live effect
+qualification or context histories. The installation receipt remains the
+sole accepted semantic-effect owner; recover live effects through that owner
+and the common delivery/evaluation mechanism. Preserve pending-intent identity
+and original accepted facts across failures. For historical administrative
+copies, prove the exact canonical accepted receipt and obligations before
+projecting selector-only provenance; if the canonical owner lacks detail or
+receipt, stop and resolve custody/retention under §12–14, never discard sole
+surviving obligation evidence or manufacture acceptance. Historical backups
+stay isolated. An AcceptedDetailUnavailable from participation is committed
+acceptance, not candidate rejection: retain the accepted selector/time, recover
+exact receipt, and report blocked handoff until verification and obligations
+are satisfied; no repeat ACTIVATE/REVISE. Do not change the semantic writer.
 
 **Compact implementation.** Implement only lifecycle §4.2's public field sets
 and qualification projections in core/model. Service composition projects the
@@ -1181,7 +1220,8 @@ they must not be collapsed.
 
 A repository runtime is the raw registered-repository capability set: canonical
 repository identity/root, its repository-scoped `LifecycleStore`, exact
-filesystem evidence source and structural source. It contains no composed
+filesystem evidence source. It contains no structural-navigation provider
+or composed
 `AnswerService`, `LifecycleService`, `SupportService`,
 `ReconsiderService` or `ServiceContext`.
 
@@ -1655,7 +1695,7 @@ Before publishing any governed artifacts or provisioning stores, protect the
 exact pre-setup state in the existing full installation backup. A fresh
 governed setup must receive a verified recovery artifact even when no databases
 exist. Record present/absent state for the selected repository stores,
-installation store, installer receipt and managed indexer pointer; preserve
+installation store and installer receipt; preserve
 other stores under the ordinary backup contract. Capture exact preimages
 (bytes and digest, or explicit absence) of every planned generated path that
 may change, including the mutable bootstrap, under the existing verified
@@ -1666,8 +1706,9 @@ these are backup content, not destinations beneath the data directory.
 Bind the namespace to the exact canonical roots and permitted generated
 paths in pending intent. Keep prior accepted artifact ownership and source
 identities; no arbitrary target-tree snapshot or general target-file writer.
-Capture the preimage before publication (including before creation of an
-otherwise absent managed indexer pointer); verify the backup, retain its
+Capture the preimage before publication; for a legacy installer's pending
+operation, include any already recorded managed-indexer pointer preimage in
+its offline recovery proof, not a new provider mutation. Verify the backup, retain its
 manifest digest and canonical identity in the existing pending entry. A
 legacy pending entry lacking necessary evidence is a named recovery conflict,
 not permission to infer ownership.
@@ -1712,12 +1753,14 @@ accepted or still-referenced source.
 set (including ordinary selected repositories), canonical roots, selected
 store paths, prior and planned canonical seeds/bindings (including resolved
 seeds and preserve/clear/replace) and planned generated paths in the existing
-pending entry before mutation. Capture the verified baseline before the
-indexer pointer or other protected state changes; publish pending before the
+pending entry before mutation. Capture the verified baseline before any protected state changes; publish pending before the
 first such change. Same-input resume reuses that baseline, not a later
 reinstall backup. Although the full backup captures other stores, abandonment
 selects only pending-owned effects: selected stores, affected generated paths,
-managed indexer pointer, receipt and, only when necessary, installation store.
+receipt and, only when necessary, installation store. Legacy provider-pointer
+preimages are recovery evidence only; no active provider restoration is
+required for the new runtime. Resolve any pre-existing pending setup under
+its original verified recovery contract before retiring its owned artifacts.
 Never restore unrelated repository stores from that backup.
 
 At the current schema, `sqlite_store/lifecycle.py::register_repository` changes
@@ -2245,14 +2288,14 @@ The exact mechanism is:
    generated/repository effects (FD acceptance 68; S-FIELD-01). This is a
    synthetic regression workload, not a new limit or an assertion about
    the adopter's distinct-locator count.
-6. After runtime/indexer preparation, the installer invokes
+6. After runtime preparation, the installer invokes
    `provision_repository_runtime` exactly once for each selected repository
    with one canonical `InitializeRepositoryRequest`, retains the returned
    `InitializeRepositoryResult`, and closes the raw runtime. Governed
    initialization continues through §17.2 before final installer verification.
-7. `provision_repository_runtime` remains the sole owner of structural
-   `ensure_current`, installation-store creation/verification,
-   repository-store creation/open, evidence-locator validation and
+7. `provision_repository_runtime` remains the sole owner of
+   installation-store creation/verification, repository-store creation/open,
+   evidence-locator validation and
    `initialize_repository` dispatch. The installer does not reproduce those
    mechanics or fabricate a partial `ServiceContext`.
 8. Ordinary repository provisioning remains repository-local administration;
@@ -2264,7 +2307,7 @@ The exact mechanism is:
    or caller-driven materialisation/activation sequence is introduced.
 9. The install receipt reports observed `InitializeRepositoryResult`
    projections for each successfully initialized repository (repository id,
-   canonical root, current repository schema, structural/store readiness and
+   canonical root, current repository schema, store readiness and
    resulting seed/binding counts). Input presence is not success evidence.
 10. A later operational failure names the repository that failed and preserves
     the pre-mutation backup. It does not silently continue or claim all-or-nothing

@@ -59,7 +59,7 @@ It contains one repository's retained semantic/audit state. It does **not**
 contain:
 
 - the installation receipt;
-- the managed structural index;
+- legacy Span-managed navigation artifacts;
 - store-transition artifacts; or
 - Functional Pyramid participation, pyramid versions, exclusions, or
   installation-scoped receipts.
@@ -93,7 +93,8 @@ span-install --verify-only
 The order matters:
 
 1. **Install first.** This establishes the runtime, receipt, host integration,
-   canonical repository root, and structural index.
+   canonical repository root and store bindings. The corrected Beta 5 target
+does not provision a navigation index (S-INIT-02).
 2. **Load the repository backup.** Span verifies the artifact, snapshots the
    current data directory, replaces that repository's lifecycle store, and
    rebinds the recorded repository root to the clone.
@@ -146,12 +147,17 @@ including:
 - every top-level repository lifecycle database;
 - `installation/functional-pyramid.db`;
 - `install.json`;
-- `structural-indexer.json`; and
+- any legacy managed indexer pointer only as historical recovery metadata; and
 - a manifest containing file digests and database facts.
 
-The managed `structural/` directory is regenerable and is excluded.
-`transitions/` is also excluded because transition rollback artifacts have
-their own lifecycle. The manifest records those exclusions.
+Legacy Span-managed `structural/` is excluded; the corrected target does not
+regenerate it. `transitions/` is excluded because transition rollback artifacts
+have their own lifecycle. The manifest records exclusions. Existing recovery
+artifacts may contain prohibited historical source excerpts; isolate from
+active knowledge and deployable backups, resolve verified custody/retention
+under explicit operator authorization. Do not restore the obsolete provider
+as an active requirement or silently discard semantic obligations. No live
+artifact deletion is authorized by this document.
 
 Restore snapshots the current data directory first, rejects live-held stores,
 clears stale SQLite sidecar files, restores the artifact, and verifies the

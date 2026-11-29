@@ -175,8 +175,9 @@ content conflicts.
 **Compare-and-set** — Update only when the caller's expected version still
 matches the current version, preventing silent concurrent overwrite.
 
-**Structural evidence** — Provider-observed symbols, locations, and adjacency.
-It can help investigation but grants no semantic meaning or governing authority.
+**Structural navigation** — Host-owned symbol/location/adjacency investigation.
+It grants no semantic meaning or governing authority. Span retains exact
+references and discovery membership as support, not a navigation corpus.
 
 ## Legacy terminology
 

@@ -15,7 +15,7 @@ Status values: `UNSELECTED` (candidate only) · `VERIFYING` · `VERIFIED` ·
 | `setuptools>=61` | Build backend | SELECTED | Build-time only; never imported by `span` at runtime. OSI-approved. |
 | MCP Python SDK (`mcp==2.3.0`) | MCP transport | SELECTED | [modelcontextprotocol/python-sdk](https://github.com/modelcontextprotocol/python-sdk); MIT. Used only for protocol framing over stdio; it carries no semantic content. |
 | MCP SDK transitive closure | Transport support | SELECTED (with parent) | MIT/Apache-2.0/BSD-family licences; no copyleft. |
-| Graft (`@nanonets/graft@0.25.0`) | Structural source | SELECTED | [NanoNets/context-graph-engine](https://github.com/NanoNets/context-graph-engine); MIT. The installer provisions this pinned version into Span's tools directory; users do not install or name it. Node and npm are required at install time. |
+| Graft (`@nanonets/graft@0.25.0`) | Legacy structural source | RETIREMENT PENDING | [NanoNets/context-graph-engine](https://github.com/NanoNets/context-graph-engine); MIT. Existing candidate still provisions it. S-DOC-01 confirms content-bearing artifacts with no legitimate semantic consumer; S-INIT-02/PUB-04/06 remove the dependency, not replace it. |
 | SQLite (`sqlite3`) | Persistence | SELECTED | Standard-library module; no third-party binding. |
 | `pytest` | Test runner | SELECTED | MIT. Tests also run under the standard-library `unittest` runner. |
 
@@ -23,9 +23,10 @@ Status values: `UNSELECTED` (candidate only) · `VERIFYING` · `VERIFIED` ·
 
 - **MCP SDK.** Span is an MCP server. The official SDK provides protocol-correct
   stdio framing, which is not worth hand-rolling.
-- **Graft.** Span deliberately does not own a second structural index. Graft
-  supplies wiring-graph facts, and Span maps the vocabulary it understands.
-  Unknown node kinds and relations fail explicitly rather than being guessed.
+- **Graft (historical selection).** The managed provider was retained after
+  public structural navigation was removed. F6 and the operational audit now
+  require removal of the provider and its obsolete private navigation path;
+  preserve exact evidence and host integration. No substitute dependency.
 - **SQLite.** One local store, no service, no database server, no credential.
 
 ## Licence basis

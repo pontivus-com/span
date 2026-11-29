@@ -106,7 +106,10 @@ ruff check .
 black --check .
 ```
 
-The installed-MCP lane also needs `uv`, Node, and npm. It builds a
+The installed-MCP lane also needs `uv`, Node, and npm. Existing provider-specific
+checks remain in force until S-INIT-02/PUB-04/06 retire the managed navigation
+provider and replace those obsolete checks with the governing boundary tests.
+The lane builds a
 non-editable install in a temporary virtual environment and drives the
 installed `span-mcp` over stdio.
 

@@ -16,7 +16,9 @@ governance can be explicitly EXCLUDED.
 
 ## Requirements
 
-The currently verified installation path requires:
+The previously verified installation path requires (the Beta 5 target removes
+provider-only prerequisites; Node/npm remain where host integration requires
+them):
 
 - Python 3.12 or newer;
 - Node.js plus npm; and
@@ -284,23 +286,14 @@ above; registration by itself is not governed initialization completion.
 
 ## What installation provisions
 
-The installer provisions Span's runtime environment, executable links, managed
-structural indexer, repository stores, lifecycle guidance, and supported host
-integration selected for the installation.
-
-Span uses a managed structural wiring graph as structural evidence. Installer
-provisioning may build the provider-owned structural index when it is missing,
-stale, or the working tree is dirty.
-
-The index lives under:
-
-```text
-<DATA_DIR>/structural/<repository-id>/.graph/wiring.json
-```
-
-Structural builds are wiring-only and use no credentials or target-source
-writes. Ordinary `ask`, `reconsider`, hook delivery, and MCP process startup
-do not rebuild the structural index.
+The corrected Beta 5 installer target provisions Span's runtime environment,
+executable links, repository stores, lifecycle guidance and selected host
+integration. The legacy managed structural indexer is scheduled for retirement
+(S-INIT-02/PUB-04/06); the current candidate may still build it. Once corrected,
+no Span-managed navigation index or provider prerequisite is permitted. Native
+host/source tools own navigation. Existing content-bearing provider caches
+require verified ownership and explicitly authorized retirement; do not delete
+host-owned indexes. See the implementation plan and technical design.
 
 `--verify-only` is observational and never initializes or rebuilds.
 
@@ -412,7 +405,7 @@ span-install --uninstall
 
 `--uninstall` reverses only Span-owned host-side writes: MCP registration,
 hook entries, managed agent guidance/skills, and the install receipt. It does
-not remove repository data stores or structural indexes. Repeating it is a
+not remove repository data stores or historical provider artifacts. Repeating it is a
 no-op.
 
 A malformed or duplicated managed marker is left for review rather than guessed
@@ -425,7 +418,9 @@ span-install --purge <repository-id>
 ```
 
 This removes only that repository ID's lifecycle database/SQLite sidecars and
-structural directory. Repository IDs containing path separators or traversal
+legacy Span-owned structural directory where present and verified. This is
+explicit repository removal, not the provider-retirement procedure; never purge
+a repository merely to remove obsolete navigation artifacts. Repository IDs containing path separators or traversal
 are rejected.
 
 To inspect unreceipted repository IDs without deleting anything:

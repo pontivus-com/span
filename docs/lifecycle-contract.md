@@ -59,7 +59,10 @@ F6 fixes the lifecycle boundary and L8 fixes the public MCP surface: exactly
 `ask`, `record`, and `reconsider`. Section 4 owns their public contract.
 
 Repository installation/registration remains setup rather than another MCP
-operation. General structural navigation remains host-owned. Functional Pyramid
+operation. General structural navigation remains host-owned. Installation must not require,
+build, load or maintain a structural-navigation index on behalf of the host.
+Repository identity, exact observation and declared-governance resolution
+remain Span responsibilities (F1, F6, F7, F11). Functional Pyramid
 orientation and participation are branches of the same lifecycle rather than a
 parallel public API.
 
@@ -1433,7 +1436,6 @@ column is the law that forces it inward.
 | Exact understanding membership and surface document view | inside `ask` (F6) |
 | Challenge persistence | `reconsider` raises; `record` settles (F5, F6) |
 | Status, digest, notices | host-surface notices use the same computation; answer safety remains server-owned (A4, F6) |
-| Structural provider build | setup/maintenance, never per-request (F7) |
 | Functional Pyramid declaration discovery and route resolution | deterministic server-owned orientation/support, folded into `ask`/`record`/`reconsider` rather than an agent bookkeeping operation (F6, F11) |
 | Functional Pyramid candidate validation and graph identity | server-owned checks over explicit repository-owned declaration references; the agent supplies intended membership and declaration intent but not derived identities or validity (F7, F12) |
 | Functional route dependency derivation for normative conclusions | server-owned because allowing the caller to omit an applicable governing document would make support unsound (F7, F11) |

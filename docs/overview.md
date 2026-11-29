@@ -29,7 +29,7 @@ transport, persistence, or host-specific code.
 | Identity, replay, state transition, support or graph rule | `src/span/core/` |
 | A capability needed by services but implemented through effects | `src/span/ports/` |
 | Sequencing several capabilities into one lifecycle behavior | `src/span/service/` |
-| Filesystem, SQLite, Git, structural provider, clocks, installation, host wiring or MCP transport | `src/span/shell/` |
+| Filesystem, SQLite, Git, clocks, installation, host wiring or MCP transport | `src/span/shell/` |
 | Public product explanation or operating guidance | `docs/` |
 | Agent-delivered lifecycle procedure | `skills/` and the managed snippet |
 | Host-specific integration behavior | `integrations/` and the owning shell/install code |

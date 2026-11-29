@@ -41,18 +41,18 @@ The OpenCode edit-time notice has a named delivery test:
 node --test tests/plugin/test_span_hooks_notice.mjs
 ```
 
-Node and npm are needed for the installer's structural-indexer
-provisioning and for the installed-MCP integration lane. The managed indexer
-version is a constant, not a lockfile entry, so
-`python3 scripts/check_indexer_pin.py` compares it with npm; a scheduled
-workflow runs the same check weekly. Bump the pin only after verifying the
-upstream release against the structural fixtures.
+Node and npm are needed by the existing host/plugin and installed-MCP lanes.
+The legacy candidate also provisions a managed indexer; retire that dependency,
+its pin check and provider-only fixtures under S-INIT-02/PUB-04/06/09. Until
+implemented, existing checks are still in force. Replace obsolete provider
+checks with host ownership and content-custody evidence; preserve actual
+installed lifecycle and host integration verification.
 
 
 For the current candidate, also run `python scripts/typecheck.py`: the configured
-mypy run and recorded baseline must both have zero errors. The pinned
-structural indexer is required for its integration lane; an indexer-version
-skip is deferred verification, not a full pass. Installed-process checks do
+mypy run and recorded baseline must both have zero errors. Until the provider retirement is implemented, an existing indexer-version
+skip is deferred verification, not a full pass. The corrected lane must run
+with no managed structural provider. Installed-process checks do
 not replace real Codex delivery or comparative product-acceptance evidence.
 
 ## What to test

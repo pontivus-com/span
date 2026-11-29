@@ -63,22 +63,18 @@ stored hash. Binding may inspect the enclosing source without admitting it as
 whole-file evidence. Selection
 finds relevant evidence and grants no authority.
 
-## Structural source
+## Structural navigation (retirement scheduled)
 
-`StructuralSource` supplies repository state, subject resolution, locations,
-edges, reach, symbol search, file outlines, file verification, and explicit
-provider currency. `StructuralResult[T]` preserves typed items, coverage,
-limits, and version-bound page cursors. Unsupported capability and unverified
-coverage are explicit; an empty page cannot prove absence by itself.
-
-The production provider is the pinned Graft adapter; the in-memory provider
-supports deterministic tests. Their shared paging helpers preserve the item
-type. Closed node/edge mappings reject unknown vocabulary. Structural
-adjacency is evidence for investigation, never inferred ownership or policy.
+The existing `StructuralSource` and unused locate/neighbors navigation
+contracts are legacy implementation to remove under S-INIT-02/PUB-04/06.
+P2 assigns structural navigation to the host. The target has no managed
+navigation provider port or substitute index. Preserve the existing exact
+filesystem evidence, root identity, declared scope/locator and discovery
+membership capabilities; no new structural model.
 
 ## Effect boundaries
 
-Filesystem evidence, SQLite, provider processes, clocks, and MCP transport
-belong in the shell. Repository setup may run the provider's bounded currency
-operation. Ordinary queries, hooks, and recording do not select or invoke
-models, edit target source, run tests, or rebuild structure automatically.
+Filesystem evidence, SQLite, clocks, and MCP transport belong in the shell.
+Ordinary queries, hooks and recording do not select or invoke models, edit
+target source or run tests. Setup does not build a host navigation index in
+the corrected target.
