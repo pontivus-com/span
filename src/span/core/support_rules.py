@@ -411,9 +411,8 @@ def receipt_reap_eligible(
     if isinstance(receipt, _m.FunctionalPyramidReceipt):
         if (
             not pending_ownership_verified
-            or pending_request == _m.FunctionalPyramidReceiptSelector(
-                receipt.request_id
-            )
+            or pending_request
+            == _m.FunctionalPyramidReceiptSelector(receipt.request_id)
             or isinstance(
                 receipt.dependency_effects, _m.HistoricalAcceptanceDetailUnavailable
             )

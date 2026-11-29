@@ -50,12 +50,16 @@ def _disposition(ref=REF, state=m.EffectDispositionState.SUPERSEDED):
         REASONS,
         state,
         "verified disposition",
-        recovery="retrieve exact detail"
-        if state is m.EffectDispositionState.UNAVAILABLE
-        else None,
-        support=m.SupportQualification(m.SupportState.CURRENT, NOW, "current", (), ())
-        if state is m.EffectDispositionState.CURRENT
-        else None,
+        recovery=(
+            "retrieve exact detail"
+            if state is m.EffectDispositionState.UNAVAILABLE
+            else None
+        ),
+        support=(
+            m.SupportQualification(m.SupportState.CURRENT, NOW, "current", (), ())
+            if state is m.EffectDispositionState.CURRENT
+            else None
+        ),
     )
 
 

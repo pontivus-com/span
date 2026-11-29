@@ -105,6 +105,40 @@ selector/scope, exact semantic-state fingerprint, enclosing continuation
 and remaining-suffix fitting work remains OPEN under PUB-04/05 and §4's
 persistence/consumer prerequisites. No release or custody acceptance.
 
+### PUB-03 pure retention decisions and persisted-format gate
+
+At `d9b30fd8930a97a217a195a65fbc1a708d3adb18`,
+[CI 46225402446](https://github.com/pontivus-com/span/actions/runs/46225402446)
+passed all 1030 Python tests, 243 subtests, zero-error typing and build.
+Black reported two formatting-only differences; notices and coverage upload
+were skipped. The next commit applies the exact reported formatting.
+Five pure tests exercise FD-43 receipt eligibility, including pending
+handoff without effects, unknown pending ownership/history, exact complete
+terminal dispositions, accepted replacement lineage, exact challenge
+resolution and the replay deadline. No transaction-bound retention caller
+or persisted contract changed. The existing ordinary coordinate-presence
+proxy and installation expiry-only deletion remain open; this is not
+integrated retention acceptance.
+
+The source-side TD §14 comparison confirms the current 16/2 preview
+format cannot be assumed equivalent to the target: repository
+`InvestigationContext` retains admitted evidence but not the immutable
+original ordered admission outcomes; installation `delivery_selections`
+still has `admission_context_id`; `AnswerHistoryReadBinding` stores only
+repository, surface and count; `DeliveryPosition` has no nested parent
+coordinates; the manifest union only represents the current pure reads.
+The target requires exact origin/admission facts, one closed selection
+union (including accepted/completed effects), exact semantic selection
+and typed parent coordinates. Existing canonical decode rejects unknown
+fields and missing required fields. Current migration tests construct
+synthetic 7–15/1 fixtures and test 16/2 target staging; they are not a
+custody/compatibility proof for actual existing 16/2 stores. The GitHub
+tree contains no actual preview-store database or archived store bytes.
+The exact source-to-target mapping, treatment of live bindings and
+historical lost detail, and owner-approved distinguishable transition
+remain prerequisites. No version bump, same-number conversion or runtime
+compatibility fallback is authorized by this audit.
+
 ### Exact pre-retirement baseline (2026-11-29)
 
 Canonical head `28ffc3a2bc586fb0338a3b9753df0e9d95eb3efa` passed

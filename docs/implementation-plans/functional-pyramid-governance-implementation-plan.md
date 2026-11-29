@@ -701,7 +701,7 @@ Heading retains inbound historical links; the following is the sole current exec
 | S-FIELD-01–03,05–07 | candidate increments; audit/fix only demonstrated gaps | OPEN exact candidate |
 | PUB-01 | owner-confirmed baseline | historical accepted |
 | PUB-02 | partial audit/public projection | OPEN |
-| PUB-03 | partial effects; pure rules including FD-43 pending/finalized retention ready; dependent persistence gated | OPEN |
+| PUB-03 | pure FD-43 decision implemented; Python/typing/build green at `d9b30fd8`, full CI pending formatting correction; transaction-bound integration gated | OPEN |
 | PUB-07A | 16/2 candidate; TD §14 compatibility/transition decision prerequisite | HOLD pending decision |
 | PUB-04 | proven orphan cleanup verified at `0f3096c1`; shared delivery requires exact consumer and persistence prerequisites | orphan slice green; remaining OPEN |
 | PUB-05 | pure FD-28 verification identity selection verified at `84e58f8b`; history binding/fingerprint/offset and shared delivery integration remain | pure selection slice green; remaining OPEN |
