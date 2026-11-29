@@ -158,7 +158,12 @@ def compose_context(
     support_for = functional_pyramid.support_for_repository
 
     support = support_for(repository_id)
-    evidence_service = EvidenceService(store=store, evidence=evidence, policy=policy)
+    evidence_service = EvidenceService(
+        store=store,
+        evidence=evidence,
+        policy=policy,
+        transaction=lambda: functional_pyramid.repository_transaction(repository_id),
+    )
     effects = DependencyEffectService(
         repository_runtime=repository_runtime,
         registered_repository_ids=lambda: tuple(

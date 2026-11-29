@@ -1954,7 +1954,7 @@ class AnswerServiceTest(unittest.TestCase):
         from span.core.recording import RecordingConflict
 
         with mock.patch(
-            "span.service.answer.issue_context",
+            "span.shell.sqlite_store.lifecycle.LifecycleStore.resolve_context",
             side_effect=RecordingConflict("sentinel binding conflict"),
         ):
             with self.assertRaises(RecordingConflict):
@@ -1976,7 +1976,7 @@ class AnswerServiceTest(unittest.TestCase):
 
         with mock.patch.object(
             self.service._evidence,
-            "admit",
+            "_stage_admission",
             side_effect=LifecycleStoreError("sentinel store failure"),
         ):
             with self.assertRaises(LifecycleStoreError):
@@ -1990,6 +1990,27 @@ class AnswerServiceTest(unittest.TestCase):
                         ),
                     )
                 )
+
+    def test_admission_replay_is_immutable_after_source_drift(self) -> None:
+        request = m.AskRequest(
+            repository_id="repo-1",
+            request_id="req-immutable-admission",
+            evidence=(m.EvidenceRequest("src/a.py"),),
+            surface=m.SurfaceReference(m.SurfaceKind.FILE, "src/a.py"),
+        )
+        first = self.service.ask(request)
+        assert isinstance(first, (m.Answer, m.Gap))
+        assert first.admission is not None
+        (self.root / "src/a.py").write_text("changed\n", encoding="utf-8")
+        replay = self.service.ask(request)
+        assert isinstance(replay, (m.Answer, m.Gap))
+        self.assertEqual(replay.admission, first.admission)
+        retained = self.store.get_context(first.admission.context.context_id.value)
+        self.assertEqual(retained.admission_outcomes, first.admission.outcomes)
+        self.assertEqual(
+            self.store.list_context_evidence(retained.context_id.value),
+            self.store.list_context_evidence(first.admission.context.context_id.value),
+        )
 
     def test_malformed_continuation_is_a_typed_rejection(self) -> None:
         with self.assertRaises(RecordingValidationError) as raised:

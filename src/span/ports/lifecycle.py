@@ -5,6 +5,8 @@ the service may infer from an evidence ID. The composition root supplies the
 resolver; the service never fabricates authority kind, status, or precedence.
 """
 
+from __future__ import annotations
+
 import typing as _typing
 
 from span.core import model as m
@@ -30,6 +32,10 @@ class LifecycleStorePort(_typing.Protocol):
     retention: m.LifecycleRetention
     # Store-owned operational failures; programming/contract errors are excluded.
     operational_errors: tuple[type[Exception], ...]
+
+    def transaction(self) -> _typing.ContextManager[LifecycleStorePort]:
+        """Bind the existing operations to one owned write transaction."""
+        ...
 
     def schema_version(self) -> int:
         """Return the active lifecycle schema version."""

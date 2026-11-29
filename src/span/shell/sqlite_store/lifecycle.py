@@ -137,6 +137,7 @@ class LifecycleStore:
     ) -> None:
         self.path = _pathlib.Path(path)
         self._schema = "main"
+        self._bound = False
         self.retention = retention
         self._clock = clock or _now
         database = (
@@ -189,17 +190,36 @@ class LifecycleStore:
         store = cls.__new__(cls)
         store.path = _pathlib.Path(path)
         store._schema = schema
+        store._bound = True
         store.retention = retention
         store._clock = clock
         store._connection = connection
         store._resources = _contextlib.ExitStack()
         return store
 
+    @_contextlib.contextmanager
+    def _write_transaction(self) -> _typing.Iterator[_sqlite3.Connection]:
+        if self._bound:
+            if not self._connection.in_transaction:
+                raise LifecycleStoreInvariantError("bound store transaction has ended")
+            yield self._connection
+        else:
+            with _transaction(self._connection) as connection:
+                yield connection
+
+    @_contextlib.contextmanager
+    def transaction(self) -> _typing.Iterator[LifecycleStore]:
+        """Use the existing writer under one caller-owned transaction."""
+        with self._write_transaction() as connection:
+            yield self.transaction_bound(
+                connection, self._schema, retention=self.retention, clock=self._clock
+            )
+
     def close(self) -> None:
         self._resources.close()
 
     def _initialize_schema(self) -> None:
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             for statement in _DDL:
                 connection.execute(statement)
             row = connection.execute(
@@ -235,7 +255,7 @@ class LifecycleStore:
             [m.to_canonical(item) for item in authority_seeds],
             sort_keys=True,
         )
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             row = connection.execute(
                 f"SELECT root, authority_bindings_json FROM {self._schema}.repositories"
                 " WHERE repository_id=?",
@@ -284,7 +304,7 @@ class LifecycleStore:
             raise LifecycleStoreConfigurationError(
                 "expected repository root is required"
             )
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             row = connection.execute(
                 f"SELECT root FROM {self._schema}.repositories WHERE repository_id=?",
                 (repository_id,),
@@ -403,7 +423,7 @@ class LifecycleStore:
         under the same version is rejected. Boundary changes use
         ``update_surface`` so history stays immutable.
         """
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             return self._put_surface_in(connection, surface)
 
     def _put_surface_in(
@@ -436,7 +456,7 @@ class LifecycleStore:
         self, surface: m.Surface, *, expected_boundary_version: int
     ) -> m.Surface:
         """Apply one compare-and-set boundary update, preserving history."""
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             return self._update_surface_in(
                 connection, surface, expected_boundary_version=expected_boundary_version
             )
@@ -499,7 +519,7 @@ class LifecycleStore:
         digest: m.ContentDigest,
     ) -> m.RecordReceipt:
         """Commit the exact boundary and receipt in the same existing transaction."""
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             now = self._clock()
             existing = self._get_receipt_in(connection, key)
             decision = receipt_decision(existing, key, digest)
@@ -656,7 +676,7 @@ class LifecycleStore:
 
     def put_source_observation(self, record: SourceObservationRecord) -> None:
         """Insert one immutable observation; an identity conflict rejects."""
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             ranges = _ranges_json(record.delivered_ranges)
             row = connection.execute(
                 "SELECT repository_id, evidence_id, locator, content_digest,"
@@ -715,7 +735,7 @@ class LifecycleStore:
     def put_discovery_observation(self, observation: m.DiscoveryObservation) -> None:
         """Insert one immutable discovery observation, rejecting drift."""
         encoded = _json.dumps(m.to_canonical(observation), sort_keys=True)
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             row = connection.execute(
                 f"SELECT canonical_json FROM {self._schema}.discovery_observations"
                 " WHERE observation_id=?",
@@ -867,7 +887,7 @@ class LifecycleStore:
         return str(row["repository_id"])
 
     def add_context_evidence(self, context_id: str, observation_id: str) -> None:
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             repository_id = self._context_repository(connection, context_id)
             _add_context_evidence_row(
                 connection,
@@ -880,7 +900,7 @@ class LifecycleStore:
     def add_context_discovery_evidence(
         self, context_id: str, observation_id: str
     ) -> None:
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             repository_id = self._context_repository(connection, context_id)
             _add_context_discovery_row(
                 connection,
@@ -915,7 +935,7 @@ class LifecycleStore:
         The request binding and creation commit in one write transaction, so
         concurrent first calls cannot issue two contexts for one identity.
         """
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             row = connection.execute(
                 "SELECT binding_digest, canonical_json"
                 f" FROM {self._schema}.investigation_contexts"
@@ -957,7 +977,7 @@ class LifecycleStore:
             return context
 
     def put_context(self, context: m.InvestigationContext) -> None:
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             self._insert_context(connection, context)
 
     def _insert_context(
@@ -1005,7 +1025,7 @@ class LifecycleStore:
         not depend on the context row and survives. Returns whether a live row
         was removed.
         """
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             cursor = connection.execute(
                 f"DELETE FROM {self._schema}.investigation_contexts WHERE context_id=?",
                 (context_id,),
@@ -1085,7 +1105,7 @@ class LifecycleStore:
         current_confirmations: frozenset[m.ConclusionRevisionRef] = frozenset(),
     ) -> m.RecordReceipt:
         """Standalone repository acceptance using the same staged writer."""
-        with _transaction(self._connection):
+        with self._write_transaction():
             staged = self.stage_understanding(
                 command,
                 understanding_id=understanding_id,
@@ -1255,7 +1275,7 @@ class LifecycleStore:
         content_digest: m.ContentDigest | None = None,
     ) -> m.RecordReceipt:
         digest = content_digest or record_content_digest(command)
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             now = self._clock()
             key = recording_key(command.identity)
             existing = self._get_receipt_in(connection, key)
@@ -1666,7 +1686,7 @@ class LifecycleStore:
 
     def create_challenge(self, challenge: m.Challenge) -> None:
         """Persist one explicit dispute at its current revision."""
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             self._validate_challenge_in(connection, challenge)
             if connection.execute(
                 f"SELECT 1 FROM {self._schema}.challenges WHERE challenge_id=?",
@@ -1727,7 +1747,7 @@ class LifecycleStore:
     ) -> m.RecordReceipt:
         """Accept one challenge create with receipt-first replay."""
         digest = content_digest or record_content_digest(command)
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             now = self._clock()
             key = recording_key(command.identity)
             existing = self._get_receipt_in(connection, key)
@@ -1839,7 +1859,7 @@ class LifecycleStore:
     def reap_expired(self, now: _datetime.datetime | None = None) -> int:
         """Expire context membership; receipt retention is installation-coordinated."""
         moment = now or self._clock()
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             return connection.execute(
                 f"DELETE FROM {self._schema}.investigation_contexts"
                 " WHERE expires_at IS NOT NULL AND expires_at < ?",

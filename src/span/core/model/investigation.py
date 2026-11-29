@@ -268,6 +268,7 @@ class InvestigationContext:
     admitted_evidence: tuple[AdmittedEvidence, ...] = ()
     recovery_ref: str | None = None
     expires_at: _datetime.datetime | None = None
+    admission_outcomes: tuple[EvidenceAdmissionOutcome, ...] | None = None
 
     def __post_init__(self) -> None:
         _require_non_empty("InvestigationContext.repository_id", self.repository_id)

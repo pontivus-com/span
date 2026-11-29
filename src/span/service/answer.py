@@ -27,7 +27,7 @@ from span.service.bounds import (
     DEFAULT_SERVICE_BOUNDS_POLICY,
     encoded_size as _encoded_size,
 )
-from span.service.contexts import context_binding, issue_context
+from span.service.contexts import build_context, context_binding
 from span.service.continuation import ContinuationService
 from span.service.evidence import EvidenceService
 from span.service.ids import server_context_id
@@ -513,32 +513,27 @@ class AnswerService:
         request_id = request.request_id
         assert repository_id is not None
         assert request_id is not None
-        context = issue_context(
-            self._store,
-            binding=context_binding(
-                scope=m.EvidenceScope(paths=self._surface_paths(surface)),
-                origin=m.ContextOrigin.EVIDENCE_ONLY,
-                source_requests=evidence,
+        binding = context_binding(
+            scope=m.EvidenceScope(paths=self._surface_paths(surface)),
+            origin=m.ContextOrigin.EVIDENCE_ONLY,
+            source_requests=evidence,
+        )
+        return self._evidence.bind_admission(
+            binding,
+            repository_id,
+            m.RequestId(request_id),
+            lambda: build_context(
+                retention=self._store.retention,
+                binding=binding,
+                repository_id=repository_id,
+                request_id=m.RequestId(request_id),
+                clock=self._clock,
+                new_context_id=self._new_context_id,
             ),
-            repository_id=repository_id,
-            request_id=m.RequestId(request_id),
-            clock=self._clock,
-            new_context_id=self._new_context_id,
+            lambda view: self._fit(
+                request, _dataclasses.replace(result, admission=view)
+            ),
         )
-        admitted = self._evidence.admit(
-            context,
-            evidence,
-            self._policy.default_query_bounds,
-        )
-        context_ref = m.InvestigationContextRef(
-            repository_id=context.repository_id,
-            context_id=context.context_id,
-        )
-        view = m.EvidenceAdmissionView(
-            context=context_ref,
-            outcomes=admitted,
-        )
-        return self._fit(request, _dataclasses.replace(result, admission=view))
 
     def _surface_paths(self, surface: m.SurfaceKey) -> tuple[str, ...]:
         if surface.kind is m.SurfaceKind.FILE:

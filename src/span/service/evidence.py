@@ -8,16 +8,18 @@ semantic question and performs no coverage work.
 
 from __future__ import annotations
 
+import dataclasses as _dataclasses
 import datetime as _datetime
 import typing as _typing
 
 from span.core import model as m
 from span.core import support_rules
-from span.core.identity import source_observation_identity
+from span.core.identity import payload_digest, source_observation_identity
 from span.core.recording import RecordingValidationError
 from span.ports.evidence import EvidenceSource
 from span.ports.lifecycle import LifecycleStorePort
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+from span.service.contexts import ContextBinding
 from span.service.ids import server_context_id
 
 __all__ = ["EvidenceService"]
@@ -34,7 +36,11 @@ class EvidenceService:
         clock: _typing.Callable[[], _datetime.datetime] | None = None,
         new_context_id: _typing.Callable[[], str] | None = None,
         policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
+        transaction: (
+            _typing.Callable[[], _typing.ContextManager[LifecycleStorePort]] | None
+        ) = None,
     ) -> None:
+        self._transaction = transaction or store.transaction
         self._store = store
         self._evidence = evidence
         self._clock = clock or (lambda: _datetime.datetime.now(_datetime.timezone.utc))
@@ -73,17 +79,92 @@ class EvidenceService:
         bounds: m.QueryBounds,
     ) -> tuple[m.EvidenceAdmissionOutcome, ...]:
         """Bind exact source references into one live context."""
-        self._require_live(context)
-        return self._admit(context, requests, bounds)
 
-    def _admit(
+        with self._transaction() as store:
+            retained = store.get_context(context.context_id.value)
+            self._require_live(retained)
+            outcomes, observations = self._stage_admission(
+                store, retained, requests, bounds
+            )
+            self._commit_admission(store, retained, outcomes, observations)
+            return outcomes
+
+    def bind_admission(
         self,
+        binding: ContextBinding,
+        repository_id: str,
+        request_id: m.RequestId,
+        factory: _typing.Callable[[], m.InvestigationContext],
+        fit: _typing.Callable[[m.EvidenceAdmissionView], m.AskResult],
+    ) -> m.AskResult:
+        """Stage, preflight and atomically bind the original ordered outcomes."""
+        digest = payload_digest(binding)
+        with self._transaction() as store:
+            existing = store.find_context_by_request(repository_id, request_id)
+            if existing is not None:
+                retained = store.resolve_context(
+                    repository_id, request_id, digest, lambda: existing
+                )
+                if retained.admission_outcomes is None:
+                    raise RecordingValidationError(
+                        "original admission outcomes are historically unavailable"
+                    )
+                fitted = fit(self._admission_view(retained))
+                if isinstance(fitted, m.Unavailable):
+                    return _dataclasses.replace(
+                        fitted,
+                        recovery=(
+                            "the original admission remains bound; recover it using "
+                            "the identical request after resolving the response budget"
+                        ),
+                    )
+                return fitted
+            context = factory()
+            outcomes, observations = self._stage_admission(
+                store, context, binding.source_requests, self._policy.default_query_bounds
+            )
+            context = _dataclasses.replace(context, admission_outcomes=outcomes)
+            fitted = fit(self._admission_view(context))
+            if isinstance(fitted, m.Unavailable):
+                return fitted
+            store.resolve_context(repository_id, request_id, digest, lambda: context)
+            self._commit_admission(store, context, outcomes, observations)
+            return fitted
+
+    @staticmethod
+    def _admission_view(context: m.InvestigationContext) -> m.EvidenceAdmissionView:
+        if context.admission_outcomes is None:
+            raise ValueError("no complete original admission binding")
+        return m.EvidenceAdmissionView(
+            m.InvestigationContextRef(context.repository_id, context.context_id),
+            context.admission_outcomes,
+        )
+
+    @staticmethod
+    def _commit_admission(
+        store: LifecycleStorePort,
+        context: m.InvestigationContext,
+        outcomes: tuple[m.EvidenceAdmissionOutcome, ...],
+        observations: tuple[m.SourceObservation, ...],
+    ) -> None:
+        for observation in observations:
+            store.put_source_observation(observation)
+        for outcome in outcomes:
+            if isinstance(outcome, (m.AdmittedEvidence, m.AlreadyAdmittedEvidence)):
+                store.add_context_evidence(
+                    context.context_id.value, outcome.observation_id.value
+                )
+
+    def _stage_admission(
+        self,
+        store: LifecycleStorePort,
         context: m.InvestigationContext,
         requests: tuple[m.EvidenceRequest, ...],
         bounds: m.QueryBounds,
-    ) -> tuple[m.EvidenceAdmissionOutcome, ...]:
+    ) -> tuple[tuple[m.EvidenceAdmissionOutcome, ...], tuple[m.SourceObservation, ...]]:
         now = self._clock()
         outcomes: list[m.EvidenceAdmissionOutcome] = []
+        observations: dict[m.SourceObservationId, m.SourceObservation] = {}
         for index, request in enumerate(requests):
             if index >= bounds.max_evidence_units:
                 outcomes.append(
@@ -150,23 +231,21 @@ class EvidenceService:
                 delivered,
                 whole_file,
             )
-            existed = self._store.has_source_observation(observation_id.value)
-            if not existed:
-                self._store.put_source_observation(
-                    m.SourceObservation(
-                        observation_id=observation_id,
-                        repository_id=context.repository_id,
-                        evidence=unit.evidence_ref,
-                        content_digest=digest,
-                        captured_at=now,
-                        total_lines=total_lines,
-                        delivered_ranges=delivered,
-                        whole_file=whole_file,
-                    )
-                )
-            self._store.add_context_evidence(
-                context.context_id.value, observation_id.value
+            existed = (
+                observation_id in observations
+                or store.has_source_observation(observation_id.value)
             )
+            if not existed:
+                observations[observation_id] = m.SourceObservation(
+                    observation_id=observation_id,
+                    repository_id=context.repository_id,
+                    evidence=unit.evidence_ref,
+                    content_digest=digest,
+                    captured_at=now,
+                    total_lines=total_lines,
+                    delivered_ranges=delivered,
+                    whole_file=whole_file,
+                )
             if existed:
                 outcomes.append(m.AlreadyAdmittedEvidence(request, observation_id))
             else:
@@ -179,7 +258,7 @@ class EvidenceService:
                         whole_file=whole_file,
                     )
                 )
-        return tuple(outcomes)
+        return tuple(outcomes), tuple(observations.values())
 
     def _require_live(self, context: m.InvestigationContext) -> None:
         if context.state is not m.ContextState.LIVE:

@@ -1488,6 +1488,16 @@ class FunctionalPyramidService:
             return accepted_detail_unavailable(receipt)
 
     @_contextlib.contextmanager
+    def repository_transaction(
+        self, repository_id: str
+    ) -> _typing.Iterator[LifecycleStorePort]:
+        """Bind admission and its repository membership under installation ownership."""
+        with self._require_state().transaction(
+            self._attached_paths((repository_id,))
+        ) as transaction:
+            yield transaction.repository_store(repository_id)
+
+    @_contextlib.contextmanager
     def semantic_transaction(
         self,
     ) -> _typing.Iterator[

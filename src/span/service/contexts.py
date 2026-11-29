@@ -60,7 +60,20 @@ def context_binding(
         scope=scope,
         origin=origin,
         question=question,
-        source_requests=_canonical_values(source_requests),
+        source_requests=_canonical_values(
+            tuple(
+                m.EvidenceRequest(
+                    request.locator,
+                    tuple(
+                        sorted(
+                            set(request.ranges),
+                            key=lambda item: (item.start_line, item.end_line),
+                        )
+                    ),
+                )
+                for request in source_requests
+            )
+        ),
         discovery_scopes=_canonical_values(discovery_scopes),
     )
 
