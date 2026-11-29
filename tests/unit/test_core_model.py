@@ -559,26 +559,54 @@ class IngressFaultAggregationTest(unittest.TestCase):
 class VerificationSelectionTest(unittest.TestCase):
     """FD-28: one exact verification run appears once in the selection."""
 
-    def test_duplicate_run_is_selected_once(self):
+    def _view(
+        self,
+        run_id: str,
+        age: int = 0,
+        outcome: m.VerificationOutcome = m.VerificationOutcome.PASS,
+        state: m.SupportState = m.SupportState.CURRENT,
+    ) -> m.VerificationView:
         moment = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
         facts = m.VerificationRunFacts(
-            run_id=m.VerificationRunId("run-1"),
+            run_id=m.VerificationRunId(run_id),
             repository_id="repo-1",
             scope=m.VerificationScope("scope", m.EvidenceScope(paths=("src",))),
             command="pytest",
             scenario=None,
-            outcome=m.VerificationOutcome.PASS,
-            observed_at=moment,
+            outcome=outcome,
+            observed_at=moment - datetime.timedelta(minutes=age),
             observer="operator",
             provenance="recorded",
         )
-        view = m.verification_view(
+        return m.verification_view(
             m.VerificationRun(facts, (m.SourceObservationId("obs-1"),)),
-            m.VerificationQualification(m.SupportState.CURRENT, moment, (), ()),
+            m.VerificationQualification(state, moment, (), ()),
         )
-        primary, history = selection.select_verification((view, view))
-        self.assertEqual(primary, (view,))
-        self.assertEqual(history, ())
+
+    def test_duplicate_run_is_selected_once(self):
+        latest = self._view("run-1")
+        older = self._view("run-2", age=1)
+        primary, history = selection.select_verification((older, latest, older, latest))
+        self.assertEqual(primary, (latest,))
+        self.assertEqual(history, (older,))
+
+    def test_conflicting_run_identity_is_not_arbitrarily_selected(self):
+        first = self._view("run-1")
+        conflicting = self._view("run-1", outcome=m.VerificationOutcome.FAIL)
+        for candidates in ((first, conflicting), (conflicting, first)):
+            with self.assertRaisesRegex(ValueError, "conflicting facts"):
+                selection.select_verification(candidates)
+
+    def test_later_noncurrent_pass_preserves_current_failure_and_ties(self):
+        latest = self._view("run-3", state=m.SupportState.UNVERIFIABLE)
+        failure_a = self._view("run-1", age=1, outcome=m.VerificationOutcome.FAIL)
+        failure_b = self._view("run-2", age=1, outcome=m.VerificationOutcome.FAIL)
+        older = self._view("run-4", age=2, outcome=m.VerificationOutcome.FAIL)
+        primary, history = selection.select_verification(
+            (failure_b, older, latest, failure_a, failure_b)
+        )
+        self.assertEqual(primary, (latest, failure_a, failure_b))
+        self.assertEqual(history, (older,))
 
 
 class CorePurityTest(unittest.TestCase):

@@ -80,6 +80,18 @@ have exact-candidate repository evidence. Actual adopter quiescence, custody,
 historical conversion and dependent public/persistence gates remain OPEN.
 No deployment action or release authorization follows.
 
+### PUB-05 pure verification identity selection
+
+The failure-before probe `ee7f2703c03b535d81a4789b50e8b3c3b723ab81`
+ran [CI 46223604122](https://github.com/pontivus-com/span/actions/runs/46223604122).
+Exactly the new duplicate-run assertion failed; 1022 tests and 243 subtests
+passed, typing and build passed. The existing FD-28 selection owner appended
+the same run twice. Correct that owner to deduplicate exact run identities
+before grouping and reject inconsistent facts at one identity instead of
+arbitrarily selecting one. Preserve chronological selection, current outcome
+ties and applicable history. No persistence or public-carrier change;
+remaining PUB-05 delivery/selection binding integration is OPEN.
+
 ### Exact pre-retirement baseline (2026-11-29)
 
 Canonical head `28ffc3a2bc586fb0338a3b9753df0e9d95eb3efa` passed

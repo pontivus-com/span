@@ -149,7 +149,15 @@ def select_verification(
         ],
         list[m.VerificationView],
     ] = {}
+    seen: dict[m.VerificationRunId, m.VerificationView] = {}
     for view in candidates:
+        run_id = view.facts.run_id
+        previous = seen.get(run_id)
+        if previous is not None:
+            if previous != view:
+                raise ValueError("conflicting facts for one verification run identity")
+            continue
+        seen[run_id] = view
         groups.setdefault(_verification_group(view), []).append(view)
     primary: list[m.VerificationView] = []
     history: list[m.VerificationView] = []
