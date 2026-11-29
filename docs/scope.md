@@ -34,6 +34,8 @@ Span does **not**:
 
 - choose or run the coding model;
 - replace source search, code reading, debugging, editing, or test execution;
+- ingest, retain or deliver source bodies, document excerpts, copied governing
+  prose, or raw engineering artifacts as maintained knowledge;
 - decide whether an agent-authored interpretation is semantically true;
 - autonomously promote every task conclusion into shared knowledge;
 - originate product requirements, policy, professional authority, or project

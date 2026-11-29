@@ -10,6 +10,12 @@ blockers explicitly. [Lifecycle authority](https://github.com/pontivus-com/span/
 
 
 Call `record` with one `kind`. A create is one conclusion; updates use actions.
+Submit the semantic concern and conclusion you established, not source code,
+document excerpts, copied or substitute governing prose, raw logs or transcripts.
+Use locators/ranges and admitted IDs for evidence; retain execution facts, not
+artifact bodies. Question, reasoning, provenance and other text fields have the
+same boundary. Reviewers must not curate copied material even with CURRENT
+support; correct, replace, challenge or withdraw through the existing lifecycle.
 Semantic create/add/correct/replace records evidence-near CAPTURED meaning. That
 is not shared publication: a separate reviewer/curator act must accept the exact
 stable CURRENT revision before it becomes shared reusable knowledge.

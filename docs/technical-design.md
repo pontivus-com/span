@@ -265,12 +265,33 @@ This implements FD-2/FD-45 without a second context constructor or origin
 heuristic; lifecycle §4.3 owns the public guarantee.
 
 **Admission implementation.** Implement lifecycle §4.1's public support binding
-in core/model and construct it through EvidenceService. The exact request order,
-observation identity, delivered ranges and content digest are recorded in the
-context in the same atomic admission transaction. AnswerService._with_admission
-publishes those references only; no source bytes are returned. Keep stored
-SourceObservation immutable and never reconstruct source identity in transport
-code. There is no source-content delivery carrier, fitter or continuation.
+in core/model and construct it through EvidenceService. Canonicalize the requested
+references/ranges once using existing context binding order/deduplication;
+use the same selection for deterministic bounds, admission and replay. Resolve
+the original addressing origin before fresh observation. Within the existing
+installation/owner transaction, bind the context to exact observation IDs,
+admitted range coordinates, digests and ordered typed admission outcomes
+(including failures/omissions); persist only these facts and references. On
+identical retry recover those outcomes before source observation; present
+support currency is evaluated separately. Later context extensions do not
+replace the original binding. Preflight the complete admission view and minimum
+result before accepting a new binding; do not split admission into pages.
+AnswerService._with_admission projects that binding. Keep SourceObservation
+immutable; no source body or fragment is stored or returned, and no
+source-content delivery carrier, fitter or continuation exists.
+
+**Content custody.** The canonical record decoder accepts investigator-authored
+semantic text in existing fields and typed support references, not evidence
+bodies. Preserve semantic text only at its canonical semantic owner and use
+reference coordinates in receipts, manifests, indexes and continuations. Do not
+copy repository source or substantive canonical document text into semantic
+state, operational metadata, request/response logs, backups or caches as a new
+knowledge corpus. Transient reads for observation/range fingerprints and strict
+decoding of declaration/bootstrap metadata remain permitted. The host's separate
+structural index remains host-owned; Span consumes structural coordinates and
+fingerprints, not a content corpus. Remove orphaned content-delivery helpers
+only after proving no legitimate consumer. No model, classifier, arbitrary
+string-length restriction or new validation subsystem is introduced.
 
 **Compact implementation.** Implement only lifecycle §4.2's public field sets
 and qualification projections in core/model. Service composition projects the
@@ -645,11 +666,15 @@ store. Two tables:
   the continuation model, not a serialized public result or copied semantic
   record. Pure-read branch holds normalized selector, exact selected version/
   ordered coordinates, evaluated-state fingerprint and observed_at; the
-  verification-history branch holds the exact selected answer and history
-  count. Evidence admission has no delivery manifest: it binds exact source
-  references in the context transaction. Accepted-write branch holds only the canonical receipt selector and
-  position binding: accepted effect facts are read from that receipt, never
-  copied into the manifest. All branches share selection identity/lifetime
+  verification-history branch binds the original exact answer selector and
+  semantic scope, ordered verification identities and evaluated-state signature;
+  no copied statements or history bodies. Evidence admission has no delivery manifest: it binds exact source
+  references/ranges and outcomes in the context transaction. Accepted-write
+  branch holds only the canonical receipt selector and position binding:
+  accepted effect facts are read from that receipt, never copied into the
+  manifest. Completed-change branch holds the exact original selected surface/
+  revision coordinates, immutable per-ref reasons and context coordinates, not
+  copied statements or live qualification. All branches share selection identity/lifetime
   semantics; no nullable superset of incompatible state. Pure installation
   selectors have no repository owner. No copied evidence bytes, statements,
   semantic history, current qualification or accepted-effect authority.
@@ -667,8 +692,9 @@ store. Two tables:
 Before returning a first truncated read (or independent history cursor),
 commit the manifest and issued cursor; without durable binding do not claim recoverability. Bind evidence
 references in the existing context transaction, using installation main plus
-owning repository ATTACH under §19, with context lifetime. No source bytes or
-line ranges are bound. For pure read manifests, re-open
+owning repository ATTACH under §19, with context lifetime. Bind exact reference
+range coordinates and observation identities, never source bytes or a source
+line delivery position. For pure read manifests, re-open
 the exact normalized selection on continuation, compare complete ordered
 selection and semantic state signature (canonical public state with
 evaluation timestamps excluded; evidence fingerprints, curation/status,
@@ -683,13 +709,18 @@ reasons and contexts before delivering first page. Re-qualify pinned refs on eac
 EffectDisposition entry occupies its original surface/ref position, never a
 separate live list with shifted offsets. Verify disposition including successor
 support before reaping; unknown/non-current successor stays outstanding.
-Bind each issued cursor position to the evaluated-state fingerprint used to
-fit it (part of position_json, including current context identity; exclude
-clock-only variation). If the evaluated state changes, reject the stale
-continuation with the original exact obtain recovery (P2 §4.1); there is no
-restart token and no refreshed initial-family carrier. Ordinary position
-cursors return ResultPage. Invalidate prior generation offsets; do not
-persist another copy of the selected effects or replay semantic writes.
+Pure-read positions bind the evaluated-state fingerprint used to fit them
+(excluding clock-only variation); independently recompute it on resume and
+reject changed pure reads with their original exact obtain recovery. Effect
+positions instead bind immutable selection and exact parent/offset; on resume
+evaluate current qualification and context liveness at that same position,
+then fit the remaining suffix using shared pure fitting rules. Unchanged
+evaluation yields the same slice/next position; changed evaluation can change
+the fitting prefix but never selected membership or starting position. Retain
+earlier effect positions while the selection is retained. The next position
+is offset plus actually delivered item count; final position has no cursor.
+No restart token, refreshed initial-family carrier, second effect copy or
+semantic write. Ordinary position cursors return ResultPage.
 Refresh expired contexts only for actionable owners. For accepted writes
 persist complete immutable effect refs in receipt in the commit transaction;
 manifest may be composed after commit, because receipt recovery reconstructs

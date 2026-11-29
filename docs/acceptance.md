@@ -80,10 +80,9 @@ The audits found stale public wording promising source bytes in the live `ask`
 tool description, the continuation-invalid recovery message and the
 before-you-read skill, plus stale design/guide prose. Those surfaces and the
 deleted test coverage were corrected. The measured code budget was re-recorded
-downward after deletion. Residual items that are not public MCP results: the
-internal evidence-inventory paging carrier used by non-MCP operations, and the
-ordinary Answer/Gap prefix fitter which still uses its own bounded drop loop
-rather than the core prefix helper.
+downward after deletion. The audit reported two residuals: internal evidence-inventory paging and the
+ordinary Answer/Gap drop loop. The latter is a public ask-path defect, not an
+internal residual; the former's actual surviving consumer still requires proof.
 
 **Plan correction (2026-11-29).** Two further audits compared the governing
 pyramid against the implementation plan and the functional/technical designs.
@@ -94,17 +93,31 @@ admission pages and source-content continuation, and a declaration-inventory
 acceptance case. The governing layer itself still described the removed
 restart in lifecycle §4.1 and technical design §13; that residue was removed
 first, including the five effect families in `AskResult`, which had no
-producer once the restart was gone. The plan was then narrowed: API-21 and
-API-22 are discharged by removal, PUB-04 covers only contract-declared
-pageable collections, PUB-09 is reduced to consumer/FA evidence
-reconciliation, and §5 explicitly forbids source-content returns. The plan's
-remaining open tasks are exactly PUB-06 origin/owner arbitration, PUB-07B
-preflight and postcommit receipt recovery, PUB-08 nested challenge delivery,
-PUB-09 evidence reconciliation and PUB-10 exact-head verification. No gate,
+producer once the restart was gone. The plan was then narrowed to remove illegal source delivery and restart
+mechanisms. Its reported five-task remainder and full API-21/22 discharge are
+superseded by the rebaseline below; exact admission and legitimate semantic
+delivery remain required. No gate,
 budget or acceptance case was weakened; the code-budget ratchet was again
 re-recorded downward. Local verification after the correction: 1057 tests in
 the unit and lifecycle-MCP integration scope, 251 subtests, Ruff, Black and
 zero-error typing clean.
+
+**Independent source review and rebaseline (2026-11-29).** At pushed
+`da50f46b9fe0655fb1c50ca974e0ef3209021fe4`, direct inspection confirms context replay calls fresh admission
+(service/answer.py:503–541), history fingerprints bind locator/count and reuse
+stored fingerprint (585–630), history paging uses total rather than remaining
+length (service/continuation.py:405–465), continuation routes via first
+registered repository (shell/mcp/adapter.py:160–199), and installation receipt
+reaping deletes by expiry alone (shell/sqlite_store/functional_pyramid.py:769–790).
+The canonical record maps caller conclusion text to semantic statement and
+persists revision JSON; this is legitimate but does not establish fitness of
+actual payloads. No dedicated source/document-body field was found in inspected
+evidence and governing models; actual retained corpus, request traces, residual
+content-carrier consumers, migration and installed/host behavior remain to be
+audited. No new tests executed, live corpus inspected or compliance accepted
+by this documentation rebaseline. The single implementation plan owns all
+remaining audit and implementation work (PUB-02–10, S-DOC-01, S-FIELD-04).
+Previous local/CI evidence is retained at its original scope and revision.
 
 ### Historical repository implementation candidate (Version 2)
 

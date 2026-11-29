@@ -67,7 +67,8 @@ Span is not trying to:
 - judge semantic or conformance truth on behalf of the investigator/reviewer;
 - infer governing authority from repository structure, path names, semantic
   similarity, or structural adjacency;
-- create an unchecked parallel explanatory-documentation corpus;
+- become a source-code, canonical-document or raw engineering-artifact
+  repository, or create a parallel explanatory-documentation corpus;
 - replace canonical governing sources whose job is to originate normative
   meaning;
 - answer an uninvestigated semantic question merely because project guidance is

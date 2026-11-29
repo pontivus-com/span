@@ -131,7 +131,11 @@ normative conclusion—including a conformance judgment, which is recorded as
 `assertion_nature=NORMATIVE`—that depends on repository governance is also
 bound to the applicable declared authority and Functional Pyramid route.
 Canonical governing rules remain at their owning sources; Span records
-references and support, not a competing copy of their meaning.
+references and support, not a competing copy of their meaning. Source and
+canonical documentation remain at their owners: the retained unit is the
+investigator's established semantic concern and conclusion, not the material
+read to establish it. Source bodies, excerpts and raw execution artifacts are
+not retained semantic content, even when placed in a free-text field.
 
 *Demonstration:* a current source observation can coexist with a changed
 governing route, and an unchanged governing rule can coexist with changed source.
@@ -215,7 +219,11 @@ conclusions, including normative conformance judgments, are authored by an agent
 or human investigator; curation decisions are authored by an external agent or
 human reviewer; governing meaning is authored by the repository's declared
 authority owner. Span records the curation act but does not decide that a
-semantic statement is good enough to publish.
+semantic statement is good enough to publish. The investigator owns the
+fitness of the submitted content for semantic capture; the reviewer owns its
+fitness for reuse, including whether it is original understanding rather than
+copied source or a competing representation of governing authority. Span does
+not infer that distinction from textual similarity, syntax or length.
 *Demonstration:* no semantic answer exists without an investigator-recorded,
 curated conclusion, and no governing rule exists merely because Span found
 relevant prose.

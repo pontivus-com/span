@@ -56,6 +56,15 @@ All added obligations are OPEN; retain existing executable evidence and add
 actual test names at PUB-09/10. No new ordinal, passing-test claim or weakened
 matrix assertion is introduced by this document amendment.
 
+**2026-11-29 rebaseline:** the existing FA-28/45/47/53–59/62/65/66/71/72 cases
+also require the amended lifecycle input/custody, exact admission/replay,
+semantic-only result delivery, bound ownership, effect disposition/retention
+and accepted receipt recovery evidence. FA-67–75 retain all governed
+installation/field gates. Actual operational corpus and all free-text ingress
+paths are an explicit S-DOC-01 audit, not demonstrated by schema shape or a
+passing unit suite. PUB-09/10 map real tests and sanitized evidence at
+closeout; no test is claimed here.
+
 | ID | Functional acceptance case | Live test evidence |
 |---|---|---|
 | FA-01 | Unconfigured versus excluded | `test_status_projects_unconfigured_excluded_and_rejects_unknown`; `test_exclude_is_explicit_nonparticipation`; `test_descriptive_recording_does_not_gain_route_support` |

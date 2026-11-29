@@ -234,7 +234,14 @@ is the exact source-pointer and selection carrier; `EvidenceRef` remains the
 canonical observed/cited source identity. Source identities and ranges remain
 exact. Missing, unreadable and omitted sources remain explicit. Source or store
 failure is not semantic absence. The request identity binds the complete
-selection; identical retries recover the same support binding. Binding evidence
+canonical selection and its admitted observation identities and outcomes;
+identical retries recover that binding, not a fresh admission. Equivalent input
+order and duplicate references cannot change admitted membership or outcomes.
+Later context additions do not change the original binding. The enclosing
+admission view is indivisible; if its required metadata and minimum result
+cannot fit, refuse a new admission before creating the binding, with a real
+narrower selection recovery. No admission page or source-content continuation.
+Binding evidence
 does not imply the agent read the bytes or established meaning. The host owns
 structural navigation; Span never guesses relevant symbols/ranges. Evidence is
 support, not a public product: there is no source-content result, no
@@ -321,7 +328,7 @@ Their public semantic results below use canonical recorded facts and their
 independently pageable observation, target, disposition and declaration-ref
 collections. A field not in the table remains indivisible with its containing
 semantic fact, including a CurationDisposition. FD-57 applies only when a
-required individual fact or evidence line and its minimum envelope cannot
+required individual semantic fact and its minimum envelope cannot
 fit, not because an entire record contains many pageable facts. No omitted
 recorded fact is silently discarded. Omission metadata is bounded:
 name the first remaining collection/parent and total remaining units, not
@@ -350,8 +357,15 @@ same page across restart. Changed state rejects stale continuation with the
 original exact obtain recovery. Evidence binds exact source references as
 support; later context additions cannot alter the binding. Source drift
 invalidates support currency, not a content delivery. Complete affected sets
-are fixed before Changed or accepted-write delivery. Resume re-qualifies only
-pinned refs. An affected revision retains its original surface/ref position,
+are fixed before Changed or accepted-write delivery. Unlike a stale pure read,
+an effect cursor remains a coordinate into that retained immutable selection:
+resume at its exact position and re-qualify only pinned refs against present
+state. Return the fitting slice and next position under that evaluation; an
+unchanged evaluation replays the same slice. Changed qualification does not
+invalidate the obligation coordinate or require repeating changed paths. Prior
+pages describe their own evaluation, not a frozen live verdict; consumers use
+the returned continuation and current qualification for action. No new restart
+token, initial effect-family response in ask, or traversal is added. An affected revision retains its original surface/ref position,
 whether represented by a ChangedConclusion or EffectDisposition. Refresh
 expired contexts only for still-actionable refs. No new write, silent rescan
 or lost obligation.
@@ -371,7 +385,7 @@ cannot fit even on an otherwise empty page, return explicit unavailability
 identifying the exact public unit and real recovery (narrower existing
 selector where it actually helps); otherwise a named blocker remains.
 No omission discharges an obligation; no raised budget, stale substitution,
-or misleading fragment. Evidence lines are indivisible.
+or misleading fragment.
 
 **The agent receives** exactly one of the following (ResultPage is valid only
 for bound continuation of an exact selected result):
@@ -645,8 +659,9 @@ carries the exact conclusion revision, the understanding version that holds it,
 the statement, the evidence references it cites, and the present non-current
 state that made it historical. It stays structurally separate from
 `conclusions`; historical content never becomes current answer content. The list
-is bounded with the rest of the response, and a truncated list names what was
-omitted and the snapshot retrieval path (FD-54–FD-57). *(L2, L3)*
+is bounded with the rest of the response using the exact selection continuation
+in §4.1; snapshot retrieval remains an independent exact audit obtain, not a
+substitute for recovering omitted members (FD-54–FD-57). *(L2, L3)*
 
 **Surface status** is a distribution, not a verdict:
 
@@ -699,6 +714,23 @@ auto-withdraws or auto-corrects a conclusion (FD-23, FD-35, FD-36). *(L2, L9)*
 
 
 ### 4.2 `record` — retain
+
+**Input ownership (F1, F5, F7, F11, F13).** The caller submits a supported
+semantic conclusion and its concern/scope, not source or canonical document
+content. `question`, `conclusion`, gap basis, challenge/withdrawal/disposition
+reasoning, provenance, verification scenario, scope description and limitations
+carry only their declared semantic or execution meaning. They are not channels
+for source fragments, copied governing prose (including substitute summaries),
+raw logs, transcripts or document bodies. Verification records identify the
+execution and outcome; artifact bodies stay at their source and are referenced.
+Evidence is supplied by declared references/ranges or admitted identities;
+governing applicability is derived from declared placements. A conformance
+judgment may identify a requirement and explain observed conformance or
+violation without copying the requirement. These are caller and reviewer
+obligations, not a request for Span to classify natural language. Structural
+acceptance establishes neither semantic fitness nor authority. An inappropriate
+capture must not be curated; use existing correction, challenge or withdrawal,
+preserving historical identity. *(F5, F7, L17)*
 
 ```text
 record(kind="understanding", conclusion, locator|observation_id|support, surface?, question?|context)

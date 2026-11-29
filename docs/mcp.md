@@ -195,7 +195,11 @@ that is not a continuation-reference rejection.
 }
 ```
 
-A create carries one conclusion. Its dependency evidence is a `locator`, an
+A create carries one conclusion. Submit established semantic understanding, not
+source code, document excerpts, copied or substitute governing prose, raw logs
+or transcripts. Other text fields carry only their declared semantic or
+execution meaning. Reference supporting artifacts; reviewers must not curate
+copied material even when support is CURRENT. Its dependency evidence is a `locator`, an
 `observation_id` returned by explicit evidence admission, or non-empty
 `support`, which is the complete typed dependency set the agent already
 holds. A locator may accompany explicit support as carried code scope; in that

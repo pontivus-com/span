@@ -1533,7 +1533,13 @@ only for still-actionable owners. Retention follows
 FD-43/45. Continuation performs no new semantic mutation or changed-scope
 traversal; validate the exact bound read as required by lifecycle §4.1.
 Source content is never delivered or paged by Span; the agent reads source with
-its own tools. *(A8)*
+its own tools. The retained semantic fact, not its source artifact, is the
+indivisible delivery unit. An evidence admission view is not a pageable
+collection; fit its explicit reference outcomes with the minimum enclosing
+result before accepting a new binding. For completed/accepted effects an issued
+position identifies immutable membership, not a frozen qualification generation;
+re-qualify at that position and advance by the actual returned prefix. For pure
+reads retain strict stale-state rejection. *(A8, F1, F7, L4)*
 
 **FD-56 — Truncation never substitutes stale content.**
 A budget limit never promotes historical content into answer content and never
@@ -1634,7 +1640,11 @@ therefore belongs to exactly one Answer or pending population.
 A reviewer who finds captured meaning wrong, incomplete, duplicated or wrongly
 scoped uses challenge, correct, replace or withdraw as appropriate. No
 `rejected_curation` semantic state or second writer exists. Only a stable exact
-semantic revision can be curated. *(F5, F13, L17)*
+semantic revision can be curated. The external reviewer must refuse curation of
+copied source/document content, substitute governing summaries or raw artifacts,
+even when their references are CURRENT; disposition uses the same existing
+lifecycle. Span checks exact revision, support and disposition grammar, not
+semantic fitness by heuristic or model. *(F1, F5, F13, L17)*
 
 ## 14. Derivation
 
