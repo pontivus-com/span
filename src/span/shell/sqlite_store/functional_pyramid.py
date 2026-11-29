@@ -767,21 +767,31 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
         )
 
     def refresh_delivery_contexts(
-        self, selection: m.DeliverySelection,
+        self,
+        selection: m.DeliverySelection,
         contexts: tuple[m.InvestigationContextRef, ...],
     ) -> None:
         binding = selection.binding
         if not isinstance(binding, (m.AcceptedWriteBinding, m.CompletedChangeBinding)):
             raise ValueError("only effect selections carry re-establishment contexts")
-        updated = _dataclasses.replace(
-            selection, binding=_dataclasses.replace(binding, contexts=contexts)
+        updated_binding = (
+            _dataclasses.replace(binding, contexts=contexts)
+            if isinstance(binding, m.AcceptedWriteBinding)
+            else _dataclasses.replace(binding, contexts=contexts)
         )
+        updated = _dataclasses.replace(selection, binding=updated_binding)
         cursor = self._connection.execute(
             "UPDATE delivery_selections SET canonical_json=? WHERE selection_id=? AND canonical_json=?",
-            (_canonical_json(updated), selection.selection_id, _canonical_json(selection)),
+            (
+                _canonical_json(updated),
+                selection.selection_id,
+                _canonical_json(selection),
+            ),
         )
         if cursor.rowcount != 1:
-            raise FunctionalPyramidInstallationStoreError("effect selection changed before context refresh")
+            raise FunctionalPyramidInstallationStoreError(
+                "effect selection changed before context refresh"
+            )
 
     def issue_delivery_cursor(
         self, selection_id: str, position: m.DeliveryPosition, cursor_id: str

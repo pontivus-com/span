@@ -668,7 +668,9 @@ class FunctionalPyramidService:
                 retained = transaction.receipt(binding.selector.request_id)
                 if retained is None:
                     raise delivery.stale(bound[0])
-                accepted = self._project_receipt(transaction, retained, retained_contexts=binding.contexts)
+                accepted = self._project_receipt(
+                    transaction, retained, retained_contexts=binding.contexts
+                )
                 if not isinstance(accepted, m.FunctionalPyramidRecorded):
                     return m.Unavailable(
                         "ask",
@@ -1688,7 +1690,8 @@ class FunctionalPyramidService:
         self,
         transaction: FunctionalPyramidStateTransaction,
         receipt: m.FunctionalPyramidReceipt,
-        *, retained_contexts: tuple[m.InvestigationContextRef, ...] = (),
+        *,
+        retained_contexts: tuple[m.InvestigationContextRef, ...] = (),
     ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
         if isinstance(
             receipt.dependency_effects, m.HistoricalAcceptanceDetailUnavailable

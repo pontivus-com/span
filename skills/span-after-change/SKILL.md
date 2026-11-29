@@ -15,7 +15,9 @@ Call `reconsider` with the paths you just changed:
 {"repository_id": "repo-1", "changed_paths": ["src/retention.py"]}
 ```
 
-The result is `Changed`, `Challenged`, `Rejected`, or `Unavailable`.
+The result is `Changed`, `Challenged`, `AcceptedDetailUnavailable`,
+`Rejected`, or `Unavailable`. An accepted-detail failure preserves acceptance;
+retrieve the named receipt instead of reconstructing the write.
 
 `Changed` names every affected surface and why it was considered:
 
@@ -32,6 +34,11 @@ investigate and re-establish it. A CURATED revision with non-current support is
 not shared Answer content but keeps its curation history. A surface with no
 `conclusions` is containment-only. Keep the returned order; re-establish
 returned conclusions whose state is `REASSESSMENT_REQUIRED` or `UNVERIFIABLE`.
+
+If delivery is truncated, follow its opaque continuation through `ask` and
+use each page's exact affected revision positions and re-establishment contexts.
+Do not repeat changed paths to recover an issued selection. A blocked indivisible
+unit is an explicit unresolved obligation, not completion.
 
 ## Then
 

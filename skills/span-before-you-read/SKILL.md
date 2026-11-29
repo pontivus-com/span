@@ -56,7 +56,10 @@ and never relies on paraphrase or similarity matching.
 - `Unavailable` — an operational failure or a response too small for the
   minimum result. Follow its recovery.
 - `ResultPage` — a typed slice of the bound selection, such as deferred
-  verification history. There is no source-content page.
+  verification history. Nested parts carry their exact parent and collection-local
+  offset. Follow the same continuation until complete; never infer omitted facts.
+  A stale pure-read cursor requires the original exact obtain. There is no
+  source-content page.
 
 Read source with your own tools. An explicit evidence `ask` binds exact
 references as support; it does not deliver source bytes and has no source

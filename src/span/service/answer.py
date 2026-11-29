@@ -672,7 +672,14 @@ class AnswerService:
         except RecordingValidationError as exc:
             raise self._continuation.stale(selection) from exc
         if not isinstance(
-            result, (m.Answer, m.Gap, m.AmbiguousSurface, m.RetrievedUnderstanding, m.RetrievedReceipt)
+            result,
+            (
+                m.Answer,
+                m.Gap,
+                m.AmbiguousSurface,
+                m.RetrievedUnderstanding,
+                m.RetrievedReceipt,
+            ),
         ):
             raise self._continuation.stale(selection)
         return self._continuation.resume_ordinary(
@@ -845,7 +852,14 @@ class AnswerService:
         if not history and _encoded_size(result) <= limit:
             return result
         if self._continuation is not None and isinstance(
-            result, (m.Answer, m.Gap, m.AmbiguousSurface, m.RetrievedUnderstanding, m.RetrievedReceipt)
+            result,
+            (
+                m.Answer,
+                m.Gap,
+                m.AmbiguousSurface,
+                m.RetrievedUnderstanding,
+                m.RetrievedReceipt,
+            ),
         ):
             pure = _dataclasses.replace(request, evidence=None, request_id=None)
             repository_id = request.repository_id

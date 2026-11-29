@@ -2,27 +2,25 @@
 
 ## 1.0.0b5 — 2026-11-25
 
-### Total document-placement Functional Pyramid
+### Version-3 whole-document governance and lifecycle delivery
 
-- Fix cold activation self-lock by opening existing member lifecycle stores in
-  schema-validation-only mode while installation transactions hold write
-  reservations; expiry cleanup remains at ordinary service-context composition.
-- Replace the Version-1 rule/context/coverage graph with Version-2 whole-document
-  placements carrying explicit repository-relative directory scopes.
-- Make directory resolution total through a mandatory root-scoped P0 placement;
-  compose ancestor scopes additively, exclude sibling/descendant-only scopes,
-  and report absent layers without manufacturing uncovered states.
-- Add exact directory lookup, deterministic multi-path layer summaries,
-  placement-qualified structural findings and graph-only
-  `INVALID_PLACEMENT_SCOPE`.
-- Preserve Functional Pyramid participation and the ordinary Span lifecycle:
-  ACTIVE Version-1 installations remain ACTIVE but DEGRADED until an explicit
-  Version-2 revision, with dependent normative conclusions re-established from
-  retained route-support identities rather than a compatibility graph.
-- Add explicit Version-2 bootstrap installation, document-based route/authority
-  support, cross-repository reconsideration, updated MCP wire/guidance and
-  Beta-5 acceptance coverage while retaining exactly `ask`, `record` and
-  `reconsider`.
+- Replace rule/context/coverage graphs with Version-3 whole-document placements,
+  mandatory root P0, additive scoped applicability and explicit cross-repository
+  authority. Existing declarations require an explicit governed revision;
+  no compatibility graph is inferred.
+- Retire Span-managed structural indexing and source-body delivery. Evidence
+  admission binds exact source references and ranges without copying source
+  bodies. Preserve exactly `ask`, `record` and `reconsider`.
+- Introduce typed durable selections for ordinary reads, nested audit facts,
+  applicable verification history, accepted effects and completed reconsideration.
+  Continuations preserve exact positions; effect pages requalify pinned
+  revisions and carry the actionable owners' context handles.
+- Arbitrate addressed requests and admit evidence atomically; preserve receipt
+  identity and acceptance across retry, and protect undisposed effects and
+  pending governed handoffs during retention.
+- Stage the repository schema 16 / installation schema 2 transition under the
+  canonical format identity. Unverified historical administrative copies or
+  incompatible preview formats block conversion rather than being guessed.
 
 ## 1.0.0b4 — 2026-11-25
 

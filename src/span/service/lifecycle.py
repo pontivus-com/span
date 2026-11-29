@@ -239,7 +239,9 @@ class LifecycleService:
         return binding.content_digest
 
     def replay(
-        self, receipt: m.RecordReceipt, *,
+        self,
+        receipt: m.RecordReceipt,
+        *,
         retained_contexts: tuple[m.InvestigationContextRef, ...] = (),
     ) -> m.RecordResult:
         """Render the retained acceptance, without re-resolving submitted paths."""
@@ -880,7 +882,9 @@ class LifecycleService:
         )
 
     def qualify_understanding(
-        self, receipt: m.RecordReceipt, *,
+        self,
+        receipt: m.RecordReceipt,
+        *,
         retained_contexts: tuple[m.InvestigationContextRef, ...] = (),
     ) -> m.UnderstandingRecorded | m.AcceptedDetailUnavailable:
         effect = receipt.accepted_effect
@@ -927,7 +931,8 @@ class LifecycleService:
                             is not None
                         )
                         dependent, contexts = evaluator.retained_effects(
-                            effect.dependency_effects, required_governance=required,
+                            effect.dependency_effects,
+                            required_governance=required,
                             retained_contexts=retained_contexts,
                         )
                 elif self._effects is not None:

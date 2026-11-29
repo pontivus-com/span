@@ -1183,6 +1183,7 @@ class AnswerServiceTest(unittest.TestCase):
         *,
         description: str | None = None,
         observed_at: datetime.datetime = NOW,
+        environment_limitations: tuple[str, ...] = (),
     ) -> m.RecordReceipt:
         verification_context = m.InvestigationContextId(f"ctx-{request_id}")
         self.store.put_context(
@@ -1217,6 +1218,7 @@ class AnswerServiceTest(unittest.TestCase):
                     outcome=m.VerificationOutcome.PASS,
                     observed_at=observed_at,
                     observer="test",
+                    environment_limitations=environment_limitations,
                 ),
             )
         )
@@ -1574,7 +1576,9 @@ class AnswerServiceTest(unittest.TestCase):
         assert continuation is not None and answer.continuation is not None
         selection, _ = continuation.load(answer.continuation)
         assert isinstance(selection.binding, m.OrdinaryReadBinding)
-        self.assertEqual(part.items[0].facts.run_id, selection.binding.history_run_ids[0])
+        self.assertEqual(
+            part.items[0].facts.run_id, selection.binding.history_run_ids[0]
+        )
         token = page.continuation
         while token is not None:
             following = self.service.ask(m.AskRequest(continuation=token))
@@ -1803,8 +1807,8 @@ class AnswerServiceTest(unittest.TestCase):
         )
         self.assertLessEqual(_encoded_size(gap), limit)
 
-    def test_truncated_gap_names_the_snapshot_retrieval_path(self) -> None:
-        from span.service.answer import _encoded_size
+    def test_truncated_gap_preserves_nested_evidence_position(self) -> None:
+        from span.service.answer import _encoded_size, _read_fingerprint
 
         surface = m.SurfaceKey(
             repository_id="repo-1", kind=m.SurfaceKind.FILE, locator="src/a.py"
@@ -1845,7 +1849,17 @@ class AnswerServiceTest(unittest.TestCase):
         result = service._fit(
             m.AskRequest(repository_id="repo-1", reference="src/a.py"), gap
         )
-        self.assertIsInstance(result, m.Unavailable)
+        assert isinstance(result, m.Gap) and result.continuation is not None
+        delivery = service._continuation
+        assert delivery is not None
+        bound = delivery.load(result.continuation)
+        self.assertEqual(bound[1].parent, historical.ref)
+        page = delivery.resume_ordinary(
+            bound, gap, (), _read_fingerprint(gap, ()), _encoded_size(gap) - 1
+        )
+        assert isinstance(page, m.ResultPage)
+        self.assertEqual(page.parts, (m.EvidenceRefsPart(historical.ref, 0, 1, historical.evidence),))
+        self.assertFalse(page.truncated)
 
     def test_budget_below_minimum_is_refused(self) -> None:
         result = self._service(10).ask(
@@ -1967,6 +1981,42 @@ class AnswerServiceTest(unittest.TestCase):
             result.accepted_effect,
             m.AcceptedVerificationReceipt((m.verification_view(run, None),)),
         )
+
+    def test_verification_receipt_nested_pages_reassemble_recorded_limitations(self) -> None:
+        limitations = tuple(
+            f"Recorded execution constraint {index}: " + "x" * 180
+            for index in range(40)
+        )
+        receipt = self._record_verification_paths(
+            "nested-receipt", ("src/a.py",), environment_limitations=limitations
+        )
+        service = self._service(3500)
+        result = service.ask(
+            m.AskRequest(
+                selector=m.ReceiptRetrievalSelector(
+                    repository_id="repo-1", request_id="nested-receipt"
+                )
+            )
+        )
+        assert isinstance(result, m.RetrievedReceipt)
+        effect = result.accepted_effect
+        assert isinstance(effect, m.AcceptedVerificationReceipt)
+        run = effect.verification_runs[0]
+        collected = list(run.environment_limitations)
+        token = result.continuation
+        assert token is not None
+        while token is not None:
+            page = service.ask(m.AskRequest(continuation=token))
+            assert isinstance(page, m.ResultPage)
+            for part in page.parts:
+                if isinstance(part, m.EnvironmentLimitationsPart):
+                    self.assertEqual(part.parent, receipt.verification_run_ids[0])
+                    self.assertEqual(part.start, len(collected))
+                    self.assertEqual(part.total, len(limitations))
+                    collected.extend(part.items)
+            token = page.continuation
+        self.assertEqual(tuple(collected), limitations)
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
 
     def test_receipt_read_failure_is_not_historical_loss(self) -> None:
         from unittest import mock

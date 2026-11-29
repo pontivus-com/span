@@ -826,7 +826,9 @@ class ChallengeEvidencePart:
         _validate_part(self.start, self.total, len(self.items))
 
 
-SupportParent = tuple[ConclusionRevisionRef | VerificationRunId | SourceObservationId, ...]
+SupportParent = tuple[
+    ConclusionRevisionRef | VerificationRunId | SourceObservationId, ...
+]
 
 
 def support_parent_valid(parent: SupportParent, *, run_allowed: bool = False) -> bool:
@@ -1091,21 +1093,43 @@ def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
             ResultKind.ANSWER,
             ResultKind.RETRIEVED_RECEIPT,
         )
-    if isinstance(part, (ObservationQualificationsPart, ConclusionsPart, GroupsPart, GroupConclusionsPart, VerificationPart, VerificationHistoryPart)):
+    if isinstance(
+        part,
+        (
+            ObservationQualificationsPart,
+            ConclusionsPart,
+            GroupsPart,
+            GroupConclusionsPart,
+            VerificationPart,
+            VerificationHistoryPart,
+        ),
+    ):
         return kind is ResultKind.ANSWER
     if isinstance(part, (SupportFindingsPart, LimitationsPart)):
         return kind in (
             ResultKind.ANSWER,
             ResultKind.RETRIEVED_UNDERSTANDING,
         )
-    if isinstance(part, (ResolutionConclusionsPart, ResolutionWithdrawnPart, ResolutionEvidencePart)):
+    if isinstance(
+        part,
+        (ResolutionConclusionsPart, ResolutionWithdrawnPart, ResolutionEvidencePart),
+    ):
         return kind in (
             ResultKind.RETRIEVED_UNDERSTANDING,
             ResultKind.RETRIEVED_RECEIPT,
             ResultKind.UNDERSTANDING_RECORDED,
             ResultKind.CHALLENGED,
         )
-    if isinstance(part, (VerificationRunsPart, AcceptedRevisionEffectsPart, HistoricalUnderstandingVersionsPart, HistoricalVerificationRunIdsPart, HistoricalChallengeIdsPart)):
+    if isinstance(
+        part,
+        (
+            VerificationRunsPart,
+            AcceptedRevisionEffectsPart,
+            HistoricalUnderstandingVersionsPart,
+            HistoricalVerificationRunIdsPart,
+            HistoricalChallengeIdsPart,
+        ),
+    ):
         return kind is ResultKind.RETRIEVED_RECEIPT
     if isinstance(part, RecordedRevisionEffectsPart):
         return kind is ResultKind.UNDERSTANDING_RECORDED
@@ -1135,7 +1159,9 @@ def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
         )
     if isinstance(part, GapsPart):
         return kind in (ResultKind.ANSWER, ResultKind.RETRIEVED_UNDERSTANDING)
-    if isinstance(part, (HistoricalPart, ChangedEvidencePart, MissingPart, SourcePointersPart)):
+    if isinstance(
+        part, (HistoricalPart, ChangedEvidencePart, MissingPart, SourcePointersPart)
+    ):
         return kind is ResultKind.GAP
     if isinstance(part, (PendingRefsPart, StaleRefsPart, DescendantsPart)):
         return kind in (ResultKind.ANSWER, ResultKind.GAP)
@@ -1163,7 +1189,10 @@ def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
             if isinstance(part.parent[0], ReceiptRetrievalSelector)
             else kind is ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT
         )
-    return isinstance(part, MemberDeclarationRefsPart) and kind is ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT
+    return (
+        isinstance(part, MemberDeclarationRefsPart)
+        and kind is ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT
+    )
 
 
 @_dataclass(frozen=True)

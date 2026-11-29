@@ -12,8 +12,19 @@ from dataclasses import dataclass as _dataclass
 
 from span.core.model.answers import ResultKind, SupportParent, support_parent_valid
 from span.core.model.investigation import InvestigationContextRef
-from span.core.model.surfaces import AcceptedDependencyEffect, ChangeReason, SurfaceKey, StatusSubject, SurfaceStatusSubject, QuestionStatusSubject, UnderstandingStatusSubject
-from span.core.model.understanding import AcceptedChallengeDispositionRef, ReceiptRetrievalSelector
+from span.core.model.surfaces import (
+    AcceptedDependencyEffect,
+    ChangeReason,
+    SurfaceKey,
+    StatusSubject,
+    SurfaceStatusSubject,
+    QuestionStatusSubject,
+    UnderstandingStatusSubject,
+)
+from span.core.model.understanding import (
+    AcceptedChallengeDispositionRef,
+    ReceiptRetrievalSelector,
+)
 from span.core.model.commands import AskRequest
 from span.core.model.functional_pyramid import (
     FunctionalPyramidCandidateSelector,
@@ -171,7 +182,18 @@ class DeliveryRange:
     collection: DeliveryCollection
     start: int
     count: int
-    parent: str | SurfaceKey | ChallengeId | ConclusionRevisionRef | VerificationRunId | SupportParent | AcceptedChallengeDispositionRef | ReceiptRetrievalSelector | StatusSubject | None = None
+    parent: (
+        str
+        | SurfaceKey
+        | ChallengeId
+        | ConclusionRevisionRef
+        | VerificationRunId
+        | SupportParent
+        | AcceptedChallengeDispositionRef
+        | ReceiptRetrievalSelector
+        | StatusSubject
+        | None
+    ) = None
 
     def __post_init__(self) -> None:
         _require_non_negative_int("range start", self.start)
@@ -183,30 +205,52 @@ class DeliveryRange:
             valid = isinstance(parent, str) and bool(parent)
         elif collection is DeliveryCollection.AFFECTED_CONCLUSIONS:
             valid = isinstance(parent, SurfaceKey)
-        elif collection in (DeliveryCollection.PLACEMENTS, DeliveryCollection.UNRESOLVED):
+        elif collection in (
+            DeliveryCollection.PLACEMENTS,
+            DeliveryCollection.UNRESOLVED,
+        ):
             valid = parent is None or isinstance(parent, SurfaceKey)
         elif collection in (
-            DeliveryCollection.PENDING_REFS, DeliveryCollection.STALE_REFS,
+            DeliveryCollection.PENDING_REFS,
+            DeliveryCollection.STALE_REFS,
             DeliveryCollection.DESCENDANTS,
         ):
-            valid = isinstance(parent, (SurfaceStatusSubject, QuestionStatusSubject, UnderstandingStatusSubject))
+            valid = isinstance(
+                parent,
+                (
+                    SurfaceStatusSubject,
+                    QuestionStatusSubject,
+                    UnderstandingStatusSubject,
+                ),
+            )
         elif collection is DeliveryCollection.CHALLENGE_TARGETS:
             valid = isinstance(parent, (ChallengeId, ReceiptRetrievalSelector))
-        elif collection in (DeliveryCollection.CHALLENGE_EVIDENCE, DeliveryCollection.CHALLENGE_DISPOSITIONS):
+        elif collection in (
+            DeliveryCollection.CHALLENGE_EVIDENCE,
+            DeliveryCollection.CHALLENGE_DISPOSITIONS,
+        ):
             valid = isinstance(parent, ChallengeId)
-        elif collection in (DeliveryCollection.EVIDENCE_REFS, DeliveryCollection.AUDIT_BASIS):
+        elif collection in (
+            DeliveryCollection.EVIDENCE_REFS,
+            DeliveryCollection.AUDIT_BASIS,
+        ):
             valid = isinstance(parent, ConclusionRevisionRef)
         elif collection in (
-            DeliveryCollection.VERIFICATION_OBSERVATIONS, DeliveryCollection.ENVIRONMENT_LIMITATIONS,
+            DeliveryCollection.VERIFICATION_OBSERVATIONS,
+            DeliveryCollection.ENVIRONMENT_LIMITATIONS,
             DeliveryCollection.OBSERVATION_QUALIFICATIONS,
         ):
             valid = isinstance(parent, VerificationRunId)
-        elif collection in (DeliveryCollection.SUPPORT_FINDINGS, DeliveryCollection.LIMITATIONS):
+        elif collection in (
+            DeliveryCollection.SUPPORT_FINDINGS,
+            DeliveryCollection.LIMITATIONS,
+        ):
             valid = isinstance(parent, tuple) and support_parent_valid(
                 parent, run_allowed=collection is DeliveryCollection.LIMITATIONS
             )
         elif collection in (
-            DeliveryCollection.RESOLUTION_CONCLUSIONS, DeliveryCollection.RESOLUTION_WITHDRAWN,
+            DeliveryCollection.RESOLUTION_CONCLUSIONS,
+            DeliveryCollection.RESOLUTION_WITHDRAWN,
             DeliveryCollection.RESOLUTION_EVIDENCE,
         ):
             valid = isinstance(parent, AcceptedChallengeDispositionRef)
@@ -232,7 +276,6 @@ class OrdinaryReadBinding:
     request: AskRequest
     result_kind: ResultKind
     ranges: tuple[DeliveryRange, ...]
-    contexts: tuple[InvestigationContextRef, ...] = ()
     history_run_ids: tuple[VerificationRunId, ...] = ()
 
     def __post_init__(self) -> None:
@@ -267,6 +310,7 @@ class AcceptedWriteBinding:
     selector: ReceiptRetrievalSelector | FunctionalPyramidReceiptSelector
     result_kind: ResultKind
     ranges: tuple[DeliveryRange, ...]
+    contexts: tuple[InvestigationContextRef, ...] = ()
 
     def __post_init__(self) -> None:
         if isinstance(self.selector, FunctionalPyramidReceiptSelector):
@@ -363,7 +407,18 @@ class DeliveryPosition:
     collection: DeliveryCollection
     offset: int
     state_fingerprint: ContentDigest
-    parent: str | SurfaceKey | ChallengeId | ConclusionRevisionRef | VerificationRunId | SupportParent | AcceptedChallengeDispositionRef | ReceiptRetrievalSelector | StatusSubject | None = None
+    parent: (
+        str
+        | SurfaceKey
+        | ChallengeId
+        | ConclusionRevisionRef
+        | VerificationRunId
+        | SupportParent
+        | AcceptedChallengeDispositionRef
+        | ReceiptRetrievalSelector
+        | StatusSubject
+        | None
+    ) = None
 
     def __post_init__(self) -> None:
         _require_non_negative_int("delivery offset", self.offset)

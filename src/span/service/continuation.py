@@ -404,6 +404,8 @@ class ContinuationService:
     ) -> m.AskResult:
         if not history and encoded_size(result) <= limit:
             return result
+        now = self._clock()
+        result, history = _ordinary.stable_observation(result, history, now)
         parts = _ordinary.collections(result, history)
         binding = m.OrdinaryReadBinding(
             repository_id,
@@ -412,7 +414,6 @@ class ContinuationService:
             tuple(_ordinary.delivery_range(part) for part in parts),
             tuple(item.facts.run_id for item in history),
         )
-        now = self._clock()
         selection = m.DeliverySelection(
             server_selection_id(),
             now,
@@ -463,6 +464,7 @@ class ContinuationService:
     ) -> m.AskResult:
         selection, position = bound
         binding = selection.binding
+        result, history = _ordinary.stable_observation(result, history, selection.created_at)
         parts = _ordinary.collections(result, history)
         if (
             not isinstance(binding, m.OrdinaryReadBinding)
@@ -502,7 +504,11 @@ class ContinuationService:
                 result.receipt_selector,
                 _ordinary.effect_kind(result),
                 tuple(_ordinary.delivery_range(part) for part in parts),
-                () if isinstance(result, m.Challenged) else result.reestablishment_contexts,
+                (
+                    ()
+                    if isinstance(result, m.Challenged)
+                    else result.reestablishment_contexts
+                ),
             )
             fitted = self._initial_effect(result, binding, limit)
             if isinstance(
@@ -540,7 +546,7 @@ class ContinuationService:
             server_selection_id(),
             now,
             now + self._state.retention.replay_retention,
-            payload_digest(binding),
+            payload_digest(_dataclasses.replace(binding, contexts=())),
             binding,
         )
         maximum = _total(selection) - 1

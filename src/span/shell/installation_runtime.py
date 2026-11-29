@@ -220,7 +220,9 @@ class InstallationRuntime:
             if binding.result_kind is m.ResultKind.CHALLENGED:
                 result = context.understand.challenge_opening(receipt)
             else:
-                result = context.lifecycle.replay(receipt, retained_contexts=binding.contexts)
+                result = context.lifecycle.replay(
+                    receipt, retained_contexts=binding.contexts
+                )
             if isinstance(result, (m.Challenged, m.UnderstandingRecorded)):
                 return delivery.resume_effect(
                     bound, result, self._policy.max_response_bytes

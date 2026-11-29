@@ -133,7 +133,8 @@ class FunctionalPyramidStateTransaction(_typing.Protocol):
     def write_delivery_selection(self, selection: m.DeliverySelection) -> None: ...
 
     def refresh_delivery_contexts(
-        self, selection: m.DeliverySelection,
+        self,
+        selection: m.DeliverySelection,
         contexts: tuple[m.InvestigationContextRef, ...],
     ) -> None: ...
 
