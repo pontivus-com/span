@@ -21,7 +21,10 @@ from span.core.recording import (
 )
 from span.ports.lifecycle import LifecycleStorePort
 from span.service.addressing import AddressingService
-from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+from span.service.bounds import (
+    DEFAULT_SERVICE_BOUNDS_POLICY,
+    require_acceptance_capacity,
+)
 from span.service.contexts import context_binding, issue_context
 from span.service.evidence import EvidenceService
 from span.service.effects import DependencyEffectService
@@ -120,6 +123,10 @@ class ReconsiderService:
                 )
             return self._understand.challenge_opening(existing)
 
+        require_acceptance_capacity(
+            m.ReceiptRetrievalSelector(repository_id, challenge.request_id),
+            self._policy.max_response_bytes,
+        )
         understanding = self._store.find_understanding(challenge.understanding_id)
         if understanding is None:
             raise _unknown_exact("understanding", challenge.understanding_id)

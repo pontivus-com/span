@@ -103,9 +103,19 @@ def accepted_detail_unavailable(
         historical = isinstance(
             receipt.dependency_effects, HistoricalAcceptanceDetailUnavailable
         )
+    return acceptance_envelope(selector, receipt.committed_at, historical=historical)
+
+
+def acceptance_envelope(
+    selector: ReceiptRetrievalSelector | FunctionalPyramidReceiptSelector,
+    committed_at: _datetime.datetime,
+    *,
+    historical: bool = False,
+) -> AcceptedDetailUnavailable:
+    """The single P2 §4.2 envelope owner, also used for preflight sizing."""
     return AcceptedDetailUnavailable(
         receipt_selector=selector,
-        committed_at=receipt.committed_at,
+        committed_at=committed_at,
         reason=(
             "exact historical acceptance detail was not retained"
             if historical

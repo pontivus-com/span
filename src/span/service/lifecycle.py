@@ -33,7 +33,10 @@ from span.core.recording import (
 from span.core.rejection import Rejection, RejectionCauseKind, SurfaceConflict
 from span.core.schema import record_wire as _rw
 from span.ports.lifecycle import LifecycleAuthorityResolver, LifecycleStorePort
-from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+from span.service.bounds import (
+    DEFAULT_SERVICE_BOUNDS_POLICY,
+    require_acceptance_capacity,
+)
 from span.service.contexts import context_binding, issue_context
 from span.service.evidence import EvidenceService
 from span.service.support import SupportService
@@ -169,6 +172,7 @@ class LifecycleService:
         new_context_id: _typing.Callable[[], str] | None = None,
         functional_pyramid_route: _FunctionalPyramidRouteLookup | None = None,
         effects: DependencyEffectService | None = None,
+        policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
     ) -> None:
         self._store = store
         self._authority = authority
@@ -178,6 +182,7 @@ class LifecycleService:
         self._new_context_id = new_context_id or server_context_id
         self._functional_pyramid_route = functional_pyramid_route
         self._effects = effects
+        self._policy = policy
 
     # -- context issuance --------------------------------------------------
 
@@ -214,7 +219,7 @@ class LifecycleService:
 
     def _declare_surface(self, wire: _rw.RecordRequestWire) -> m.RecordResult:
         digest = _rw.wire_content_digest(wire)
-        receipt = self._replay(wire.bound_repository_id, wire.request_id, digest)
+        receipt = self._replay_or_require_capacity(wire.bound_repository_id, wire.request_id, digest)
         if receipt is None:
             surface = _rw.surface_declaration(wire)
             if surface.key.kind.is_declared:
@@ -408,7 +413,7 @@ class LifecycleService:
         self, wire: _rw.RecordRequestWire
     ) -> m.RecordResult:
         digest = _rw.wire_content_digest(wire)
-        replay = self._replay(
+        replay = self._replay_or_require_capacity(
             wire.identity.repository_id, wire.identity.request_id, digest
         )
         if replay is not None:
@@ -729,7 +734,7 @@ class LifecycleService:
         never take a divergent route.
         """
         digest = _rw.wire_content_digest(wire)
-        replay = self._replay(wire.bound_repository_id, wire.request_id, digest)
+        replay = self._replay_or_require_capacity(wire.bound_repository_id, wire.request_id, digest)
         if replay is not None:
             return replay
         wire = self._resolve_record_request(wire)
@@ -772,7 +777,7 @@ class LifecycleService:
         """Return the retained receipt for one caller-known request identity."""
         return self._store.get_receipt(recording_key(identity))
 
-    def _replay(
+    def _replay_or_require_capacity(
         self, repository_id: str, request_id: str, digest: m.ContentDigest
     ) -> m.RecordReceipt | None:
         """Resolve a retained receipt before any new-write dependency check."""
@@ -782,6 +787,10 @@ class LifecycleService:
         )
         existing = self._store.get_receipt(key)
         if existing is None:
+            require_acceptance_capacity(
+                m.ReceiptRetrievalSelector(repository_id, request_id),
+                self._policy.max_response_bytes,
+            )
             return None
         decision = receipt_decision(existing, key, digest)
         if decision.kind is m.ReceiptDecisionKind.REPLAY:
@@ -1064,7 +1073,7 @@ class LifecycleService:
         result = self._evidence.admit(
             context,
             (m.EvidenceRequest(locator, ranges),),
-            DEFAULT_SERVICE_BOUNDS_POLICY.default_query_bounds,
+            self._policy.default_query_bounds,
         )
         outcome = result[0]
         if isinstance(outcome, (m.AdmittedEvidence, m.AlreadyAdmittedEvidence)):

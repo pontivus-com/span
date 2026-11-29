@@ -28,7 +28,10 @@ from span.ports.functional_pyramid import (
     FunctionalPyramidStateTransaction,
 )
 from span.ports.lifecycle import LifecycleAuthorityResolver
-from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+from span.service.bounds import (
+    DEFAULT_SERVICE_BOUNDS_POLICY,
+    require_acceptance_capacity,
+)
 from span.service.continuation import ContinuationService
 from span.service.contexts import ContextBinding, build_context
 from span.service.effects import DependencyEffectService
@@ -966,6 +969,10 @@ class FunctionalPyramidService:
                 public_cause="initialize the Functional Pyramid using span-install and the classification document",
             )
 
+        require_acceptance_capacity(
+            m.FunctionalPyramidReceiptSelector(request_id),
+            self._policy.max_response_bytes,
+        )
         if action is m.FunctionalPyramidAction.EXCLUDE:
             assert repository_id is not None
             return self._record_exclude(

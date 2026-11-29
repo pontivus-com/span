@@ -1105,6 +1105,39 @@ class ReconsiderServiceTest(unittest.TestCase):
                 )
             )
 
+    def test_challenge_capacity_preflight_precedes_admission(self) -> None:
+        import dataclasses
+
+        service = self._service(
+            policy=dataclasses.replace(
+                DEFAULT_SERVICE_BOUNDS_POLICY, max_response_bytes=1
+            )
+        )
+        request = m.ReconsiderRequest(
+            repository_id="repo-1",
+            challenge=m.ChallengeRaise(
+                request_id="challenge-budget",
+                understanding_id="u-a",
+                target_version=1,
+                target_conclusions=(
+                    m.ChallengeConclusionRef(
+                        understanding_id="u-a", conclusion_id="c-1", revision=1
+                    ),
+                ),
+                reason="disputed",
+            ),
+        )
+        with (
+            mock.patch.object(service, "_challenge_context") as issue,
+            mock.patch.object(self.store, "record_challenge") as write,
+        ):
+            with self.assertRaisesRegex(
+                RecordingValidationError, "minimum accepted receipt"
+            ):
+                service.reconsider(request)
+            issue.assert_not_called()
+            write.assert_not_called()
+
     def test_challenge_is_raised_through_reconsider(self) -> None:
         target = m.ConclusionRevisionRef(
             understanding_id=m.UnderstandingId("u-a"),

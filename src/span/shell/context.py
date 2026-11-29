@@ -176,6 +176,7 @@ def compose_context(
         evidence=evidence_service,
         functional_pyramid_route=functional_pyramid.route,
         effects=effects,
+        policy=policy,
     )
     understand = UnderstandService(store=store, support=support)
     reconsider = ReconsiderService(

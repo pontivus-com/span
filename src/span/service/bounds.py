@@ -5,7 +5,11 @@ choices. The composition boundary applies them; no public request carries a
 response budget or a traversal bound.
 """
 
+import datetime as _datetime
+
+from span.core import model as m
 from span.core.model import QueryBounds, ServiceBoundsPolicy
+from span.core.recording import RecordingValidationError, acceptance_envelope
 from span.core.schema import canonical_result_payload, encode_result_payload
 
 __all__ = ["DEFAULT_SERVICE_BOUNDS_POLICY"]
@@ -72,3 +76,31 @@ DEFAULT_SERVICE_BOUNDS_POLICY = ServiceBoundsPolicy(
 def encoded_size(value: object) -> int:
     """The exact MCP wire size: the budget is measured on delivered bytes."""
     return len(encode_result_payload(canonical_result_payload(value)).encode("utf-8"))
+
+
+def require_acceptance_capacity(
+    selector: m.ReceiptRetrievalSelector | m.FunctionalPyramidReceiptSelector,
+    limit: int,
+) -> None:
+    """FD-57 / TD 13: preflight the actual minimum envelope before mutation.
+
+    Canonical timestamps use ISO format. Python's aware datetime can have
+    microseconds in both the clock time and its strictly sub-day UTC offset.
+    Use that maximum representation, not a guessed byte reservation, so a
+    later commit-time representation never exceeds the checked envelope.
+    Both fixed public reasons are measured with the real wire encoder.
+    """
+    maximum_offset = _datetime.timedelta(days=1) - _datetime.timedelta(microseconds=1)
+    moment = _datetime.datetime.max.replace(tzinfo=_datetime.timezone(maximum_offset))
+    required = max(
+        encoded_size(acceptance_envelope(selector, moment, historical=historical))
+        for historical in (False, True)
+    )
+    if required > limit:
+        raise RecordingValidationError(
+            "minimum accepted receipt handoff exceeds the response budget",
+            public_cause=(
+                "the receipt identity cannot fit the minimum acceptance envelope; "
+                "use a shorter new request identity before recording"
+            ),
+        )

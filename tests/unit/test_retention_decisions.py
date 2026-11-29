@@ -4,8 +4,15 @@ import datetime
 from dataclasses import replace
 
 from span.core import model as m, support_rules
-from span.core.recording import accepted_detail_unavailable
+from span.core.recording import (
+    RecordingValidationError,
+    acceptance_envelope,
+    accepted_detail_unavailable,
+)
 from span.core.schema import canonical_result_payload, encode_result_payload
+from span.service.bounds import encoded_size, require_acceptance_capacity
+
+import pytest
 
 NOW = datetime.datetime(2026, 11, 29, tzinfo=datetime.timezone.utc)
 EXPIRED = NOW - datetime.timedelta(seconds=1)
@@ -252,3 +259,21 @@ def test_minimum_envelope_does_not_grow_with_effect_collection():
     ) == encode_result_payload(
         canonical_result_payload(accepted_detail_unavailable(populated))
     )
+
+
+def test_capacity_uses_largest_exact_wire_representation():
+    offset = datetime.timedelta(days=1) - datetime.timedelta(microseconds=1)
+    largest_timestamp = datetime.datetime.max.replace(tzinfo=datetime.timezone(offset))
+    for selector in (
+        m.ReceiptRetrievalSelector("repo", "request"),
+        m.FunctionalPyramidReceiptSelector(m.RequestId("request")),
+    ):
+        size = max(
+            encoded_size(
+                acceptance_envelope(selector, largest_timestamp, historical=historical)
+            )
+            for historical in (False, True)
+        )
+        require_acceptance_capacity(selector, size)
+        with pytest.raises(RecordingValidationError, match="minimum accepted receipt"):
+            require_acceptance_capacity(selector, size - 1)

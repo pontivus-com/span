@@ -157,6 +157,15 @@ read recovery tests are included. No persisted carrier changes. Minimum
 precommit fit using the actual commit-time representation and comprehensive
 postcommit/cursor/encoding fault recovery remain OPEN under PUB-07B.
 
+The exact envelope commit `d6ae0a5ddc2711b0036dd61c0c7e024f2260dbed`
+passed [CI 46227715172](https://github.com/pontivus-com/span/actions/runs/46227715172).
+This next increment preflights the same real encoder for the largest fixed
+reason and ISO-aware commit-time representation, after retained receipt
+replay and before new admission/write/participation transaction. Tests
+exercise both namespaces at the byte boundary and ordinary, verification,
+surface, challenge and installation new-write refusal. This does not yet
+claim comprehensive postcommit encoding/transport recovery.
+
 ### Exact pre-retirement baseline (2026-11-29)
 
 Canonical head `28ffc3a2bc586fb0338a3b9753df0e9d95eb3efa` passed

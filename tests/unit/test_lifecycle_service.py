@@ -2484,6 +2484,69 @@ class LifecycleServiceTest(unittest.TestCase):
         self.assertEqual(result.surface, understanding.surface)
         return uid
 
+    def test_minimum_acceptance_preflight_precedes_new_write_admission(self):
+        from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+
+        self.service._policy = dataclasses.replace(
+            DEFAULT_SERVICE_BOUNDS_POLICY, max_response_bytes=1
+        )
+        wires = (
+            self._scope_create(request="budget-create", locator="src/a.py"),
+            w.RecordRequestWire(
+                repository_id="repo-1",
+                request_id="budget-surface",
+                kind=m.RecordKind.SURFACE,
+                action=m.SurfaceAction.CREATE,
+                surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/b.py"),
+            ),
+            w.RecordRequestWire(
+                request_id="budget-verification",
+                context=_context_ref("ctx-1"),
+                kind=m.RecordKind.VERIFICATION,
+                run=w.VerificationRunWire(
+                    scope_description="source test",
+                    scope_paths=("src",),
+                    command="test",
+                    scenario=None,
+                    outcome=m.VerificationOutcome.PASS,
+                    observed_at=NOW,
+                    observer="test",
+                    observations=("obs-1",),
+                ),
+            ),
+        )
+        for wire in wires:
+            with (
+                self.subTest(kind=wire.kind),
+                mock.patch.object(self.store, "put_context") as issue,
+                mock.patch.object(self.store, "record_understanding") as write,
+                mock.patch.object(self.store, "record_surface") as surface,
+                mock.patch.object(self.store, "record_verification") as verification,
+            ):
+                with self.assertRaisesRegex(
+                    RecordingValidationError, "minimum accepted receipt"
+                ):
+                    self.service.record(wire)
+                for effect in (issue, write, surface, verification):
+                    effect.assert_not_called()
+                self.assertIsNone(
+                    self.store.get_receipt(
+                        m.RecordingKey("repo-1", m.RequestId(wire.request_id))
+                    )
+                )
+
+    def test_retained_write_replay_precedes_new_write_capacity_check(self):
+        from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+
+        wire = self._scope_create(request="capacity-replay", locator="src/a.py")
+        result = self.service.record(wire)
+        self.service._policy = dataclasses.replace(
+            DEFAULT_SERVICE_BOUNDS_POLICY, max_response_bytes=1
+        )
+        replay = self.service.record(wire)
+        self.assertEqual(replay.receipt_selector, result.receipt_selector)
+        self.assertEqual(replay.committed_at, result.committed_at)
+
     def test_scope_create_forms_preserve_target_version_and_conclusion(self):
         forms = (
             {

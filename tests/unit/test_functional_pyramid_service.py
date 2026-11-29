@@ -998,6 +998,22 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         self.assertIn("repo-a", self.state.excluded)
         self.assertIn("repo-b", self.state.excluded)
 
+    def test_participation_capacity_preflight_precedes_transaction(self) -> None:
+        self.admin_service._policy = dataclasses.replace(
+            DEFAULT_SERVICE_BOUNDS_POLICY, max_response_bytes=1
+        )
+        with self.assertRaisesRegex(
+            RecordingValidationError, "minimum accepted receipt"
+        ):
+            self.admin_service.record(
+                request_id=m.RequestId("exclude-budget"),
+                action=m.FunctionalPyramidAction.EXCLUDE,
+                repository_id="repo-a",
+            )
+        self.assertFalse(self.state.excluded)
+        self.assertFalse(self.state.receipts)
+        self.assertFalse(self.state.transaction_paths)
+
     def test_exclude_is_explicit_nonparticipation(self) -> None:
         result = self.admin_service.record(
             request_id=m.RequestId("exclude-1"),
