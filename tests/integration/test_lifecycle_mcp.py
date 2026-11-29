@@ -1179,27 +1179,24 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(created["$type"], "UnderstandingRecorded")
             understanding_id = created["understanding_id"]["value"]
             target_id = self._created_conclusion_id(created)
-            challenged = await self._call(
-                session,
-                "reconsider",
-                {
-                    "repository_id": REPOSITORY_ID,
-                    "challenge": {
-                        "request_id": "ch-1",
-                        "understanding_id": understanding_id,
-                        "target_version": 1,
-                        "target_conclusions": [
-                            {
-                                "understanding_id": understanding_id,
-                                "conclusion_id": target_id,
-                                "revision": 1,
-                            }
-                        ],
-                        "reason": ("The cited source does not support the statement."),
-                        "evidence": [],
-                    },
+            request = {
+                "repository_id": REPOSITORY_ID,
+                "challenge": {
+                    "request_id": "ch-1",
+                    "understanding_id": understanding_id,
+                    "target_version": 1,
+                    "target_conclusions": [
+                        {
+                            "understanding_id": understanding_id,
+                            "conclusion_id": target_id,
+                            "revision": 1,
+                        }
+                    ],
+                    "reason": ("The cited source does not support the statement."),
+                    "evidence": [],
                 },
-            )
+            }
+            challenged = await self._call(session, "reconsider", request)
             self.assertEqual(challenged["$type"], "Challenged")
             challenge = challenged["challenge"]
             challenge_id = challenge["facts"]["challenge_id"]["value"]
@@ -1265,6 +1262,15 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                 },
             )
             self.assertEqual(current["challenges"], [])
+            replay = await self._call(session, "reconsider", request)
+            self.assertEqual(replay["$type"], "Challenged")
+            self.assertEqual(replay["receipt_selector"], challenged["receipt_selector"])
+            self.assertEqual(replay["committed_at"], challenged["committed_at"])
+            self.assertEqual(replay["challenge"], challenged["challenge"])
+            self.assertEqual(
+                [item["ref"] for item in replay["prior_conclusions"]],
+                [item["ref"] for item in challenged["prior_conclusions"]],
+            )
             return {
                 "challenge_id": challenge_id,
                 "challenge_revision": challenge_revision,
