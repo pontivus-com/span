@@ -347,9 +347,11 @@ class GovernedRecoveryTests(unittest.TestCase):
         if legacy:
             # Historical pending intent: reproduce its exact managed-file
             # digest and preimage without enabling provider setup in production.
-            from span.shell.install.indexer import indexer_pointer_payload
-
-            pointer = indexer_pointer_payload("/graft")
+            pointer = {
+                "package": "@nanonets/graft",
+                "version": "0.25.0",
+                "binary": "/graft",
+            }
             pending["pointer_digest"] = hashlib.sha256(
                 (json.dumps(pointer, indent=2, sort_keys=True) + "\n").encode("utf-8")
             ).hexdigest()
@@ -362,7 +364,6 @@ class GovernedRecoveryTests(unittest.TestCase):
             create_empty_repository_store,
         )
         from span.shell.install import governed, governed_recovery
-        from span.shell.install.indexer import write_indexer_pointer
         from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
         from span.shell.sqlite_store.lifecycle import LifecycleStore
 
@@ -371,7 +372,14 @@ class GovernedRecoveryTests(unittest.TestCase):
         if boundary < 1:
             return
         if "pointer_digest" in pending:
-            write_indexer_pointer(data, "/graft")
+            pointer = {
+                "package": "@nanonets/graft",
+                "version": "0.25.0",
+                "binary": "/graft",
+            }
+            (data / "structural-indexer.json").write_text(
+                json.dumps(pointer, indent=2, sort_keys=True) + "\n"
+            )
         if boundary < 2:
             return
         governed.publish(pending, artifacts, bootstrap=False)

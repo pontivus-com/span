@@ -15,7 +15,7 @@ Status values: `UNSELECTED` (candidate only) · `VERIFYING` · `VERIFIED` ·
 | `setuptools>=61` | Build backend | SELECTED | Build-time only; never imported by `span` at runtime. OSI-approved. |
 | MCP Python SDK (`mcp==2.3.0`) | MCP transport | SELECTED | [modelcontextprotocol/python-sdk](https://github.com/modelcontextprotocol/python-sdk); MIT. Used only for protocol framing over stdio; it carries no semantic content. |
 | MCP SDK transitive closure | Transport support | SELECTED (with parent) | MIT/Apache-2.0/BSD-family licences; no copyleft. |
-| Graft (`@nanonets/graft@0.25.0`) | Legacy structural source | RETIREMENT PENDING | [NanoNets/context-graph-engine](https://github.com/NanoNets/context-graph-engine); MIT. Existing candidate still provisions it. S-DOC-01 confirms content-bearing artifacts with no legitimate semantic consumer; S-INIT-02/PUB-04/06 remove the dependency, not replace it. |
+| Graft (`@nanonets/graft@0.25.0`) | Legacy structural source | REMOVED FROM CANDIDATE; ARTIFACT RETIREMENT OPEN | [NanoNets/context-graph-engine](https://github.com/NanoNets/context-graph-engine); MIT. Removed from runtime, provisioning and CI; exact-head verification and scoped legacy artifact retirement are separate gates. S-DOC-01 confirms content-bearing artifacts with no legitimate semantic consumer; S-INIT-02/PUB-04/06 remove the dependency, not replace it. |
 | SQLite (`sqlite3`) | Persistence | SELECTED | Standard-library module; no third-party binding. |
 | `pytest` | Test runner | SELECTED | MIT. Tests also run under the standard-library `unittest` runner. |
 

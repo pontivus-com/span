@@ -1,10 +1,10 @@
 # Structural navigation and demand-driven understanding
 
-**Beta 5 target (S-DOC-01 correction; implementation OPEN).** General
+**Beta 5 (S-DOC-01 correction; artifact retirement OPEN).** General
 structural navigation belongs to the host (F6, lifecycle §4.1). Span does
 not build, require, load or maintain a structural-navigation index. The
-previous managed provider is scheduled for retirement in the single Beta 5
-implementation plan; existing deployments may still contain its artifacts.
+managed provider is removed from the candidate; existing deployments may
+still contain its artifacts.
 Do not treat this target as proof that a deployed runtime is corrected.
 
 Agents use native source/structural navigation to locate symbols and files,

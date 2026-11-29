@@ -70,7 +70,7 @@ def _file_digest(path: Path) -> str | None:
 
 def _requests(pending: dict[str, object]) -> dict[str, m.InitializeRepositoryRequest]:
     from span.core import model as m
-    from span.shell.structural import repository_id_from_config
+    from span.shell.repository_identity import repository_id_from_config
 
     result: dict[str, m.InitializeRepositoryRequest] = {}
     for item in governed._array(pending["setup_requests"]):

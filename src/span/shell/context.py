@@ -28,7 +28,7 @@ from span.shell.sqlite_store.functional_pyramid import (
     ensure_functional_pyramid_installation_store,
     functional_pyramid_installation_path,
 )
-from span.shell.structural import (
+from span.shell.repository_identity import (
     canonical_root_from_config,
     repository_id_from_config,
 )

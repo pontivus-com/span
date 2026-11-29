@@ -23,8 +23,6 @@ from span.shell.install.backup import (  # noqa: F401
 )
 from span.shell.install.constants import (  # noqa: F401
     INSTALL_VERSION,
-    STRUCTURAL_INDEXER_PACKAGE,
-    STRUCTURAL_INDEXER_VERSION,
     PLATFORM_PATHS,
     AGENTS_START,
     AGENTS_END,
@@ -67,16 +65,8 @@ from span.shell.install.hosts import (  # noqa: F401
     remove_codex_hooks,
     remove_claude_hooks,
 )
-from span.shell.install.indexer import (  # noqa: F401
-    check_prereqs,
-    _redact_provider,
-    ensure_structural_indexer,
-    write_indexer_pointer,
-)
 from span.shell.install.paths import (  # noqa: F401
     platform_paths,
-    default_tools_dir,
-    indexer_binary_path,
     install_mode,
     distribution_version,
     bundled_assets_root,
@@ -86,6 +76,7 @@ from span.shell.install.paths import (  # noqa: F401
     expected_span_command,
 )
 from span.shell.install.preflight import (  # noqa: F401
+    check_prereqs,
     load_authority_files,
     load_seeds,
     preflight_facts,
@@ -146,8 +137,6 @@ __all__ = [
     "_clean_build_staging",
     "target_artifact_snapshot",
     "INSTALL_VERSION",
-    "STRUCTURAL_INDEXER_PACKAGE",
-    "STRUCTURAL_INDEXER_VERSION",
     "PLATFORM_PATHS",
     "AGENTS_START",
     "AGENTS_END",
@@ -186,12 +175,7 @@ __all__ = [
     "remove_codex_hooks",
     "remove_claude_hooks",
     "check_prereqs",
-    "_redact_provider",
-    "ensure_structural_indexer",
-    "write_indexer_pointer",
     "platform_paths",
-    "default_tools_dir",
-    "indexer_binary_path",
     "install_mode",
     "distribution_version",
     "bundled_assets_root",

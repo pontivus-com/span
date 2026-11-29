@@ -20,7 +20,7 @@ from span.shell.readiness import (
     probe_governed_provenance,
     project_repository_guidance,
 )
-from span.shell.structural import canonical_root_from_config, repository_id_from_config
+from span.shell.repository_identity import canonical_root_from_config, repository_id_from_config
 
 
 def parse_args(argv=None):

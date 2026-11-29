@@ -64,13 +64,13 @@ remains separate under T14-H7.
 | I-11 | Version history integrity | Test | `LifecycleStoreTest`; `test_update_cas_and_history` |
 | I-12 | Verification integrity | Test | `SupportServiceTest`; `test_verification_runs_are_independent_and_source_aware`, `test_verification_accepts_evidence_only` |
 | I-13 | Structural separation | Review | Store holds canonical JSON plus query columns only; no graph duplication |
-| I-14 | Host ownership of structural navigation (F6; target; replacement evidence OPEN) | Test | Historical `GraftMappingTest`; `StructuralCoverageConformanceTest`; S-INIT-02/PUB-09 must replace these retired-provider checks with actual installed no-provider/content-custody and exact evidence/host ownership tests before deleting them. |
+| I-14 | Host ownership of structural navigation (F6) | Test | `test_installed_document_only_governed_initialization`; `test_unknown_tool_rejects`; `EvidenceServiceTest`; `test_provision_binds_the_canonical_root`. Legacy artifact custody remains separately open. |
 | I-15 | No semantic reconstruction | Review | Composers project stored state; transport/store add no judgments |
 | I-16 | Boundedness | Test | `test_missing_and_unreadable_are_distinct_and_success_survives`; `test_locator_outside_scope_is_omitted`; `test_result_bound_does_not_cut_dependency_discovery` |
 | I-17 | Publication isolation | Test | `IsolationGateTest` (hermetic tree; no enclosing-workspace coupling) |
 | I-18 | No semantic `Any` | Test | `SemanticTypingTest` (annotation scan clean; canonical decode refuses untyped collections) |
 | I-19 | Success-path completeness | Test | `LifecycleMcpTest` (first valid recording on the ordinary path) |
-| I-20 | Demand-driven indexing | Test | `ProvisioningLifecycleTest`; `DemandDrivenIndexingTest` |
+| I-20 | Demand-driven exact filesystem evidence and discovery membership | Test | `DemandDrivenIndexingTest`; `EvidenceServiceTest`; `test_provision_binds_the_canonical_root` |
 | I-21 | Reference-safe reaping | Review | Reaping removes operational state only; semantic history stays reference-safe |
 | I-22 | Missing authority remains missing | Test | `test_declared_authority_resolution`; `SupportServiceTest` (unverifiable stays unverifiable) |
 | I-23 | Skill non-authority | Test | `SkillNonAuthorityTest` (no second authorities, scores, or lifecycle actions) |
@@ -79,7 +79,7 @@ remains separate under T14-H7.
 | I-26 | Lifecycle placement | Test | `AnswerServiceTest`; `test_unknown_surface_is_unassessed` |
 | I-27 | Offline bootstrap isolation | Test | `InitializationContractTest`; `test_cs07_uninitialized_context_creates_no_store` |
 | I-28 | Hook canonical-effect reuse, complete-input evaluation and read-only preview | Test | `test_session_entry_composes_four_participation_health_branches_once`; `test_changed_scope_projection_receives_complete_input_before_render_bound`; `test_changed_scope_preview_reuses_projection_without_context_issuance`; `test_governance_only_change_crosses_physical_repository_boundary`; `test_codex_post_tool_emits_structured_context_for_complete_native_scope`; `test_codex_post_tool_keeps_reconsider_obligation_when_preview_is_clean`; `test_codex_post_tool_reports_incomplete_native_scope_without_guessing`; `test_claude_post_tool_uses_documented_absolute_path_and_structured_context`; `test_claude_post_tool_reports_incomplete_native_scope_without_guessing`; `test_packaged_opencode_plugin_reaches_real_installed_hook_store`; `tests/plugin/test_span_hooks_notice.mjs` (native patch, incomplete input, no eviction, multi-edit union, clean handoff, stale-notice retry) |
-| I-29 | No automatic semantic interpretation | Test | `LifecycleHooksTest`; `test_hooks_never_build` (hook paths never build or record) |
+| I-29 | No automatic semantic interpretation | Test | `LifecycleHooksTest` (hooks remain non-semantic) |
 | I-30 | No automatic refresh | Test | `LifecycleHooksTest`; `test_changed_scope_preview_reuses_projection_without_context_issuance` (preview leaves persisted lifecycle state unchanged) |
 | I-31 | Readiness/trust separation | Test | `StartupRegistrationTest`; `SupportServiceTest` (readiness is not currency) |
 | I-32 | Irrelevant-change silence | Test | `LifecycleHooksTest` (unrelated paths stay silent) |

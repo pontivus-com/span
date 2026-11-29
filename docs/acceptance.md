@@ -61,6 +61,19 @@ provider-independent setup. Replace that test with an explicit forbidden
 provider-resolution probe, retaining canonical root and store assertions.
 Plugin notices and coverage upload were skipped; full gate still open.
 
+The replacement regression commit `f2ea5e2b7637428c5ffae69ff0fb1618279ae53e`
+passed [CI 46220303713](https://github.com/pontivus-com/span/actions/runs/46220303713)
+(test job 141213252692, build job 141213252487): 1077 passed,
+255 subtests passed, no skips, coverage 84%. The installed absence
+probe and provider-independent setup now pass. CI at that head still
+provisions the obsolete provider; this is not the final retirement gate.
+The following increment removes the orphan provider/ports/navigation,
+source-delivery inventory/selection, and installer/CI provisioning code.
+Tests specific to the retired graph contract are replaced by the installed
+absence probe, host ownership, exact evidence and root binding tests;
+the semantic lifecycle tests and ordinary CI gates remain in force.
+Scoped offline artifact retirement and adopter custody remain open.
+
 ### Current public-boundary implementation candidate (2026-11-28)
 
 Exact code head `053bc712e6bb5f113041dfedda04dbe114b56ddf` on the

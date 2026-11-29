@@ -2,7 +2,7 @@
 
 Serves repository files as evidence over the shared evidence mechanics.
 This module owns only the filesystem seams: the walked text inventory, file
-existence, bounded byte reads, and the reported repository state. Retrieval
+existence and exact byte reads. Retrieval
 mechanics only; filename, path, or search-anchor matching never establishes
 semantic authority (plan §5.3/§6.2).
 
@@ -13,14 +13,12 @@ fingerprints cover raw bytes so preflight comparison stays exact.
 
 from __future__ import annotations
 
-import datetime as _datetime
 import os as _os
 import pathlib as _pathlib
 import posixpath as _posixpath
 import typing as _typing
 
 from span.core import containment
-from span.core import model as m
 from span.shell.evidence_source import EvidenceSourceBase
 
 __all__ = ["FilesystemEvidenceSource", "is_probably_text"]
@@ -138,12 +136,3 @@ class FilesystemEvidenceSource(EvidenceSourceBase):
             return resolved.read_bytes()
         except OSError as exc:
             raise ValueError(f"unknown evidence locator: {locator}") from exc
-
-    def _repository_state(self) -> m.RepositoryState:
-        return m.RepositoryState(
-            repository_id=self._repository_id,
-            revision_id=None,
-            dirty=False,
-            state_fingerprint="filesystem",
-            observed_at=_datetime.datetime.now(_datetime.timezone.utc),
-        )

@@ -13,7 +13,7 @@ apparent evidence. This gate keeps the two aligned:
 
 The two scans below back rows whose evidence is a property of the source
 tree rather than a behavioural exchange (I-18 annotation discipline,
-I-20 demand-driven indexing). They live here because the matrix names
+I-20 demand-driven evidence). They live here because the matrix names
 them; the matrix cannot claim them without this module.
 """
 
@@ -463,7 +463,7 @@ class SemanticTypingTest(unittest.TestCase):
 
 
 class DemandDrivenIndexingTest(unittest.TestCase):
-    """I-20: indexing is provider-owned, never a semantic-layer crawl."""
+    """I-20: filesystem evidence is shell-owned, never a semantic-layer crawl."""
 
     _ENUMERATION = ("os.walk", "rglob(", "iterdir(", "listdir(")
 
@@ -479,7 +479,7 @@ class DemandDrivenIndexingTest(unittest.TestCase):
         self.assertEqual(
             offenders,
             [],
-            "demand-driven units are provider-owned; the service layer "
+            "filesystem evidence is shell-owned; the service layer "
             "must not enumerate the filesystem",
         )
 

@@ -1,17 +1,5 @@
-"""Span bounded evidence discovery (plan §6.2, §8.5)."""
+"""Span evidence discovery membership."""
 
-from __future__ import annotations
+from span.service.discovery.inventory import _inventory_snapshot
 
-from span.service.discovery.inventory import (  # noqa: F401
-    check_inventory_identity,
-    enumerate_target_inventory,
-    _inventory_snapshot,
-    _read_units_within_bytes,
-)
-
-__all__ = [
-    "check_inventory_identity",
-    "enumerate_target_inventory",
-    "_inventory_snapshot",
-    "_read_units_within_bytes",
-]
+__all__ = ["_inventory_snapshot"]

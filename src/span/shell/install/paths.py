@@ -35,16 +35,6 @@ def platform_paths(platform=None):
     }
 
 
-def default_tools_dir(venv_dir):
-    """Span-owned tools directory holding the managed indexer install."""
-    return Path(venv_dir).parent / "tools"
-
-
-def indexer_binary_path(tools_dir):
-    """Expected indexer binary inside a tools directory."""
-    return Path(tools_dir) / "node_modules" / ".bin" / "graft"
-
-
 def install_mode(span_repo):
     """Where the runtime comes from: a source checkout or a distribution.
 

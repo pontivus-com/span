@@ -9,8 +9,9 @@ per-file copies.
 
 from __future__ import annotations
 
+import hashlib
+
 from span.core import model as m
-from span.shell.structural.memory import fingerprint_content
 
 __all__ = [
     "query_bounds",
@@ -72,7 +73,7 @@ def evidence_ref(
         evidence_id = f"ev-{path}"
     if fingerprint is None:
         fingerprint = (
-            fingerprint_content(files[path])
+            hashlib.sha256(files[path].encode("utf-8")).hexdigest()
             if files is not None and path in files
             else "fp-1"
         )

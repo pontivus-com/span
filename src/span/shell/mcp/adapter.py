@@ -24,7 +24,6 @@ from span.core.rejection import (
     StructuralValidationError,
 )
 from span.core.schema import record_wire as _rw
-from span.ports.structural import StaleContinuationError
 from span.shell.mcp.models import ServiceContext, ToolResult
 from span.shell.mcp.schemas import TOOL_REQUEST_TYPES
 from span.shell.mcp.wire import (
@@ -191,12 +190,6 @@ class McpAdapter:
                     repository_id = request.repository_id or repository_id
                     context = self._context(repository_id)
                 outcome = _call_operation(tool_name, request, context)
-        except StaleContinuationError:
-            return encode_error(
-                "stale_continuation",
-                "the continuation is stale",
-                "restart the listing from its first page",
-            )
         except RecordingConflict as exc:
             if tool_name in _RESULT_UNION_TOOLS:
                 return _encoded_result(_rejected(request, exc))

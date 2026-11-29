@@ -9,12 +9,9 @@ from span.ports.lifecycle import (
     LifecycleAuthorityResolver,
     LifecycleStorePort,
 )
-from span.ports.structural import StructuralDirection, StructuralSource
 
 __all__ = [
     "EvidenceSource",
     "LifecycleAuthorityResolver",
     "LifecycleStorePort",
-    "StructuralDirection",
-    "StructuralSource",
 ]

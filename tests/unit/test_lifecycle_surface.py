@@ -108,9 +108,11 @@ class ToolListTest(unittest.TestCase):
         context.answer.ask.assert_not_called()
 
     def test_unknown_tool_rejects(self):
-        result = _adapter(_context()).dispatch("nope", {})
-        self.assertTrue(result.is_error)
-        self.assertEqual(json.loads(result.content)["kind"], "unknown_tool")
+        for name in ("nope", "locate", "neighbors"):
+            with self.subTest(name=name):
+                result = _adapter(_context()).dispatch(name, {})
+                self.assertTrue(result.is_error)
+                self.assertEqual(json.loads(result.content)["kind"], "unknown_tool")
 
 
 class ResponseBudgetTest(unittest.TestCase):

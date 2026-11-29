@@ -42,18 +42,6 @@ def _authority_binding():
     )
 
 
-def _repository_state():
-    return m.RepositoryState(
-        repository_id="repo-1",
-        revision_id="rev-1",
-        dirty=False,
-        state_fingerprint="fp-1",
-        observed_at=datetime.datetime(
-            2026, 10, 7, 12, 0, 0, tzinfo=datetime.timezone.utc
-        ),
-    )
-
-
 def _bound_info():
     return m.BoundInfo(
         requested_max_results=10,
@@ -214,7 +202,6 @@ class ClosedVocabularyTest(unittest.TestCase):
             {member.value for member in m.DerivedCurrency},
             {"CURRENT_PASS", "CURRENT_FAIL", "STALE", "UNKNOWN"},
         )
-        self.assertEqual(len(m.StructuralEdgeKind), 5)
         self.assertEqual(len(m.LifecyclePhase), 12)
         self.assertEqual(len(m.CandidateRankBasis), 5)
         self.assertEqual(
@@ -324,51 +311,6 @@ class ConstructionValidationTest(unittest.TestCase):
                 state_fingerprint="fp",
                 observed_at=datetime.datetime(2026, 10, 7, 12, 0, 0),
             )
-
-    def test_unsupported_page_requires_empty_items(self):
-        edge = m.StructuralEdge(
-            source=_subject_id(),
-            kind=m.StructuralEdgeKind.CALLS,
-            target=_subject_id(),
-            evidence=_evidence_ref(),
-        )
-        with self.assertRaises(ValueError):
-            m.StructuralResult(
-                items=(edge,),
-                repository_state=_repository_state(),
-                bound_info=_bound_info(),
-                unsupported=True,
-            )
-
-    def test_coverage_detail_accepts_closed_tokens_in_order(self):
-        report = m.StructuralFreshnessReport(
-            stale_files=("a.py",),
-            unverifiable_files=(),
-            coverage=m.ScopeCoverage.UNVERIFIED,
-            coverage_detail="dirty-tree+touched-file-mismatch",
-        )
-        self.assertEqual(report.coverage_detail, "dirty-tree+touched-file-mismatch")
-        clean = m.StructuralFreshnessReport(
-            coverage=m.ScopeCoverage.VERIFIED,
-            coverage_detail="clean-verified",
-        )
-        self.assertEqual(clean.coverage_detail, "clean-verified")
-
-    def test_coverage_detail_rejects_bad_shapes(self):
-        for bad in (
-            "",
-            "clean-verified+dirty-tree",
-            "dirty-tree+dirty-tree",
-            "bogus-token",
-            "dirty-tree +touched-file-mismatch",
-            "unverifiable-file+dirty-tree",
-            " dirty-tree",
-        ):
-            with self.assertRaises(ValueError, msg=bad):
-                m.StructuralFreshnessReport(
-                    coverage=m.ScopeCoverage.UNVERIFIED,
-                    coverage_detail=bad,
-                )
 
 
 class SerializationRoundTripTest(unittest.TestCase):

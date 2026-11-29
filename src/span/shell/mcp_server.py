@@ -32,7 +32,7 @@ from span.shell.mcp import (
     ServiceContext,
 )
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY as _DEFAULT_BOUNDS
-from span.shell.structural import repository_id_from_config
+from span.shell.repository_identity import repository_id_from_config
 
 __all__ = [
     "ServerConfig",

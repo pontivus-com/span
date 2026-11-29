@@ -6,11 +6,20 @@ import hashlib
 import importlib
 import json
 import subprocess
+import sys
 import typing as _typing
 from pathlib import Path
 
 if _typing.TYPE_CHECKING:
     from span.core import model as m
+
+
+def check_prereqs() -> None:
+    """Require only the supported Python runtime."""
+    if sys.version_info < (3, 12):
+        raise SystemExit(
+            f"prerequisites missing:\n- python >= 3.12 required, found {sys.version.split()[0]}"
+        )
 
 
 def administrative_failure(exc: BaseException, *, action: str) -> SystemExit:
@@ -141,7 +150,7 @@ def load_authority_files(
     decode to tuples of the existing canonical carriers (replace).
     """
     try:
-        from span.shell.structural import repository_id_from_config
+        from span.shell.repository_identity import repository_id_from_config
     except ImportError:
         raise SystemExit(
             "Cannot resolve the selected repository; reinstall Span and check the repository location."
@@ -196,7 +205,7 @@ def validate_authority_files(
     from span.core import model as m
     from span.service.administration import validate_authority_configuration
     from span.shell.filesystem_evidence import FilesystemEvidenceSource
-    from span.shell.structural import (
+    from span.shell.repository_identity import (
         canonical_root_from_config,
         repository_id_from_config,
     )
@@ -331,7 +340,7 @@ def preflight_facts(
     installed source state.
     """
     try:
-        from span.shell.structural import repository_id_from_config
+        from span.shell.repository_identity import repository_id_from_config
     except ImportError:
         repository_id_from_config = None  # type: ignore[assignment]
 

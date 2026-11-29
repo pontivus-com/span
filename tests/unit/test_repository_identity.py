@@ -82,6 +82,12 @@ class BindingTest(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_provider_prefixed_locator_is_rejected(self):
+        from span.shell.repository_identity import repository_id_from_config
+
+        with self.assertRaises(ValueError):
+            repository_id_from_config("graft:/fixture")
+
     def test_provision_binds_the_canonical_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
@@ -102,6 +108,8 @@ class BindingTest(unittest.TestCase):
                 self.assertEqual(result.schema_version, SCHEMA_VERSION)
                 self.assertTrue(result.store_ready)
                 self.assertFalse((data / "structural").exists())
+                self.assertFalse((data / "structural-indexer.json").exists())
+                self.assertEqual(list(root.iterdir()), [root / "README.md"])
                 self.assertEqual(
                     runtime.store.require_repository("repo"),
                     str(root.resolve()),

@@ -286,11 +286,11 @@ above; registration by itself is not governed initialization completion.
 
 ## What installation provisions
 
-The corrected Beta 5 installer target provisions Span's runtime environment,
+The Beta 5 installer provisions Span's runtime environment,
 executable links, repository stores, lifecycle guidance and selected host
-integration. The legacy managed structural indexer is scheduled for retirement
-(S-INIT-02/PUB-04/06); the current candidate may still build it. Once corrected,
-no Span-managed navigation index or provider prerequisite is permitted. Native
+integration. The managed structural indexer is removed from candidate provisioning
+(S-INIT-02/PUB-04/06); no Span-managed navigation index or provider
+prerequisite is permitted. Native
 host/source tools own navigation. Existing content-bearing provider caches
 require verified ownership and explicitly authorized retirement; do not delete
 host-owned indexes. See the implementation plan and technical design.

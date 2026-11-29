@@ -41,19 +41,14 @@ The OpenCode edit-time notice has a named delivery test:
 node --test tests/plugin/test_span_hooks_notice.mjs
 ```
 
-Node and npm are needed by the existing host/plugin and installed-MCP lanes.
-The legacy candidate also provisions a managed indexer; retire that dependency,
-its pin check and provider-only fixtures under S-INIT-02/PUB-04/06/09. Until
-implemented, existing checks are still in force. Replace obsolete provider
-checks with host ownership and content-custody evidence; preserve actual
-installed lifecycle and host integration verification.
-
+Node and npm remain available for host/plugin and installed-MCP lanes.
+The managed navigation provider and its pin/provisioning checks are retired;
+actual installed lifecycle, exact evidence and host ownership remain verified.
 
 For the current candidate, also run `python scripts/typecheck.py`: the configured
-mypy run and recorded baseline must both have zero errors. Until the provider retirement is implemented, an existing indexer-version
-skip is deferred verification, not a full pass. The corrected lane must run
-with no managed structural provider. Installed-process checks do
-not replace real Codex delivery or comparative product-acceptance evidence.
+mypy run and recorded baseline must both have zero errors. The installed lane
+runs without a managed structural provider. Installed-process checks do not
+replace real Codex delivery or comparative product-acceptance evidence.
 
 ## What to test
 

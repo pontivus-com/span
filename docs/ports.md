@@ -13,7 +13,7 @@ ownership model is in [Architecture](architecture.md).
 request-bound contexts, source/discovery observations, understanding/version
 reads, conclusion history, challenges, verification runs, and receipt lookup.
 Its recording operations accept canonical commands and commit the transition
-with its receipt atomically. SQLite implements repository schema 15; semantic
+with its receipt atomically. SQLite implements repository schema 16; semantic
 decisions are made by core/service rules rather than by SQL or transport.
 
 `LifecycleAuthorityResolver` resolves declared authority references. Source
@@ -48,8 +48,7 @@ scoped.
 
 ## Evidence source
 
-`EvidenceSource` in `src/span/ports/evidence.py` supplies bounded inventory,
-exact reads, selection, membership listing, and fingerprints. Exact requests
+`EvidenceSource` in `src/span/ports/evidence.py` supplies exact reads, membership listing, and fingerprints. Exact requests
 carry a locator and optional ranges. Admission returns a typed outcome for
 each item, preserves successful observations, and distinguishes failures
 from omissions. Exact source can be admitted without structural symbols.
@@ -60,17 +59,14 @@ whole file (FD-18). A delivery slice alone does not narrow a declared dependency
 Admission binds the exact reference and ranges as support; Span does not
 deliver the source content. Support currency re-reads the source to verify the
 stored hash. Binding may inspect the enclosing source without admitting it as
-whole-file evidence. Selection
-finds relevant evidence and grants no authority.
+whole-file evidence. Evidence references grant no authority.
 
-## Structural navigation (retirement scheduled)
+## Structural navigation
 
-The existing `StructuralSource` and unused locate/neighbors navigation
-contracts are legacy implementation to remove under S-INIT-02/PUB-04/06.
-P2 assigns structural navigation to the host. The target has no managed
-navigation provider port or substitute index. Preserve the existing exact
-filesystem evidence, root identity, declared scope/locator and discovery
-membership capabilities; no new structural model.
+P2 assigns navigation to the host. Span has no navigation provider port or
+substitute index. Exact filesystem evidence, root identity, declared scope and
+discovery membership remain at their existing boundaries. Legacy artifact
+retirement is a separate offline administrative operation.
 
 ## Effect boundaries
 

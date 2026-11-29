@@ -48,7 +48,6 @@ from span.shell.install.hosts import (
     wire_claude_hooks,
     wire_codex_hooks,
 )
-from span.shell.install.indexer import check_prereqs
 from span.shell.install.paths import (
     distribution_version,
     expected_span_command,
@@ -60,6 +59,7 @@ from span.shell.install.paths import (
 )
 from span.shell.install.preflight import (
     administrative_failure,
+    check_prereqs,
     load_authority_files,
     preflight_facts,
     validate_authority_files,
@@ -367,7 +367,7 @@ def _initialize_repositories(
         close_repository_runtime,
         provision_repository_runtime,
     )
-    from span.shell.structural import repository_id_from_config
+    from span.shell.repository_identity import repository_id_from_config
 
     results: list[m.InitializeRepositoryResult] = []
     for request in requests:

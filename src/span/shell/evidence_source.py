@@ -1,10 +1,7 @@
 """One evidence-source implementation over a storage seam (plan §2.6, S9/D4).
 
-Inventory, selection, and bounded reads are the same retrieval mechanics
-whatever the bytes come from. This base owns that behaviour once; a
-concrete source supplies four storage seams: which locators exist, the
-ordered locator inventory, the raw bytes for one locator, and the
-repository state it reports. No semantic authority is assigned here.
+Exact observation and membership mechanics are shared across storage
+backends. No semantic authority is assigned here.
 """
 
 from __future__ import annotations
@@ -12,12 +9,20 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 import hashlib as _hashlib
-from typing import cast as _cast
+
 from span.core import model as m
-from span.core import paging as _paging
-from span.shell.structural.memory import evidence_kind_for_path
 
 __all__ = ["EvidenceSourceBase"]
+
+
+_DOCUMENT_SUFFIXES = (".md", ".rst", ".txt")
+
+
+def _evidence_kind_for_path(path: str) -> m.EvidenceSourceKind:
+    """Deterministic evidence-kind metadata, never authority."""
+    if path.endswith(_DOCUMENT_SUFFIXES):
+        return m.EvidenceSourceKind.DOCUMENTATION
+    return m.EvidenceSourceKind.SOURCE_CODE
 
 
 class EvidenceSourceBase(ABC):
@@ -41,10 +46,6 @@ class EvidenceSourceBase(ABC):
         """Raw bytes for one locator; unknown or escaping locators raise."""
 
     @abstractmethod
-    def _repository_state(self) -> m.RepositoryState:
-        """Operational state metadata reported with inventory pages."""
-
-    @abstractmethod
     def _is_servable(self, locator: str) -> bool:
         """Whether one locator names existing text the backend serves."""
 
@@ -61,7 +62,7 @@ class EvidenceSourceBase(ABC):
         return m.EvidenceRef(
             evidence_id=m.EvidenceId(f"ev-{path}"),
             repository_id=self._repository_id,
-            source_kind=evidence_kind_for_path(path),
+            source_kind=_evidence_kind_for_path(path),
             locator=path,
             revision_or_fingerprint=fingerprint,
         )
@@ -78,14 +79,6 @@ class EvidenceSourceBase(ABC):
                 found for found in self._paths() if found.startswith(prefix)
             )
         return expanded
-
-    def _item_for(self, path: str) -> m.EvidenceInventoryItem:
-        """One inventory item; each file read and hashed exactly once."""
-        fingerprint = self._fingerprint(path)
-        return m.EvidenceInventoryItem(
-            evidence_ref=self._ref_for(path, fingerprint),
-            content_fingerprint=fingerprint,
-        )
 
     # -- port operations --------------------------------------------------
 
@@ -132,76 +125,6 @@ class EvidenceSourceBase(ABC):
         return (
             tuple((path, f"ev-{path}") for path in paths if path in in_tree),
             self.fingerprints(repository_id, fingerprint_locators),
-        )
-
-    def inventory_evidence(
-        self,
-        repository_id: str,
-        scope: m.EvidenceScope,
-        bounds: m.QueryBounds,
-        page_token: str | None = None,
-    ) -> m.EvidenceInventoryPage:
-        self._check_repository(repository_id)
-        if scope.paths or scope.evidence_refs:
-            paths = sorted(
-                set(self._expand_paths(tuple(scope.paths)))
-                | {
-                    ref.locator
-                    for ref in scope.evidence_refs
-                    if self._exists(ref.locator)
-                }
-            )
-        else:
-            paths = self._paths()
-        # Slice before fingerprinting: pages after the first must not
-        # re-hash the whole inventory (snapshot paging walks every page).
-        kept_paths, bound_info = _paging.paginate(
-            tuple(paths),
-            bounds.max_evidence_units,
-            "inventory",
-            page_token,
-        )
-        items = tuple(self._item_for(_cast(str, path)) for path in kept_paths)
-        return m.EvidenceInventoryPage(
-            items=items,  # type: ignore[arg-type]
-            repository_state=self._repository_state(),
-            bound_info=bound_info,
-        )
-
-    def select_evidence(
-        self,
-        repository_id: str,
-        subject: m.SubjectId,
-        structural_context: tuple[m.StructuralObservation, ...],
-        known_authority_seeds: tuple[m.EvidenceRef, ...],
-        bounds: m.QueryBounds,
-    ) -> m.EvidenceSelection:
-        self._check_repository(repository_id)
-        ordered: list[m.EvidenceRef] = []
-        seen: set[str] = set()
-
-        def _add(ref: m.EvidenceRef) -> None:
-            key = ref.evidence_id.value
-            if key not in seen and self._exists(ref.locator):
-                seen.add(key)
-                ordered.append(ref)
-
-        for seed in known_authority_seeds:
-            _add(seed)
-        for observation in structural_context:
-            if observation.location is not None:
-                _add(observation.location)
-        kept = tuple(ordered[: bounds.max_evidence_units])
-        return m.EvidenceSelection(
-            selected_refs=kept,
-            bound_info=m.BoundInfo(
-                requested_max_results=bounds.max_evidence_units,
-                requested_max_depth=0,
-                returned_results=len(kept),
-                truncated=len(kept) < len(ordered),
-                truncated_category="selection" if len(kept) < len(ordered) else None,
-                continuation_token=None,
-            ),
         )
 
     def read_exact(
@@ -257,31 +180,3 @@ class EvidenceSourceBase(ABC):
             content=content,
             content_fingerprint=fingerprint,
         )
-
-    def read_evidence(
-        self,
-        refs: tuple[m.EvidenceRef, ...],
-        bounds: m.QueryBounds,
-    ) -> tuple[m.EvidenceUnit, ...]:
-        total = 0
-        units: list[m.EvidenceUnit] = []
-        for ref in refs:
-            data = self._read_bytes(ref.locator)
-            total += len(data)
-            if total > bounds.max_evidence_bytes:
-                raise ValueError(
-                    "evidence exceeds max_evidence_bytes "
-                    f"({bounds.max_evidence_bytes})"
-                )
-            units.append(
-                m.EvidenceUnit(
-                    evidence_ref=ref,
-                    content=data.decode("utf-8", errors="replace"),
-                    content_fingerprint=_hashlib.sha256(data).hexdigest(),
-                )
-            )
-        if len(units) > bounds.max_evidence_units:
-            raise ValueError(
-                "evidence exceeds max_evidence_units " f"({bounds.max_evidence_units})"
-            )
-        return tuple(units)
