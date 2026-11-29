@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import sqlite3
@@ -124,7 +123,9 @@ def _generated_files(pending: dict[str, object]) -> dict[str, Path]:
 
 
 def _planned_files(pending: dict[str, object]) -> dict[str, object]:
-    result: dict[str, object] = {_POINTER: pending["pointer_digest"]}
+    result: dict[str, object] = {}
+    if "pointer_digest" in pending:
+        result[_POINTER] = pending["pointer_digest"]
     for repository_id, raw in governed._object(pending["repositories"]).items():
         for locator, digest in governed._object(
             governed._object(raw)["artifacts"]
@@ -178,22 +179,17 @@ def protect_setup(
     prior: dict[str, object],
     pending: dict[str, object],
     requests: tuple[m.InitializeRepositoryRequest, ...],
-    pointer: dict[str, str],
 ) -> str | None:
     """Protect the exact pre-setup state before pending or managed-file publication."""
     from span.core import model as m
 
     canonical = m.to_canonical(requests)
-    pointer_digest = hashlib.sha256(
-        (json.dumps(pointer, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    ).hexdigest()
     if governed.PENDING in prior:
         if "restore_intent" in pending:
             _conflict("restore is in progress; resume the authorized restore")
-        if "setup_requests" in pending and (
-            pending["setup_requests"] != canonical
-            or pending["pointer_digest"] != pointer_digest
-        ):
+        if "pointer_digest" in pending:
+            _conflict("legacy pending setup requires verified recovery before upgrade")
+        if "setup_requests" in pending and pending["setup_requests"] != canonical:
             _conflict("the requested installation configuration has changed")
         saved = pending.get("backup")
         if "backup_manifest_digest" in pending:
@@ -204,13 +200,12 @@ def protect_setup(
                 Path(governed._string(saved)),
                 data_dir,
                 pending["backup_manifest_digest"],
-                required_names | {_POINTER, _RECEIPT},
+                required_names | {_RECEIPT},
                 "governed-pre-setup",
             )
         return None if saved is None else governed._string(saved)
 
     pending["setup_requests"] = canonical
-    pending["pointer_digest"] = pointer_digest
     pending["root_identities"] = {
         repository_id: _identity(Path(request.repository_locator))
         for repository_id, request in _requests(pending).items()
@@ -678,7 +673,8 @@ def _restore_pending(
         _conflict("restore requires the exact original pre-setup backup")
     backup = backup.resolve()
     files = _generated_files(pending)
-    files[_POINTER] = _safe_file(data_dir, _POINTER)
+    if "pointer_digest" in pending:
+        files[_POINTER] = _safe_file(data_dir, _POINTER)
     names = _database_names(pending)
     required = set(names) | set(files) | {_RECEIPT}
     entries = _verified_manifest(

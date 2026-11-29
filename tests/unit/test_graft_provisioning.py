@@ -472,11 +472,9 @@ class ProvisioningLifecycleTest(unittest.TestCase):
             data = pathlib.Path(tmp) / "data"
             from span.shell.context import provision_repository_runtime
 
-            def fake_build(repo_path, artifact_dir=None):
-                _write_wiring(g.wiring_path_for(artifact_dir))
-                return True, "rebuilt"
-
-            with mock.patch.object(g, "_run_index_build", side_effect=fake_build):
+            with mock.patch.object(
+                g, "_run_index_build", side_effect=AssertionError("unexpected build")
+            ):
                 runtime, result = provision_repository_runtime(
                     data,
                     m.InitializeRepositoryRequest(
@@ -493,7 +491,7 @@ class ProvisioningLifecycleTest(unittest.TestCase):
                 str(repo.resolve()),
             )
             self.assertEqual(result.schema_version, 16)
-            self.assertTrue(runtime.structural.has_index())
+            self.assertFalse((data / "structural").exists())
             # A provider-prefixed locator is not part of the public
             # surface: provisioning rejects it instead of interpreting it.
             with self.assertRaises(ValueError):
@@ -572,8 +570,7 @@ class ProvisioningLifecycleTest(unittest.TestCase):
             with _contextlib.redirect_stdout(_buf):
                 install.merge_opencode_config(str(_cfg), ["span-mcp"])
             self.assertNotIn("graft", _buf.getvalue().lower())
-        # User-facing setup failure must not name the indexer: trigger
-        # a real provisioning failure with no binary anywhere.
+        # F6: no binary is required for repository registration.
         from span.shell.context import provision_repository_runtime as _provision
 
         with _tempfile.TemporaryDirectory() as _tmp:
@@ -581,15 +578,15 @@ class ProvisioningLifecycleTest(unittest.TestCase):
             _repo.mkdir()
             (_repo / "a.py").write_text("x = 1\n", encoding="utf-8")
             with mock.patch.object(g, "resolve_indexer_binary", return_value=None):
-                with self.assertRaises(ValueError) as _ctx:
-                    _provision(
-                        _pl.Path(_tmp) / "data",
-                        m.InitializeRepositoryRequest(
-                            repository_locator=str(_repo),
-                            authority_seeds=(),
-                        ),
-                    )
-            self.assertNotIn("graft", str(_ctx.exception).lower())
+                runtime, result = _provision(
+                    _pl.Path(_tmp) / "data",
+                    m.InitializeRepositoryRequest(
+                        repository_locator=str(_repo), authority_seeds=()
+                    ),
+                )
+                self.addCleanup(runtime.store.close)
+                self.assertTrue(result.store_ready)
+                self.assertFalse((_pl.Path(_tmp) / "data/structural").exists())
 
 
 if __name__ == "__main__":

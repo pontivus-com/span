@@ -1,8 +1,8 @@
 """Post-install verification for ``span-install``.
 
 Runs under the installed interpreter and is strictly observational. It
-reports build/schema/root binding and store/provider availability for each
-registered repository. It never initializes, migrates, rebuilds or invokes a
+reports build/schema/root binding and store availability for each
+registered repository. It never initializes, migrates or invokes a
 semantic operation; an absent store reports the explicit setup action.
 """
 

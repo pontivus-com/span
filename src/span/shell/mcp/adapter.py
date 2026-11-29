@@ -48,11 +48,6 @@ from span.shell.sqlite_store.functional_pyramid import (
 from span.service.addressing import AddressingService
 from span.service.functional_pyramid import FunctionalPyramidService
 
-try:  # Shell-owned provider-error mapping; the port gains no new result.
-    from span.shell.structural.graft import GraftUnavailableError
-except Exception:  # pragma: no cover - import-time fallback
-    GraftUnavailableError = None  # type: ignore[assignment,misc]
-
 __all__ = ["McpAdapter"]
 
 _RESULT_UNION_TOOLS = frozenset({"ask", "record", "reconsider"})
@@ -251,15 +246,7 @@ class McpAdapter:
                 _public_rejection_cause(rejection.cause_kind),
                 rejection.required_action,
             )
-        except Exception as exc:  # noqa: BLE001 - typed provider boundary
-            if GraftUnavailableError is not None and isinstance(
-                exc, GraftUnavailableError
-            ):
-                return encode_error(
-                    "unavailable",
-                    "the structural provider is unavailable",
-                    "continue without this structural operation",
-                )
+        except Exception:  # noqa: BLE001 - lifecycle transport boundary
             _LOGGER.exception("unexpected lifecycle operation failure")
             return encode_error(
                 "internal",

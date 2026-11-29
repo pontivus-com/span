@@ -188,8 +188,7 @@ def _parse_args(argv: list[str] | None = None) -> _argparse.Namespace:
         metavar="REPO_PATH",
         help=(
             "Register a repository at startup (repeatable; e.g. "
-            "--repo /path/to/repo). Provider-neutral locator; the shell "
-            "resolves the structural provider internally."
+            "--repo /path/to/repo). Plain repository root."
         ),
     )
     return parser.parse_args(argv)

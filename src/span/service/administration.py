@@ -125,7 +125,6 @@ def initialize_repository(
     canonical_root: str,
     store: LifecycleStorePort,
     evidence: EvidenceSource,
-    structural_status: str,
 ) -> m.InitializeRepositoryResult:
     """Bind one repository and its declared authority configuration.
 
@@ -155,7 +154,6 @@ def initialize_repository(
         canonical_root=canonical_root,
         schema_version=store.schema_version(),
         store_ready=True,
-        structural_status=structural_status,
         authority_seeds=seeds,
         authority_bindings=bindings,
         warnings=tuple(warnings),

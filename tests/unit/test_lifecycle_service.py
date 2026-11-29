@@ -210,7 +210,6 @@ class LifecycleServiceTest(unittest.TestCase):
         runtime = RepositoryRuntime(
             repository_id="repo-1",
             root="/repo/one",
-            structural=mock.Mock(),
             evidence=_CurrentEvidence(),
             store=self.store,
         )
@@ -243,13 +242,11 @@ class LifecycleServiceTest(unittest.TestCase):
         self.store.add_context_evidence("ctx-1", "obs-1")
 
     def _mcp_context(self):
-        from span.ports.structural import StructuralSource
         from span.shell.context import RepositoryRuntime, compose_context
 
         runtime = RepositoryRuntime(
             repository_id="repo-1",
             root="/repo/one",
-            structural=mock.Mock(spec=StructuralSource),
             evidence=_CurrentEvidence(),
             store=self.store,
         )

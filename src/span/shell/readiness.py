@@ -33,7 +33,6 @@ __all__ = [
     "probe_functional_pyramid_repository",
     "probe_governed_provenance",
     "probe_store",
-    "probe_structural",
 ]
 
 
@@ -1249,7 +1248,6 @@ def observe_repositories(
                 "locator": str(root),
                 "canonical_root": canonical_root,
                 "store": readiness,
-                "provider": probe_structural(data_dir, repository_id),
                 "functional_pyramid": facts,
             }
         )
@@ -1301,17 +1299,3 @@ def probe_functional_pyramid_repository(
             pending_setup=pending_setup,
         )[0]["functional_pyramid"],
     )
-
-
-def probe_structural(
-    data_dir: str | _pathlib.Path,
-    repository_id: str,
-) -> dict[str, object]:
-    """Report whether the provider cache directory exists (not its freshness)."""
-    artifact = _pathlib.Path(data_dir) / "structural" / repository_id
-    if artifact.is_dir():
-        return {"status": "present"}
-    return {
-        "status": "absent",
-        "action": "rerun installation to provision the structural indexer",
-    }

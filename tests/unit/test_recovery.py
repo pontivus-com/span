@@ -272,14 +272,13 @@ class RecoveryTests(unittest.TestCase):
 
 
 class GovernedRecoveryTests(unittest.TestCase):
-    def _fixture(self, root, *, existing=False, unrelated=False):
+    def _fixture(self, root, *, existing=False, unrelated=False, legacy=False):
         from span.shell.context import (
             create_empty_installation_store,
             create_empty_repository_store,
         )
         from span.shell.install import governed, governed_recovery
         from span.shell.install.constants import INSTALL_VERSION
-        from span.shell.install.indexer import indexer_pointer_payload
         from span.shell.install.preflight import validate_authority_files
         from span.shell.install.receipt import write_receipt
         from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
@@ -343,10 +342,17 @@ class GovernedRecoveryTests(unittest.TestCase):
         )
         requests = validate_authority_files((repo,), {}, governed.bindings_for(pending))
         backup = pathlib.Path(
-            governed_recovery.protect_setup(
-                data, prior, pending, requests, indexer_pointer_payload("/graft")
-            )
+            governed_recovery.protect_setup(data, prior, pending, requests)
         )
+        if legacy:
+            # Historical pending intent: reproduce its exact managed-file
+            # digest and preimage without enabling provider setup in production.
+            from span.shell.install.indexer import indexer_pointer_payload
+
+            pointer = indexer_pointer_payload("/graft")
+            pending["pointer_digest"] = hashlib.sha256(
+                (json.dumps(pointer, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            ).hexdigest()
         self.assertTrue(install.verify_backup(backup).ok)
         return data, repo, prior, pending, artifacts, requests, backup
 
@@ -364,7 +370,8 @@ class GovernedRecoveryTests(unittest.TestCase):
         governed.retain_pending(data, prior, pending, str(backup))
         if boundary < 1:
             return
-        write_indexer_pointer(data, "/graft")
+        if "pointer_digest" in pending:
+            write_indexer_pointer(data, "/graft")
         if boundary < 2:
             return
         governed.publish(pending, artifacts, bootstrap=False)
@@ -505,7 +512,9 @@ class GovernedRecoveryTests(unittest.TestCase):
                     self.subTest(existing=existing, target=target),
                     tempfile.TemporaryDirectory() as tmp,
                 ):
-                    fixture = self._fixture(pathlib.Path(tmp), existing=existing)
+                    fixture = self._fixture(
+                        pathlib.Path(tmp), existing=existing, legacy=target == "pointer"
+                    )
                     data, _, _, _, _, _, _ = fixture
                     self._publish(fixture, 5)
                     file_restore = governed_recovery._restore_file
@@ -593,7 +602,8 @@ class GovernedRecoveryTests(unittest.TestCase):
                     )
                     (repo / locator).write_text("independent modification")
                 receipt = (data / "install.json").read_bytes()
-                pointer = (data / "structural-indexer.json").read_bytes()
+                pointer_path = data / "structural-indexer.json"
+                pointer = pointer_path.read_bytes() if pointer_path.exists() else None
                 with self.assertRaisesRegex(
                     SystemExit, "governed recovery conflict"
                 ) as error:
@@ -602,7 +612,8 @@ class GovernedRecoveryTests(unittest.TestCase):
                 self.assertNotIn(".span/functional-pyramid/", str(error.exception))
                 self.assertEqual((data / "install.json").read_bytes(), receipt)
                 self.assertEqual(
-                    (data / "structural-indexer.json").read_bytes(), pointer
+                    pointer_path.read_bytes() if pointer_path.exists() else None,
+                    pointer,
                 )
 
     def test_unrelated_repository_is_not_restored_from_full_backup(self):
@@ -622,7 +633,6 @@ class GovernedRecoveryTests(unittest.TestCase):
 
     def test_owned_empty_store_can_resume_original_setup(self):
         from span.shell.install import governed, governed_recovery
-        from span.shell.install.indexer import indexer_pointer_payload
         from span.shell.install.receipt import read_receipt
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -638,9 +648,7 @@ class GovernedRecoveryTests(unittest.TestCase):
                 prior,
             )
             self.assertEqual(
-                governed_recovery.protect_setup(
-                    data, prior, pending, requests, indexer_pointer_payload("/graft")
-                ),
+                governed_recovery.protect_setup(data, prior, pending, requests),
                 str(backup),
             )
             self._restore(fixture)

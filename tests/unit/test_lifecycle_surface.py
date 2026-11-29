@@ -27,7 +27,6 @@ def _context():
     return ServiceContext(
         repository_id=REPO,
         root="/repo",
-        structural=mock.Mock(),
         evidence=mock.Mock(),
         store=mock.Mock(),
         lifecycle=mock.Mock(),

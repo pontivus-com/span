@@ -15,7 +15,6 @@ from dataclasses import dataclass as _dataclass
 
 from span.core import model as m
 from span.ports.functional_pyramid import FunctionalPyramidRepositoryRuntime
-from span.ports.structural import StructuralSource
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
 from span.shell.mcp import ServiceContext
 from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
@@ -31,7 +30,7 @@ from span.shell.sqlite_store.functional_pyramid import (
 )
 from span.shell.structural import (
     canonical_root_from_config,
-    structural_source_from_config,
+    repository_id_from_config,
 )
 from span.service.administration import initialize_repository
 from span.service.answer import AnswerService
@@ -68,7 +67,6 @@ class RepositoryRuntime:
 
     repository_id: str
     root: str
-    structural: StructuralSource
     evidence: FilesystemEvidenceSource
     store: LifecycleStore
 
@@ -116,15 +114,12 @@ def open_repository_runtime(
 ) -> RepositoryRuntime:
     """Open raw repository capabilities without composing semantic services."""
     data_root = _pathlib.Path(data_dir)
-    structural, repository_id = structural_source_from_config(
-        repository_locator, data_dir=data_root
-    )
+    repository_id = repository_id_from_config(repository_locator)
     root = canonical_root_from_config(repository_locator)
     store = _open_store(data_root, repository_id=repository_id, root=root)
     return RepositoryRuntime(
         repository_id=repository_id,
         root=root,
-        structural=structural,
         evidence=FilesystemEvidenceSource(repository_id, root),
         store=store,
     )
@@ -205,7 +200,6 @@ def compose_context(
     return ServiceContext(
         repository_id=repository_id,
         root=runtime.root,
-        structural=runtime.structural,
         evidence=evidence,
         store=store,
         lifecycle=lifecycle,
@@ -271,23 +265,8 @@ def provision_repository_runtime(
 ) -> tuple[RepositoryRuntime, m.InitializeRepositoryResult]:
     """Explicit setup, returning raw capabilities rather than partial services."""
     data_root = _pathlib.Path(data_dir)
-    structural, repository_id = structural_source_from_config(
-        request.repository_locator, data_dir=data_root
-    )
+    repository_id = repository_id_from_config(request.repository_locator)
     root = canonical_root_from_config(request.repository_locator)
-    currency = structural.ensure_current(repository_id)
-    from span.shell.structural.graft import GraftStructuralSource
-
-    has_index = (
-        structural.has_index()
-        if isinstance(structural, GraftStructuralSource)
-        else True
-    )
-    if not has_index:
-        raise ValueError(
-            f"structural indexer unavailable for {root!r}: {currency.state.value}; "
-            "rerun installation to provision the indexer, then retry setup"
-        )
     with store_use_ownership(data_root):
         repository_path = data_root / f"{repository_id}.db"
         if prepare_store is not None:
@@ -313,12 +292,10 @@ def provision_repository_runtime(
             canonical_root=root,
             store=store,
             evidence=evidence,
-            structural_status=f"index:{currency.state.value}",
         )
         runtime = RepositoryRuntime(
             repository_id=repository_id,
             root=root,
-            structural=structural,
             evidence=evidence,
             store=store,
         )

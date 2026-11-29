@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -90,10 +89,7 @@ class BindingTest(unittest.TestCase):
             (root / "README.md").write_text("# fixture\n", encoding="utf-8")
             data = Path(tmp) / "data"
 
-            graft_binary = shutil.which("graft")
-            if graft_binary is None:
-                self.skipTest("structural indexer is not available")
-            with mock.patch.dict("os.environ", {"SPAN_GRAFT_BIN": graft_binary}):
+            with mock.patch.dict("os.environ", {"SPAN_GRAFT_BIN": "/missing"}):
                 runtime, result = provision_repository_runtime(
                     data,
                     m.InitializeRepositoryRequest(
@@ -105,6 +101,7 @@ class BindingTest(unittest.TestCase):
                 self.assertEqual(result.repository_id, "repo")
                 self.assertEqual(result.schema_version, SCHEMA_VERSION)
                 self.assertTrue(result.store_ready)
+                self.assertFalse((data / "structural").exists())
                 self.assertEqual(
                     runtime.store.require_repository("repo"),
                     str(root.resolve()),

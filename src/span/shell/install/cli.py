@@ -48,11 +48,7 @@ from span.shell.install.hosts import (
     wire_claude_hooks,
     wire_codex_hooks,
 )
-from span.shell.install.indexer import (
-    check_prereqs,
-    ensure_structural_indexer,
-    write_indexer_pointer,
-)
+from span.shell.install.indexer import check_prereqs
 from span.shell.install.paths import (
     distribution_version,
     expected_span_command,
@@ -123,7 +119,6 @@ class _RuntimeState:
     initializations: tuple[m.InitializeRepositoryResult, ...]
     preflight: dict[str, object]
     venv_python: Path
-    indexer_pointer: dict[str, object] | None
     source_venv_sync: dict[str, object]
     data_backup: str | None
     post_install_verified: str | None
@@ -373,7 +368,6 @@ def _initialize_repositories(
         provision_repository_runtime,
     )
     from span.shell.structural import repository_id_from_config
-    from span.shell.structural.graft import GraftUnavailableError
 
     results: list[m.InitializeRepositoryResult] = []
     for request in requests:
@@ -390,7 +384,7 @@ def _initialize_repositories(
                 )
             else:
                 runtime, result = provision_repository_runtime(env.data_dir, request)
-        except (OSError, ValueError, GraftUnavailableError) as exc:
+        except (OSError, ValueError) as exc:
             raise administrative_failure(
                 exc,
                 action=f"Repository initialization failed for {repository_id!r}; check repository access and configuration before retrying.",
@@ -498,24 +492,18 @@ def _provision_runtime(
         raise SystemExit(
             "The requested Span build cannot be verified. Use a known source revision or verified distribution."
         )
-    venv_python = ensure_venv(env.venv_dir, dry_run=env.dry)
-    indexer_binary = ensure_structural_indexer(env.venv_dir, dry_run=env.dry)
     data_backup = None
     if pending is not None and not env.dry:
         from span.shell.install.governed_recovery import protect_setup
-        from span.shell.install.indexer import indexer_pointer_payload
 
         data_backup = protect_setup(
             env.data_dir,
             prior,
             pending,
             requests,
-            indexer_pointer_payload(indexer_binary),
         )
         governed.retain_pending(env.data_dir, prior, pending, data_backup)
-    indexer_pointer = write_indexer_pointer(
-        env.data_dir, indexer_binary, dry_run=env.dry
-    )
+    venv_python = ensure_venv(env.venv_dir, dry_run=env.dry)
     source_venv_sync, data_backup, post_install_verified = _sync_runtime_distribution(
         env, venv_python, data_backup=data_backup, expected_identity=expected_identity
     )
@@ -536,7 +524,6 @@ def _provision_runtime(
         initializations=initializations,
         preflight=preflight,
         venv_python=venv_python,
-        indexer_pointer=indexer_pointer,
         source_venv_sync=source_venv_sync,
         data_backup=data_backup,
         post_install_verified=post_install_verified,
@@ -921,12 +908,6 @@ def _build_receipt(
         "verify": report,
         "host_registration": host_registration,
         "target_census": state.target_census,
-        "structural_indexer": {
-            # Neutral summary only: the managed binary path is internal
-            # state and never part of the operator-facing receipt.
-            "managed": bool(state.indexer_pointer),
-            "version": (state.indexer_pointer or {}).get("version"),
-        },
         "source_venv_sync": state.source_venv_sync,
         "post_install_verified": state.post_install_verified,
         "data_backup": state.data_backup,
@@ -936,7 +917,6 @@ def _build_receipt(
                 "canonical_root": result.canonical_root,
                 "schema_version": result.schema_version,
                 "store_ready": result.store_ready,
-                "structural_status": result.structural_status,
                 "authority_seed_count": len(result.authority_seeds),
                 "authority_binding_count": len(result.authority_bindings),
                 "warnings": list(result.warnings),
@@ -1047,6 +1027,9 @@ def _execute(env: _Environment) -> None:
                 "The requested Span build changed or could not be verified. Reinstall the intended revision."
             )
     receipt = _build_receipt(env, state, host_registration, report)
+    # Retain pre-existing ownership evidence until authorized legacy retirement.
+    if "structural_indexer" in prior:
+        receipt["structural_indexer"] = prior["structural_indexer"]
     if not env.dry:
         governed.finalize(receipt, prior, pending)
         from span.shell.install_verify import project_final_receipt

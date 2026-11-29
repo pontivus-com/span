@@ -254,7 +254,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 runtime = SimpleNamespace(
                     repository_id=repository_id,
                     root=request.repository_locator,
-                    structural=None,
                     evidence=None,
                     store=mock.Mock(),
                 )
@@ -265,7 +264,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                     ),
                     schema_version=14,
                     store_ready=True,
-                    structural_status="index:CURRENT",
                 )
                 return runtime, result
 
@@ -277,12 +275,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 mock.patch.object(
                     cli, "ensure_venv", return_value=venv_dir / "bin" / "python"
                 ),
-                mock.patch.object(
-                    cli,
-                    "ensure_structural_indexer",
-                    return_value=str(root / "graft"),
-                ),
-                mock.patch.object(cli, "write_indexer_pointer", return_value={}),
                 mock.patch.object(cli, "install_mode", return_value="checkout"),
                 mock.patch.object(
                     cli,
@@ -494,7 +486,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 runtime = SimpleNamespace(
                     repository_id=repository_id,
                     root=request.repository_locator,
-                    structural=None,
                     evidence=None,
                     store=mock.Mock(),
                 )
@@ -505,7 +496,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                     ),
                     schema_version=14,
                     store_ready=True,
-                    structural_status="index:CURRENT",
                     authority_seeds=request.authority_seeds or (),
                     authority_bindings=request.authority_bindings or (),
                 )
@@ -530,12 +520,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 mock.patch.object(
                     cli, "ensure_venv", return_value=venv_dir / "bin" / "python"
                 ),
-                mock.patch.object(
-                    cli,
-                    "ensure_structural_indexer",
-                    return_value=str(root / "graft"),
-                ),
-                mock.patch.object(cli, "write_indexer_pointer", return_value={}),
                 mock.patch.object(cli, "install_mode", return_value="checkout"),
                 mock.patch.object(
                     cli,
@@ -634,7 +618,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                         "canonical_root": str(repo_a.resolve()),
                         "schema_version": 14,
                         "store_ready": True,
-                        "structural_status": "index:CURRENT",
                         "authority_seed_count": 0,
                         "authority_binding_count": 0,
                         "warnings": [],
@@ -644,7 +627,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                         "canonical_root": str(repo_b.resolve()),
                         "schema_version": 14,
                         "store_ready": True,
-                        "structural_status": "index:CURRENT",
                         "authority_seed_count": 0,
                         "authority_binding_count": 1,
                         "warnings": [],
@@ -667,12 +649,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 mock.patch.object(
                     cli, "ensure_venv", return_value=venv_dir / "bin" / "python"
                 ),
-                mock.patch.object(
-                    cli,
-                    "ensure_structural_indexer",
-                    return_value=str(root / "graft"),
-                ),
-                mock.patch.object(cli, "write_indexer_pointer", return_value={}),
                 mock.patch.object(cli, "install_mode", return_value="checkout"),
                 mock.patch.object(
                     cli,
@@ -734,12 +710,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                     "ensure_venv",
                     return_value=root / "venv" / "bin" / "python",
                 ),
-                mock.patch.object(
-                    cli,
-                    "ensure_structural_indexer",
-                    return_value=str(root / "graft"),
-                ),
-                mock.patch.object(cli, "write_indexer_pointer", return_value={}),
                 mock.patch.object(cli, "install_mode", return_value="checkout"),
                 mock.patch.object(
                     cli,

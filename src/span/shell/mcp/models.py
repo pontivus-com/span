@@ -7,7 +7,6 @@ import dataclasses as _dataclasses
 from span.core import model as m
 from span.ports.evidence import EvidenceSource
 from span.ports.lifecycle import LifecycleStorePort
-from span.ports.structural import StructuralSource
 from span.service.evidence import EvidenceService
 from span.service.lifecycle import LifecycleService
 from span.service.support import SupportService
@@ -24,7 +23,6 @@ class ServiceContext:
 
     repository_id: str
     root: str
-    structural: StructuralSource
     evidence: EvidenceSource
     store: LifecycleStorePort
     lifecycle: LifecycleService

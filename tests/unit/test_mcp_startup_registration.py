@@ -29,11 +29,6 @@ from span.shell.sqlite_store.functional_pyramid import (
     functional_pyramid_installation_path,
 )
 from span.shell.sqlite_store.lifecycle import LifecycleStore
-from span.shell.structural.memory import (
-    InMemoryFile,
-    InMemoryStructuralSource,
-    InMemorySubject,
-)
 
 REPO = "startup-svc"
 FILES = {
@@ -66,15 +61,9 @@ def _open(tmp: str) -> tuple[pathlib.Path, ServiceContext]:
     data.mkdir()
     store = LifecycleStore(data / f"{REPO}.db", retention=DEFAULT_LIFECYCLE_RETENTION)
     store.register_repository(REPO, str(root.resolve()))
-    structural = InMemoryStructuralSource(
-        REPO,
-        tuple(InMemoryFile(path, body) for path, body in FILES.items()),
-        (InMemorySubject("src/tools.py", m.SubjectKind.COMPONENT, "tools"),),
-    )
     runtime = RepositoryRuntime(
         repository_id=REPO,
         root=str(root.resolve()),
-        structural=structural,
         evidence=FilesystemEvidenceSource(REPO, root),
         store=store,
     )

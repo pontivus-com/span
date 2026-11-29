@@ -239,11 +239,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="append",
         default=[],
         metavar="TARGET_DIR",
-        help=(
-            "Target repository root (repeatable). Provisioning builds "
-            "the structural index into Span's data directory when "
-            "needed (no --deep, no credentials, no target writes)."
-        ),
+        help="Target repository root (repeatable). Setup binds the canonical root.",
     )
     parser.add_argument(
         "--data-dir",

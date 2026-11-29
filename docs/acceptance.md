@@ -34,10 +34,23 @@ The next serial increment introduces a failure-before probe into the real
 installed document-only governed initialization/recovery journey (F6,
 P2, TD §§9.2/17.2): successful setup and recovery must not create
 a managed structural cache or indexer pointer in the fresh data directory.
-The probe requires exact-head CI evidence before the provider-retirement
-correction. Its expected failure is not yet an observed test result.
-No actual adopter artifacts are touched; S-DOC-01 and all outstanding
-implementation and release gates retain their existing dispositions.
+At probe commit `cf96becb94275d4a3c3a9f55e261e476da22f1e4`,
+[CI run 46218875677](https://github.com/pontivus-com/span/actions/runs/46218875677)
+confirmed both forbidden artifacts were created (test job 141208964168,
+build job 141208964357). Diff hygiene, Ruff/Black, zero-error typing and
+build passed; pytest reported 2 failed, 1077 passed, 1 skipped, 253 subtests
+passed. Plugin notices and coverage upload were skipped. The two failures
+are the new installed governed initialization regression assertions.
+This is failure-before evidence, not acceptance.
+
+The active runtime/installer correction removes provider construction,
+provisioning, pointer publication, artificial status and readiness fields.
+New governed pending setup no longer claims the pointer as a planned write;
+verified legacy pointer preimages remain recoverable under the original
+pending intent. Existing provider ownership evidence is retained for the
+separately governed retirement. No actual adopter artifacts are touched;
+S-DOC-01 and all outstanding implementation and release gates remain open.
+This increment requires its own exact-head CI; no result is inferred.
 
 ### Current public-boundary implementation candidate (2026-11-28)
 

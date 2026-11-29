@@ -23,7 +23,6 @@ from span.shell.readiness import (
     probe_functional_pyramid_repository,
     probe_governed_provenance,
     probe_store,
-    probe_structural,
 )
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
@@ -81,14 +80,6 @@ class StoreProbeTest(unittest.TestCase):
             self.assertTrue(readiness.ready)
             self.assertEqual(readiness.expected_version, 16)
             self.assertEqual(readiness.bound_root, str(root.resolve()))
-
-    def test_provider_probe_reports_presence(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            data = pathlib.Path(tmp) / "data"
-            data.mkdir()
-            self.assertEqual(probe_structural(data, "repo")["status"], "absent")
-            (data / "structural" / "repo").mkdir(parents=True)
-            self.assertEqual(probe_structural(data, "repo")["status"], "present")
 
     def test_functional_pyramid_probe_treats_bootstrap_as_optional(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -475,6 +466,8 @@ class InstallVerifyTest(unittest.TestCase):
                 install_verify.main(["--data-dir", str(data), "--repo", str(root)])
             payload = json.loads(stream.getvalue())
             self.assertTrue(payload["repos"][0]["store"]["ready"])
+            self.assertNotIn("provider", payload["repos"][0])
+            self.assertFalse((data / "structural").exists())
             self.assertEqual(payload["repos"][0]["store"]["schema_version"], 16)
 
 
