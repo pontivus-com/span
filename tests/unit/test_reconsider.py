@@ -336,9 +336,7 @@ class ReconsiderServiceTest(unittest.TestCase):
             # The final owner observation occurs with the repository and
             # installation write locks held. A competing writer cannot enter.
             for path in (self.store.path, installation.path):
-                with contextlib.closing(
-                    sqlite3.connect(path, timeout=0)
-                ) as competitor:
+                with contextlib.closing(sqlite3.connect(path, timeout=0)) as competitor:
                     with self.assertRaisesRegex(
                         sqlite3.OperationalError, "locked", msg=str(path)
                     ):
