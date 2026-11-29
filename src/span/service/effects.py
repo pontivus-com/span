@@ -48,8 +48,11 @@ class DependencyEffectService:
         clock: _typing.Callable[[], _datetime.datetime] | None = None,
         new_context_id: _typing.Callable[[], str] | None = None,
         context_issuer: _ReestablishmentContextIssuer | None = None,
+        store_for_repository: _typing.Callable[[str], LifecycleStorePort] | None = None,
     ) -> None:
-        self._repository_runtime = repository_runtime
+        self._store_lookup = store_for_repository or (
+            lambda repo: repository_runtime(repo).store
+        )
         self._registered_repository_ids = registered_repository_ids
         self._support_for_repository = support_for_repository
         self._functional_route_impacts = functional_route_impacts
@@ -58,7 +61,7 @@ class DependencyEffectService:
         self._context_issuer = context_issuer or self._issue_reestablishment_context
 
     def _store_for_repository(self, repository_id: str) -> LifecycleStorePort:
-        return self._repository_runtime(repository_id).store
+        return self._store_lookup(repository_id)
 
     def _repository_for_ref(self, ref: m.ConclusionRevisionRef) -> str:
         owners = [
@@ -452,41 +455,28 @@ class DependencyEffectService:
                 "premise depends on a conclusion whose governing support changed",
             )
         per_ref = _support_rules.dependency_change_reasons(roots, indirect)
-        affected: dict[m.SurfaceKey, set[m.ConclusionRevisionRef]] = {}
-        for ref, causes in per_ref.items():
-            surface = self._surface_of(ref)
-            reasons.setdefault(surface, set()).update(causes)
-            affected.setdefault(surface, set()).add(ref)
-
-        ordered = containment.order_surfaces(reasons)
         current_versions: dict[str, m.UnderstandingVersion] = {}
+        accepted = self._select_current_effects(per_ref, reasons, current_versions)
         changed_surfaces: list[m.ChangedSurface] = []
-        accepted: list[m.AcceptedDependencyEffect] = []
-        for surface in ordered:
-            conclusions: list[m.ChangedConclusion] = []
-            for ref in sorted(
-                affected.get(surface, ()),
-                key=lambda value: value.sort_key,
-            ):
-                conclusion = self._changed_conclusion(
-                    ref,
-                    per_ref[ref],
+        by_surface: dict[m.SurfaceKey, list[m.AcceptedDependencyEffect]] = {}
+        for effect in accepted.effects:
+            by_surface.setdefault(effect.surface, []).append(effect)
+        for surface in containment.order_surfaces(reasons):
+            conclusions = tuple(
+                self._changed_conclusion(
+                    effect,
                     current_versions,
-                    forced_reassessment.get(ref),
+                    forced_reassessment.get(effect.ref),
                 )
-                if conclusion is None:
-                    continue
-                conclusions.append(conclusion)
-                accepted.append(
-                    m.AcceptedDependencyEffect(surface, ref, conclusion.reasons)
-                )
+                for effect in by_surface.get(surface, ())
+            )
             changed_surfaces.append(
                 m.ChangedSurface(
                     surface=surface,
                     reasons=tuple(
                         sorted(reasons[surface], key=lambda item: item.value)
                     ),
-                    conclusions=tuple(conclusions),
+                    conclusions=conclusions,
                 )
             )
 
@@ -499,19 +489,54 @@ class DependencyEffectService:
         return (
             projection,
             contexts,
-            m.AcceptedDependencyEffects(tuple(accepted)),
+            accepted,
+        )
+
+    def recording_effects(
+        self, invalidated: frozenset[m.ConclusionRevisionRef]
+    ) -> m.AcceptedDependencyEffects:
+        """Select complete premise effects of a staged ordinary transition."""
+        indirect, _ = self._premise_closure(set(invalidated), set())
+        return self._select_current_effects(
+            _support_rules.dependency_change_reasons(set(), indirect), {}, {}
+        )
+
+    def _select_current_effects(
+        self,
+        per_ref: dict[m.ConclusionRevisionRef, set[m.ChangeReason]],
+        reasons: dict[m.SurfaceKey, set[m.ChangeReason]],
+        current_versions: dict[str, m.UnderstandingVersion],
+    ) -> m.AcceptedDependencyEffects:
+        """Share exact membership and reason ordering across every effect root."""
+        affected: dict[m.SurfaceKey, list[m.AcceptedDependencyEffect]] = {}
+        for ref, causes in per_ref.items():
+            surface = self._surface_of(ref)
+            reasons.setdefault(surface, set()).update(causes)
+            version = self._current_version(ref, current_versions)
+            if ref in version.conclusions:
+                affected.setdefault(surface, []).append(
+                    m.AcceptedDependencyEffect(
+                        surface, ref, tuple(sorted(causes, key=lambda item: item.value))
+                    )
+                )
+        return m.AcceptedDependencyEffects(
+            tuple(
+                effect
+                for surface in containment.order_surfaces(reasons)
+                for effect in sorted(
+                    affected.get(surface, ()), key=lambda item: item.ref.sort_key
+                )
+            )
         )
 
     def _changed_conclusion(
         self,
-        ref: m.ConclusionRevisionRef,
-        reasons: set[m.ChangeReason],
+        effect: m.AcceptedDependencyEffect,
         current_versions: dict[str, m.UnderstandingVersion],
         forced_reason: str | None,
-    ) -> m.ChangedConclusion | None:
+    ) -> m.ChangedConclusion:
+        ref = effect.ref
         version = self._current_version(ref, current_versions)
-        if ref not in version.conclusions:
-            return None
         support = (
             self._forced_reassessment(forced_reason)
             if forced_reason is not None
@@ -520,7 +545,7 @@ class DependencyEffectService:
         return m.ChangedConclusion(
             ref=ref,
             expected_version=version.version,
-            reasons=tuple(sorted(reasons, key=lambda item: item.value)),
+            reasons=effect.reasons,
             support=support,
         )
 

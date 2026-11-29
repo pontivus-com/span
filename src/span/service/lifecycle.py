@@ -32,6 +32,7 @@ from span.core.recording import (
 )
 from span.core.rejection import Rejection, RejectionCauseKind, SurfaceConflict
 from span.core.schema import record_wire as _rw
+from span.ports.functional_pyramid import FunctionalPyramidStateTransaction
 from span.ports.lifecycle import LifecycleAuthorityResolver, LifecycleStorePort
 from span.service.bounds import (
     DEFAULT_SERVICE_BOUNDS_POLICY,
@@ -172,6 +173,18 @@ class LifecycleService:
         new_context_id: _typing.Callable[[], str] | None = None,
         functional_pyramid_route: _FunctionalPyramidRouteLookup | None = None,
         effects: DependencyEffectService | None = None,
+        semantic_transaction: (
+            _typing.Callable[
+                [], _typing.ContextManager[FunctionalPyramidStateTransaction]
+            ]
+            | None
+        ) = None,
+        transaction_effects: (
+            _typing.Callable[
+                [FunctionalPyramidStateTransaction], DependencyEffectService
+            ]
+            | None
+        ) = None,
         policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
     ) -> None:
         self._store = store
@@ -182,6 +195,8 @@ class LifecycleService:
         self._new_context_id = new_context_id or server_context_id
         self._functional_pyramid_route = functional_pyramid_route
         self._effects = effects
+        self._semantic_transaction = semantic_transaction
+        self._transaction_effects = transaction_effects
         self._policy = policy
 
     # -- context issuance --------------------------------------------------
@@ -463,7 +478,7 @@ class LifecycleService:
             governed = self._derive_normative_governance(command)
             if isinstance(governed, m.Unavailable):
                 return governed
-            receipt = self._store.record_understanding(
+            receipt = self._accept_understanding(
                 governed,
                 understanding_id=understanding_identity(governed.identity),
                 content_digest=digest,
@@ -490,11 +505,50 @@ class LifecycleService:
                 and self._support.evaluate_revision(ref).state is m.SupportState.CURRENT
             )
             return self.qualify_understanding(
-                self._store.record_understanding(
+                self._accept_understanding(
                     governed, content_digest=digest, current_confirmations=current
                 )
             )
         raise RecordingValidationError("record did not produce a command")
+
+    def _accept_understanding(
+        self,
+        command: m.CreateUnderstandingCommand | m.UpdateUnderstandingCommand,
+        *,
+        understanding_id: m.UnderstandingId | None = None,
+        content_digest: m.ContentDigest,
+        current_confirmations: frozenset[m.ConclusionRevisionRef] = frozenset(),
+    ) -> m.RecordReceipt:
+        """Accept one transition only after complete transaction-bound effects."""
+        if self._semantic_transaction is None:
+            return self._store.record_understanding(
+                command,
+                understanding_id=understanding_id,
+                content_digest=content_digest,
+                current_confirmations=current_confirmations,
+            )
+        if self._transaction_effects is None:
+            raise RuntimeError("transaction-bound effect service is required")
+        with self._semantic_transaction() as transaction:
+            store = transaction.repository_store(command.identity.repository_id)
+            staged = store.stage_understanding(
+                command,
+                understanding_id=understanding_id,
+                content_digest=content_digest,
+                current_confirmations=current_confirmations,
+            )
+            try:
+                roots = next(staged)
+                if isinstance(roots, m.RecordReceipt):
+                    return roots
+                dependencies = self._transaction_effects(transaction).recording_effects(
+                    roots
+                )
+                accepted = staged.send(dependencies)
+                assert isinstance(accepted, m.RecordReceipt)
+                return accepted
+            finally:
+                staged.close()
 
     def _governance_support(
         self,

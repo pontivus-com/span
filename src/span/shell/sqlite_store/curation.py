@@ -45,11 +45,12 @@ def find_curation(
     ref: m.ConclusionRevisionRef,
     *,
     as_of_version: m.UnderstandingVersionNumber | None = None,
+    schema: str = "main",
 ) -> m.CurationDisposition | None:
     statement = (
         "SELECT understanding_id, conclusion_id, revision,"
         " accepted_in_version, origin, inherited_from_revision, canonical_json"
-        " FROM conclusion_curations"
+        f" FROM {schema}.conclusion_curations"
         " WHERE understanding_id=? AND conclusion_id=? AND revision=?"
     )
     parameters: list[object] = [
@@ -69,11 +70,12 @@ def get_curations(
     understanding_id: str,
     *,
     as_of_version: m.UnderstandingVersionNumber | None = None,
+    schema: str = "main",
 ) -> tuple[m.CurationDisposition, ...]:
     statement = (
         "SELECT understanding_id, conclusion_id, revision,"
         " accepted_in_version, origin, inherited_from_revision, canonical_json"
-        " FROM conclusion_curations WHERE understanding_id=?"
+        f" FROM {schema}.conclusion_curations WHERE understanding_id=?"
     )
     parameters: list[object] = [understanding_id]
     if as_of_version is not None:
@@ -89,16 +91,17 @@ def pending_curation_candidates(
     repository_id: str,
     *,
     after: m.ConclusionRevisionRef | None = None,
+    schema: str = "main",
 ) -> tuple[m.PendingCurationItem, ...]:
     """Return current-membership uncurated candidates in exact key order."""
     statement = (
         "SELECT u.understanding_id, u.current_version, u.surface_kind,"
         " u.surface_locator, u.question, m.conclusion_id, m.revision"
-        " FROM understandings u"
-        " JOIN understanding_membership m"
+        f" FROM {schema}.understandings u"
+        f" JOIN {schema}.understanding_membership m"
         " ON m.understanding_id=u.understanding_id"
         " AND m.version=u.current_version"
-        " LEFT JOIN conclusion_curations cc"
+        f" LEFT JOIN {schema}.conclusion_curations cc"
         " ON cc.understanding_id=m.understanding_id"
         " AND cc.conclusion_id=m.conclusion_id"
         " AND cc.revision=m.revision"

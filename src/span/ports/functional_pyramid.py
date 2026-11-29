@@ -82,6 +82,10 @@ class FunctionalPyramidStateTransaction(_typing.Protocol):
 
     def receipt(self, request_id: m.RequestId) -> m.FunctionalPyramidReceipt | None: ...
 
+    def repository_store(self, repository_id: str) -> LifecycleStorePort:
+        """Canonical repository operations bound to this exact transaction."""
+        ...
+
     def retained_receipts(
         self,
     ) -> tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, ...]: ...

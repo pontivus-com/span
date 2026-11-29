@@ -31,7 +31,7 @@ from span.ports.functional_pyramid import (
     FunctionalPyramidStatePort,
     FunctionalPyramidStateTransaction,
 )
-from span.ports.lifecycle import LifecycleAuthorityResolver
+from span.ports.lifecycle import LifecycleAuthorityResolver, LifecycleStorePort
 from span.service.bounds import (
     DEFAULT_SERVICE_BOUNDS_POLICY,
     require_acceptance_capacity,
@@ -337,7 +337,7 @@ class FunctionalPyramidService:
                 for repository_id in repositories
                 if transaction.active_pyramid_id(repository_id) is not None
             )
-            effects = self._effect_service(transaction)
+            effects = self.transaction_effects(transaction)
             approved: list[
                 tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime]
             ] = []
@@ -346,7 +346,7 @@ class FunctionalPyramidService:
                 if isinstance(receipt, m.RecordReceipt) and isinstance(
                     receipt.accepted_effect, m.AcceptedChallengeOpeningEffect
                 ):
-                    owner = self._runtime(receipt.key.repository_id).store
+                    owner = transaction.repository_store(receipt.key.repository_id)
                     try:
                         challenge = owner.get_challenge(
                             receipt.accepted_effect.challenge_id.value
@@ -417,14 +417,21 @@ class FunctionalPyramidService:
             )
         return self._repository_runtime(repository_id)
 
-    def _support_for_repository(self, repository_id: str) -> SupportService:
+    def _support_for_repository(
+        self,
+        repository_id: str,
+        *,
+        store_for_repository: _typing.Callable[[str], LifecycleStorePort],
+    ) -> SupportService:
         runtime = self._runtime(repository_id)
+        store = store_for_repository(repository_id)
         return SupportService(
-            store=runtime.store,
+            store=store,
             evidence=runtime.evidence,
-            authority=runtime.store,
+            authority=store,
             functional_route_resolver=self.support_route,
             repository_runtime=self._runtime,
+            store_for_repository=store_for_repository,
         )
 
     def _active_participation(self, selector: m.FunctionalPyramidSelector) -> tuple[
@@ -1437,7 +1444,15 @@ class FunctionalPyramidService:
         with self._require_state().transaction(paths) as transaction:
             return self._project_receipt(transaction, receipt)
 
-    def _effect_service(
+    def semantic_transaction(
+        self,
+    ) -> _typing.ContextManager[FunctionalPyramidStateTransaction]:
+        """Reserve the installation and all registered owners for exact effects."""
+        return self._require_state().transaction(
+            self._attached_paths(self.registered_repository_ids())
+        )
+
+    def transaction_effects(
         self,
         transaction: FunctionalPyramidStateTransaction,
     ) -> DependencyEffectService:
@@ -1448,9 +1463,8 @@ class FunctionalPyramidService:
             source_observation_ids: tuple[str, ...],
             discovery_observation_ids: tuple[str, ...],
         ) -> m.InvestigationContextRef:
-            runtime = self._runtime(repository_id)
             context = build_context(
-                retention=runtime.store.retention,
+                retention=transaction.repository_store(repository_id).retention,
                 binding=binding,
                 repository_id=repository_id,
                 request_id=m.RequestId(f"effects:{context_id}"),
@@ -1470,7 +1484,10 @@ class FunctionalPyramidService:
         return DependencyEffectService(
             repository_runtime=self._runtime,
             registered_repository_ids=lambda: tuple(sorted(self._registered())),
-            support_for_repository=self._support_for_repository,
+            support_for_repository=lambda repo: self._support_for_repository(
+                repo, store_for_repository=transaction.repository_store
+            ),
+            store_for_repository=transaction.repository_store,
             functional_route_impacts=self.changed_route_identities,
             clock=self._clock,
             new_context_id=self._new_context_id,
@@ -1488,7 +1505,7 @@ class FunctionalPyramidService:
             return accepted_detail_unavailable(receipt)
         if not receipt.dependency_effects.effects:
             return self._recorded(receipt, (), ())
-        surfaces, contexts = self._effect_service(transaction).retained_effects(
+        surfaces, contexts = self.transaction_effects(transaction).retained_effects(
             receipt.dependency_effects,
             required_governance=frozenset(
                 effect.surface.repository_id
@@ -1616,7 +1633,7 @@ class FunctionalPyramidService:
                     pyramid_id,
                     tuple(member.repository_id for member in old_members),
                 )
-        return self._effect_service(transaction).functional_pyramid_change(
+        return self.transaction_effects(transaction).functional_pyramid_change(
             changed_route_identities=route_ids,
             changed_authority_refs=changed_authority_refs,
             forced_reassessment_refs=forced_refs,

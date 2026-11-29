@@ -11,12 +11,16 @@ __all__ = ["premise_dependents", "support_dependents"]
 
 
 def support_dependents(
-    connection: _sqlite3.Connection, dependency_kind: str, dependency_ref: str
+    connection: _sqlite3.Connection,
+    dependency_kind: str,
+    dependency_ref: str,
+    *,
+    schema: str = "main",
 ) -> tuple[_m.ConclusionRevisionRef, ...]:
     """Read exact indexed edges; never classify their semantic currency."""
     rows = connection.execute(
         "SELECT understanding_id, conclusion_id, revision"
-        " FROM support_dependencies"
+        f" FROM {schema}.support_dependencies"
         " WHERE dependency_kind=? AND dependency_ref=?"
         " ORDER BY understanding_id, conclusion_id, revision",
         (dependency_kind, dependency_ref),
@@ -34,13 +38,15 @@ def support_dependents(
 def premise_dependents(
     connection: _sqlite3.Connection,
     invalidated: set[_m.ConclusionRevisionRef],
+    *,
+    schema: str = "main",
 ) -> tuple[_m.ConclusionRevisionRef, ...]:
     """Supply retained edges in the existing transaction, including historical ones."""
     traversal = _support_rules.premise_closure(invalidated, set())
     position = next(traversal)
     while isinstance(position, _m.ConclusionRevisionRef):
         position = traversal.send(
-            support_dependents(connection, "PREMISE", position.label)
+            support_dependents(connection, "PREMISE", position.label, schema=schema)
         )
     indirect, _ = position
     return tuple(sorted(indirect, key=lambda ref: ref.sort_key))

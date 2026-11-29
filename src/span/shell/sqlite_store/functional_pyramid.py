@@ -20,6 +20,7 @@ from span.shell.sqlite_store.contexts import (
     add_context_evidence_row,
     insert_context_row,
 )
+from span.shell.sqlite_store.lifecycle import LifecycleStore
 from span.shell.sqlite_store.schema import SCHEMA_VERSION as REPOSITORY_SCHEMA_VERSION
 from span.shell.sqlite_store.transactions import immediate_transaction
 
@@ -363,9 +364,14 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
         self,
         connection: _sqlite3.Connection,
         aliases: tuple[tuple[str, str], ...],
+        *,
+        retention: m.LifecycleRetention,
+        clock: _typing.Callable[[], _datetime.datetime],
     ) -> None:
         self._connection = connection
         self._aliases = aliases
+        self._retention = retention
+        self._clock = clock
 
     def _schema(self, repository_id: str) -> str:
         for current, alias in self._aliases:
@@ -373,6 +379,14 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
                 return alias
         raise FunctionalPyramidInstallationStoreError(
             f"repository is not attached to this pyramid transaction: {repository_id}"
+        )
+
+    def repository_store(self, repository_id: str) -> LifecycleStore:
+        return LifecycleStore.transaction_bound(
+            self._connection,
+            self._schema(repository_id),
+            retention=self._retention,
+            clock=self._clock,
         )
 
     def retained_receipts(
@@ -899,6 +913,8 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
                 yield FunctionalPyramidInstallationTransaction(
                     self._connection,
                     tuple(aliases),
+                    retention=self.retention,
+                    clock=self._clock,
                 )
         except _sqlite3.Error as exc:
             raise FunctionalPyramidInstallationStoreError(

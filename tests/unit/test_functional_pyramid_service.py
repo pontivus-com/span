@@ -169,6 +169,10 @@ class _State:
         self.transaction_paths: list[tuple[tuple[str, str], ...]] = []
         self.selections: dict[str, m.DeliverySelection] = {}
         self.cursors: dict[str, tuple[str, m.DeliveryPosition]] = {}
+        self.repository_stores: dict[str, mock.Mock] = {}
+
+    def repository_store(self, repository_id: str):
+        return self.repository_stores[repository_id]
 
     def load_delivery_cursor(self, cursor_id):
         bound = self.cursors.get(cursor_id)
@@ -269,7 +273,7 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
     def setUp(self) -> None:
         self.declarations = _Declarations()
         self.state = _State()
-        self.runtime_stores: dict[str, mock.Mock] = {}
+        self.runtime_stores = self.state.repository_stores
         self.runtimes: dict[str, mock.Mock] = {}
         for repository_id in ("repo-a", "repo-b"):
             store = mock.Mock()

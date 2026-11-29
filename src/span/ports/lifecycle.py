@@ -344,6 +344,21 @@ class LifecycleStorePort(_typing.Protocol):
         """Accept one understanding create/update atomically."""
         ...
 
+    def stage_understanding(
+        self,
+        command: m.CreateUnderstandingCommand | m.UpdateUnderstandingCommand,
+        *,
+        understanding_id: m.UnderstandingId | None = None,
+        content_digest: m.ContentDigest | None = None,
+        current_confirmations: frozenset[m.ConclusionRevisionRef] = frozenset(),
+    ) -> _typing.Generator[
+        frozenset[m.ConclusionRevisionRef] | m.RecordReceipt,
+        m.AcceptedDependencyEffects,
+        None,
+    ]:
+        """Stage under the caller-owned transaction, then accept complete effects."""
+        ...
+
     def record_verification(
         self,
         command: m.RecordVerificationCommand,

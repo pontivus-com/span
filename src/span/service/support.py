@@ -56,7 +56,9 @@ class SupportService:
         repository_runtime: (
             _typing.Callable[[str], FunctionalPyramidRepositoryRuntime] | None
         ) = None,
+        store_for_repository: _typing.Callable[[str], LifecycleStorePort] | None = None,
     ) -> None:
+        self._store_for_repository = store_for_repository
         self._store = store
         self._evidence = evidence
         self._authority = authority
@@ -425,7 +427,10 @@ class SupportService:
         evidence = self._evidence
         if self._repository_runtime is not None:
             runtime = self._repository_runtime(reference.repository_id)
-            authority = runtime.store
+            authority = (
+                runtime.store if self._store_for_repository is None
+                else self._store_for_repository(reference.repository_id)
+            )
             evidence = runtime.evidence
         elif surface is not None and reference.repository_id != surface.repository_id:
             raise RuntimeError(
