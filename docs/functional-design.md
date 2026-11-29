@@ -2002,12 +2002,15 @@ executable evidence is mapped in the existing functional-acceptance matrix.
   multi-path and directory continuation preserve selection and unresolved state.
 - FA-24/25/38/41: deep/branching/cyclic cross-repo affected sets recoverable,
   exact per-revision causes, one context per actionable owner, replay only
-  immutable accepted refs, no false completion when interrupted.
+  immutable accepted refs, no false completion when interrupted; effect cursors
+  retain exact membership across qualification/context changes; outstanding or
+  unverifiable obligations prevent receipt/selection expiry in both namespaces.
 - FA-28/48/49/51/66: exact question/current selector status scoped to selected
   membership, no recursive descendant inventory, latest applicable verification
-  including failures, older history recoverable, evidence admission exact order
-  across restart and later context extension, outcome metadata explicit, primary
-  content preserved under large auxiliaries.
+  including failures, older history recoverable, evidence admission exact
+  canonical selection and outcomes across identical retry, reorder, source
+  drift, restart and later context extension; atomic binding and bounded
+  initial metadata; primary content preserved under large auxiliaries.
 - FA-45/47/50/53–59/62/66: exact accepted revision actions including no-op and
   withdrawal, explicit maturity independent of live support, exact challenge
   prior content and accepted dispositions, surface CAS receipt replay after
@@ -2016,6 +2019,14 @@ executable evidence is mapped in the existing functional-acceptance matrix.
   plus free text checked for private carrier/route/digest/diagnostic leakage;
   no increased response ceiling or weakened gate; every bounded collection
   complete or explicitly recoverable, postcommit acceptance never lost.
+- FA-28/45/47/53–59/62/65/66/71/72: legitimate semantic inputs and references
+  retain exact identity without source bodies, copied governing material or
+  raw artifacts. Exercise rejection of undeclared content-bearing fields,
+  reference-only evidence observation and actual persisted/wire artifacts.
+  Reviewer assessment of semantic fitness remains external; schema tests do
+  not establish that actual free-text captures are appropriate. Audit actual
+  captures, curated and historical revisions, provider artifacts, migration
+  custody and deployed input guidance before acceptance.
 
 ## 16. What this layer does not define
 

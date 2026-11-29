@@ -41,7 +41,13 @@ The installer provisions the pinned structural provider.
 Explicit installation/setup may run its bounded currency operation when the
 provider cache is missing, stale, or the target working tree is dirty.
 
-Provider artifacts stay in Span's external data directory.
+Provider artifacts stay in Span's external data directory, separate from
+semantic state. Only justified structural coordinates and fingerprints are
+consumed as evidence; provider-generated prose, copied source/document
+bodies and extraction content are not a semantic corpus. Verify the actual
+installed provider's artifacts against this boundary; see Technical Design
+§9.2 and the Beta-5 implementation plan. Do not treat an unused artifact as
+compliant merely because it is absent from MCP output.
 
 Ordinary runtime operations do not rebuild the index:
 

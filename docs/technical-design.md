@@ -287,10 +287,26 @@ reference coordinates in receipts, manifests, indexes and continuations. Do not
 copy repository source or substantive canonical document text into semantic
 state, operational metadata, request/response logs, backups or caches as a new
 knowledge corpus. Transient reads for observation/range fingerprints and strict
-decoding of declaration/bootstrap metadata remain permitted. The host's separate
-structural index remains host-owned; Span consumes structural coordinates and
-fingerprints, not a content corpus. Remove orphaned content-delivery helpers
-only after proving no legitimate consumer. No model, classifier, arbitrary
+decoding of declaration/bootstrap metadata remain permitted. Structural facts
+are consumed through the existing provider port; the installer-managed provider
+cache is separate from semantic state, not a permission to create a secondary
+source or documentation corpus. Inspect actual wiring, extraction caches and
+provider-generated cards. Retain only justified structural coordinates and
+fingerprints; if provider execution creates source bodies or substitute
+prose, correct the producing invocation or resolve its mechanism at this
+layer before changing providers. Do not assume unused generated material is
+harmless simply because MCP does not expose it. Remove orphaned content-delivery
+helpers only after proving no legitimate consumer.
+
+The existing offline transition archive/raw export and verified rollback
+backup preserve historical bytes for recovery, not active understanding or
+public delivery. A historical source-observation excerpt is not an active
+schema field; import only the exact observation metadata and references.
+Audit both active and preserved artifacts for historical copied content; keep
+recovery artifacts isolated from semantic reads and distribution. Do not
+silently purge them or rewrite immutable records. Known contaminated deployable
+backups must not be promoted as clean knowledge; any cleanup or retention
+change requires owner disposition under the existing recovery procedure. No model, classifier, arbitrary
 string-length restriction or new validation subsystem is introduced.
 
 **Compact implementation.** Implement only lifecycle §4.2's public field sets

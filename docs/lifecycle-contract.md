@@ -220,9 +220,10 @@ identifies the missing investigation and available source pointers as
 `Gap.source_pointers: tuple[EvidenceRequest, ...]` without pretending they are
 admitted observations or fingerprinted proof. The field is always present, empty
 when no concrete source locator can be identified; it is not an admission result.
-Each pointer has the existing EvidenceRequest locator/ranges shape. Omitted
-pointers are named in Gap.omitted and its recovery; no directory is misrepresented
-as an observed file. No source bodies are delivered unsolicited.
+Each pointer has the existing EvidenceRequest locator/ranges shape. Recover
+omitted pointers through the exact bound selection and bounded omission
+metadata below; no directory is misrepresented as an observed file. Source
+bodies are never delivered, whether solicited or not.
 
 **Explicit evidence.** `evidence` is a non-empty selection of exact source
 locators and ranges. It is bound as support for the resolved surface after

@@ -111,7 +111,16 @@ registered repository (shell/mcp/adapter.py:160–199), and installation receipt
 reaping deletes by expiry alone (shell/sqlite_store/functional_pyramid.py:769–790).
 The canonical record maps caller conclusion text to semantic statement and
 persists revision JSON; this is legitimate but does not establish fitness of
-actual payloads. No dedicated source/document-body field was found in inspected
+actual payloads. Additional repository audit: schema-10 transition reads legacy
+source_observations.excerpt but imports metadata only; store_transition.py
+preserves raw archive/export rows for recovery. repository_backup.py copies the
+full database into the operator-deployable artifact. graft.py:160–176 and
+483–548 provision an external provider cache with wiring, extraction caches
+and Markdown cards; only wiring is consumed, no deep/model flags. Actual
+provider cache/legacy archive/backup/log contents remain unverified. The full
+tracked Git tree contains no database, JSONL export or repository backup;
+this is not evidence about external installed state. S-DOC-01 and PUB-07A/09
+own these additional custody checks; no cleanup or provider change presumed. No dedicated source/document-body field was found in inspected
 evidence and governing models; actual retained corpus, request traces, residual
 content-carrier consumers, migration and installed/host behavior remain to be
 audited. No new tests executed, live corpus inspected or compliance accepted
@@ -172,10 +181,10 @@ The active transition and public delivery acceptance remain open.
 
 ## Remaining gates
 
-- PUB-02–10 and S-FIELD-04: complete the governing implementation plan and
+- S-DOC-01, PUB-02–10 and S-FIELD-04: complete the governing implementation plan and
   exact-head verification; no historical run substitutes for this gate;
 
-- task 14: adopter-owned Version-2 declaration preparation and isolated cutover
+- task 14: adopter-owned approved classification input and isolated governed cutover
   rehearsal outside the Span repository;
 - task 15: unreleased preview installation and verification in isolated Codex
   and OpenCode host configuration;

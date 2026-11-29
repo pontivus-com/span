@@ -45,9 +45,10 @@ reconstruct that lifecycle here.
 Before editing, use `ask` for shared reusable understanding. Ordinary Answer
 content is both CURRENT and CURATED; CURRENT captured-only meaning remains
 explicit pending knowledge rather than shared reuse. A gap is not a failure. It
-names status, what is missing, recovery, and source pointers without
-automatically dumping source bytes. Select the evidence you actually need, then
-record the conclusion you establish. Treat returned context references as opaque
+names status, what is missing, recovery, and source pointers; Span never
+delivers source bytes. Read the source with native tools, then record the
+semantic conclusion you establish and its references, not source code,
+document excerpts, substitute governing prose or raw artifacts. Treat returned context references as opaque
 handles and never inspect internal context state.
 
 ## The three moments

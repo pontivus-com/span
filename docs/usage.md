@@ -83,7 +83,8 @@ it before the task context disappears.
 
 A useful captured conclusion should:
 
-- answer a real question about the software surface;
+- answer a real question about the software surface in investigator-authored
+  semantic terms, never by pasting code, canonical documentation or raw artifacts;
 - distinguish observed behavior from governing intent when that distinction
   matters;
 - identify the evidence that supports the conclusion; and
