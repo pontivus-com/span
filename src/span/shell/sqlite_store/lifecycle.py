@@ -1396,7 +1396,9 @@ class LifecycleStore:
         if len(revisions) != len(selected.conclusions) or set(by_ref) != set(
             selected.conclusions
         ):
-            raise LifecycleStoreDataError("exact understanding membership is unavailable")
+            raise LifecycleStoreDataError(
+                "exact understanding membership is unavailable"
+            )
         return tuple(by_ref[ref] for ref in selected.conclusions)
 
     def has_conclusion_revision(
