@@ -1858,11 +1858,7 @@ class LifecycleServiceTest(unittest.TestCase):
             self.service.record(
                 self._record_request(
                     "sub-mismatched-surface",
-                    surface=w.SurfaceWire(
-                    kind=m.SurfaceKind.SERVICE,
-                    locator="budget-service",
-                    boundary=w.SurfaceBoundaryWire(paths=("src",)),
-                ),
+                    surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/b.py"),
                     question="What does A do?",
                     scope_paths=("src/a.py",),
                     conclusion=_conclusion(),
@@ -2503,7 +2499,11 @@ class LifecycleServiceTest(unittest.TestCase):
                 request_id="budget-surface",
                 kind=m.RecordKind.SURFACE,
                 action=m.SurfaceAction.CREATE,
-                surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/b.py"),
+                surface=w.SurfaceWire(
+                    kind=m.SurfaceKind.SERVICE,
+                    locator="budget-service",
+                    boundary=w.SurfaceBoundaryWire(paths=("src",)),
+                ),
             ),
             w.RecordRequestWire(
                 request_id="budget-verification",
