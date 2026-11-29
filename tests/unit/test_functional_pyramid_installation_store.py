@@ -9,6 +9,7 @@ import unittest
 
 from span.core import model as m
 from span.shell.install.recovery import create_backup, restore_backup, verify_backup
+from span.core.support_rules import receipt_reap_eligible
 from span.shell.install.repository_backup import create_repository_backup
 from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
 from span.shell.readiness import probe_functional_pyramid_installation_store
@@ -185,33 +186,53 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
             )
             self.addCleanup(store.close)
             expired = NOW - datetime.timedelta(seconds=1)
-            store._connection.execute(
-                "INSERT INTO functional_pyramid_receipts("
-                "request_id, content_digest, committed_at, replay_expires_at,"
-                " action, pyramid_id, version, members_json,"
-                " participation_effects_json, dependent_effect_refs_json"
-                ") VALUES(?,?,?,?,?,?,?,?,?,?)",
-                (
-                    "req-1",
-                    "digest",
-                    NOW.isoformat(),
-                    expired.isoformat(),
-                    "exclude",
-                    None,
-                    None,
-                    "[]",
-                    "[]",
-                    "[]",
-                ),
+            receipt = m.FunctionalPyramidReceipt(
+                request_id=m.RequestId("req-1"),
+                content_digest=m.ContentDigest("digest"),
+                committed_at=NOW - datetime.timedelta(hours=1),
+                action=m.FunctionalPyramidAction.EXCLUDE,
+                pyramid_id=None,
+                version=None,
+                members=(),
+                participation_effects=(),
+                dependency_effects=m.AcceptedDependencyEffects(()),
             )
-            store._connection.commit()
-            self.assertEqual(store.reap_expired(NOW), 1)
-            self.assertEqual(
-                store._connection.execute(
-                    "SELECT COUNT(*) FROM functional_pyramid_receipts"
-                ).fetchone()[0],
-                0,
-            )
+            with store.transaction() as transaction:
+                transaction.write_receipt(receipt, replay_expires_at=expired)
+            self.assertEqual(store.reap_expired(NOW), 0)
+            self.assertEqual(store.receipt(receipt.request_id), receipt)
+            with store.transaction() as transaction:
+                self.assertEqual(
+                    transaction.expired_receipts(NOW), ((receipt, expired),)
+                )
+                self.assertFalse(
+                    receipt_reap_eligible(
+                        receipt,
+                        now=NOW,
+                        replay_expires_at=expired,
+                        dispositions=(),
+                        pending_ownership_verified=True,
+                        pending_request=m.FunctionalPyramidReceiptSelector(
+                            receipt.request_id
+                        ),
+                    )
+                )
+                self.assertEqual(transaction.reap_approved(NOW, ()), 0)
+            self.assertEqual(store.receipt(receipt.request_id), receipt)
+            with store.transaction() as transaction:
+                self.assertTrue(
+                    receipt_reap_eligible(
+                        receipt,
+                        now=NOW,
+                        replay_expires_at=expired,
+                        dispositions=(),
+                        pending_ownership_verified=True,
+                    )
+                )
+                self.assertEqual(
+                    transaction.reap_approved(NOW, ((receipt, expired),)), 1
+                )
+            self.assertIsNone(store.receipt(receipt.request_id))
 
     def test_full_backup_and_restore_carry_installation_store(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

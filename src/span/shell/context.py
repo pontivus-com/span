@@ -144,7 +144,8 @@ def compose_context(
     """Compose one repository context from raw + installation capabilities."""
     repository_id = runtime.repository_id
     store = runtime.store
-    store.reap_expired()
+    # The installation transaction owns receipt retention in both namespaces.
+    functional_pyramid.reap_expired()
     evidence = runtime.evidence
     seeds = store.load_authority_seeds(repository_id)
 

@@ -82,6 +82,21 @@ class FunctionalPyramidStateTransaction(_typing.Protocol):
 
     def receipt(self, request_id: m.RequestId) -> m.FunctionalPyramidReceipt | None: ...
 
+    def expired_receipts(
+        self, now: _datetime.datetime
+    ) -> tuple[
+        tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime], ...
+    ]: ...
+
+    def reap_approved(
+        self,
+        now: _datetime.datetime,
+        approved: tuple[
+            tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime],
+            ...,
+        ],
+    ) -> int: ...
+
     def write_delivery_selection(self, selection: m.DeliverySelection) -> None: ...
 
     def issue_delivery_cursor(

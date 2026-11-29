@@ -375,6 +375,107 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
             f"repository is not attached to this pyramid transaction: {repository_id}"
         )
 
+    def expired_receipts(
+        self, now: _datetime.datetime
+    ) -> tuple[
+        tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime], ...
+    ]:
+        """Read exact expired candidates under the existing attached write locks."""
+        cutoff = now.astimezone(_datetime.timezone.utc).isoformat()
+        candidates: list[
+            tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime]
+        ] = []
+        rows = self._connection.execute(
+            "SELECT * FROM functional_pyramid_receipts"
+            " WHERE replay_expires_at IS NOT NULL AND replay_expires_at < ?"
+            " ORDER BY request_id",
+            (cutoff,),
+        ).fetchall()
+        for row in rows:
+            candidates.append(
+                (
+                    _decode_receipt(row),
+                    _datetime.datetime.fromisoformat(row["replay_expires_at"]),
+                )
+            )
+        for repository_id, alias in self._aliases:
+            rows = self._connection.execute(
+                f'SELECT repository_id, request_id, canonical_json, replay_expires_at'
+                f' FROM "{alias}".record_receipts'
+                " WHERE replay_expires_at IS NOT NULL AND replay_expires_at < ?"
+                " ORDER BY repository_id, request_id",
+                (cutoff,),
+            ).fetchall()
+            for row in rows:
+                receipt = m.from_canonical(
+                    m.RecordReceipt, _json.loads(row["canonical_json"])
+                )
+                expiry = _datetime.datetime.fromisoformat(row["replay_expires_at"])
+                if (
+                    receipt.key.repository_id != repository_id
+                    or receipt.key.repository_id != row["repository_id"]
+                    or receipt.key.request_id.value != row["request_id"]
+                    or receipt.replay_expires_at != expiry
+                ):
+                    raise FunctionalPyramidInstallationStoreError(
+                        "expired receipt identity or expiry disagrees with canonical state"
+                    )
+                candidates.append((receipt, expiry))
+        return tuple(candidates)
+
+    def reap_approved(
+        self,
+        now: _datetime.datetime,
+        approved: tuple[
+            tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime],
+            ...,
+        ],
+    ) -> int:
+        """Delete only service-approved canonical identities after locked recheck."""
+        current = self.expired_receipts(now)
+        if any(candidate not in current for candidate in approved):
+            raise FunctionalPyramidInstallationStoreError(
+                "approved receipt changed before retention deletion"
+            )
+        cutoff = now.astimezone(_datetime.timezone.utc).isoformat()
+        deleted = self._connection.execute(
+            "DELETE FROM delivery_selections"
+            " WHERE kind='pure_read' AND expires_at <= ?",
+            (cutoff,),
+        ).rowcount
+        for receipt, expiry in approved:
+            timestamp = expiry.astimezone(_datetime.timezone.utc).isoformat()
+            if isinstance(receipt, m.FunctionalPyramidReceipt):
+                deleted += self._connection.execute(
+                    "DELETE FROM functional_pyramid_receipts"
+                    " WHERE request_id=? AND replay_expires_at=?",
+                    (receipt.request_id.value, timestamp),
+                ).rowcount
+            else:
+                alias = self._schema(receipt.key.repository_id)
+                deleted += self._connection.execute(
+                    f'DELETE FROM "{alias}".record_receipts'
+                    " WHERE repository_id=? AND request_id=? AND replay_expires_at=?",
+                    (receipt.key.repository_id, receipt.key.request_id.value, timestamp),
+                ).rowcount
+        for repository_id, alias in self._aliases:
+            deleted += self._connection.execute(
+                f'DELETE FROM "{alias}".investigation_contexts'
+                " WHERE expires_at IS NOT NULL AND expires_at < ?",
+                (cutoff,),
+            ).rowcount
+            self._connection.execute(
+                "DELETE FROM addressed_requests WHERE owner_repository_id=?"
+                f' AND NOT EXISTS (SELECT 1 FROM "{alias}".investigation_contexts c'
+                " WHERE c.repository_id=addressed_requests.owner_repository_id"
+                " AND c.request_id=addressed_requests.request_id)"
+                f' AND NOT EXISTS (SELECT 1 FROM "{alias}".record_receipts r'
+                " WHERE r.repository_id=addressed_requests.owner_repository_id"
+                " AND r.request_id=addressed_requests.request_id)",
+                (repository_id,),
+            )
+        return deleted
+
     def write_delivery_selection(self, selection: m.DeliverySelection) -> None:
         self._connection.execute(
             "INSERT INTO delivery_selections"
@@ -767,7 +868,7 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
                     pass
 
     def reap_expired(self, moment: _datetime.datetime | None = None) -> int:
-        """Reap expired pure-read selections and installation replay receipts."""
+        """Reap pure reads only; receipt deletion requires service approval."""
         now = moment or self._clock()
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("reap time must be timezone-aware")
@@ -778,12 +879,7 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
                 " WHERE kind='pure_read' AND expires_at <= ?",
                 (cutoff,),
             )
-            receipts = connection.execute(
-                "DELETE FROM functional_pyramid_receipts"
-                " WHERE replay_expires_at IS NOT NULL AND replay_expires_at < ?",
-                (cutoff,),
-            )
-            return selections.rowcount + receipts.rowcount
+            return selections.rowcount
 
 
 def functional_pyramid_installation_path(

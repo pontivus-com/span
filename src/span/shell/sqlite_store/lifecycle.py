@@ -1760,42 +1760,14 @@ class LifecycleStore:
     # -- retention ---------------------------------------------------------
 
     def reap_expired(self, now: _datetime.datetime | None = None) -> int:
-        """Remove expired operational context and replay state only.
-
-        An expired replay receipt is retained while it still carries immutable
-        obligation coordinates: pinned dependency effects, accepted replacement
-        edges or challenge coordinates. Those are the only record of a lineage
-        whose predecessor effect may remain actionable, so deleting them would
-        silently lose an obligation (FD-43, lifecycle §4.1). The candidate set
-        is read and deleted inside the one existing immediate transaction, so
-        a concurrent acceptance cannot slip between the disposition check and
-        the deletion.
-        """
+        """Expire context membership; receipt retention is installation-coordinated."""
         moment = now or self._clock()
         with _transaction(self._connection) as connection:
-            contexts = connection.execute(
+            return connection.execute(
                 "DELETE FROM investigation_contexts"
                 " WHERE expires_at IS NOT NULL AND expires_at < ?",
                 (_timestamp(moment),),
-            )
-            rows = connection.execute(
-                "SELECT repository_id, request_id, canonical_json FROM record_receipts"
-                " WHERE replay_expires_at IS NOT NULL AND replay_expires_at < ?",
-                (_timestamp(moment),),
-            ).fetchall()
-            deleted = 0
-            for row in rows:
-                receipt = m.from_canonical(
-                    m.RecordReceipt, _json.loads(row["canonical_json"])
-                )
-                if receipt.has_obligations:
-                    continue
-                deleted += connection.execute(
-                    "DELETE FROM record_receipts"
-                    " WHERE repository_id=? AND request_id=?",
-                    (row["repository_id"], row["request_id"]),
-                ).rowcount
-            return contexts.rowcount + deleted
+            ).rowcount
 
     # -- transactional writers --------------------------------------------
 

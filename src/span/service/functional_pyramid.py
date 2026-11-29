@@ -295,7 +295,11 @@ class FunctionalPyramidService:
         clock: _typing.Callable[[], _datetime.datetime] | None = None,
         new_context_id: _typing.Callable[[], str] | None = None,
         policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
+        pending_participation: _typing.Callable[
+            [], tuple[bool, m.FunctionalPyramidReceiptSelector | None]
+        ] | None = None,
     ) -> None:
+        self._pending_participation = pending_participation
         self._policy = policy
         self._declarations = declarations
         self._authority = authority
@@ -310,6 +314,57 @@ class FunctionalPyramidService:
         if self._state is None:
             raise ValueError("Functional Pyramid state service is not configured")
         return self._state
+
+    def reap_expired(self) -> int:
+        """FD-43: qualify locked candidates before approving any receipt deletion."""
+        repositories = self.registered_repository_ids()
+        paths = self._attached_paths(repositories)
+        now = self._clock()
+        with self._require_state().transaction(paths) as transaction:
+            candidates = transaction.expired_receipts(now)
+            pending_verified, pending = (
+                self._pending_participation()
+                if self._pending_participation is not None
+                else (False, None)
+            )
+            required_governance = frozenset(
+                repository_id
+                for repository_id in repositories
+                if transaction.active_pyramid_id(repository_id) is not None
+            )
+            effects = self._effect_service(transaction)
+            approved: list[
+                tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime]
+            ] = []
+            for receipt, expiry in candidates:
+                challenge: m.Challenge | None = None
+                if isinstance(receipt, m.RecordReceipt) and isinstance(
+                    receipt.accepted_effect, m.AcceptedChallengeOpeningEffect
+                ):
+                    owner = self._runtime(receipt.key.repository_id).store
+                    try:
+                        challenge = owner.get_challenge(
+                            receipt.accepted_effect.challenge_id.value
+                        )
+                    except (OSError,) + owner.operational_errors:
+                        continue
+                try:
+                    dispositions = effects.receipt_dispositions(
+                        receipt, required_governance=required_governance
+                    )
+                except (OSError, RecordingValidationError):
+                    continue
+                if _support_rules.receipt_reap_eligible(
+                    receipt,
+                    now=now,
+                    replay_expires_at=expiry,
+                    dispositions=dispositions,
+                    challenge=challenge,
+                    pending_ownership_verified=pending_verified,
+                    pending_request=pending,
+                ):
+                    approved.append((receipt, expiry))
+            return transaction.reap_approved(now, tuple(approved))
 
     def continuation_service(self) -> ContinuationService:
         """The one bound-delivery owner, for ordinary and governance results."""

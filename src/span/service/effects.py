@@ -162,10 +162,12 @@ class DependencyEffectService:
         affected: dict[
             m.SurfaceKey, list[m.ChangedConclusion | m.EffectDisposition]
         ] = {}
-        for effect in accepted.effects:
-            affected.setdefault(effect.surface, []).append(
-                self._retained_effect(effect, required_governance)
-            )
+        for effect, disposition in zip(
+            accepted.effects,
+            self.retained_dispositions(accepted, required_governance=required_governance),
+            strict=True,
+        ):
+            affected.setdefault(effect.surface, []).append(disposition)
         reasons = {
             surface: {reason for item in items for reason in item.reasons}
             for surface, items in affected.items()
@@ -179,6 +181,48 @@ class DependencyEffectService:
             for surface in containment.order_surfaces(reasons)
         )
         return surfaces, self._reestablishment_contexts(surfaces, {})
+
+    def retained_dispositions(
+        self,
+        accepted: m.AcceptedDependencyEffects,
+        *,
+        required_governance: frozenset[str] = frozenset(),
+    ) -> tuple[m.ChangedConclusion | m.EffectDisposition, ...]:
+        """Qualify pinned membership without issuing any context or delivery state."""
+        return tuple(
+            self._retained_effect(effect, required_governance)
+            for effect in accepted.effects
+        )
+
+    def receipt_dispositions(
+        self,
+        receipt: m.RecordReceipt | m.FunctionalPyramidReceipt,
+        *,
+        required_governance: frozenset[str],
+    ) -> tuple[m.ChangedConclusion | m.EffectDisposition, ...]:
+        """Reuse the same exact projector for receipt and replacement obligations."""
+        if isinstance(receipt, m.FunctionalPyramidReceipt):
+            accepted = receipt.dependency_effects
+            if isinstance(accepted, m.HistoricalAcceptanceDetailUnavailable):
+                return ()
+        elif isinstance(receipt.accepted_effect, m.AcceptedUnderstandingEffect):
+            accepted = receipt.accepted_effect.dependency_effects
+            pinned = {effect.ref: effect for effect in accepted.effects}
+            owner = self._store_for_repository(receipt.key.repository_id)
+            for ref in receipt.obligation_refs:
+                if ref not in pinned:
+                    understanding = owner.get_understanding(ref.understanding_id.value)
+                    if understanding.repository_id != receipt.key.repository_id:
+                        raise RecordingValidationError("replacement owner differs")
+                    pinned[ref] = m.AcceptedDependencyEffect(
+                        understanding.surface, ref, (m.ChangeReason.DIRECT,)
+                    )
+            accepted = m.AcceptedDependencyEffects(tuple(pinned.values()))
+        else:
+            return ()
+        return self.retained_dispositions(
+            accepted, required_governance=required_governance
+        )
 
     def _retained_effect(
         self,
