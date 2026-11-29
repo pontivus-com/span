@@ -19,6 +19,7 @@ from span.core.recording import (
     RecordingValidationError,
     receipt_decision,
 )
+from span.ports.functional_pyramid import FunctionalPyramidStateTransaction
 from span.ports.lifecycle import LifecycleStorePort
 from span.service.addressing import AddressingService
 from span.service.bounds import (
@@ -55,6 +56,15 @@ class ReconsiderService:
         clock: _typing.Callable[[], _datetime.datetime] | None = None,
         new_context_id: _typing.Callable[[], str] | None = None,
         addressing: AddressingService | None = None,
+        semantic_transaction: (
+            _typing.Callable[
+                [],
+                _typing.ContextManager[
+                    tuple[FunctionalPyramidStateTransaction, DependencyEffectService]
+                ],
+            ]
+            | None
+        ) = None,
     ) -> None:
         self._store = store
         self._evidence = evidence
@@ -64,6 +74,7 @@ class ReconsiderService:
         self._effects = effects
         self._understand = understand
         self._addressing = addressing
+        self._semantic_transaction = semantic_transaction
 
     def reconsider(
         self, request: m.ReconsiderRequest
@@ -73,7 +84,11 @@ class ReconsiderService:
             self._store.require_repository(repository_id)
             return self._raise_challenge(repository_id, request.challenge)
         try:
-            return self._effects.repository_change(self._changed_roots(request))
+            roots = self._changed_roots(request)
+            if self._semantic_transaction is not None:
+                with self._semantic_transaction() as (_, evaluator):
+                    return evaluator.repository_change(roots)
+            return self._effects.repository_change(roots)
         except (OSError,) + self._store.operational_errors:
             return m.Unavailable(
                 operation="reconsider",

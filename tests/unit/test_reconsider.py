@@ -422,6 +422,37 @@ class ReconsiderServiceTest(unittest.TestCase):
             {"repo-1", "repo-2"},
         )
 
+        # A failure during the second owner context write must roll back the
+        # first owner as well. Use the installed composition, not a new writer.
+        (self.root / "src/a.py").write_text("changed\n", encoding="utf-8")
+        request = m.ReconsiderRequest(
+            repository_id="repo-1", changed_paths=("src/a.py",)
+        )
+        before = tuple(self.store._connection.iterdump())
+        before_two = tuple(store_two._connection.iterdump())
+        write = FunctionalPyramidInstallationTransaction.write_reestablishment_context
+
+        def fail_second(transaction, context, **kwargs):
+            if context.repository_id == "repo-2":
+                raise OSError("second owner unavailable")
+            return write(transaction, context, **kwargs)
+
+        with mock.patch.object(
+            FunctionalPyramidInstallationTransaction,
+            "write_reestablishment_context",
+            fail_second,
+        ):
+            failed = context.reconsider.reconsider(request)
+        self.assertIsInstance(failed, m.Unavailable)
+        self.assertEqual(tuple(self.store._connection.iterdump()), before)
+        self.assertEqual(tuple(store_two._connection.iterdump()), before_two)
+        retried = context.reconsider.reconsider(request)
+        assert isinstance(retried, m.Changed)
+        self.assertEqual(
+            {item.repository_id for item in retried.reestablishment_contexts},
+            {"repo-1", "repo-2"},
+        )
+
     def test_receipt_retention_uses_locked_live_disposition_and_pending_owner(self):
         evidence = FilesystemEvidenceSource("repo-1", self.root)
         fingerprint = evidence.fingerprints("repo-1", ("src/a.py",))["src/a.py"]

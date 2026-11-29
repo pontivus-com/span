@@ -190,6 +190,7 @@ def compose_context(
         evidence=evidence_service,
         policy=policy,
         addressing=addressing,
+        semantic_transaction=functional_pyramid.semantic_transaction,
     )
     continuation = functional_pyramid.continuation_service()
     answer = AnswerService(
