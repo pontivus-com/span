@@ -30,6 +30,28 @@ def _same_fingerprint(left: str, right: str) -> bool:
     return left.split(":", 1)[-1] == right.split(":", 1)[-1]
 
 
+def revision_owner(
+    ref: m.ConclusionRevisionRef,
+    repository_ids: tuple[str, ...],
+    store_for_repository: _typing.Callable[[str], LifecycleStorePort],
+) -> str | None:
+    """Resolve the exact immutable revision in one registered owner."""
+    owners = [
+        repo
+        for repo in repository_ids
+        if store_for_repository(repo).has_conclusion_revision(
+            ref.understanding_id.value,
+            ref.conclusion_id.value,
+            ref.revision.value,
+        )
+    ]
+    if len(owners) > 1:
+        raise RecordingValidationError(
+            f"revision resolves to more than one registered repository: {ref.label}"
+        )
+    return owners[0] if owners else None
+
+
 class SupportService:
     """Qualify exact supported content against present evidence."""
 
@@ -57,7 +79,11 @@ class SupportService:
             _typing.Callable[[str], FunctionalPyramidRepositoryRuntime] | None
         ) = None,
         store_for_repository: _typing.Callable[[str], LifecycleStorePort] | None = None,
+        premise_service: (
+            _typing.Callable[[m.ConclusionRevisionRef], SupportService | None] | None
+        ) = None,
     ) -> None:
+        self._premise_service = premise_service
         self._store_for_repository = store_for_repository
         self._store = store
         self._evidence = evidence
@@ -455,6 +481,24 @@ class SupportService:
             observed_at=self._clock(),
         )
 
+    def _premise_owner(
+        self, premise: m.ConclusionRevisionRef
+    ) -> SupportService | None:
+        if self._premise_service is not None:
+            return self._premise_service(premise)
+        return (
+            self
+            if self._store.has_conclusion_revision(
+                premise.understanding_id.value,
+                premise.conclusion_id.value,
+                premise.revision.value,
+            )
+            else None
+        )
+
+    def premise_exists(self, premise: m.ConclusionRevisionRef) -> bool:
+        return self._premise_owner(premise) is not None
+
     def _premise_eval(
         self,
         premise: m.ConclusionRevisionRef,
@@ -464,6 +508,26 @@ class SupportService:
             return _rules.evaluation(
                 m.SupportState.UNVERIFIABLE, self._clock(), "premise cycle"
             )
+        try:
+            owner = self._premise_owner(premise)
+        except RecordingValidationError:
+            return _rules.evaluation(
+                m.SupportState.UNVERIFIABLE, self._clock(), "premise owner is ambiguous"
+            )
+        if owner is None:
+            return _rules.premise_membership_state(
+                exists=False,
+                in_current_membership=False,
+                withdrawn=False,
+                observed_at=self._clock(),
+            )
+        return owner._premise_membership_eval(premise, visited)
+
+    def _premise_membership_eval(
+        self,
+        premise: m.ConclusionRevisionRef,
+        visited: frozenset[tuple[str, str, int]],
+    ) -> m.SupportEvaluation:
         exists = self._store.has_conclusion_revision(
             premise.understanding_id.value,
             premise.conclusion_id.value,

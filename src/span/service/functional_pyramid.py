@@ -40,7 +40,7 @@ from span.service.continuation import ContinuationService
 from span.service.contexts import ContextBinding, build_context
 from span.service.effects import DependencyEffectService
 from span.service.ids import server_context_id
-from span.service.support import SupportService
+from span.service.support import SupportService, revision_owner
 
 _DeclarationEntry = tuple[str, m.FunctionalPyramidDeclaration]
 _AuthorityMap = dict[tuple[str, str], m.AuthorityBinding]
@@ -417,21 +417,32 @@ class FunctionalPyramidService:
             )
         return self._repository_runtime(repository_id)
 
-    def _support_for_repository(
+    def support_for_repository(
         self,
         repository_id: str,
         *,
-        store_for_repository: _typing.Callable[[str], LifecycleStorePort],
+        store_for_repository: _typing.Callable[[str], LifecycleStorePort] | None = None,
     ) -> SupportService:
         runtime = self._runtime(repository_id)
-        store = store_for_repository(repository_id)
+        lookup = store_for_repository or (lambda repo: self._runtime(repo).store)
+        store = lookup(repository_id)
+
+        def premise_service(ref: m.ConclusionRevisionRef) -> SupportService | None:
+            owner = revision_owner(ref, self.registered_repository_ids(), lookup)
+            if owner is None:
+                return None
+            return self.support_for_repository(owner, store_for_repository=lookup)
+
         return SupportService(
             store=store,
             evidence=runtime.evidence,
             authority=store,
+            policy=self._policy,
+            clock=self._clock,
             functional_route_resolver=self.support_route,
             repository_runtime=self._runtime,
-            store_for_repository=store_for_repository,
+            store_for_repository=lookup,
+            premise_service=premise_service,
         )
 
     def _active_participation(self, selector: m.FunctionalPyramidSelector) -> tuple[
@@ -1484,7 +1495,7 @@ class FunctionalPyramidService:
         return DependencyEffectService(
             repository_runtime=self._runtime,
             registered_repository_ids=lambda: tuple(sorted(self._registered())),
-            support_for_repository=lambda repo: self._support_for_repository(
+            support_for_repository=lambda repo: self.support_for_repository(
                 repo, store_for_repository=transaction.repository_store
             ),
             store_for_repository=transaction.repository_store,

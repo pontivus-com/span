@@ -78,7 +78,9 @@ class InstallationRuntime:
         self._runtimes[repository_id] = runtime
         return runtime
 
-    def context_for_locator(self, repository_locator: str) -> ServiceContext:
+    def context_for_locator(
+        self, repository_locator: str, *, observational: bool = False
+    ) -> ServiceContext:
         repository_id = repository_id_from_config(repository_locator)
         context = self._contexts.get(repository_id)
         if context is not None:
@@ -96,6 +98,7 @@ class InstallationRuntime:
             repository_runtime=self.repository_runtime,
             policy=self._policy,
             addressing=self.addressing,
+            observational=observational,
         )
         self._contexts[repository_id] = context
         return context

@@ -1196,11 +1196,7 @@ class LifecycleService:
                     )
             elif isinstance(dependency, m.PremiseSupport):
                 premise = dependency.premise
-                if not self._store.has_conclusion_revision(
-                    premise.understanding_id.value,
-                    premise.conclusion_id.value,
-                    premise.revision.value,
-                ):
+                if not self._support.premise_exists(premise):
                     raise RecordingValidationError(
                         "premise revision "
                         f"{premise.understanding_id.value}/"

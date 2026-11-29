@@ -264,7 +264,7 @@ def _affected_for_root(data_dir, root, rel_paths):
         repository_locator=repository_locator,
         registered_repository_ids=lambda: tuple(sorted(roots)),
     ) as installation:
-        context = installation.context_for_locator(root)
+        context = installation.context_for_locator(root, observational=True)
         changed = context.reconsider.preview_changed_scope(
             m.ReconsiderRequest(
                 repository_id=repository_id,

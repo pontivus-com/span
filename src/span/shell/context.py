@@ -42,7 +42,6 @@ from span.service.evidence import EvidenceService
 from span.service.functional_pyramid import FunctionalPyramidService
 from span.service.lifecycle import LifecycleService
 from span.service.reconsider import ReconsiderService
-from span.service.support import SupportService
 from span.service.understand import UnderstandService
 
 __all__ = [
@@ -141,29 +140,22 @@ def compose_context(
     repository_runtime: _typing.Callable[[str], FunctionalPyramidRepositoryRuntime],
     policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
     addressing: AddressingService | None = None,
+    observational: bool = False,
 ) -> ServiceContext:
     """Compose one repository context from raw + installation capabilities."""
     repository_id = runtime.repository_id
     store = runtime.store
     # Failure to acquire the complete retention transaction proves no receipt
     # eligible. Context membership expiry remains independently authorized.
-    try:
-        functional_pyramid.reap_expired()
-    except FunctionalPyramidInstallationStoreError:
-        store.reap_expired()
+    if not observational:
+        try:
+            functional_pyramid.reap_expired()
+        except FunctionalPyramidInstallationStoreError:
+            store.reap_expired()
     evidence = runtime.evidence
     seeds = store.load_authority_seeds(repository_id)
 
-    def support_for(repository: str) -> SupportService:
-        selected = repository_runtime(repository)
-        return SupportService(
-            store=selected.store,
-            evidence=selected.evidence,
-            authority=selected.store,
-            policy=policy,
-            functional_route_resolver=functional_pyramid.support_route,
-            repository_runtime=repository_runtime,
-        )
+    support_for = functional_pyramid.support_for_repository
 
     support = support_for(repository_id)
     evidence_service = EvidenceService(store=store, evidence=evidence, policy=policy)

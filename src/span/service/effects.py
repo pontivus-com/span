@@ -19,7 +19,7 @@ from span.ports.functional_pyramid import FunctionalPyramidRepositoryRuntime
 from span.ports.lifecycle import LifecycleStorePort
 from span.service.contexts import ContextBinding, context_binding, issue_context
 from span.service.ids import server_context_id
-from span.service.support import SupportService
+from span.service.support import SupportService, revision_owner
 
 _FunctionalRouteImpactLookup = _typing.Callable[
     [str, tuple[str, ...], tuple[m.SurfaceKey, ...]],
@@ -64,21 +64,15 @@ class DependencyEffectService:
         return self._store_lookup(repository_id)
 
     def _repository_for_ref(self, ref: m.ConclusionRevisionRef) -> str:
-        owners = [
-            repository_id
-            for repository_id in self._registered_repository_ids()
-            if self._store_for_repository(repository_id).has_conclusion_revision(
-                ref.understanding_id.value,
-                ref.conclusion_id.value,
-                ref.revision.value,
-            )
-        ]
-        if len(owners) != 1:
+        owner = revision_owner(
+            ref, self._registered_repository_ids(), self._store_for_repository
+        )
+        if owner is None:
             raise RecordingValidationError(
-                "affected conclusion revision must resolve to exactly one "
-                f"registered repository: {ref.label}"
+                "affected conclusion revision has no registered owner: "
+                f"{ref.label}"
             )
-        return owners[0]
+        return owner
 
     def _store_for_ref(self, ref: m.ConclusionRevisionRef) -> LifecycleStorePort:
         return self._store_for_repository(self._repository_for_ref(ref))
