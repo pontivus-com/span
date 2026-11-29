@@ -293,7 +293,7 @@ def _artifact_path(backup_dir, name):
     return path
 
 
-def verify_backup(backup_dir):
+def verify_backup(backup_dir, *, offline_installation_source: bool = False):
     """Verify artifact identity, database integrity and schema compatibility."""
     backup_dir = Path(backup_dir)
     manifest = _load_manifest(backup_dir)
@@ -347,7 +347,14 @@ def verify_backup(backup_dir):
                 version = database.schema_version
                 if version is None:
                     failures.append(f"{name}: no readable meta.schema_version")
-                elif not _database_schema_supported(name, version, current, supported):
+                elif not (
+                    _database_schema_supported(name, version, current, supported)
+                    or (
+                        offline_installation_source
+                        and name == "installation/functional-pyramid.db"
+                        and version == 1
+                    )
+                ):
                     failures.append(f"{name}: unsupported database schema {version}")
         results.append(
             VerifiedArtifact(

@@ -2091,6 +2091,123 @@ class PubSchemaTransitionTest(unittest.TestCase):
         with self.assertRaisesRegex(st.TransitionError, "differs"):
             verified_participation_selector(copied, lambda _: receipt)
 
+    def test_expired_finalized_copy_requires_independent_backup_and_disposition(self):
+        from span.shell.install.constants import INSTALL_VERSION
+        from span.shell.install.governed import ACCEPTED
+        from span.shell.install.receipt import write_receipt
+        from span.shell.install.recovery import create_backup
+        from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
+        from span.shell.sqlite_store.functional_pyramid import (
+            FunctionalPyramidInstallationStore,
+            INSTALLATION_STORE_RELATIVE,
+        )
+        from span.shell.store_transition_schema15 import _convert_governed_receipt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = pathlib.Path(tmp) / "data"
+            data.mkdir()
+            root = pathlib.Path(tmp) / "demo"
+            root.mkdir()
+            paths = st.TransitionPaths(
+                data, "installation", target_schema=2, installation=True
+            )
+            request = m.RequestId("finalized")
+            selector = m.FunctionalPyramidReceiptSelector(request)
+            pyramid = m.FunctionalPyramidId("fp:finalized")
+            version = m.FunctionalPyramidVersion(1)
+            member = m.FunctionalPyramidMemberView(
+                "demo",
+                (
+                    m.EvidenceRef(
+                        m.EvidenceId("declaration"),
+                        "demo",
+                        m.EvidenceSourceKind.SOURCE_CODE,
+                        ".span/declaration.json",
+                    ),
+                ),
+            )
+            receipt = m.FunctionalPyramidReceipt(
+                request,
+                m.ContentDigest("digest"),
+                NOW,
+                m.FunctionalPyramidAction.ACTIVATE,
+                pyramid,
+                version,
+                (member,),
+                (
+                    m.FunctionalPyramidParticipationEffect(
+                        "demo", m.FunctionalPyramidParticipationState.ACTIVE
+                    ),
+                ),
+                m.AcceptedDependencyEffects(()),
+            )
+            expiry = NOW + datetime.timedelta(days=7)
+            moment = expiry + datetime.timedelta(seconds=1)
+            store = FunctionalPyramidInstallationStore.create(
+                paths.active, retention=DEFAULT_LIFECYCLE_RETENTION
+            )
+            try:
+                with store.transaction() as transaction:
+                    transaction.write_pyramid_version(
+                        pyramid_id=pyramid,
+                        version=version,
+                        content_digest=receipt.content_digest,
+                        committed_at=NOW,
+                        members=(member,),
+                    )
+                    transaction.write_receipt(receipt, replay_expires_at=expiry)
+            finally:
+                store.close()
+            backup = create_backup(data)
+            assert backup is not None
+            paths.staging.parent.mkdir(parents=True, exist_ok=True)
+            paths.staging.write_bytes(paths.active.read_bytes())
+            stage = FunctionalPyramidInstallationStore(
+                paths.staging, retention=DEFAULT_LIFECYCLE_RETENTION
+            )
+            try:
+                with stage.transaction() as transaction:
+                    transaction.reap_approved(moment, ((receipt, expiry),))
+                self.assertIsNone(stage.receipt(request))
+            finally:
+                stage.close()
+            rendered = m.FunctionalPyramidRecorded(
+                selector,
+                NOW,
+                receipt.action,
+                pyramid,
+                version,
+                receipt.participation_effects,
+            )
+            admin = {
+                "install_version": INSTALL_VERSION,
+                "repos": [str(root)],
+                "host_registration": {},
+                "data_backup": backup,
+                ACCEPTED: {
+                    "demo": {
+                        "pyramid_id": pyramid.value,
+                        "version": version.value,
+                        "participation_results": [m.to_canonical(rendered)],
+                    }
+                },
+            }
+            write_receipt(data, admin)
+            with self.assertRaisesRegex(
+                st.TransitionError, "disposition is not verified"
+            ):
+                _convert_governed_receipt(paths, admin, (str(root),), expiry)
+            result = _convert_governed_receipt(paths, admin, (str(root),), moment)
+            self.assertEqual(
+                result[ACCEPTED]["demo"]["participation_receipts"],
+                [m.to_canonical(selector)],
+            )
+            self.assertNotIn("participation_results", result[ACCEPTED]["demo"])
+            self.assertIn("participation_results", admin[ACCEPTED]["demo"])
+            (pathlib.Path(backup) / INSTALLATION_STORE_RELATIVE).unlink()
+            with self.assertRaisesRegex(st.TransitionError, "independent acceptance"):
+                _convert_governed_receipt(paths, admin, (str(root),), moment)
+
     def test_coordinated_staging_preserves_all_active_sources(self):
         from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
         from span.shell.sqlite_store.functional_pyramid import (

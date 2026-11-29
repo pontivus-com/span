@@ -7,15 +7,17 @@ preserves every non-transformed SQLite cell and every legacy receipt key.
 
 from __future__ import annotations
 
+import datetime as _datetime
 import json as _json
 import sqlite3 as _sqlite3
 from collections import Counter as _Counter
+from contextlib import ExitStack as _ExitStack
 from collections.abc import Callable as _Callable
 from pathlib import Path as _Path
 
-from span.core import model as m
+from span.core import model as m, support_rules as _support_rules
 from span.shell.sqlite_store.functional_pyramid import SCHEMA2_DDL
-from span.shell.sqlite_store.schema import FORMAT_IDENTITY, mark_format
+from span.shell.sqlite_store.schema import FORMAT_IDENTITY, mark_format, require_format
 from span.shell.store_transition import (
     TransitionConfig,
     TransitionError,
@@ -573,18 +575,30 @@ def verify_installation_schema1_staging(paths: TransitionPaths) -> None:
     )
 
 
+def _participation_copy(copied: object) -> m.FunctionalPyramidRecorded:
+    try:
+        return m.from_canonical(m.FunctionalPyramidRecorded, copied)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise TransitionError(
+            "historical participation copy cannot be decoded"
+        ) from exc
+
+
 def verified_participation_selector(
     copied: object,
     receipt_for: _Callable[[m.RequestId], m.FunctionalPyramidReceipt | None],
 ) -> m.FunctionalPyramidReceiptSelector:
     """Discard a rendered copy only when canonical immutable facts cover it."""
-    try:
-        result = m.from_canonical(m.FunctionalPyramidRecorded, copied)
-    except (ValueError, TypeError, KeyError) as exc:
-        raise TransitionError(
-            "historical participation copy cannot be decoded"
-        ) from exc
-    receipt = receipt_for(result.receipt_selector.request_id)
+    result = _participation_copy(copied)
+    return _verify_participation_copy(
+        result, receipt_for(result.receipt_selector.request_id)
+    )
+
+
+def _verify_participation_copy(
+    result: m.FunctionalPyramidRecorded,
+    receipt: m.FunctionalPyramidReceipt | None,
+) -> m.FunctionalPyramidReceiptSelector:
     if receipt is None or not isinstance(
         receipt.dependency_effects, m.AcceptedDependencyEffects
     ):
@@ -610,8 +624,218 @@ def verified_participation_selector(
     return result.receipt_selector
 
 
+def _backup_acceptance(
+    path: _Path, request_id: m.RequestId
+) -> tuple[m.FunctionalPyramidReceipt, _datetime.datetime] | None:
+    """Decode an independently verified backup row, offline only."""
+    from span.shell.sqlite_store.functional_pyramid import _decode_receipt
+
+    connection = _connect_read_only(path)
+    connection.row_factory = _sqlite3.Row
+    try:
+        version = connection.execute(
+            "SELECT value FROM meta WHERE key='schema_version'"
+        ).fetchone()
+        if version is None or version[0] not in ("1", "2"):
+            return None
+        if version[0] == "2":
+            require_format(connection, error_factory=TransitionError)
+        row = connection.execute(
+            "SELECT * FROM functional_pyramid_receipts WHERE request_id=?",
+            (request_id.value,),
+        ).fetchone()
+        if row is None or row["replay_expires_at"] is None:
+            return None
+        expiry = _datetime.datetime.fromisoformat(row["replay_expires_at"])
+        if version[0] == "1":
+            payload = installation_dependency_payload(
+                _json.loads(row["dependent_effect_refs_json"])
+            )
+            row = connection.execute(
+                "SELECT request_id, content_digest, committed_at, action, pyramid_id,"
+                " version, members_json, participation_effects_json,"
+                " ? AS dependent_effect_refs_json FROM functional_pyramid_receipts"
+                " WHERE request_id=?",
+                (_canonical_text(payload), request_id.value),
+            ).fetchone()
+        return _decode_receipt(row), expiry
+    finally:
+        connection.close()
+
+
+def _archived_acceptance(
+    paths: TransitionPaths, receipt: dict[str, object], request_id: m.RequestId
+) -> tuple[m.FunctionalPyramidReceipt, _datetime.datetime]:
+    """Use only exact, verified, installation-bound recovery artifacts."""
+    from span.shell.install.recovery import (
+        _load_manifest,
+        _managed_backup_dirs,
+        verify_backup,
+    )
+    from span.shell.sqlite_store.functional_pyramid import INSTALLATION_STORE_RELATIVE
+
+    candidates = {
+        path for path, _ in _managed_backup_dirs(paths.data_dir / "backups")
+    }
+    named = receipt.get("data_backup")
+    if isinstance(named, str) and _Path(named).is_absolute():
+        candidates.add(_Path(named))
+    proven: list[tuple[m.FunctionalPyramidReceipt, _datetime.datetime]] = []
+    for backup in sorted(candidates):
+        if backup.is_symlink():
+            continue
+        try:
+            manifest = _load_manifest(backup)
+            if manifest.data_dir != str(paths.data_dir.resolve()) or not any(
+                artifact.path == INSTALLATION_STORE_RELATIVE.as_posix()
+                for artifact in manifest.artifacts
+            ):
+                continue
+            if not verify_backup(backup, offline_installation_source=True).ok:
+                continue
+            accepted = _backup_acceptance(
+                backup / INSTALLATION_STORE_RELATIVE, request_id
+            )
+        except (OSError, ValueError, TypeError, KeyError, SystemExit, _sqlite3.Error):
+            continue
+        if accepted is not None and accepted not in proven:
+            proven.append(accepted)
+    if len(proven) != 1:
+        raise TransitionError(
+            "expired historical participation lacks unique independent acceptance proof"
+        )
+    return proven[0]
+
+
+def _verify_accepted_version(
+    paths: TransitionPaths, receipt: m.FunctionalPyramidReceipt
+) -> None:
+    """An archived receipt must agree with the surviving canonical version."""
+    assert receipt.pyramid_id is not None and receipt.version is not None
+    connection = _connect_read_only(paths.staging)
+    try:
+        row = connection.execute(
+            "SELECT content_digest, committed_at FROM functional_pyramid_versions"
+            " WHERE pyramid_id=? AND version=?",
+            (receipt.pyramid_id.value, receipt.version.value),
+        ).fetchone()
+        if (
+            row is None
+            or row[0] != receipt.content_digest.value
+            or _datetime.datetime.fromisoformat(row[1]) != receipt.committed_at
+        ):
+            raise TransitionError("historical participation version proof differs")
+    finally:
+        connection.close()
+
+
+def _expired_dispositions(
+    paths: TransitionPaths,
+    roots: tuple[str, ...],
+    receipt: m.FunctionalPyramidReceipt,
+    now: _datetime.datetime,
+) -> tuple[m.ChangedConclusion | m.EffectDisposition, ...]:
+    """Use the normal effect evaluator on the verified staged stores."""
+    from span.shell.context import RepositoryRuntime
+    from span.shell.filesystem_evidence import (
+        FilesystemEvidenceSource,
+        FilesystemRegisteredRoots,
+    )
+    from span.shell.functional_pyramid import compose_functional_pyramid_service
+    from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
+    from span.shell.sqlite_store.functional_pyramid import (
+        FunctionalPyramidInstallationStore,
+    )
+    from span.shell.sqlite_store.lifecycle import LifecycleStore
+
+    if not receipt.dependency_refs:
+        return ()
+    runtimes: dict[str, RepositoryRuntime] = {}
+    with _ExitStack() as resources:
+        state = FunctionalPyramidInstallationStore(
+            paths.staging, retention=DEFAULT_LIFECYCLE_RETENTION
+        )
+        resources.callback(state.close)
+        for root in roots:
+            repository_id = _Path(root).name
+            staged = TransitionPaths(
+                paths.data_dir, repository_id, target_schema=16
+            ).staging
+            lifecycle = LifecycleStore(
+                staged,
+                retention=DEFAULT_LIFECYCLE_RETENTION,
+                initialize_schema=False,
+            )
+            resources.callback(lifecycle.close)
+            if lifecycle.require_repository(repository_id) != root:
+                raise TransitionError("historical disposition repository binding differs")
+            runtimes[repository_id] = RepositoryRuntime(
+                repository_id,
+                root,
+                FilesystemEvidenceSource(repository_id, root),
+                lifecycle,
+            )
+        registered = tuple(sorted(runtimes))
+        repository_paths = tuple(
+            (owner, str(runtimes[owner].store.path)) for owner in registered
+        )
+        service = compose_functional_pyramid_service(
+            state=state,
+            repository_runtime=runtimes.__getitem__,
+            registered_roots=FilesystemRegisteredRoots(
+                lambda owner: runtimes[owner].root, lambda: registered
+            ),
+            repository_paths=lambda owners: tuple(
+                (owner, str(runtimes[owner].store.path)) for owner in owners
+            ),
+            clock=lambda: now,
+        )
+        with state.transaction(repository_paths) as transaction:
+            required = frozenset(
+                owner
+                for owner in registered
+                if transaction.active_pyramid_id(owner) is not None
+            )
+            return service.transaction_effects(transaction).receipt_dispositions(
+                receipt, required_governance=required
+            )
+
+
+def _expired_acceptance(
+    paths: TransitionPaths,
+    administrative: dict[str, object],
+    result: m.FunctionalPyramidRecorded,
+    roots: tuple[str, ...],
+    now: _datetime.datetime,
+    pending: tuple[bool, m.FunctionalPyramidReceiptSelector | None],
+) -> m.FunctionalPyramidReceipt:
+    receipt, expiry = _archived_acceptance(
+        paths, administrative, result.receipt_selector.request_id
+    )
+    _verify_participation_copy(result, receipt)
+    if receipt.pyramid_id is None or receipt.version is None:
+        raise TransitionError("historical finalized participation has no version")
+    _verify_accepted_version(paths, receipt)
+    verified, pending_selector = pending
+    if not _support_rules.receipt_reap_eligible(
+        receipt,
+        now=now,
+        replay_expires_at=expiry,
+        dispositions=_expired_dispositions(paths, roots, receipt, now),
+        pending_ownership_verified=verified,
+        pending_request=pending_selector,
+    ):
+        raise TransitionError(
+            "expired historical participation disposition is not verified"
+        )
+    return receipt
+
+
 def _convert_governed_receipt(
-    paths: TransitionPaths, receipt: dict[str, object]
+    paths: TransitionPaths,
+    receipt: dict[str, object],
+    roots: tuple[str, ...],
+    now: _datetime.datetime,
 ) -> dict[str, object]:
     from span.shell.install import governed
     from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
@@ -632,9 +856,22 @@ def _convert_governed_receipt(
                 continue
             selectors = governed._array(entry.get("participation_receipts", []))
             for copied in governed._array(entry.pop("participation_results")):
-                selector = verified_participation_selector(copied, store.receipt)
+                result = _participation_copy(copied)
+                selector = result.receipt_selector
                 retained = store.receipt(selector.request_id)
-                assert retained is not None
+                if retained is None:
+                    retained = _expired_acceptance(
+                        paths,
+                        receipt,
+                        result,
+                        roots,
+                        now,
+                        governed.pending_participation(
+                            paths.data_dir, store.receipt, store.pyramid_members
+                        ),
+                    )
+                else:
+                    _verify_participation_copy(result, retained)
                 if (
                     retained.pyramid_id is None
                     or retained.version is None
@@ -669,7 +906,9 @@ def _convert_governed_receipt(
     return receipt
 
 
-def stage_governed_receipt(paths: TransitionPaths) -> tuple[str, str] | None:
+def stage_governed_receipt(
+    paths: TransitionPaths, roots: tuple[str, ...], now: _datetime.datetime
+) -> tuple[str, str] | None:
     """Prepare verified administrative preimage and selector-only replacement."""
     from span.shell.install import governed
     from span.shell.install.receipt import publish_install_bytes
@@ -695,7 +934,7 @@ def stage_governed_receipt(paths: TransitionPaths) -> tuple[str, str] | None:
             raise TransitionError("installation receipt preimage changed")
     else:
         publish_install_bytes(preimage, original, replace=False)
-    converted = _convert_governed_receipt(paths, receipt)
+    converted = _convert_governed_receipt(paths, receipt, roots, now)
     encoded = (_json.dumps(converted, indent=2, sort_keys=True) + "\n").encode("utf-8")
     if staged.exists():
         if staged.read_bytes() != encoded:
@@ -712,7 +951,7 @@ def stage_group_governed_receipt(
 
     if _group_has_step(group, "governed-receipt-staged"):
         return
-    digests = stage_governed_receipt(paths)
+    digests = stage_governed_receipt(paths, group.coordinated_roots, config.clock())
     if digests is not None:
         _write_manifest(
             paths,

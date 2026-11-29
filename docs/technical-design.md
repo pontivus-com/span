@@ -1691,7 +1691,16 @@ absent, permit reference-only historical provenance only when independent
 retained canonical acceptance/version/provenance and verified disposition
 (or a verified retention/deletion record) establish no pending handoff or
 unresolved/unverifiable obligations. Mere elapsed time, empty copied results,
-current ACTIVE status or absent receipt are insufficient. Where exact proof
+current ACTIVE status or absent receipt are insufficient. Independent acceptance
+can be recovered from a manifest-verified backup of the same installation (the
+recorded backup or an existing managed backup), using only its exact canonical
+receipt and replay expiry. Compare its acceptance with the surviving version
+digest, commit time, membership and the rendered copy. Reuse the ordinary
+FD-43 disposition evaluator on the verified staged stores and verify pending
+ownership before conversion. Legacy receipt coordinates without exact accepted
+causes do not prove the rendered detail. The offline backup verifier may admit
+installation schema 1 as transition evidence; ordinary restore verification is
+unchanged. No backup is altered or promoted. Where exact proof
 is unavailable, hold affected conversion, retain the existing copy in isolated
 recovery custody and obtain owner disposition before any destructive change;
 never synthesize a receipt, replay a new write or erase sole surviving facts.
