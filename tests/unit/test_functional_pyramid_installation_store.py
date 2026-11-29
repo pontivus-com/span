@@ -283,13 +283,9 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
                 {**pending, "request_id": None},
                 {**pending, "restore_intent": {}},
             ):
-                self.assertEqual(
-                    observed({**outer, PENDING: malformed}), (False, None)
-                )
+                self.assertEqual(observed({**outer, PENDING: malformed}), (False, None))
             self.assertEqual(
-                observed(
-                    {**outer, PENDING: {**pending, "accepted_version": 1}}, None
-                ),
+                observed({**outer, PENDING: {**pending, "accepted_version": 1}}, None),
                 (False, None),
             )
             path.write_text("not JSON", encoding="utf-8")

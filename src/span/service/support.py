@@ -482,9 +482,7 @@ class SupportService:
             observed_at=self._clock(),
         )
 
-    def _premise_owner(
-        self, premise: m.ConclusionRevisionRef
-    ) -> SupportService | None:
+    def _premise_owner(self, premise: m.ConclusionRevisionRef) -> SupportService | None:
         if self._premise_service is not None:
             return self._premise_service(premise)
         return (

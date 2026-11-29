@@ -206,9 +206,10 @@ def test_reaping_preserves_transitive_replacement_lineage_for_retained_receipts(
     assert support_rules.replacement_receipts_to_retain(retained, retained) == (
         frozenset()
     )
-    assert support_rules.replacement_receipts_to_retain(
-        retained, (first, pending)
-    ) == frozenset()
+    assert (
+        support_rules.replacement_receipts_to_retain(retained, (first, pending))
+        == frozenset()
+    )
     assert support_rules.replacement_receipts_to_retain(
         retained, (second, pending)
     ) == frozenset({second.key})

@@ -308,7 +308,8 @@ class LifecycleStore:
         fall back to an empty configuration.
         """
         row = self._connection.execute(
-            f"SELECT authority_seeds_json FROM {self._schema}.repositories" " WHERE repository_id=?",
+            f"SELECT authority_seeds_json FROM {self._schema}.repositories"
+            " WHERE repository_id=?",
             (repository_id,),
         ).fetchone()
         if row is None:
@@ -335,7 +336,8 @@ class LifecycleStore:
     ) -> tuple[m.AuthorityBinding, ...]:
         """Return the declared authority bindings; malformed data fails closed."""
         row = self._connection.execute(
-            f"SELECT authority_bindings_json FROM {self._schema}.repositories" " WHERE repository_id=?",
+            f"SELECT authority_bindings_json FROM {self._schema}.repositories"
+            " WHERE repository_id=?",
             (repository_id,),
         ).fetchone()
         if row is None:
@@ -364,7 +366,8 @@ class LifecycleStore:
     ) -> m.AuthorityBinding | None:
         """Find one declared authority binding, or return None."""
         row = self._connection.execute(
-            f"SELECT authority_bindings_json FROM {self._schema}.repositories" " WHERE repository_id=?",
+            f"SELECT authority_bindings_json FROM {self._schema}.repositories"
+            " WHERE repository_id=?",
             (repository_id,),
         ).fetchone()
         if row is None:
@@ -1165,14 +1168,10 @@ class LifecycleStore:
                 or "this submission identity already committed different content",
                 cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
             )
-        context = self._get_context_in(
-            connection, command.identity.context_id.value
-        )
+        context = self._get_context_in(connection, command.identity.context_id.value)
         self._require_live_context(context, now, command.identity.repository_id)
         if isinstance(command, m.CreateUnderstandingCommand):
-            boundary_version = self._resolve_create_surface(
-                connection, command.surface
-            )
+            boundary_version = self._resolve_create_surface(connection, command.surface)
             transition = create_understanding(
                 selected,
                 command,
@@ -1195,8 +1194,7 @@ class LifecycleStore:
             ).fetchone()
             if duplicate is not None:
                 raise RecordingConflict(
-                    "an understanding already exists for this surface "
-                    "and question",
+                    "an understanding already exists for this surface " "and question",
                     cause_kind=RejectionCauseKind.ALREADY_EXISTS,
                 )
         else:
@@ -1225,9 +1223,7 @@ class LifecycleStore:
                 command,
                 context,
                 now,
-                existing_challenges=self._get_challenges_in(
-                    connection, selected.value
-                ),
+                existing_challenges=self._get_challenges_in(connection, selected.value),
                 existing_curations=existing_curations,
                 current_confirmations=current_confirmations,
             )

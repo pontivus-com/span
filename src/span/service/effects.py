@@ -69,8 +69,7 @@ class DependencyEffectService:
         )
         if owner is None:
             raise RecordingValidationError(
-                "affected conclusion revision has no registered owner: "
-                f"{ref.label}"
+                "affected conclusion revision has no registered owner: " f"{ref.label}"
             )
         return owner
 

@@ -603,7 +603,8 @@ def _check_pending_participation(
             if candidate.members != members:
                 raise ValueError("recovery conflict: candidate membership differs")
             historical = (
-                () if state is None
+                ()
+                if state is None
                 else state.pyramid_members(accepted_id, accepted_version)
             )
             if accepted is not None:
@@ -626,7 +627,8 @@ def _check_pending_participation(
                         "recovery conflict: accepted participation differs"
                     )
                 expected_id, expected_version = (
-                    accepted_id.value, accepted_version.value
+                    accepted_id.value,
+                    accepted_version.value,
                 )
             elif historical or any(
                 key in pending

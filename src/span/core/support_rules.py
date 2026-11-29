@@ -350,9 +350,7 @@ def retained_successor(
         )
         if current is not None:
             return current
-        replacements = {
-            effect.ref for effect in _replacement_edges(selected, accepted)
-        }
+        replacements = {effect.ref for effect in _replacement_edges(selected, accepted)}
         if len(replacements) != 1:
             return None
         selected = next(iter(replacements))

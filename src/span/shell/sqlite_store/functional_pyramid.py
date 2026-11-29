@@ -405,9 +405,7 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
             if expiry is not None
         )
 
-    def _receipt_candidates(
-        self, before: _datetime.datetime | None
-    ) -> tuple[
+    def _receipt_candidates(self, before: _datetime.datetime | None) -> tuple[
         tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime | None],
         ...,
     ]:
@@ -419,9 +417,7 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
                 "retained receipt identity or expiry cannot be verified"
             ) from exc
 
-    def _read_receipt_candidates(
-        self, before: _datetime.datetime | None
-    ) -> tuple[
+    def _read_receipt_candidates(self, before: _datetime.datetime | None) -> tuple[
         tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime | None],
         ...,
     ]:
