@@ -20,6 +20,8 @@ import sys as _sys
 import tempfile as _tempfile
 import unittest as _unittest
 
+from tests.support.legacy_retirement import legacy_artifacts
+
 _REPO_FILES = {
     "README.md": "# synth\n\nSynthetic repository.\n",
     "src/alpha.py": "VALUE = 1\n",
@@ -647,6 +649,68 @@ dispose();
         for artifact in ("structural", "structural-indexer.json"):
             with self.subTest(retired_artifact=artifact):
                 self.assertFalse((data_dir / artifact).exists())
+
+        # Exercise the actual installed maintenance dispatcher against the
+        # governed installation. Synthetic legacy artifacts only.
+        venv = _pathlib.Path(runtime_exe).parent.parent
+        cache, package, binary = legacy_artifacts(data_dir, venv, repo_a.name)
+        receipt_before = receipt_path.read_bytes()
+        retire_args = [
+            "--retire-legacy-index",
+            "--data-dir",
+            str(data_dir),
+            "--venv-dir",
+            str(venv),
+        ]
+        planned = self._execute_installer(
+            [command[0], *retire_args, "--dry-run"], env
+        )
+        self.assertEqual(_json.loads(planned.stdout)["status"], "planned")
+        self.assertTrue(cache.is_dir())
+        self.assertEqual(receipt_path.read_bytes(), receipt_before)
+        # Isolate only the process census, not the process proof, leases,
+        # filesystem effects, database checks or installer. CI runners
+        # may have unrelated processes whose /proc metadata is unreadable.
+        # Real child-process and unreadable-process cases are unit-tested.
+        isolated_census = (
+            "from span.shell.install import cli, legacy_retirement; "
+            "from pathlib import Path; import os, sys; "
+            "from unittest.mock import patch; "
+            "with_patch = patch.object(legacy_retirement, '_processes', "
+            "lambda: iter((Path(f'/proc/{os.getpid()}'),))); "
+            "with_patch.start(); cli.main(sys.argv[1:])"
+        )
+        retire = [
+            self.isolated_python,
+            "-c",
+            isolated_census,
+            *retire_args,
+        ]
+        retired = self._execute_installer(retire, env)
+        self.assertEqual(_json.loads(retired.stdout)["status"], "retired")
+        self.assertFalse(cache.exists())
+        self.assertFalse(package.exists())
+        self.assertFalse(binary.is_symlink())
+        self.assertFalse((data_dir / "structural-indexer.json").exists())
+        self.assertEqual(receipt_path.read_bytes(), receipt_before)
+        repeated = self._execute_installer(retire, env)
+        self.assertEqual(_json.loads(repeated.stdout)["status"], "already_absent")
+        self._execute_installer(
+            [
+                command[0],
+                "--verify-only",
+                "--data-dir",
+                str(data_dir),
+                "--venv-dir",
+                str(venv),
+                "--bin-dir",
+                str(venv.parent / "bin"),
+            ],
+            env,
+        )
+        self.assertTrue(
+            _json.loads(self._execute_installer(verify, env).stdout)["acceptance_ok"]
+        )
 
     def test_installed_abandonment_and_interrupted_restore(self):
         for existing in (False, True):

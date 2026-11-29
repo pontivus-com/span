@@ -40,6 +40,12 @@ Correct the typed variable collision, preserve the lazy store ownership import,
 format per the CI diagnostics, and restrict the subprocess fixture to its real
 child while preserving fail-closed production behavior on unreadable processes.
 
+The second retirement candidate `26d1c329172c3fc68f075968532a27206c8b5324`
+[CI 46222499290](https://github.com/pontivus-com/span/actions/runs/46222499290)
+passed typing and build; pytest: 1017 passed, one failed, 243 subtests.
+The remaining test encountered an unrelated unreadable process; Black
+also reported one fixture formatting defect. No acceptance claim.
+
 The retirement ownership refinement preserves the conservative process
 quiescence requirement. Real fixture-child enumeration tests isolate only the
 process census; unreadable process metadata remains a conflict. Actual
@@ -49,6 +55,11 @@ generated Markdown cards. The candidate recognizes those verified shapes
 and rejects arbitrary Markdown, unknown graph entries and unverified cache
 formats; no speculative extraction-cache deletion. Dry-run explicitly does
 not certify quiescence. No live deletion or release acceptance is inferred.
+The installed governed journey now includes the real packaged maintenance
+entry and post-retirement verify-only. Its successful deletion fixture
+isolates only the process census; the real child and unreadable metadata
+probes remain independently tested. This is not full deployment quiescence
+or adopter custody evidence; those gates remain open.
 
 ### Exact pre-retirement baseline (2026-11-29)
 

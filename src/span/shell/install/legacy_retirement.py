@@ -134,7 +134,10 @@ def _safe_relative(value: object) -> Path:
 def validate_locations(data_dir: Path, venv_dir: Path) -> None:
     """Reject symlinked location components before either lease is acquired."""
     try:
-        for path in (_absolute(data_dir), _absolute(venv_dir)):
+        for original in (data_dir, venv_dir):
+            if ".." in original.parts:
+                raise ValueError(f"noncanonical installation location: {original}")
+            path = _absolute(original)
             for parent in (*reversed(path.parents), path):
                 if parent == Path("/"):
                     continue
@@ -245,7 +248,8 @@ def _cache_card(path: Path, expected: os.stat_result, relative: Path) -> None:
         with os.fdopen(fd, "rb") as stream:
             if _identity(os.fstat(stream.fileno())) != _identity(expected):
                 raise ValueError(f"cache card changed during inspection: {path}")
-            header = stream.readline().rstrip(b"\r\n")
+            limit = os.fpathconf(parent, "PC_PATH_MAX") + len(b"# \r\n")
+            header = stream.readline(limit).rstrip(b"\r\n")
             if _identity(os.fstat(stream.fileno())) != _identity(expected):
                 raise ValueError(f"cache card changed during inspection: {path}")
     if relative == Path("INDEX.md"):
@@ -419,11 +423,14 @@ def _plan(
     cache_paths = _children(structural) if _entry(structural) is not None else ()
     receipt_path = data / "install.json"
     receipt_bytes = _bytes(receipt_path) if _entry(receipt_path) is not None else b""
-    receipt = (
-        _validate_current_receipt(receipt_path, json.loads(receipt_bytes))
-        if _entry(receipt_path) is not None
-        else {}
-    )
+    try:
+        receipt = (
+            _validate_current_receipt(receipt_path, json.loads(receipt_bytes))
+            if _entry(receipt_path) is not None
+            else {}
+        )
+    except SystemExit as exc:
+        raise ValueError("invalid installation receipt") from exc
     if "pending_governed_initialization" in receipt:
         raise ValueError("resolve the pending governed setup before retirement")
     if not cache_paths and all(

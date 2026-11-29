@@ -14,11 +14,7 @@ from span.shell.install import legacy_retirement as retirement
 from span.shell.install.backup_io import logical_database_digest
 from span.shell.install.cli import main
 from span.shell.sqlite_ownership import store_use_ownership
-
-
-def _write(path: Path, value: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value), encoding="utf-8")
+from tests.support.legacy_retirement import legacy_artifacts, write_json as _write
 
 
 def _digest(path: Path) -> str:
@@ -31,17 +27,12 @@ class Installation:
         self.data = root / "data"
         self.venv = root / "runtime" / "venv"
         self.tools = self.venv.parent / "tools"
-        self.package = self.tools / "node_modules/@nanonets/graft"
-        self.binary = self.tools / "node_modules/.bin/graft"
         self.target = root / "target"
         self.target.mkdir()
         self.source = self.target / "source.py"
         self.source.write_text("source", encoding="utf-8")
         self.venv.mkdir(parents=True)
-        self.cache = self.data / "structural/target"
-        _write(self.cache / ".graph/wiring.json", {"wiring": []})
-        (self.cache / "card.md").write_text("# card.py\n", encoding="utf-8")
-        (self.cache / "INDEX.md").write_text("# graft — repo map\n", encoding="utf-8")
+        self.data.mkdir()
         self.database = self.data / "target.db"
         self.installation_db = self.data / "installation/functional-pyramid.db"
         self.installation_db.parent.mkdir()
@@ -68,34 +59,9 @@ class Installation:
         }
         _write(self.receipt, self.receipt_value)
         self.pointer = self.data / "structural-indexer.json"
-        _write(
-            self.pointer,
-            {
-                "package": "@nanonets/graft",
-                "version": "0.25.0",
-                "binary": str(self.binary),
-            },
+        self.cache, self.package, self.binary = legacy_artifacts(
+            self.data, self.venv, self.target.name
         )
-        _write(
-            self.tools / "package.json", {"dependencies": {"@nanonets/graft": "0.25.0"}}
-        )
-        _write(
-            self.tools / "package-lock.json",
-            {"packages": {"node_modules/@nanonets/graft": {"version": "0.25.0"}}},
-        )
-        _write(
-            self.package / "package.json",
-            {
-                "name": "@nanonets/graft",
-                "version": "0.25.0",
-                "files": ["dist"],
-                "bin": {"graft": "./dist/index.js"},
-            },
-        )
-        (self.package / "dist").mkdir()
-        (self.package / "dist/index.js").write_text("fixture", encoding="utf-8")
-        self.binary.parent.mkdir()
-        self.binary.symlink_to("../@nanonets/graft/dist/index.js")
         self.unrelated = self.tools / "node_modules/independent/package.json"
         _write(self.unrelated, {"name": "independent"})
         self.host = root / "host.json"
@@ -253,7 +219,9 @@ def test_legacy_process_probe_detects_fixture_process(tmp_path, monkeypatch):
         process.wait(timeout=5)
 
 
-@pytest.mark.parametrize("entry", [".graph/extra.json", ".cache/extract.json", "foreign.md"])
+@pytest.mark.parametrize(
+    "entry", [".graph/extra.json", ".cache/extract.json", "foreign.md"]
+)
 def test_unverified_cache_shapes_are_never_removed(installation, entry):
     path = installation.cache / entry
     path.parent.mkdir(parents=True, exist_ok=True)
