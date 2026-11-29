@@ -409,59 +409,34 @@ class ContinuationService:
         history: tuple[m.VerificationView, ...],
         fingerprint: m.ContentDigest,
         limit: int,
-    ) -> m.ResultPage | m.FunctionalPyramidUnavailable:
-        """Fit one typed slice of the pinned verification history."""
+    ) -> m.ResultPage | m.Unavailable:
+        """Fit the exact remaining suffix, not the original collection size."""
         binding = selection.binding
         if not isinstance(binding, m.AnswerHistoryReadBinding):
             raise ValueError("the selection does not bind verification history")
         if (
             fingerprint != selection.state_fingerprint
             or len(history) != binding.history_count
+            or self._clock() >= selection.expires_at
         ):
             raise self.stale(selection)
-
-        def build(count: int) -> m.ResultPage:
-            more = count < len(history)
-            return m.ResultPage(
-                selection_id=selection.selection_id,
-                result_kind=m.ResultKind.ANSWER,
-                parts=(
-                    m.VerificationHistoryPart(
-                        position.offset,
-                        len(history),
-                        history[position.offset : position.offset + count],
-                    ),
-                ),
-                continuation=("cur-srv-" + "0" * 32) if more else None,
-                omitted=(
-                    (
-                        f"verification_history: {len(history) - count} remaining selected items",
-                    )
-                    if more
-                    else ()
-                ),
-                truncated=more,
-            )
-
-        count = largest_fitting_prefix(
-            len(history), lambda n: n > 0 and encoded_size(build(n)) <= limit
+        page = self._fit_page(
+            (selection, position),
+            m.ResultKind.ANSWER,
+            lambda count: m.VerificationHistoryPart(
+                position.offset,
+                len(history),
+                history[position.offset : position.offset + count],
+            ),
+            limit,
         )
-        if not count:
-            return m.FunctionalPyramidUnavailable(
-                failure="the response budget cannot carry one verification history unit",
-                recovery="repeat the original answer with a narrower scope",
+        if page is None:
+            unavailable = _unavailable(selection, position.offset)
+            return m.Unavailable(
+                operation="ask",
+                failure=unavailable.failure,
+                recovery=unavailable.recovery,
             )
-        page = build(count)
-        if page.continuation is not None:
-            issued = self.issue_at(
-                selection,
-                m.DeliveryPosition(
-                    m.DeliveryCollection.VERIFICATION_HISTORY,
-                    position.offset + count,
-                    fingerprint,
-                ),
-            )
-            return _dataclasses.replace(page, continuation=issued)
         return page
 
     def issue_at(
@@ -537,6 +512,26 @@ class ContinuationService:
             or _binding(binding.selector, result) != binding
         ):
             raise self.stale(selection)
+        page = self._fit_page(
+            bound,
+            _result_kind(binding),
+            lambda count: _part(result, position, count),
+            limit,
+        )
+        if page is None:
+            delivered, _ = m.delivery_offset(selection, position)
+            return _unavailable(selection, delivered)
+        return page
+
+    def _fit_page(
+        self,
+        bound: _BoundCursor,
+        result_kind: m.ResultKind,
+        part: _typing.Callable[[int], m.ResultPart],
+        limit: int,
+    ) -> m.ResultPage | None:
+        """One exact encoded-size and position fitter for bound results."""
+        selection, position = bound
         try:
             delivered, remaining = m.delivery_offset(selection, position)
         except ValueError as exc:
@@ -547,8 +542,8 @@ class ContinuationService:
             omitted = _omission(selection, delivered + count)
             return m.ResultPage(
                 selection_id=selection.selection_id,
-                result_kind=_result_kind(binding),
-                parts=(_part(result, position, count),),
+                result_kind=result_kind,
+                parts=(part(count),),
                 continuation=cursor_id if omitted else None,
                 omitted=omitted,
                 truncated=bool(omitted),
@@ -558,7 +553,7 @@ class ContinuationService:
             remaining, lambda n: n > 0 and encoded_size(build(n)) <= limit
         )
         if not count:
-            return _unavailable(selection, delivered)
+            return None
         candidate = build(count)
         next_position = m.delivery_position(selection, delivered + count)
         if next_position is None:

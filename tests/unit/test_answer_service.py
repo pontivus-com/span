@@ -1571,6 +1571,31 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertTrue(part.items)
         self.assertIsNone(page.continuation)
 
+    def test_verification_history_later_position_delivers_only_suffix(self) -> None:
+        for age in range(4):
+            self._record_verification_paths(
+                f"suffix-{age}",
+                ("src/a.py",),
+                description="Repeated scope",
+                observed_at=NOW - datetime.timedelta(minutes=age),
+            )
+        answer = self._ask("src/a.py", None)
+        assert isinstance(answer, m.Answer)
+        assert answer.verification_history is not None
+        continuation = self.service._continuation
+        assert continuation is not None
+        selected, initial = continuation.load(answer.verification_history)
+        later = m.DeliveryPosition(initial.collection, 2, initial.state_fingerprint)
+        token = continuation.issue_at(selected, later)
+        page = self.service.ask(m.AskRequest(continuation=token))
+        assert isinstance(page, m.ResultPage)
+        part = page.parts[0]
+        assert isinstance(part, m.VerificationHistoryPart)
+        self.assertEqual((part.start, part.total, len(part.items)), (2, 3, 1))
+        self.assertIsNone(page.continuation)
+        self.assertFalse(page.truncated)
+        self.assertEqual(page.omitted, ())
+
     def test_verification_selection_order_is_deterministic(self) -> None:
         first = self._record_verification_paths("req-order-a", ("src/a.py",))
         second = self._record_verification_paths("req-order-b", ("src/a.py",))
