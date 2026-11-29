@@ -201,7 +201,8 @@ def main(argv: list[str] | None = None) -> None:
         data_dir=_pathlib.Path(args.data_dir),
         response_budget_bytes=args.response_budget_bytes,
     )
-    adapter = McpAdapter()
+    policy = _policy(config)
+    adapter = McpAdapter(policy=policy)
     # Startup registration is transport-only: it advertises canonical
     # identity before serving MCP and performs no provider build, store open,
     # or target work. Provisioning remains explicit.
@@ -221,7 +222,7 @@ def main(argv: list[str] | None = None) -> None:
         config.data_dir,
         repository_locator=registered_locator,
         registered_repository_ids=adapter.registered_repository_ids,
-        policy=_policy(config),
+        policy=policy,
     ) as installation:
         adapter.context_loader = installation.context_for_locator
         adapter.functional_pyramid = installation.functional_pyramid

@@ -176,6 +176,12 @@ declaration with its boundary and preserve the concurrency interception at
 the actual method; apply Black's two reported line wraps. Neither semantic
 assertions nor verification gates are weakened.
 
+### PUB-06 durable owner routing and PUB-07B acceptance preflight
+
+Candidate `3f6453aa080e3ca0a84c8dd8f67f6eed756dd2a9`, [CI 46228630105](https://github.com/pontivus-com/span/actions/runs/46228630105): build, formatting, lint, strict typing (zero errors), 1042 tests, 246 subtests, 15 plugin tests; coverage 86%. Exact durable cursor ownership now resolves before repository context loading; installation selections need no repository context, and absent owners cannot fall back to an unrelated root. New acceptance capacity checks measure the maximum legal timestamp representation and both fixed reason variants using the canonical wire encoder, before admission or mutation and after exact replay lookup. The new capacity regression uses a legal SERVICE declaration; the existing surface mismatch and concurrency regressions retain their original intent. Earlier intermediate runs were superseded or failed on fixture/format corrections, not credited as passing evidence.
+
+The next increment adds transport encoding/size recovery for already accepted outcomes using only receipt selector and committed time, under the same configured response budget. This is not complete nested pagination or proof of all postcommit projection failures. PUB-06 origin/owner arbitration and immutable admission remain held on PUB-07A; PUB-07B installer provenance and comprehensive postcommit recovery remain OPEN.
+
 ### Exact pre-retirement baseline (2026-11-29)
 
 Canonical head `28ffc3a2bc586fb0338a3b9753df0e9d95eb3efa` passed

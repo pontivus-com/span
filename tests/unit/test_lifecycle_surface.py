@@ -44,6 +44,74 @@ def _adapter(context):
     return McpAdapter(contexts={REPO: context})
 
 
+class AcceptedEgressTest(unittest.TestCase):
+    def _accepted(self, command="pytest"):
+        return m.VerificationRecorded(
+            receipt_selector=m.ReceiptRetrievalSelector("repo", "request"),
+            committed_at=datetime.datetime(2026, 11, 29, tzinfo=datetime.timezone.utc),
+            run_id=m.VerificationRunId("run"),
+            command=command,
+            scenario=None,
+            outcome=m.VerificationOutcome.PASS,
+            qualification=m.SupportUnavailable("support unavailable"),
+        )
+
+    def _assert_handoff(self, result, accepted):
+        self.assertFalse(result.is_error)
+        payload = json.loads(result.content)
+        self.assertEqual(result.structured_content, payload)
+        self.assertEqual(payload["$type"], "AcceptedDetailUnavailable")
+        self.assertEqual(payload["receipt_selector"]["request_id"], "request")
+        self.assertEqual(payload["committed_at"], accepted.committed_at.isoformat())
+        self.assertEqual(
+            set(payload),
+            {"$type", "receipt_selector", "committed_at", "reason", "recovery"},
+        )
+        self.assertNotIn("private failure", result.content)
+
+    def test_oversized_accepted_detail_preserves_receipt_identity(self):
+        accepted = self._accepted(command="x" * 4096)
+        result = adapter_module._encoded_result(accepted, limit=512)
+        self._assert_handoff(result, accepted)
+        self.assertLessEqual(len(result.content.encode("utf-8")), 512)
+
+    def test_accepted_projection_failure_uses_identity_only(self):
+        accepted = self._accepted()
+        original = adapter_module.canonical_result_payload
+
+        def project(value):
+            if value is accepted:
+                raise ValueError("private failure")
+            return original(value)
+
+        with mock.patch.object(
+            adapter_module, "canonical_result_payload", side_effect=project
+        ):
+            result = adapter_module._encoded_result(accepted)
+        self._assert_handoff(result, accepted)
+
+    def test_accepted_serialization_failure_uses_identity_only(self):
+        accepted = self._accepted()
+        original = adapter_module.encode_result_payload
+
+        def encode(payload):
+            if payload["$type"] == "VerificationRecorded":
+                raise TypeError("private failure")
+            return original(payload)
+
+        with mock.patch.object(
+            adapter_module, "encode_result_payload", side_effect=encode
+        ):
+            result = adapter_module._encoded_result(accepted)
+        self._assert_handoff(result, accepted)
+
+    def test_accepted_detail_that_fits_is_not_replaced(self):
+        accepted = self._accepted()
+        result = adapter_module._encoded_result(accepted)
+        self.assertFalse(result.is_error)
+        self.assertEqual(json.loads(result.content)["$type"], "VerificationRecorded")
+
+
 class BoundContinuationRoutingTest(unittest.TestCase):
     def _bound(self, binding):
         now = datetime.datetime(2026, 11, 29, tzinfo=datetime.timezone.utc)

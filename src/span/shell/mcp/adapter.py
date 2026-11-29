@@ -17,7 +17,11 @@ from typing import cast as _cast
 
 from span.core import model as m
 from span.core.schema import encode_result_payload
-from span.core.recording import RecordingConflict, RecordingValidationError
+from span.core.recording import (
+    RecordingConflict,
+    RecordingValidationError,
+    acceptance_envelope,
+)
 from span.core.rejection import (
     Rejection,
     RejectionCauseKind,
@@ -45,6 +49,7 @@ from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStoreError,
 )
 from span.service.addressing import AddressingService
+from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
 from span.service.functional_pyramid import FunctionalPyramidService
 
 __all__ = ["McpAdapter"]
@@ -69,6 +74,7 @@ class McpAdapter:
     context_loader: _Callable[[str], ServiceContext] | None = None
     functional_pyramid: FunctionalPyramidService | None = None
     addressing: AddressingService | None = None
+    policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY
 
     def register(self, repository_id: str, context: ServiceContext) -> None:
         """Record one repository's wired context (explicit setup path)."""
@@ -266,7 +272,7 @@ class McpAdapter:
                 "Span could not complete the operation",
                 "report the operation failure without internal diagnostics",
             )
-        return _encoded_result(outcome)
+        return _encoded_result(outcome, limit=self.policy.max_response_bytes)
 
 
 def _structural_rejected(
@@ -507,21 +513,47 @@ def _require_same_repository(
         )
 
 
-def _encoded_result(result: object) -> ToolResult:
+def _encoded_result(
+    result: object, *, limit: int = DEFAULT_SERVICE_BOUNDS_POLICY.max_response_bytes
+) -> ToolResult:
+    payload: dict[str, object] | None = None
+    content: str | None = None
     try:
         payload = canonical_result_payload(result)
+        content = encode_result_payload(payload)
     except (TypeError, ValueError):
         _LOGGER.exception("failed to encode lifecycle operation result")
+    if isinstance(
+        result,
+        (
+            m.UnderstandingRecorded,
+            m.VerificationRecorded,
+            m.SurfaceDeclared,
+            m.FunctionalPyramidRecorded,
+            m.Challenged,
+        ),
+    ) and (content is None or len(content.encode("utf-8")) > limit):
+        # P2 §4.2: commitment is already established. Do not invoke the
+        # writer or retry the failed detail projection/encoding.
+        return _encoded_result(
+            acceptance_envelope(result.receipt_selector, result.committed_at),
+            limit=limit,
+        )
+    if isinstance(result, m.AcceptedDetailUnavailable) and (
+        content is None or len(content.encode("utf-8")) > limit
+    ):
+        return encode_error(
+            "transport",
+            "accepted receipt handoff cannot be delivered",
+            "repeat the identical request to recover the committed receipt",
+        )
+    if content is None or payload is None:
         return encode_error(
             "transport",
             "Span could not encode the operation result",
             "report the operation failure without internal diagnostics",
         )
-    return ToolResult(
-        content=encode_result_payload(payload),
-        structured_content=payload,
-        is_error=False,
-    )
+    return ToolResult(content=content, structured_content=payload, is_error=False)
 
 
 __all__ = ["McpAdapter"]

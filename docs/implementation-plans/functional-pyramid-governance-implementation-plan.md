@@ -705,8 +705,8 @@ Heading retains inbound historical links; the following is the sole current exec
 | PUB-07A | source-side audit confirms non-equivalent 16/2 manifest/admission shapes; actual preview/archive custody and exact owner-authorized transition required | HOLD pending decision |
 | PUB-04 | proven orphan cleanup verified at `0f3096c1`; shared delivery requires exact consumer and persistence prerequisites | orphan slice green; remaining OPEN |
 | PUB-05 | pure FD-28 verification identity selection verified at `84e58f8b`; history binding/fingerprint/offset and shared delivery integration remain | pure selection slice green; remaining OPEN |
-| PUB-06 | provider-free runtime verified at `0f3096c1`; admission/arbitration requires PUB-07A | provider slice green; remaining OPEN |
-| PUB-07B | exact P2 §4.2 scalar acceptance envelope implemented; precommit fit and comprehensive postcommit recovery remain | OPEN exact CI |
+| PUB-06 | provider-free runtime verified at `0f3096c1`; durable cursor owner routing verified at `3f6453aa`; admission/arbitration requires PUB-07A | runtime and cursor-routing slices green; remaining OPEN |
+| PUB-07B | scalar acceptance envelope and precommit fit verified at `3f6453aa`; transport encoding/size recovery implemented in next increment; comprehensive postcommit recovery and installer provenance remain | OPEN |
 | PUB-08 | exact opening increment; nested delivery incomplete | OPEN |
 | PUB-09 | guidance/matrix/consumer reconciliation | OPEN |
 | PUB-10 / S-FIELD-04 | verification and release evidence | OPEN |
