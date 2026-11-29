@@ -166,6 +166,16 @@ exercise both namespaces at the byte boundary and ordinary, verification,
 surface, challenge and installation new-write refusal. This does not yet
 claim comprehensive postcommit encoding/transport recovery.
 
+The preflight candidate `6b1e6b4ccbfc303b9e3dc48915ed79b46ad14cab`
+[CI 46228081582](https://github.com/pontivus-com/span/actions/runs/46228081582)
+passed build and typing, with 1037 Python tests and 243 subtests passing.
+Two tests failed before reaching the behavior under test: a fixture attempted
+to declare a derived FILE surface, and the concurrency fixture still patched
+the renamed replay/capacity method. Correct the fixture to a legal SERVICE
+declaration with its boundary and preserve the concurrency interception at
+the actual method; apply Black's two reported line wraps. Neither semantic
+assertions nor verification gates are weakened.
+
 ### Exact pre-retirement baseline (2026-11-29)
 
 Canonical head `28ffc3a2bc586fb0338a3b9753df0e9d95eb3efa` passed

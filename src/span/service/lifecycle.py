@@ -219,7 +219,9 @@ class LifecycleService:
 
     def _declare_surface(self, wire: _rw.RecordRequestWire) -> m.RecordResult:
         digest = _rw.wire_content_digest(wire)
-        receipt = self._replay_or_require_capacity(wire.bound_repository_id, wire.request_id, digest)
+        receipt = self._replay_or_require_capacity(
+            wire.bound_repository_id, wire.request_id, digest
+        )
         if receipt is None:
             surface = _rw.surface_declaration(wire)
             if surface.key.kind.is_declared:
@@ -734,7 +736,9 @@ class LifecycleService:
         never take a divergent route.
         """
         digest = _rw.wire_content_digest(wire)
-        replay = self._replay_or_require_capacity(wire.bound_repository_id, wire.request_id, digest)
+        replay = self._replay_or_require_capacity(
+            wire.bound_repository_id, wire.request_id, digest
+        )
         if replay is not None:
             return replay
         wire = self._resolve_record_request(wire)

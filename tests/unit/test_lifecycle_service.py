@@ -1036,7 +1036,7 @@ class LifecycleServiceTest(unittest.TestCase):
         first = self._service("ctx-race-first")
         second = self._service("ctx-race-second")
         accepted: list[m.UnderstandingRecorded] = []
-        original_replay = first._replay
+        original_replay = first._replay_or_require_capacity
 
         def concurrent_accept(repository_id, request_id, digest):
             replay = original_replay(repository_id, request_id, digest)
@@ -1046,7 +1046,9 @@ class LifecycleServiceTest(unittest.TestCase):
                 accepted.append(outcome)
             return replay
 
-        with mock.patch.object(first, "_replay", side_effect=concurrent_accept):
+        with mock.patch.object(
+            first, "_replay_or_require_capacity", side_effect=concurrent_accept
+        ):
             outcome = first.record(wire)
         assert isinstance(outcome, m.UnderstandingRecorded)
         self.assertEqual(
@@ -1856,7 +1858,11 @@ class LifecycleServiceTest(unittest.TestCase):
             self.service.record(
                 self._record_request(
                     "sub-mismatched-surface",
-                    surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/b.py"),
+                    surface=w.SurfaceWire(
+                    kind=m.SurfaceKind.SERVICE,
+                    locator="budget-service",
+                    boundary=w.SurfaceBoundaryWire(paths=("src",)),
+                ),
                     question="What does A do?",
                     scope_paths=("src/a.py",),
                     conclusion=_conclusion(),
