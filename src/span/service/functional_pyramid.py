@@ -307,6 +307,10 @@ class FunctionalPyramidService:
             raise ValueError("Functional Pyramid state service is not configured")
         return self._state
 
+    def continuation_service(self) -> ContinuationService:
+        """The one bound-delivery owner, for ordinary and governance results."""
+        return ContinuationService(self._require_state(), self._clock)
+
     def _roots(self) -> RegisteredRepositoryRoots:
         if self._registered_roots is None:
             raise ValueError("Functional Pyramid repository registry is not configured")
@@ -510,6 +514,8 @@ class FunctionalPyramidService:
                 payload_digest(m.to_canonical(receipt)),
                 self._policy.max_response_bytes,
             )
+        if not isinstance(binding, m.PyramidCandidateReadBinding):
+            raise delivery.stale(bound[0])
         candidate, _, fingerprint = self._candidate(
             binding.selector, self._require_state()
         )

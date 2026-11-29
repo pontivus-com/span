@@ -10,6 +10,7 @@ import dataclasses as _dataclasses
 
 from span.core import model as m
 from span.core.recording import RecordingValidationError
+from span.core.schema import record_wire as _rw
 from span.ports.evidence import RegisteredRepositoryRoots
 
 
@@ -80,6 +81,69 @@ class AddressingService:
             owner, locator = self._locator(request.repository_id, request.reference)
             return _dataclasses.replace(request, repository_id=owner, reference=locator)
         return request
+
+    def record(self, request: _rw.RecordRequestWire) -> _rw.RecordRequestWire:
+        """Resolve the one owning repository before any ordinary write.
+
+        Context- and identity-addressed forms keep their declared owner: only
+        path-bearing fields are rebased, and a cross-owner batch is rejected
+        before the store is opened.
+        """
+        declared = request.repository_id
+        if declared is None:
+            return request
+        resolved: str | None = None
+
+        def take(owner: str, locator: str) -> str:
+            nonlocal resolved
+            if resolved is None:
+                resolved = owner
+            elif owner != resolved:
+                raise RecordingValidationError(
+                    "record crosses registered repository owners",
+                    public_identity=locator,
+                    public_cause=(
+                        f"path belongs to {owner}; selected repository owner is "
+                        f"{resolved}"
+                    ),
+                )
+            return locator
+
+        surface = request.surface
+        if surface is not None:
+            owner, locator = self._locator(declared, surface.locator)
+            surface = _dataclasses.replace(surface, locator=take(owner, locator))
+        locator_field = request.locator
+        if locator_field is not None:
+            owner, locator = self._locator(declared, locator_field)
+            locator_field = take(owner, locator)
+        paths = tuple(
+            take(*self._locator(declared, path)) for path in request.scope_paths
+        )
+        run = request.run
+        if run is not None:
+            run_paths = tuple(
+                take(*self._locator(declared, path)) for path in run.scope_paths
+            )
+            evidence = tuple(
+                _dataclasses.replace(
+                    item, locator=take(*self._locator(declared, item.locator))
+                )
+                for item in run.evidence
+            )
+            run = _dataclasses.replace(
+                run, scope_paths=run_paths or run.scope_paths, evidence=evidence
+            )
+        if resolved is None:
+            return request
+        return _dataclasses.replace(
+            request,
+            repository_id=resolved,
+            surface=surface,
+            locator=locator_field,
+            scope_paths=paths or request.scope_paths,
+            run=run,
+        )
 
     def changes(self, request: m.ReconsiderRequest) -> tuple[m.ReconsiderRequest, ...]:
         """Partition path roots before the single shared traversal."""

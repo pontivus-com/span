@@ -1,105 +1,25 @@
-"""Stateless continuation tokens over the existing context lifecycle.
+"""Durable bound delivery over installation selections.
 
-A continuation binds one repository, investigation context, request binding,
-and the next evidence position. It introduces no table, TTL, or reaper: it is
-valid exactly while its context is live. The token is opaque to the host and
-server-decodable; the store remains the owner of context expiry and reaping.
+A continuation binds one selected result and its evaluated state to a typed
+collection position. It introduces no second codec: the token is an opaque
+installation cursor. The store owns expiry; no source content is delivered.
 """
 
 from __future__ import annotations
 
-import base64 as _base64
 import dataclasses as _dataclasses
 import datetime as _datetime
-import json as _json
 import typing as _typing
-from dataclasses import dataclass as _dataclass
 
 from span.core import model as m
-from span.core.model import ContentDigest, RequestId
 from span.core.paging import largest_fitting_prefix
 from span.core.recording import RecordingValidationError
 from span.core.rejection import RejectionCauseKind
 from span.ports.functional_pyramid import FunctionalPyramidStatePort
 from span.service.bounds import encoded_size
 from span.service.ids import server_cursor_id, server_selection_id
-from span.core.model.primitives import _require_non_empty
 
-__all__ = [
-    "ContinuationCursor",
-    "decode_continuation",
-    "encode_continuation",
-    "ContinuationService",
-    "is_bound_delivery",
-]
-
-_PREFIX = "span1_"
-
-
-@_dataclass(frozen=True)
-class ContinuationCursor:
-    """The exact position a continuation resumes from."""
-
-    repository_id: str
-    context_id: str
-    request_id: RequestId
-    binding_digest: ContentDigest
-    unit_index: int = 0
-    line_offset: int = 0
-
-    def __post_init__(self) -> None:
-        _require_non_empty("ContinuationCursor.repository_id", self.repository_id)
-        _require_non_empty("ContinuationCursor.context_id", self.context_id)
-        if self.unit_index < 0 or self.line_offset < 0:
-            raise ValueError("continuation positions are non-negative")
-        if self.line_offset and self.unit_index < 0:
-            raise ValueError("a line offset requires a unit index")
-
-
-def encode_continuation(cursor: ContinuationCursor) -> str:
-    payload = {
-        "v": 1,
-        "r": cursor.repository_id,
-        "c": cursor.context_id,
-        "q": cursor.request_id.value,
-        "d": cursor.binding_digest.value,
-        "i": cursor.unit_index,
-        "l": cursor.line_offset,
-    }
-    raw = _json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return _PREFIX + _base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-
-
-def decode_continuation(token: str) -> ContinuationCursor:
-    _require_non_empty("continuation", token)
-    if not token.startswith(_PREFIX):
-        raise ValueError("unknown continuation token")
-    encoded = token[len(_PREFIX) :]
-    padding = "=" * (-len(encoded) % 4)
-    try:
-        raw = _base64.urlsafe_b64decode(encoded + padding)
-        payload = _json.loads(raw)
-    except (ValueError, TypeError) as exc:
-        raise ValueError("malformed continuation token") from exc
-    if not isinstance(payload, dict) or payload.get("v") != 1:
-        raise ValueError("unsupported continuation version")
-    required = ("r", "c", "q", "d", "i", "l")
-    if any(key not in payload for key in required):
-        raise ValueError("incomplete continuation token")
-    values = [payload[key] for key in required]
-    if not all(isinstance(value, (str, int)) for value in values):
-        raise ValueError("malformed continuation token")
-    if isinstance(payload["i"], bool) or isinstance(payload["l"], bool):
-        raise ValueError("malformed continuation token")
-    return ContinuationCursor(
-        repository_id=payload["r"],
-        context_id=payload["c"],
-        request_id=RequestId(payload["q"]),
-        binding_digest=ContentDigest(payload["d"]),
-        unit_index=payload["i"],
-        line_offset=payload["l"],
-    )
-
+__all__ = ["ContinuationService"]
 
 _GovernanceResult = (
     m.FunctionalPyramidView
@@ -108,11 +28,6 @@ _GovernanceResult = (
     | m.RetrievedFunctionalPyramidReceipt
 )
 _BoundCursor = tuple[m.DeliverySelection, m.DeliveryPosition]
-
-
-def is_bound_delivery(token: str) -> bool:
-    """Route an issued opaque delivery ID without decoding semantic data."""
-    return token.startswith("cur-srv-")
 
 
 def _binding(
@@ -188,7 +103,12 @@ def _omission(selection: m.DeliverySelection, delivered: int) -> tuple[str, ...]
     return (f"{position.collection.value}: {remaining} remaining selected items",)
 
 
-def _recovery(binding: m.GovernanceReadBinding) -> str:
+def _recovery(binding: m.ReadBinding) -> str:
+    if isinstance(binding, m.AnswerHistoryReadBinding):
+        return (
+            f"Repeat the original ask for {binding.surface.locator!r} "
+            "with no continuation"
+        )
     selector = binding.selector
     if isinstance(selector, m.FunctionalPyramidDirectorySelector):
         return (
@@ -427,13 +347,132 @@ class ContinuationService:
                 "the delivery cursor was not issued"
             )
         selection, position = bound
-        if (
+        governance = isinstance(
+            selection.binding,
+            (
+                m.DirectoryReadBinding,
+                m.PyramidStatusReadBinding,
+                m.PyramidCandidateReadBinding,
+                m.PyramidReceiptReadBinding,
+            ),
+        )
+        stale = (
             self._clock() >= selection.expires_at
             or position.state_fingerprint != selection.state_fingerprint
-            or (selector is not None and selector != selection.binding.selector)
-        ):
+        )
+        if selector is not None:
+            if governance and isinstance(
+                selection.binding,
+                (
+                    m.DirectoryReadBinding,
+                    m.PyramidStatusReadBinding,
+                    m.PyramidCandidateReadBinding,
+                    m.PyramidReceiptReadBinding,
+                ),
+            ):
+                stale = stale or selector != selection.binding.selector
+            else:
+                stale = True
+        if stale:
             raise self.stale(selection)
         return bound
+
+    def issue_history(
+        self,
+        binding: m.AnswerHistoryReadBinding,
+        fingerprint: m.ContentDigest,
+    ) -> str:
+        """Bind the exact answer whose verification history is deferred."""
+        now = self._clock()
+        selection = m.DeliverySelection(
+            selection_id=server_selection_id(),
+            created_at=now,
+            expires_at=now + self._state.retention.context_lifetime,
+            state_fingerprint=fingerprint,
+            binding=binding,
+        )
+        cursor_id = server_cursor_id()
+        with self._state.transaction() as transaction:
+            transaction.write_delivery_selection(selection)
+            return transaction.issue_delivery_cursor(
+                selection.selection_id,
+                m.DeliveryPosition(
+                    m.DeliveryCollection.VERIFICATION_HISTORY, 0, fingerprint
+                ),
+                cursor_id,
+            )
+
+    def history_page(
+        self,
+        selection: m.DeliverySelection,
+        position: m.DeliveryPosition,
+        history: tuple[m.VerificationView, ...],
+        fingerprint: m.ContentDigest,
+        limit: int,
+    ) -> m.ResultPage | m.FunctionalPyramidUnavailable:
+        """Fit one typed slice of the pinned verification history."""
+        binding = selection.binding
+        if not isinstance(binding, m.AnswerHistoryReadBinding):
+            raise ValueError("the selection does not bind verification history")
+        if (
+            fingerprint != selection.state_fingerprint
+            or len(history) != binding.history_count
+        ):
+            raise self.stale(selection)
+
+        def build(count: int) -> m.ResultPage:
+            more = count < len(history)
+            return m.ResultPage(
+                selection_id=selection.selection_id,
+                result_kind=m.ResultKind.ANSWER,
+                parts=(
+                    m.VerificationHistoryPart(
+                        position.offset,
+                        len(history),
+                        history[position.offset : position.offset + count],
+                    ),
+                ),
+                continuation=("cur-srv-" + "0" * 32) if more else None,
+                omitted=(
+                    (
+                        f"verification_history: {len(history) - count} remaining selected items",
+                    )
+                    if more
+                    else ()
+                ),
+                truncated=more,
+            )
+
+        count = largest_fitting_prefix(
+            len(history), lambda n: n > 0 and encoded_size(build(n)) <= limit
+        )
+        if not count:
+            return m.FunctionalPyramidUnavailable(
+                failure="the response budget cannot carry one verification history unit",
+                recovery="repeat the original answer with a narrower scope",
+            )
+        page = build(count)
+        if page.continuation is not None:
+            issued = self.issue_at(
+                selection,
+                m.DeliveryPosition(
+                    m.DeliveryCollection.VERIFICATION_HISTORY,
+                    position.offset + count,
+                    fingerprint,
+                ),
+            )
+            return _dataclasses.replace(page, continuation=issued)
+        return page
+
+    def issue_at(
+        self, selection: m.DeliverySelection, position: m.DeliveryPosition
+    ) -> str:
+        """Issue one more opaque position on an already bound selection."""
+        cursor_id = server_cursor_id()
+        with self._state.transaction() as transaction:
+            return transaction.issue_delivery_cursor(
+                selection.selection_id, position, cursor_id
+            )
 
     def initial(
         self,
@@ -481,10 +520,21 @@ class ContinuationService:
         limit: int,
     ) -> m.ResultPage | m.FunctionalPyramidUnavailable:
         selection, position = bound
+        binding = selection.binding
+        if not isinstance(
+            binding,
+            (
+                m.DirectoryReadBinding,
+                m.PyramidStatusReadBinding,
+                m.PyramidCandidateReadBinding,
+                m.PyramidReceiptReadBinding,
+            ),
+        ):
+            raise self.stale(selection)
         if (
             fingerprint != selection.state_fingerprint
             or self._clock() >= selection.expires_at
-            or _binding(selection.binding.selector, result) != selection.binding
+            or _binding(binding.selector, result) != binding
         ):
             raise self.stale(selection)
         try:
@@ -497,7 +547,7 @@ class ContinuationService:
             omitted = _omission(selection, delivered + count)
             return m.ResultPage(
                 selection_id=selection.selection_id,
-                result_kind=_result_kind(selection.binding),
+                result_kind=_result_kind(binding),
                 parts=(_part(result, position, count),),
                 continuation=cursor_id if omitted else None,
                 omitted=omitted,

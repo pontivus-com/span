@@ -17,21 +17,14 @@ class UnderstandService:
         self._store = store
         self._support = support
 
-    def retrieve(self, request: m.RetrieveRequest) -> m.RetrieveResult | m.Unavailable:
-        """Return the selected snapshot, context, or retained receipt."""
+    def retrieve(
+        self,
+        request: m.UnderstandingSnapshotSelector | m.ReceiptRetrievalSelector,
+    ) -> m.RetrievedUnderstanding | m.RetrievedReceipt | m.Unavailable:
+        """Return the selected historical snapshot or retained receipt."""
         if isinstance(request, m.UnderstandingSnapshotSelector):
             return self.snapshot(request)
-        if isinstance(request, m.ContextRetrievalSelector):
-            context = self._store.get_context(request.context_id)
-            self._require_repository(context.repository_id, request.repository_id)
-            return m.RetrievedContext(
-                context=context,
-                observations=self._store.list_context_evidence(request.context_id),
-                discovery=self._store.list_context_discovery(request.context_id),
-            )
-        if isinstance(request, m.ReceiptRetrievalSelector):
-            return self.receipt(request)
-        raise TypeError(f"unhandled retrieval selector: {type(request).__name__}")
+        return self.receipt(request)
 
     def snapshot(
         self, request: m.UnderstandingSnapshotSelector

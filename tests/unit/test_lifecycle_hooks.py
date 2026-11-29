@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import datetime as _datetime
 import io
 import json
 import pathlib
@@ -67,19 +68,30 @@ def _recorded(tmp: str) -> tuple[pathlib.Path, pathlib.Path]:
         support=support,
         evidence=evidence_service,
     )
-    admitted = evidence_service.start(
-        m.EvidenceStartRequest(
-            repository_id=REPO,
-            request_id=m.RequestId("hook-evidence"),
+    from span.service.contexts import context_binding, issue_context
+
+    context = issue_context(
+        store,
+        binding=context_binding(
             scope=m.EvidenceScope(paths=("src/app.py",)),
-            requests=(m.EvidenceRequest("src/app.py"),),
-        )
+            origin=m.ContextOrigin.EVIDENCE_ONLY,
+            source_requests=(m.EvidenceRequest("src/app.py"),),
+        ),
+        repository_id=REPO,
+        request_id=m.RequestId("hook-evidence"),
+        clock=lambda: _datetime.datetime.now(_datetime.timezone.utc),
+        new_context_id=lambda: "ctx-hook-evidence",
+    )
+    evidence_service.admit(
+        context,
+        (m.EvidenceRequest("src/app.py"),),
+        evidence_service._policy.default_query_bounds,
     )
     wire = rw.RecordRequestWire(
         request_id="hook-create",
         context=m.InvestigationContextRef(
             repository_id=REPO,
-            context_id=admitted.context.context_id,
+            context_id=context.context_id,
         ),
         kind=m.RecordKind.UNDERSTANDING,
         surface=rw.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/app.py"),

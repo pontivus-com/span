@@ -165,6 +165,30 @@ class RecordReceipt:
             return tuple(item.ref for item in effect.dependency_effects.effects)
         return ()
 
+    @property
+    def obligation_refs(self) -> tuple[ConclusionRevisionRef, ...]:
+        """Immutable revision coordinates whose disposition must survive expiry.
+
+        An accepted replacement edge is the only record of the predecessor to
+        successor lineage. Losing it would leave the predecessor effect
+        actionable but unresolvable, so it is an obligation coordinate exactly
+        like a pinned dependency effect (FD-43, lifecycle §4.1).
+        """
+        refs = list(self.dependency_refs)
+        effect = self.accepted_effect
+        if isinstance(effect, AcceptedUnderstandingEffect):
+            refs.extend(
+                item.replaced_ref
+                for item in effect.revision_effects
+                if item.replaced_ref is not None
+            )
+        return tuple(dict.fromkeys(refs))
+
+    @property
+    def has_obligations(self) -> bool:
+        """Whether this receipt carries any immutable outstanding coordinate."""
+        return bool(self.obligation_refs or self.challenge_ids)
+
 
 class ReceiptDecisionKind(_enum.Enum):
     NEW = "NEW"

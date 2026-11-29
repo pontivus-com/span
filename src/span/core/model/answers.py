@@ -35,7 +35,6 @@ from span.core.model.functional_pyramid import (
 )
 from span.core.model.investigation import (
     EvidenceAdmissionView,
-    EvidenceDelivery,
     EvidenceRequest,
     InvestigationContextRef,
 )
@@ -132,6 +131,7 @@ class Answer:
     admission: EvidenceAdmissionView | None = None
     omitted: tuple[str, ...] = ()
     truncated: bool = False
+    verification_history: str | None = None
 
     def __post_init__(self) -> None:
         if not self.conclusions and not self.groups:
@@ -191,20 +191,6 @@ class Gap:
         _require_non_empty("Gap.recovery", self.recovery)
         if self.status.surface != self.surface:
             raise ValueError("Gap.status must describe Gap.surface")
-
-
-@_dataclass(frozen=True)
-class EvidencePage:
-    """One bounded continuation page of explicitly selected evidence."""
-
-    deliveries: tuple[EvidenceDelivery, ...]
-    continuation: str | None = None
-    omitted: tuple[str, ...] = ()
-    truncated: bool = False
-
-    def __post_init__(self) -> None:
-        if not self.deliveries and self.continuation is not None:
-            raise ValueError("an evidence page must advance or end")
 
 
 @_dataclass(frozen=True)
@@ -452,16 +438,6 @@ class GraphFindingsPart:
 
 
 @_dataclass(frozen=True)
-class MemberDeclarationRefsPart:
-    start: int
-    total: int
-    items: tuple[EvidenceRef, ...]
-
-    def __post_init__(self) -> None:
-        _validate_part(self.start, self.total, len(self.items))
-
-
-@_dataclass(frozen=True)
 class ParticipationEffectsPart:
     start: int
     total: int
@@ -504,6 +480,28 @@ class DependentEffectRefsPart:
         _validate_receipt_part(self.parent, self.start, self.total, len(self.items))
 
 
+@_dataclass(frozen=True)
+class VerificationHistoryPart:
+    """One ordered slice of the recorded verification history."""
+
+    start: int
+    total: int
+    items: tuple[VerificationView, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class MemberDeclarationRefsPart:
+    start: int
+    total: int
+    items: tuple[EvidenceRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
 ResultPart = _typing.Union[
     PlacementsPart,
     UnresolvedPart,
@@ -515,6 +513,7 @@ ResultPart = _typing.Union[
     ParticipationEffectsPart,
     AcceptedDependencyEffectsPart,
     DependentEffectRefsPart,
+    VerificationHistoryPart,
 ]
 
 
@@ -530,6 +529,8 @@ def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
         return kind is ResultKind.FUNCTIONAL_PYRAMID_STATUS
     if isinstance(part, (ValidationFindingsPart, GraphFindingsPart)):
         return kind is ResultKind.FUNCTIONAL_PYRAMID_CANDIDATE
+    if isinstance(part, VerificationHistoryPart):
+        return kind is ResultKind.ANSWER
     return kind is ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT
 
 
@@ -566,7 +567,6 @@ AskResult = _typing.Union[
     RetrievedUnderstanding,
     RetrievedReceipt,
     RetrievedFunctionalPyramidReceipt,
-    EvidencePage,
     FunctionalPyramidStatus,
     FunctionalPyramidView,
     FunctionalPyramidParticipation,

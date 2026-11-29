@@ -433,8 +433,8 @@ internal resolution state used by record-time authority support and
 reconsideration. A reverse-dependency projection is a separate document-scope
 selection under FD-88 and is never part of a directory or semantic-scope answer.
 It contains no rule IDs and does not copy, summarize, chunk, embed or cache
-document prose. Ordinary evidence admission reads the canonical document when
-substantive content is needed. *(G6, F1, F11, L11, L12)*
+document prose. The agent reads the canonical document with its own tools when substantive
+content is needed; evidence admission binds its exact reference. *(G6, F1, F11, L11, L12)*
 
 **FD-75 — Normative support is server-derived from the complete route.**
 When a new or revised conclusion has `assertion_nature=NORMATIVE` and its
@@ -718,17 +718,17 @@ and remain untouched, as the existing canonical resolver permits. The existing
 lower-level authority and declaration contracts are not narrowed by initialization.
 
 Administrative validation of explicitly supplied authority is exhaustive,
-repository-qualified and independent of evidence-delivery bounds (FD-54).
+repository-qualified and independent of agent-facing response bounds (FD-54).
 This applies equally to ordinary authority seeds/bindings and derived or
 reconciled governed bindings. Validate every requested locator and identity
 before setup mutation, preserving seed resolution, binding identity, section/
 span and ordinary preserve/clear/replace semantics. A valid configuration
-cannot be rejected or shortened because it exceeds an agent-facing evidence
+cannot be rejected or shortened because it exceeds an agent-facing response
 page. Name actual missing, unreadable, foreign or conflicting authority; a
 provider failure remains an operational failure, not an unknown locator.
 There is no fixed administrative capacity ceiling on the number of valid
 authority locators, bindings or governed document placements per repository
-or selected member set imposed by an evidence-delivery budget. The complete
+or selected member set imposed by an agent-facing response budget. The complete
 owner-supplied configuration is the validation and registration unit, even
 when it contains thousands of entries. No raised or configurable query cap,
 operator batching, omitted placement or reduced governance coverage is a
@@ -1215,8 +1215,8 @@ is stated in `lifecycle-contract` §4.1. *(G2, F3, A4, L11)*
 **FD-29 — Result ordering is stable.**
 The selected subject, classification and mandatory qualification or
 participation/unresolved summary precede collections. Deliver the primary
-consumer result first (semantic conclusions, requested evidence, exact audit,
-validation findings or affected obligations), then necessary recovery refs and
+consumer result first (semantic conclusions, exact audit, validation findings
+or affected obligations), then necessary recovery refs and
 auxiliary status/verification/history. Group current conclusions by question;
 do not evict them to retain unrelated descendant/verification inventory.
 Mandatory governance is complete or explicitly unresolved/incomplete with
@@ -1400,7 +1400,7 @@ context reference binds repository and context identity at issuance.
 Context-bound routing derives from that reference with no separate override;
 lookup still validates actual liveness and membership. No cross-store search or
 context replacement is implicit. Change-scope issuance follows FD-2 and its contexts use the same retention
-owner. Pure-read and evidence delivery use the context lifetime as specified
+owner. Pure-read delivery and evidence admission use the context lifetime as specified
 by lifecycle §4.1; completed change/accepted effect selections follow FD-43.
 Delivery recovery is by issued selection/position, not caller reconstruction.
 *(A1, A2, F4, L7, L10)*
@@ -1514,11 +1514,12 @@ evaluation and commitment. *(F7)*
 For lifecycle §4.1 ResultPage, evaluate full selection once, order via FD-29
 and domain ordering, bind exact immutable semantic keys plus live-state
 signature (excluding clock-only variation). Select maximum fitting prefix of the first remaining pageable collection,
-advance by exact offset or evidence range; visit independently pageable
+advance by exact offset; visit independently pageable
 public nested collections immediately after their parent before later
 siblings. Use lifecycle §4.1's recorded-fact and nested-collection boundaries;
-never manufacture a partial retained record, or classify a variable collection
-as one indivisible fact to avoid recoverable delivery.
+never manufacture a partial retained record. Only collections the public
+contract declares independently pageable are paged; other facts stay with their
+parent and are never turned into parallel inventories.
 Always include required parent/owner and context coordinates. Initial Answer
 must contain usable conclusion content, not merely an auxiliary collection;
 continuation never returns Answer. If primary unit cannot fit, apply FD-57.
@@ -1528,14 +1529,11 @@ positions immutable; repeat cursor yields same slice under unchanged binding.
 For pure read changes reject stale binding; for accepted/completed effects
 retain immutable keys and re-evaluate only those refs, report disposed/
 superseded ones without erasing their position. Recreate expired contexts
-only for still-actionable owners. Evidence page uses original outcome order,
-and deduplicates delivery only by exact observation/range, not by locator;
-later context additions do not change order or membership. Retention follows
+only for still-actionable owners. Retention follows
 FD-43/45. Continuation performs no new semantic mutation or changed-scope
-traversal; validate the exact bound read or re-qualify pinned effects as
-required by lifecycle §4.1. Changed live-effect delivery restarts at the
-beginning of the pinned selection under its newly evaluated state, not at
-an obsolete nested offset. *(A8)*
+traversal; validate the exact bound read as required by lifecycle §4.1.
+Source content is never delivered or paged by Span; the agent reads source with
+its own tools. *(A8)*
 
 **FD-56 — Truncation never substitutes stale content.**
 A budget limit never promotes historical content into answer content and never
@@ -1926,7 +1924,7 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
 68. **Strict preflight.** Invalid classification, identity, membership, authority
     or graph input fails before setup mutation; no semantic repair is inferred.
     Ordinary and governed explicit authority configurations are completely
-    validated and applied regardless of evidence-delivery bounds, including
+    validated and applied regardless of agent-facing response bounds, including
     a field-scale configuration of more than a thousand distinct valid
     locators. The exact complete binding identities, attributes and placed
     document coverage are retained; repeat identical input does not duplicate
@@ -1998,7 +1996,7 @@ executable evidence is mapped in the existing functional-acceptance matrix.
 - FA-28/48/49/51/66: exact question/current selector status scoped to selected
   membership, no recursive descendant inventory, latest applicable verification
   including failures, older history recoverable, evidence admission exact order
-  across restart and later context extension, outcome metadata paged, primary
+  across restart and later context extension, outcome metadata explicit, primary
   content preserved under large auxiliaries.
 - FA-45/47/50/53–59/62/66: exact accepted revision actions including no-op and
   withdrawal, explicit maturity independent of live support, exact challenge

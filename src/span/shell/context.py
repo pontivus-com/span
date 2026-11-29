@@ -191,6 +191,7 @@ def compose_context(
         policy=policy,
         addressing=addressing,
     )
+    continuation = functional_pyramid.continuation_service()
     answer = AnswerService(
         store=store,
         support=support,
@@ -198,6 +199,8 @@ def compose_context(
         evidence=evidence_service,
         policy=policy,
         functional_pyramid_orientation=functional_pyramid.orientation,
+        continuation=continuation,
+        governance_continuation=functional_pyramid.continue_delivery,
     )
     return ServiceContext(
         repository_id=repository_id,

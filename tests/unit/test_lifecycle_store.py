@@ -1487,6 +1487,55 @@ class LifecycleStoreTest(unittest.TestCase):
                 _create_command(), understanding_id=m.UnderstandingId("u-1")
             )
 
+    def test_expired_replacement_receipt_survives_reaping(self) -> None:
+        """An accepted replacement edge is an obligation, not replay residue.
+
+        Reaping the receipt would destroy the only predecessor-to-successor
+        edge, leaving the predecessor effect actionable but unresolvable
+        (FD-43, lifecycle §4.1). The retention check must therefore run under
+        the same transaction that deletes the expired operational state.
+        """
+        now = [NOW]
+        store = LifecycleStore(
+            pathlib.Path(self._tmp.name) / "replacement-expiry.db",
+            retention=RETENTION,
+            clock=lambda: now[0],
+        )
+        self.addCleanup(store.close)
+        store.register_repository("repo-1", "/repo/one")
+        store.put_context(_context(expires_at=NOW + RETENTION.context_lifetime))
+        created = store.record_understanding(
+            _create_command(), understanding_id=m.UnderstandingId("u-1")
+        )
+        old = created.accepted_effect.revision_effects[0].ref
+        replaced = store.record_understanding(
+            m.UpdateUnderstandingCommand(
+                identity=_identity("sub-replace"),
+                understanding_id=m.UnderstandingId("u-1"),
+                expected_version=m.UnderstandingVersionNumber(1),
+                replace=(
+                    m.ReplaceConclusion(
+                        old=old,
+                        new_conclusion_id=m.ConclusionId("c-2"),
+                        replacement_basis=_basis(),
+                        **_content("A is replaced"),
+                    ),
+                ),
+            )
+        )
+        self.assertTrue(replaced.has_obligations)
+        now[0] = NOW + RETENTION.replay_retention + datetime.timedelta(minutes=1)
+        store.reap_expired(now[0])
+        self.assertEqual(store.get_receipt(replaced.key), replaced)
+        effects = store.accepted_understanding_effects(m.UnderstandingId("u-1"))
+        self.assertTrue(
+            any(
+                item.replaced_ref == old
+                for receipt in effects
+                for item in receipt.revision_effects
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

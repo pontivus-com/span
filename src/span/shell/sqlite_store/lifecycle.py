@@ -987,7 +987,9 @@ class LifecycleStore:
         )
         effects = []
         for row in rows:
-            receipt = m.from_canonical(m.RecordReceipt, _json.loads(row["canonical_json"]))
+            receipt = m.from_canonical(
+                m.RecordReceipt, _json.loads(row["canonical_json"])
+            )
             if not isinstance(receipt.accepted_effect, m.AcceptedUnderstandingEffect):
                 raise LifecycleStoreInvariantError(
                     "accepted effect index disagrees with receipt"
@@ -1029,7 +1031,7 @@ class LifecycleStore:
         if (
             expiry is not None
             and _datetime.datetime.fromisoformat(expiry) < now
-            and not receipt.dependency_refs
+            and not receipt.has_obligations
         ):
             return None
         return receipt
@@ -1744,7 +1746,17 @@ class LifecycleStore:
     # -- retention ---------------------------------------------------------
 
     def reap_expired(self, now: _datetime.datetime | None = None) -> int:
-        """Remove expired operational context and replay state only."""
+        """Remove expired operational context and replay state only.
+
+        An expired replay receipt is retained while it still carries immutable
+        obligation coordinates: pinned dependency effects, accepted replacement
+        edges or challenge coordinates. Those are the only record of a lineage
+        whose predecessor effect may remain actionable, so deleting them would
+        silently lose an obligation (FD-43, lifecycle §4.1). The candidate set
+        is read and deleted inside the one existing immediate transaction, so
+        a concurrent acceptance cannot slip between the disposition check and
+        the deletion.
+        """
         moment = now or self._clock()
         with _transaction(self._connection) as connection:
             contexts = connection.execute(
@@ -1752,12 +1764,24 @@ class LifecycleStore:
                 " WHERE expires_at IS NOT NULL AND expires_at < ?",
                 (_timestamp(moment),),
             )
-            receipts = connection.execute(
-                "DELETE FROM record_receipts"
+            rows = connection.execute(
+                "SELECT repository_id, request_id, canonical_json FROM record_receipts"
                 " WHERE replay_expires_at IS NOT NULL AND replay_expires_at < ?",
                 (_timestamp(moment),),
-            )
-            return contexts.rowcount + receipts.rowcount
+            ).fetchall()
+            deleted = 0
+            for row in rows:
+                receipt = m.from_canonical(
+                    m.RecordReceipt, _json.loads(row["canonical_json"])
+                )
+                if receipt.has_obligations:
+                    continue
+                deleted += connection.execute(
+                    "DELETE FROM record_receipts"
+                    " WHERE repository_id=? AND request_id=?",
+                    (row["repository_id"], row["request_id"]),
+                ).rowcount
+            return contexts.rowcount + deleted
 
     # -- transactional writers --------------------------------------------
 

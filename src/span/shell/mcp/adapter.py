@@ -46,7 +46,6 @@ from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStoreError,
 )
 from span.service.addressing import AddressingService
-from span.service.continuation import is_bound_delivery
 from span.service.functional_pyramid import FunctionalPyramidService
 
 try:  # Shell-owned provider-error mapping; the port gains no new result.
@@ -142,8 +141,13 @@ class McpAdapter:
         except (RoutingError, ValueError) as exc:
             return encode_error("ingress", str(exc))
         installation_scoped = _is_functional_pyramid_request(tool_name, request)
+        bound_continuation = (
+            tool_name == "ask"
+            and isinstance(request, m.AskRequest)
+            and request.continuation is not None
+        )
         repository_id: str | None = None
-        if not installation_scoped:
+        if not installation_scoped and not bound_continuation:
             try:
                 repository_id = repository_route(tool_name, request, route)
             except (RoutingError, ValueError) as exc:
@@ -166,15 +170,31 @@ class McpAdapter:
                     self.functional_pyramid,
                 )
             else:
+                if repository_id is None and bound_continuation:
+                    registered = self.registered_repository_ids()
+                    if not registered:
+                        raise RecordingValidationError.continuation_invalid(
+                            "the bound continuation has no available context"
+                        )
+                    repository_id = registered[0]
                 assert repository_id is not None
                 if (
                     self.addressing is not None
+                    and not bound_continuation
                     and isinstance(request, m.AskRequest)
                     and repository_id in self.registered_repository_ids()
                 ):
                     request = self.addressing.obtain(request)
                     repository_id = repository_route(tool_name, request, None)
                 context = self._context(repository_id)
+                if (
+                    self.addressing is not None
+                    and tool_name == "record"
+                    and isinstance(request, _rw.RecordRequestWire)
+                ):
+                    request = self.addressing.record(request)
+                    repository_id = request.repository_id or repository_id
+                    context = self._context(repository_id)
                 outcome = _call_operation(tool_name, request, context)
         except StaleContinuationError:
             return encode_error(
@@ -389,8 +409,10 @@ def _unavailable(operation: str, exc: Exception) -> m.Unavailable:
 def _is_functional_pyramid_request(tool_name: str, request: object) -> bool:
     """Whether this canonical request belongs to the installation namespace."""
     if tool_name == "ask" and isinstance(request, m.AskRequest):
+        # All continuations are bound delivery. The service resolves the
+        # selection owner; the transport never routes by token family.
         if request.continuation is not None:
-            return is_bound_delivery(request.continuation)
+            return False
         return isinstance(
             request.selector,
             (
@@ -419,8 +441,6 @@ def _call_functional_pyramid(
         )
 
     if tool_name == "ask" and isinstance(request, m.AskRequest):
-        if request.continuation is not None:
-            return service.continue_delivery(request.continuation)
         selector = request.selector
         if isinstance(selector, m.FunctionalPyramidSelector):
             return service.obtain_status(selector)

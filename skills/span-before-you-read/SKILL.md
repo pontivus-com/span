@@ -55,11 +55,13 @@ and never relies on paraphrase or similarity matching.
 - `AmbiguousSurface` — choose the file, symbol, service, or domain surface.
 - `Unavailable` — an operational failure or a response too small for the
   minimum result. Follow its recovery.
-- `EvidencePage` — omitted gap evidence. Continue until the gap is complete.
+- `ResultPage` — a typed slice of the bound selection, such as deferred
+  verification history. There is no source-content page.
 
-When an explicit evidence delivery carries a `continuation`, call `ask` with
-only that continuation. Treat returned context references as opaque handles:
-copy them only into operations that declare a context field.
+Read source with your own tools. An explicit evidence `ask` binds exact
+references as support; it does not deliver source bytes and has no source
+continuation. Treat returned context references as opaque handles: copy them
+only into operations that declare a context field.
 
 ## Reviewer / curator obtain
 

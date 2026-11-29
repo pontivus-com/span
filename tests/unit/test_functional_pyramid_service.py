@@ -865,10 +865,6 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         )
         assert public is not None
         self.assertEqual(public.member_repository_ids, ("repo-a", "repo-b"))
-        self.assertEqual(
-            public.member_declaration_refs,
-            tuple(ref for member in receipt.members for ref in member.declaration_refs),
-        )
         self.assertEqual(public.dependency_effects, receipt.dependency_effects)
         status = self.admin_service.status(
             m.FunctionalPyramidSelector(repository_id="repo-a")

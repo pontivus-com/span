@@ -112,7 +112,7 @@ Forms (exactly one):
 {"selector": {"$type": "CurrentUnderstandingSelector", "repository_id": "repo-1", "understanding_id": "u:..."}}
 {"selector": {"$type": "UnderstandingSnapshotSelector", "repository_id": "repo-1", "understanding_id": "u:...", "version": 1}}
 {"selector": {"$type": "ReceiptRetrievalSelector", "repository_id": "repo-1", "request_id": "write-1"}}
-{"continuation": "span1_..."}
+{"continuation": "cur-srv-..."}
 ```
 
 - Pure `surface`/`reference` obtain is the normal reuse path. It takes no
@@ -126,28 +126,27 @@ Forms (exactly one):
   question is already known. Matching is exact within the supplied surface;
   Span performs no paraphrase, similarity, or semantic question matching. A
   non-match is `Gap/unassessed`.
-- Explicit evidence admission reuses the surface/reference form with non-empty
+- Explicit evidence binding reuses the surface/reference form with non-empty
   `evidence` and a caller-owned `request_id`. It returns the same Answer/Gap
-  classification plus one `EvidenceAdmissionView` with a bound
-  `InvestigationContextRef`, admission outcomes, exact deliveries, omissions,
-  and a continuation when selected bytes do not fit. Admission stores the
-  reference, content hash and delivered ranges; delivery re-reads the source
-  and verifies the hash. A changed source is stale and is never presented as
-  admitted content.
+  classification with the exact source references bound as support. Span does
+  not return source content. Read the source with your own tools; Span records
+  the reference and content identity so support currency can be checked later.
 - `CurrentUnderstandingSelector` reads one understanding's current membership.
   Snapshot and receipt selectors are historical/audit retrieval and are never
   merged into current Answer content.
 - Selectors and `continuation` carry their own repository namespace. Do not add
   a top-level `repository_id` override to those forms.
-- `continuation` returns the next `EvidencePage` for bytes selected by explicit
-  evidence admission.
+- `continuation` returns the next `ResultPage` for a selected result such as
+  deferred verification history. There is no source-content continuation.
 
-Pure obtain creates no context. A context reference is returned only by explicit
-evidence admission or by `reconsider`; treat it as an opaque
+Pure obtain creates no context. A context reference is returned only by evidence
+binding or by `reconsider`; treat it as an opaque
 `InvestigationContextRef` and copy it only into a declared `context` field.
 
 Results include `Answer`, `Gap`, `AmbiguousSurface`, `RetrievedUnderstanding`,
-`RetrievedReceipt`, `EvidencePage`, `FunctionalPyramidStatus`,
+`RetrievedReceipt`, `ResultPage`, `Changed`, `UnderstandingRecorded`,
+`VerificationRecorded`, `FunctionalPyramidRecorded`, `Challenged`,
+`FunctionalPyramidStatus`,
 `FunctionalPyramidCandidate`, `RetrievedFunctionalPyramidReceipt`, `Rejected`,
 or `Unavailable`.
 
@@ -162,25 +161,25 @@ or `Unavailable`.
   present. A non-matching exact recorded-question selector is `unassessed`.
 - `AmbiguousSurface` carries exact candidates. Copy one into `surface`; do not
   re-resolve the path.
-- `EvidencePage` carries exact `EvidenceDelivery` fragments and an optional
-  further continuation. It is evidence, not current conclusion content.
+- `ResultPage` carries typed collection slices of a bound initial result, such
+  as `VerificationHistoryPart` for deferred verification history. It never
+  repeats an `Answer` or performs a new semantic decision.
 - `Rejected` is caller-correctable invalid selection/binding/reference state.
   `Unavailable` is genuine operational inability or a response budget that
   cannot carry the minimum result.
 
 ### Continuation
 
-A continuation is opaque and stateless. It binds repository, investigation
-context, original request identity/digest, and the next evidence position. The
-same token against the same live context returns the same page across restart.
-A page advances by at least one exact delivery or line fragment; oversized
-content splits only at line boundaries and preserves original source positions.
+A continuation is an opaque durable cursor bound to one selected result and its
+evaluated state. The same token against the same state returns the same page
+across restart. A page advances by at least one item in a selected collection.
+There is no source-content continuation and no line-level source paging.
 
-Malformed, wrong-binding, missing, non-live, expired, exhausted, or
-out-of-position continuation references return typed `Rejected` with recovery
-that starts a new explicit evidence admission. Genuine store/provider failure is
-`Unavailable`. A line or minimum response envelope that cannot fit the response
-budget is also `Unavailable`; that is not a continuation-reference rejection.
+Malformed, wrong-binding, missing, expired, exhausted, or out-of-position
+continuation references return typed `Rejected` with recovery that repeats the
+original obtain. Genuine store/provider failure is `Unavailable`. A minimum
+response envelope that cannot fit the response budget is also `Unavailable`;
+that is not a continuation-reference rejection.
 
 ## `record`
 

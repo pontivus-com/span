@@ -24,6 +24,7 @@ from span.core.model.primitives import (
     _require_non_empty,
     _require_non_negative_int,
 )
+from span.core.model.surfaces import SurfaceKey
 
 
 class DeliveryCollection(_enum.Enum):
@@ -37,6 +38,7 @@ class DeliveryCollection(_enum.Enum):
     PARTICIPATION_EFFECTS = "participation_effects"
     ACCEPTED_DEPENDENCY_EFFECTS = "accepted_dependency_effects"
     DEPENDENT_EFFECT_REFS = "dependent_effect_refs"
+    VERIFICATION_HISTORY = "verification_history"
 
 
 GovernanceReadSelector = (
@@ -117,6 +119,23 @@ GovernanceReadBinding = (
 
 
 @_dataclass(frozen=True)
+class AnswerHistoryReadBinding:
+    """The exact selected answer whose remaining verification history is paged."""
+
+    repository_id: str
+    surface: SurfaceKey
+    history_count: int
+
+    def __post_init__(self) -> None:
+        _require_non_empty("AnswerHistoryReadBinding.repository_id", self.repository_id)
+        _require_non_negative_int("history_count", self.history_count)
+
+
+OrdinaryReadBinding = AnswerHistoryReadBinding
+ReadBinding = GovernanceReadBinding | OrdinaryReadBinding
+
+
+@_dataclass(frozen=True)
 class DeliverySelection:
     """One pure-read selection, bound to exact evaluated coordinates and lifetime."""
 
@@ -124,7 +143,7 @@ class DeliverySelection:
     created_at: _datetime.datetime
     expires_at: _datetime.datetime
     state_fingerprint: ContentDigest
-    binding: GovernanceReadBinding
+    binding: ReadBinding
 
     def __post_init__(self) -> None:
         _require_non_empty("selection_id", self.selection_id)
@@ -149,9 +168,11 @@ class DeliveryPosition:
 
 
 def delivery_extents(
-    binding: GovernanceReadBinding,
+    binding: ReadBinding,
 ) -> tuple[tuple[DeliveryCollection, int], ...]:
     """The exact ordered collections, with ordinal coordinates for findings."""
+    if isinstance(binding, AnswerHistoryReadBinding):
+        return ((DeliveryCollection.VERIFICATION_HISTORY, binding.history_count),)
     if isinstance(binding, DirectoryReadBinding):
         return (
             (DeliveryCollection.PLACEMENTS, len(binding.placements)),

@@ -159,7 +159,6 @@ class Rejection(ValueError):
     required_action: str             # one function of cause_kind only
     current_version: int | None = None
     current_boundary_version: int | None = None
-    restart_continuation: str | None = None  # only the bound stale-effect recovery
 ```
 
 Every raise site selects its kind; one cause-to-action function is the only place
@@ -265,18 +264,13 @@ operations continue using their existing keys through the same issuance owner.
 This implements FD-2/FD-45 without a second context constructor or origin
 heuristic; lifecycle §4.3 owns the public guarantee.
 
-**Admission implementation.** Implement lifecycle §4.1's public admission
-projection in core/model and construct it through EvidenceService. Retain
-ordered request/outcome and exact observation/range delivery selection in
-§13 delivery manifest in the same atomic admission transaction. AnswerService._with_admission and
-_evidence_page consume that same selection, not context_observations order.
-Extend service/continuation.py's cursor position to metadata and evidence
-fragments; no per-delivery omission labels or mutable context-wide scan. Keep stored
-SourceObservation immutable; associate its ID with existing EvidenceUnit page
-fragments produced by the answer fitter/_slice_unit. Schema generation handles that canonical delivery carrier in the initial
-result and ResultPage parts. Do
-not introduce a second source-copy/range parser or reconstruct source identity in
-transport code.
+**Admission implementation.** Implement lifecycle §4.1's public support binding
+in core/model and construct it through EvidenceService. The exact request order,
+observation identity, delivered ranges and content digest are recorded in the
+context in the same atomic admission transaction. AnswerService._with_admission
+publishes those references only; no source bytes are returned. Keep stored
+SourceObservation immutable and never reconstruct source identity in transport
+code. There is no source-content delivery carrier, fitter or continuation.
 
 **Compact implementation.** Implement only lifecycle §4.2's public field sets
 and qualification projections in core/model. Service composition projects the
@@ -442,9 +436,9 @@ boundaries, conflicting kinds, duplicate creates, and referenced history. Histor
 Implement lifecycle §4.1 membership selection in the existing AnswerService
 using canonical store surface/understanding membership and the exact-question
 predicate. Reuse _document/_view and the shared evaluator under FD-25/28.
-EvidenceService constructs the admission projection; the existing page fitter
-produces EvidenceUnit deliveries. Neither transport nor an added resolver
-constructs evidence identity or semantic relevance.
+EvidenceService constructs the reference binding; the agent reads source with
+its own tools. Neither transport nor an added resolver constructs evidence
+identity or semantic relevance.
 
 The read composer returns historical `Gap` content through
 `HistoricalConclusion` and stale surface references through
@@ -627,9 +621,10 @@ those public results carry delivery, not stored-record validity. Reuse the
 existing UnresolvedChallengeRecord unchanged. The receipt stores the accepted
 challenge ID/revision coordinate and resolves the exact retained disposition,
 not a copied disposition body. In FP receipt audit, project member IDs and
-repository-qualified declaration refs from existing retained member records;
-no second member-record type or modified retained member payload. No
-indivisible retained aggregate is used to hide a pageable collection.
+exact retained declaration refs; status and candidate carry no declaration
+inventory. No second member-record type or
+modified retained member payload. No indivisible retained aggregate is used to
+hide a pageable collection.
 Page subsequent typed parts using exact run/observation, challenge/revision,
 receipt or other existing public semantic coordinates. The part order is stable:
 initial required envelope, primary result, nested required evidence/causes,
@@ -645,16 +640,14 @@ store. Two tables:
 
 - delivery_selections(selection_id TEXT PRIMARY KEY, kind TEXT NOT NULL,
   owner_repository_id TEXT NULL, created_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL, admission_context_id TEXT NULL UNIQUE,
-  canonical_json TEXT NOT NULL).
+  expires_at TEXT NOT NULL, canonical_json TEXT NOT NULL).
   The canonical manifest is an internal closed typed selection union owned by
   the continuation model, not a serialized public result or copied semantic
   record. Pure-read branch holds normalized selector, exact selected version/
-  ordered coordinates, evaluated-state fingerprint and observed_at; admission
-  branch holds context ref and original ordered admission outcomes/exact
-  selected observation/ranges not reconstructible from context membership;
-  completed reconsider branch holds exact effect coordinates/reasons and context
-  refs. Accepted-write branch holds only the canonical receipt selector and
+  ordered coordinates, evaluated-state fingerprint and observed_at; the
+  verification-history branch holds the exact selected answer and history
+  count. Evidence admission has no delivery manifest: it binds exact source
+  references in the context transaction. Accepted-write branch holds only the canonical receipt selector and
   position binding: accepted effect facts are read from that receipt, never
   copied into the manifest. All branches share selection identity/lifetime
   semantics; no nullable superset of incompatible state. Pure installation
@@ -663,8 +656,8 @@ store. Two tables:
 - delivery_cursors(cursor_id TEXT PRIMARY KEY, selection_id TEXT NOT NULL
   REFERENCES delivery_selections ON DELETE CASCADE, position_json TEXT NOT NULL,
   UNIQUE(selection_id, position_json)). The typed position is collection
-  identity, parent coordinates, item offset and evidence line offset only
-  for evidence. Use the existing server UUID identity utility for opaque
+  identity, parent coordinates and item offset. There is no source-content or
+  line-level position. Use the existing server UUID identity utility for opaque
   cursor IDs; get-or-create by position within the selection makes identical
   replay issue the identical next token. Do not expose encoded binding
   digests, storage keys, roots or path maps. The externally returned token
@@ -673,20 +666,18 @@ store. Two tables:
 
 Before returning a first truncated read (or independent history cursor),
 commit the manifest and issued cursor; without durable binding do not claim recoverability. Bind evidence
-outcomes in the existing context/admission transaction, using installation
-main plus owning repository ATTACH under §19, with context lifetime and
-immutable observation/range selection. Get-or-create by admitting context ID
-and original request binding; identical admission replay uses original
-ordered manifest and issued position. Do not issue a second selection for
-same admission retry. For pure read manifests, re-open
+references in the existing context transaction, using installation main plus
+owning repository ATTACH under §19, with context lifetime. No source bytes or
+line ranges are bound. For pure read manifests, re-open
 the exact normalized selection on continuation, compare complete ordered
 selection and semantic state signature (canonical public state with
 evaluation timestamps excluded; evidence fingerprints, curation/status,
 root bindings, scope and membership included); if equal, use initial
 observed_at for unchanged evaluations and same page; if different, stale
 rejection names original obtain. Do not serve frozen CURRENT after drift.
-Version-less exact snapshot binds the concrete selected version. Source
-delivery rereads bytes with recorded identity as today; no source copy.
+Version-less exact snapshot binds the concrete selected version. Support
+currency re-reads source bytes to verify recorded identity; no source copy and
+no source content is delivered.
 For completed Changed retain the full selected effect coordinates, per-ref
 reasons and contexts before delivering first page. Re-qualify pinned refs on each resume; the tagged ChangedConclusion /
 EffectDisposition entry occupies its original surface/ref position, never a
@@ -694,14 +685,10 @@ separate live list with shifted offsets. Verify disposition including successor
 support before reaping; unknown/non-current successor stays outstanding.
 Bind each issued cursor position to the evaluated-state fingerprint used to
 fit it (part of position_json, including current context identity; exclude
-clock-only variation). If a live effect state changes, issue the same
-selection's start-position cursor under the new fingerprint and return the
-P2 stale-continuation recovery. The existing rejection owner carries the
-optional typed restart token; service resumes a start cursor by composing
-the existing initial canonical result family from the pinned effect set and
-accepted receipt, not invoking record/reconsider. The initial fitter is
-reused. Ordinary position cursors return ResultPage. Invalidate prior
-generation offsets; do not
+clock-only variation). If the evaluated state changes, reject the stale
+continuation with the original exact obtain recovery (P2 §4.1); there is no
+restart token and no refreshed initial-family carrier. Ordinary position
+cursors return ResultPage. Invalidate prior generation offsets; do not
 persist another copy of the selected effects or replay semantic writes.
 Refresh expired contexts only for actionable owners. For accepted writes
 persist complete immutable effect refs in receipt in the commit transaction;
@@ -710,7 +697,7 @@ that exact selection without a new mutation. Failure to create cursor then
 returns accepted receipt identity and explicit recovery; no rejection.
 
 Use existing LifecycleRetention policy: pure read manifest expires at
-creation + context_lifetime; evidence at original context expiry;
+creation + context_lifetime; evidence binding lives with its context;
 changed/accepted effect manifests at creation/commit + replay_retention
 and retain beyond expiry while any pinned required obligation is not
 disposed (FD-43). Reuse the existing operational cleanup entry point in the
@@ -2142,8 +2129,9 @@ The exact mechanism is:
    The former inventory path paginates distinct locators by
    `max_evidence_units` (96 at the field baseline); `max_results` (250)
    does not control this path. Neither value limits administrative authority
-   capacity. Leave both retrieval bounds unchanged and remove their
-   dependency from administrative validation, not from public retrieval.
+   capacity. These are admission ingress bounds for the read-only inventory;
+   they are not response-delivery budgets. Keep them out of administrative
+   validation and state any omitted remainder explicitly.
    No bounded inventory, numeric ceiling or configurable override, caller
    batching, parallel evidence identity or alternate provider path is
    authorized. Cache/deduplicate

@@ -85,8 +85,11 @@ def _lifecycle_reconsider_union() -> set[str]:
 
 def _mcp_record_union() -> set[str]:
     doc = (DOCS / "mcp.md").read_text(encoding="utf-8")
+    # SurfaceDeclared occurs only in the record declaration. Ask now also
+    # names the refreshed effect families, so selecting by
+    # UnderstandingRecorded alone would read the wrong Results sentence.
     for chunk in doc.split("Results:"):
-        if "UnderstandingRecorded" in chunk:
+        if "SurfaceDeclared" in chunk:
             return _backticked(chunk.split(".", 1)[0])
     raise AssertionError("the record Results declaration is missing")
 

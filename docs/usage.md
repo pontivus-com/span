@@ -72,9 +72,9 @@ governing sources when their substantive meaning is required.
 Span does not replace source search, code reading, debugging, tests, or
 engineering judgment. It retains useful understanding established by that work.
 
-When source content selected through Span is needed, follow the evidence path
-returned by `ask`. Exact evidence-admission mechanics are in the
-[MCP reference](mcp.md#ask).
+Span does not return source content. Read the source with your own tools, then
+bind its exact reference as support when you record the conclusion. Exact
+evidence-binding mechanics are in the [MCP reference](mcp.md#ask).
 
 ## Capture useful understanding while it is fresh
 

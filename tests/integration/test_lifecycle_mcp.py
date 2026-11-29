@@ -750,71 +750,6 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["app"]["verification"]), 1)
         self.assertEqual(len(result["other"]["verification"]), 1)
 
-    async def test_continuation_recovers_omitted_evidence(self) -> None:
-        content = "line\n" * 500
-        _write(self.repo, "src/big.py", content)
-        budget = len(content.encode("utf-8")) - 1
-
-        async def journey(session: ClientSession) -> dict:
-            first = await self._call(
-                session,
-                "ask",
-                {
-                    "repository_id": REPOSITORY_ID,
-                    "request_id": "req-big",
-                    "surface": {"kind": "FILE", "locator": "src/big.py"},
-                    "evidence": [{"locator": "src/big.py"}],
-                },
-            )
-            self.assertEqual(first["$type"], "Gap")
-            self.assertTrue(first["admission"].get("continuation"))
-            return await self._call(
-                session,
-                "ask",
-                {
-                    "continuation": first["admission"]["continuation"],
-                },
-            )
-
-        page = await self._session(journey, budget=budget)
-        self.assertEqual(page["$type"], "EvidencePage")
-        self.assertTrue(page["deliveries"])
-
-    async def test_continuation_survives_a_fresh_process(self) -> None:
-        content = "line\n" * 500
-        _write(self.repo, "src/big.py", content)
-        budget = len(content.encode("utf-8")) - 1
-
-        async def first(session: ClientSession) -> str:
-            gap = await self._call(
-                session,
-                "ask",
-                {
-                    "repository_id": REPOSITORY_ID,
-                    "request_id": "req-big",
-                    "surface": {"kind": "FILE", "locator": "src/big.py"},
-                    "evidence": [{"locator": "src/big.py"}],
-                },
-            )
-            self.assertEqual(gap["$type"], "Gap")
-            self.assertTrue(gap["admission"].get("continuation"))
-            return gap["admission"]["continuation"]
-
-        token = await self._session(first, budget=budget)
-
-        async def second(session: ClientSession) -> dict:
-            return await self._call(
-                session,
-                "ask",
-                {
-                    "continuation": token,
-                },
-            )
-
-        page = await self._session(second, budget=budget)
-        self.assertEqual(page["$type"], "EvidencePage")
-        self.assertTrue(page["deliveries"])
-
     async def test_malformed_continuation_is_rejected_without_internal_state(
         self,
     ) -> None:
@@ -829,7 +764,7 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["$type"], "Rejected")
         self.assertEqual(result["cause_kind"], "continuation_invalid")
         self.assertNotIn("base64", result["cause"].lower())
-        self.assertIn("explicit evidence admission", result["required_action"])
+        self.assertIn("repeat the original obtain", result["required_action"])
 
     async def test_reconsider_record_succeeds_without_an_intervening_ask(self) -> None:
         async def journey(session: ClientSession) -> dict:

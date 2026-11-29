@@ -70,16 +70,24 @@ class ToolListTest(unittest.TestCase):
     def test_record_exposes_the_closed_result_union(self):
         text = json.dumps(TOOL_OUTPUT_SCHEMAS["record"])
         for variant in (
-            "UnderstandingRecorded",
-            "VerificationRecorded",
             "SurfaceDeclared",
             "Rejected",
             "Unavailable",
         ):
             self.assertIn(variant, text)
         ask = json.dumps(TOOL_OUTPUT_SCHEMAS["ask"])
-        for variant in ("Answer", "Gap", "EvidencePage", "RetrievedUnderstanding"):
+        # The ask union follows lifecycle §4.1 as amended: no EvidencePage,
+        # no source-content result and no effect-family restart result.
+        for variant in (
+            "ResultPage",
+            "Answer",
+            "Gap",
+            "UnderstandingRecorded",
+            "VerificationRecorded",
+            "RetrievedUnderstanding",
+        ):
             self.assertIn(variant, ask)
+        self.assertNotIn("EvidencePage", ask)
         reconsider = json.dumps(TOOL_OUTPUT_SCHEMAS["reconsider"])
         for variant in ("Changed", "Challenged", "Rejected", "Unavailable"):
             self.assertIn(variant, reconsider)

@@ -38,6 +38,74 @@ reconciliation require their own exact-head verification. No result from
 the earlier run establishes these later changes. PUB-02–10 and S-FIELD-04
 remain open under the single implementation plan.
 
+**Reconciled candidate (2026-11-28).** The reconciled release head
+`9b1560a7bf3b32ab94d9b27b3c1e1bdd929c58a9` ran
+[CI run 46091917793](https://github.com/pontivus-com/span/actions/runs/46091917793)
+(test job 140814617399, build job 140814617658). Build passed. The test job
+failed at diff hygiene: one file required Black reformatting
+(`src/span/shell/sqlite_store/lifecycle.py`), so Ruff/Black did not pass; the
+zero-error typing ratchet held; pytest reported **1095 passed, 1 failed,
+1 skipped, 252 subtests passed**. The failure was again
+`SurfaceConformanceTest.test_result_union_declarations_agree` (ask union:
+five refreshed initial effect families absent, retired `EvidencePage`
+present). Plugin-notice delivery and coverage upload were skipped. This is
+failing diagnostic evidence for the exact reconciled candidate, not
+acceptance. The Black failure is corrected in the working tree; no later
+exact-head CI run exists.
+
+**Working-tree scope remediation (not an accepted candidate).** Governing
+documents were amended before code to remove source-return provisions, then
+the non-compliant functionality was deleted. `ask` binds exact source
+references as support and returns no source bytes. Removed: `EvidencePage`,
+the line-level source pager, source-content continuations, standalone evidence
+start/extend/read paths, the context-inspection family, declaration inventories
+on status and candidate results, the restart bundle, the `span1_` codec and
+cursor-family routing. `member_declaration_refs` remains only on the immutable
+FP receipt, which the installed governance journey needs to rebuild a revise
+candidate. Local verification: full pytest green (1075 passed, 1 skipped,
+253 subtests), Ruff, Black, `git diff --check` and zero-error typing. This is
+local evidence only; it does not establish an exact-head acceptance gate. Still
+OPEN: PUB-06 origin/owner transaction arbitration, PUB-07B preflight and
+postcommit receipt recovery, PUB-08 nested challenge delivery and PUB-10's
+exact-candidate gates.
+
+**Boundary audit (2026-11-29).** Two independent read-only audits under the
+declared Functional Pyramid checked the generated ask/record/reconsider
+schemas, every reachable result field, every live source-read call site, the
+binding service, all public guidance, the generated-artifact boundary and the
+test/gate baseline. They confirmed no raw source text, source fragment or
+source-content continuation is reachable from any public result; evidence
+bytes are read only to compute line counts and digests for support currency.
+The audits found stale public wording promising source bytes in the live `ask`
+tool description, the continuation-invalid recovery message and the
+before-you-read skill, plus stale design/guide prose. Those surfaces and the
+deleted test coverage were corrected. The measured code budget was re-recorded
+downward after deletion. Residual items that are not public MCP results: the
+internal evidence-inventory paging carrier used by non-MCP operations, and the
+ordinary Answer/Gap prefix fitter which still uses its own bounded drop loop
+rather than the core prefix helper.
+
+**Plan correction (2026-11-29).** Two further audits compared the governing
+pyramid against the implementation plan and the functional/technical designs.
+They found plan requirements that had become illegal after the scope
+remediation: paging every variable collection, pinning source ranges for
+delivery, a typed stale-effect restart token, a line-level delivery unit,
+admission pages and source-content continuation, and a declaration-inventory
+acceptance case. The governing layer itself still described the removed
+restart in lifecycle §4.1 and technical design §13; that residue was removed
+first, including the five effect families in `AskResult`, which had no
+producer once the restart was gone. The plan was then narrowed: API-21 and
+API-22 are discharged by removal, PUB-04 covers only contract-declared
+pageable collections, PUB-09 is reduced to consumer/FA evidence
+reconciliation, and §5 explicitly forbids source-content returns. The plan's
+remaining open tasks are exactly PUB-06 origin/owner arbitration, PUB-07B
+preflight and postcommit receipt recovery, PUB-08 nested challenge delivery,
+PUB-09 evidence reconciliation and PUB-10 exact-head verification. No gate,
+budget or acceptance case was weakened; the code-budget ratchet was again
+re-recorded downward. Local verification after the correction: 1057 tests in
+the unit and lifecycle-MCP integration scope, 251 subtests, Ruff, Black and
+zero-error typing clean.
+
 ### Historical repository implementation candidate (Version 2)
 
 

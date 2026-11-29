@@ -262,6 +262,22 @@ class LifecycleServiceTest(unittest.TestCase):
         functional_pyramid.support_route.return_value = (participation, None)
         functional_pyramid.changed_route_identities.return_value = ()
         functional_pyramid.registered_repository_ids.return_value = ("repo-1",)
+        from span.service.continuation import ContinuationService
+        from span.shell.sqlite_store.functional_pyramid import (
+            FunctionalPyramidInstallationStore,
+        )
+
+        install = FunctionalPyramidInstallationStore.create(
+            pathlib.Path(self._tmp.name) / "mcp-install.db",
+            retention=m.LifecycleRetention(
+                context_lifetime=datetime.timedelta(hours=1),
+                replay_retention=datetime.timedelta(hours=4),
+            ),
+        )
+        self.addCleanup(install.close)
+        functional_pyramid.continuation_service.return_value = ContinuationService(
+            install, lambda: NOW
+        )
         return compose_context(
             runtime=runtime,
             functional_pyramid=functional_pyramid,

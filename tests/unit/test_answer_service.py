@@ -14,9 +14,12 @@ from span.shell.filesystem_evidence import FilesystemEvidenceSource
 from span.service.answer import AnswerService
 from span.service.understand import UnderstandService
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
-from span.service.continuation import ContinuationCursor, encode_continuation
+from span.service.continuation import ContinuationService
 from span.service.evidence import EvidenceService
 from span.service.support import SupportService
+from span.shell.sqlite_store.functional_pyramid import (
+    FunctionalPyramidInstallationStore,
+)
 from span.shell.sqlite_store.lifecycle import LifecycleStore
 from tests.support.functional_pyramid import functional_pyramid_view
 
@@ -46,6 +49,14 @@ def _unconfigured_orientation(
     return m.FunctionalPyramidParticipation(
         m.FunctionalPyramidParticipationState.UNCONFIGURED
     )
+
+
+def _continuation(tmp: str, filename: str = "install.db") -> ContinuationService:
+    """The one durable bound-delivery owner over a fresh installation store."""
+    state = FunctionalPyramidInstallationStore.create(
+        pathlib.Path(tmp) / filename, retention=RETENTION
+    )
+    return ContinuationService(state, lambda: NOW)
 
 
 class AnswerServiceTest(unittest.TestCase):
@@ -89,6 +100,7 @@ class AnswerServiceTest(unittest.TestCase):
             understand=UnderstandService(store=self.store, support=self.support),
             evidence=EvidenceService(store=self.store, evidence=self.evidence),
             functional_pyramid_orientation=_unconfigured_orientation,
+            continuation=_continuation(self._tmp.name),
         )
         self._observation("obs-a", "src/a.py")
         self._create("u-a", "src/a.py", "What does A do?")
@@ -223,6 +235,7 @@ class AnswerServiceTest(unittest.TestCase):
                 max_response_bytes=max_bytes,
             ),
             functional_pyramid_orientation=_unconfigured_orientation,
+            continuation=_continuation(self._tmp.name),
         )
 
     def _ask(self, reference: str, question: str | None, request_id: str = "req-ask"):
@@ -507,7 +520,7 @@ class AnswerServiceTest(unittest.TestCase):
         )
         observation = next(
             item.observation_id
-            for item in admission.outcomes
+            for item in admission
             if isinstance(item, m.AdmittedEvidence)
         )
         self.store.record_understanding(
@@ -564,7 +577,7 @@ class AnswerServiceTest(unittest.TestCase):
         )
         observation = next(
             item.observation_id
-            for item in admission.outcomes
+            for item in admission
             if isinstance(item, m.AdmittedEvidence)
         )
         self.store.record_understanding(
@@ -1533,6 +1546,31 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertEqual(len(result.verification), 1)
         self.assertEqual(result.verification[0].facts.observed_at, NOW)
 
+    def test_verification_history_is_recoverable_through_bound_result_page(
+        self,
+    ) -> None:
+        """FD-28 history is delivered, not discarded, through one ResultPage."""
+        for age, request in enumerate(("history-a", "history-b")):
+            self._record_verification_paths(
+                request,
+                ("src/a.py",),
+                description="Same verification scope",
+                observed_at=NOW - datetime.timedelta(minutes=age),
+            )
+        answer = self._ask("src/a.py", None)
+        assert isinstance(answer, m.Answer)
+        self.assertEqual(len(answer.verification), 1)
+        self.assertTrue(answer.verification_history)
+        page = self.service.ask(m.AskRequest(continuation=answer.verification_history))
+        self.assertIsInstance(page, m.ResultPage)
+        self.assertEqual(page.result_kind, m.ResultKind.ANSWER)
+        self.assertEqual(len(page.parts), 1)
+        part = page.parts[0]
+        self.assertIsInstance(part, m.VerificationHistoryPart)
+        self.assertEqual(part.total, 1)
+        self.assertTrue(part.items)
+        self.assertIsNone(page.continuation)
+
     def test_verification_selection_order_is_deterministic(self) -> None:
         first = self._record_verification_paths("req-order-a", ("src/a.py",))
         second = self._record_verification_paths("req-order-b", ("src/a.py",))
@@ -1812,84 +1850,6 @@ class AnswerServiceTest(unittest.TestCase):
         )
         self.assertIsInstance(resolved, m.Answer)
 
-    def test_gap_continuation_returns_an_evidence_page(self) -> None:
-        (self.root / "src/big.py").write_text(PAGED_SOURCE, encoding="utf-8")
-        import dataclasses
-
-        bounds = dataclasses.replace(
-            DEFAULT_SERVICE_BOUNDS_POLICY.default_query_bounds,
-            max_evidence_bytes=100_000,
-        )
-        policy = m.ServiceBoundsPolicy(
-            default_query_bounds=bounds,
-            maximum_query_bounds=DEFAULT_SERVICE_BOUNDS_POLICY.maximum_query_bounds,
-            hook_fast_bounds=DEFAULT_SERVICE_BOUNDS_POLICY.hook_fast_bounds,
-            max_response_bytes=PAGED_RESPONSE_BUDGET,
-        )
-        service = AnswerService(
-            store=self.store,
-            support=self.support,
-            understand=UnderstandService(store=self.store, support=self.support),
-            evidence=EvidenceService(store=self.store, evidence=self.evidence),
-            policy=policy,
-            functional_pyramid_orientation=_unconfigured_orientation,
-        )
-        first = service.ask(
-            m.AskRequest(
-                repository_id="repo-1",
-                request_id="req-page",
-                evidence=(m.EvidenceRequest("src/big.py"),),
-                surface=m.SurfaceReference(
-                    kind=m.SurfaceKind.FILE, locator="src/big.py"
-                ),
-            )
-        )
-        self.assertIsInstance(first, m.Gap)
-        assert isinstance(first, m.Gap)
-        self.assertTrue(first.admission.continuation)
-        page = service.ask(
-            m.AskRequest(
-                continuation=first.admission.continuation,
-            )
-        )
-        self.assertIsInstance(page, m.EvidencePage)
-        assert isinstance(page, m.EvidencePage)
-        self.assertTrue(page.deliveries)
-
-    def test_continuation_page_fits_the_budget_with_its_omission(self) -> None:
-        """A line-split page must budget the omission label it carries."""
-        from span.service.answer import _encoded_size
-
-        (self.root / "styles").mkdir()
-        lines = [
-            f".rule-{index} {{ color: #{index % 0xFFFFFF:06x}; }}"
-            for index in range(2000)
-        ]
-        (self.root / "styles/theme.css").write_text(
-            "\n".join(lines) + "\n", encoding="utf-8"
-        )
-        gap = self.service.ask(
-            m.AskRequest(
-                repository_id="repo-1",
-                request_id="req-css-post-edit",
-                evidence=(m.EvidenceRequest("styles/theme.css"),),
-                surface=m.SurfaceReference(
-                    kind=m.SurfaceKind.FILE, locator="styles/theme.css"
-                ),
-            )
-        )
-        self.assertIsInstance(gap, m.Gap)
-        assert isinstance(gap, m.Gap)
-        self.assertTrue(gap.admission.continuation)
-        page = self.service.ask(m.AskRequest(continuation=gap.admission.continuation))
-        self.assertIsInstance(page, m.EvidencePage)
-        assert isinstance(page, m.EvidencePage)
-        self.assertTrue(page.omitted)
-        self.assertLessEqual(
-            _encoded_size(page),
-            DEFAULT_SERVICE_BOUNDS_POLICY.max_response_bytes,
-        )
-
     def test_snapshot_selector_returns_history_not_an_answer(self) -> None:
         result = self.service.ask(
             m.AskRequest(
@@ -1946,73 +1906,6 @@ class AnswerServiceTest(unittest.TestCase):
             m.AcceptedVerificationReceipt((m.verification_view(run, None),)),
         )
 
-    def _page_service(self, *, clock=None):
-        import dataclasses
-
-        bounds = dataclasses.replace(
-            DEFAULT_SERVICE_BOUNDS_POLICY.default_query_bounds,
-            max_evidence_bytes=100_000,
-        )
-        return AnswerService(
-            store=self.store,
-            support=self.support,
-            understand=UnderstandService(store=self.store, support=self.support),
-            evidence=EvidenceService(
-                store=self.store, evidence=self.evidence, clock=clock
-            ),
-            policy=m.ServiceBoundsPolicy(
-                default_query_bounds=bounds,
-                maximum_query_bounds=DEFAULT_SERVICE_BOUNDS_POLICY.maximum_query_bounds,
-                hook_fast_bounds=DEFAULT_SERVICE_BOUNDS_POLICY.hook_fast_bounds,
-                max_response_bytes=PAGED_RESPONSE_BUDGET,
-            ),
-            clock=clock,
-            functional_pyramid_orientation=_unconfigured_orientation,
-        )
-
-    def _cold_page(self, service):
-        (self.root / "src/big.py").write_text(PAGED_SOURCE, encoding="utf-8")
-        first = service.ask(
-            m.AskRequest(
-                repository_id="repo-1",
-                request_id="req-page",
-                evidence=(m.EvidenceRequest("src/big.py"),),
-                surface=m.SurfaceReference(
-                    kind=m.SurfaceKind.FILE, locator="src/big.py"
-                ),
-            )
-        )
-        assert isinstance(first, m.Gap)
-        self.assertTrue(first.admission.continuation)
-        return first
-
-    def _state_continuation(self, *, expires_at: datetime.datetime) -> tuple[str, str]:
-        context_id = "ctx-continuation-state"
-        request_id = m.RequestId("req-continuation-state")
-        digest = m.ContentDigest("sha256:continuation-state")
-        self.store.put_context(
-            m.InvestigationContext(
-                context_id=m.InvestigationContextId(context_id),
-                repository_id="repo-1",
-                request_id=request_id,
-                binding_digest=digest,
-                origin=m.ContextOrigin.EVIDENCE_ONLY,
-                state=m.ContextState.LIVE,
-                scope=m.EvidenceScope(paths=("src/a.py",)),
-                created_at=NOW,
-                expires_at=expires_at,
-            )
-        )
-        token = encode_continuation(
-            ContinuationCursor(
-                repository_id="repo-1",
-                context_id=context_id,
-                request_id=request_id,
-                binding_digest=digest,
-            )
-        )
-        return token, context_id
-
     def test_binding_conflict_is_not_converted_to_a_semantic_gap(self) -> None:
         from unittest import mock
 
@@ -2056,86 +1949,9 @@ class AnswerServiceTest(unittest.TestCase):
                     )
                 )
 
-    def test_continuation_replay_is_stable(self) -> None:
-        service = self._page_service()
-        first = self._cold_page(service)
-        page = service.ask(m.AskRequest(continuation=first.admission.continuation))
-        again = service.ask(m.AskRequest(continuation=first.admission.continuation))
-        self.assertIsInstance(page, m.EvidencePage)
-        self.assertEqual(page, again)
-
-    def test_abandoned_context_rejects_the_continuation(self) -> None:
-        service = self._page_service()
-        continuation, context_id = self._state_continuation(
-            expires_at=NOW + RETENTION.context_lifetime
-        )
-        self.store.abandon_context(context_id)
-        with self.assertRaises(RecordingValidationError) as raised:
-            service.ask(m.AskRequest(continuation=continuation))
-        self.assertIs(
-            raised.exception.cause_kind, m.RejectionCauseKind.CONTINUATION_INVALID
-        )
-        self.assertNotIn("reaped", raised.exception.required_action.lower())
-
-    def test_expired_context_rejects_the_continuation(self) -> None:
-        now = [NOW]
-        service = self._page_service(clock=lambda: now[0])
-        continuation, _ = self._state_continuation(
-            expires_at=NOW + RETENTION.context_lifetime
-        )
-        now[0] = NOW + datetime.timedelta(hours=2)
-        with self.assertRaises(RecordingValidationError) as raised:
-            service.ask(m.AskRequest(continuation=continuation))
-        self.assertIs(
-            raised.exception.cause_kind, m.RejectionCauseKind.CONTINUATION_INVALID
-        )
-
     def test_malformed_continuation_is_a_typed_rejection(self) -> None:
         with self.assertRaises(RecordingValidationError) as raised:
             self.service.ask(m.AskRequest(continuation="span1_not-base64"))
         self.assertIs(
             raised.exception.cause_kind, m.RejectionCauseKind.CONTINUATION_INVALID
         )
-
-    def test_continuation_rejects_a_repository_override(self) -> None:
-        with self.assertRaisesRegex(ValueError, "no repository override"):
-            m.AskRequest(
-                repository_id="repo-2",
-                continuation="span1_token",
-            )
-
-    def test_one_line_too_large_is_refused(self) -> None:
-        import dataclasses
-
-        huge_line = "x" * 5000 + "\n"
-        (self.root / "src/huge.py").write_text(huge_line, encoding="utf-8")
-        bounds = dataclasses.replace(
-            DEFAULT_SERVICE_BOUNDS_POLICY.default_query_bounds,
-            max_evidence_bytes=100_000,
-        )
-        service = AnswerService(
-            store=self.store,
-            support=self.support,
-            understand=UnderstandService(store=self.store, support=self.support),
-            evidence=EvidenceService(store=self.store, evidence=self.evidence),
-            policy=m.ServiceBoundsPolicy(
-                default_query_bounds=bounds,
-                maximum_query_bounds=DEFAULT_SERVICE_BOUNDS_POLICY.maximum_query_bounds,
-                hook_fast_bounds=DEFAULT_SERVICE_BOUNDS_POLICY.hook_fast_bounds,
-                max_response_bytes=len(huge_line.encode("utf-8")) - 1,
-            ),
-            functional_pyramid_orientation=_unconfigured_orientation,
-        )
-        first = service.ask(
-            m.AskRequest(
-                repository_id="repo-1",
-                request_id="req-huge",
-                evidence=(m.EvidenceRequest("src/huge.py"),),
-                surface=m.SurfaceReference(
-                    kind=m.SurfaceKind.FILE, locator="src/huge.py"
-                ),
-            )
-        )
-        assert isinstance(first, m.Gap)
-        page = service.ask(m.AskRequest(continuation=first.admission.continuation))
-        self.assertIsInstance(page, m.Unavailable)

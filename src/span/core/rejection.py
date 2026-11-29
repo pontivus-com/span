@@ -118,10 +118,7 @@ def required_action_for(kind: RejectionCauseKind) -> str:
     if kind is RejectionCauseKind.CONTEXT_REQUIRED:
         return "supply the context that admitted these references, or provide explicit scope with direct source/discovery evidence"
     if kind is RejectionCauseKind.CONTINUATION_INVALID:
-        return (
-            "repeat the original obtain or explicit evidence admission and use its "
-            "returned continuation"
-        )
+        return "repeat the original obtain; there is no source-content continuation"
     if kind is RejectionCauseKind.OBSERVATION_NOT_ADMITTED:
         return (
             "use an observation admitted to this context, or cite a direct locator "

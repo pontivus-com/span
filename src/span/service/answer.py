@@ -14,24 +14,21 @@ from __future__ import annotations
 
 import dataclasses as _dataclasses
 import datetime as _datetime
+import hashlib as _hashlib
 import typing as _typing
 
 from span.core import containment
 from span.core import model as m
 from span.core import support_rules, selection
+from span.core.paging import largest_fitting_prefix as _largest_fitting_prefix
 from span.core.recording import RecordingValidationError
-from span.core.rejection import RejectionCauseKind
 from span.ports.lifecycle import LifecycleStorePort
 from span.service.bounds import (
     DEFAULT_SERVICE_BOUNDS_POLICY,
     encoded_size as _encoded_size,
 )
 from span.service.contexts import context_binding, issue_context
-from span.service.continuation import (
-    ContinuationCursor,
-    decode_continuation,
-    encode_continuation,
-)
+from span.service.continuation import ContinuationService
 from span.service.evidence import EvidenceService
 from span.service.ids import server_context_id
 from span.service.support import SupportService
@@ -83,19 +80,48 @@ class AnswerService:
         functional_pyramid_orientation: (
             _FunctionalPyramidOrientationLookup | None
         ) = None,
+        continuation: ContinuationService | None = None,
+        governance_continuation: _typing.Callable[[str], object] | None = None,
     ) -> None:
         self._store = store
         self._support = support
         self._understand = understand
         self._evidence = evidence
         self._policy = policy
+        self._continuation = continuation
+        self._governance_continuation = governance_continuation
         self._clock = clock or (lambda: _datetime.datetime.now(_datetime.timezone.utc))
         self._new_context_id = new_context_id or server_context_id
         self._functional_pyramid_orientation = functional_pyramid_orientation
 
     def ask(self, request: m.AskRequest) -> m.AskResult:
         if request.continuation is not None:
-            return self._evidence_page(request)
+            if self._continuation is None:
+                raise RecordingValidationError.continuation_invalid(
+                    "bound delivery is not configured"
+                )
+            selection, position = self._continuation.load(request.continuation)
+            if isinstance(selection.binding, m.AnswerHistoryReadBinding):
+                return self._history_page(selection, position)
+            if isinstance(
+                selection.binding,
+                (
+                    m.DirectoryReadBinding,
+                    m.PyramidStatusReadBinding,
+                    m.PyramidCandidateReadBinding,
+                    m.PyramidReceiptReadBinding,
+                ),
+            ):
+                if self._governance_continuation is None:
+                    raise RecordingValidationError.continuation_invalid(
+                        "governance delivery is not configured"
+                    )
+                return _typing.cast(
+                    m.AskResult, self._governance_continuation(request.continuation)
+                )
+            raise RecordingValidationError.continuation_invalid(
+                "the continuation does not bind a supported result"
+            )
         selected_question: str | None = None
         selected_understanding: m.Understanding | None = None
         if isinstance(
@@ -268,18 +294,18 @@ class AnswerService:
                     historical.extend(
                         self._historical(item, revisions, understanding.current_version)
                     )
+        selected, history = self._verification(surface, semantic_scope)
         if current:
-            return self._fit(
-                request,
-                m.Answer(
-                    surface=surface,
-                    status=status,
-                    functional_pyramid=functional_pyramid,
-                    conclusions=tuple(current),
-                    gaps=tuple(gaps),
-                    verification=self._verification(surface, semantic_scope),
-                ),
+            answer = m.Answer(
+                surface=surface,
+                status=status,
+                functional_pyramid=functional_pyramid,
+                conclusions=tuple(current),
+                gaps=tuple(gaps),
+                verification=selected,
             )
+            fitted = _typing.cast(m.Answer | m.Gap, self._fit(request, answer))
+            return self._with_history(fitted, surface, history)
 
         combined = support_rules.combine_states(tuple(states))
         reason = (
@@ -504,62 +530,15 @@ class AnswerService:
             evidence,
             self._policy.default_query_bounds,
         )
-        records = {
-            record.observation_id: record
-            for record in self._evidence.context_observations(context.context_id.value)
-        }
-        deliveries: list[m.EvidenceDelivery] = []
-        seen: set[m.SourceObservationId] = set()
-        for outcome in admitted.outcomes:
-            if not isinstance(outcome, (m.AdmittedEvidence, m.AlreadyAdmittedEvidence)):
-                continue
-            if outcome.observation_id in seen or outcome.observation_id not in records:
-                continue
-            seen.add(outcome.observation_id)
-            deliveries.extend(
-                self._evidence.context_deliveries(records[outcome.observation_id])
-            )
-        omitted = tuple(
-            outcome.request.locator
-            for outcome in admitted.outcomes
-            if isinstance(outcome, m.OmittedEvidence)
-        )
         context_ref = m.InvestigationContextRef(
             repository_id=context.repository_id,
             context_id=context.context_id,
         )
-        full_view = m.EvidenceAdmissionView(
+        view = m.EvidenceAdmissionView(
             context=context_ref,
-            outcomes=admitted.outcomes,
-            deliveries=tuple(deliveries),
-            continuation=None,
-            omitted=omitted,
-            truncated=False,
+            outcomes=admitted,
         )
-        full_result = _dataclasses.replace(result, admission=full_view)
-        if _encoded_size(full_result) <= self._policy.max_response_bytes:
-            return full_result
-        continuation = (
-            encode_continuation(
-                ContinuationCursor(
-                    repository_id=context.repository_id,
-                    context_id=context.context_id.value,
-                    request_id=context.request_id,
-                    binding_digest=context.binding_digest,
-                )
-            )
-            if deliveries
-            else None
-        )
-        deferred_view = m.EvidenceAdmissionView(
-            context=context_ref,
-            outcomes=admitted.outcomes,
-            deliveries=(),
-            continuation=continuation,
-            omitted=omitted + tuple(_delivery_label(item) for item in deliveries),
-            truncated=continuation is not None,
-        )
-        return self._fit(request, _dataclasses.replace(result, admission=deferred_view))
+        return self._fit(request, _dataclasses.replace(result, admission=view))
 
     def _surface_paths(self, surface: m.SurfaceKey) -> tuple[str, ...]:
         if surface.kind is m.SurfaceKind.FILE:
@@ -569,17 +548,22 @@ class AnswerService:
 
     def _verification(
         self, surface: m.SurfaceKey, semantic_scope: m.EvidenceScope | None = None
-    ) -> tuple[m.VerificationView, ...]:
+    ) -> tuple[tuple[m.VerificationView, ...], tuple[m.VerificationView, ...]]:
+        """Return (selected, remaining history) under FD-28's one decision owner."""
+        empty: tuple[tuple[m.VerificationView, ...], tuple[m.VerificationView, ...]] = (
+            (),
+            (),
+        )
         if (
             surface.kind is m.SurfaceKind.SYMBOL
             and containment.surface_file_locator(surface.locator) is None
         ):
-            return ()
+            return empty
         if semantic_scope is None:
             try:
                 semantic_scope = self._surface_semantic_scope(surface)
             except RecordingValidationError:
-                return ()
+                return empty
         candidates: list[m.VerificationView] = []
         for run in self._store.list_verification_runs(surface.repository_id):
             if not selection.verification_covers(
@@ -596,8 +580,55 @@ class AnswerService:
                     "verification support evaluation is unavailable"
                 )
             candidates.append(m.verification_view(run, qualification))
-        selected, _history = selection.select_verification(tuple(candidates))
-        return selected
+        return selection.select_verification(tuple(candidates))
+
+    def _with_history(
+        self,
+        result: m.Answer | m.Gap,
+        surface: m.SurfaceKey,
+        history: tuple[m.VerificationView, ...],
+    ) -> m.Answer | m.Gap:
+        """Bind remaining verification history to one opaque durable cursor."""
+        if (
+            not isinstance(result, m.Answer)
+            or not history
+            or self._continuation is None
+        ):
+            return result
+        fingerprint = m.ContentDigest(
+            "sha256:"
+            + _hashlib.sha256(
+                surface.locator.encode("utf-8")
+                + b"\x00"
+                + str(len(history)).encode("utf-8")
+            ).hexdigest()
+        )
+        token = self._continuation.issue_history(
+            m.AnswerHistoryReadBinding(surface.repository_id, surface, len(history)),
+            fingerprint,
+        )
+        return _dataclasses.replace(result, verification_history=token)
+
+    def _history_page(
+        self, selection: m.DeliverySelection, position: m.DeliveryPosition
+    ) -> m.AskResult:
+        binding = selection.binding
+        if not isinstance(binding, m.AnswerHistoryReadBinding):
+            raise RecordingValidationError.continuation_invalid(
+                "the continuation does not bind verification history"
+            )
+        history = self._verification(binding.surface)[1]
+        assert self._continuation is not None
+        return _typing.cast(
+            m.AskResult,
+            self._continuation.history_page(
+                selection,
+                position,
+                history,
+                selection.state_fingerprint,
+                self._policy.max_response_bytes,
+            ),
+        )
 
     def _exact_reference(
         self,
@@ -663,170 +694,6 @@ class AnswerService:
                 "to carry one exact pending-curation reference"
             ),
         )
-
-    def _evidence_page(self, request: m.AskRequest) -> m.AskResult:
-        try:
-            cursor = decode_continuation(request.continuation or "")
-        except ValueError:
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation is malformed"
-            ) from None
-        context = self._store.find_context_by_id(cursor.context_id)
-        if context is None:
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation context is unavailable"
-            )
-        if (
-            context.repository_id != cursor.repository_id
-            or context.request_id != cursor.request_id
-            or context.binding_digest != cursor.binding_digest
-        ):
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation does not match its context"
-            )
-        if context.state is not m.ContextState.LIVE:
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation context is not live"
-            )
-        if context.expires_at is not None and context.expires_at < self._clock():
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation context is expired"
-            )
-        try:
-            deliveries = tuple(
-                delivery
-                for record in self._evidence.context_observations(
-                    context.context_id.value
-                )
-                for delivery in self._evidence.context_deliveries(record)
-            )
-        except RecordingValidationError as exc:
-            if exc.cause_kind is RejectionCauseKind.SOURCE_DRIFT:
-                raise RecordingValidationError.continuation_invalid(
-                    "the admitted evidence changed; start a new admission"
-                ) from None
-            raise
-        if cursor.unit_index > len(deliveries):
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation position is outside its context"
-            )
-        return self._fit_evidence_page(deliveries, cursor)
-
-    def _fit_evidence_page(
-        self,
-        deliveries: tuple[m.EvidenceDelivery, ...],
-        cursor: ContinuationCursor,
-    ) -> m.AskResult:
-        """Fit one evidence page while preserving exact original positions."""
-        pages: list[m.EvidenceDelivery] = []
-        next_index = cursor.unit_index
-        next_line = cursor.line_offset
-        omitted: list[str] = []
-        committed: list[tuple[list[m.EvidenceDelivery], list[str], int, int]] = []
-        limit = self._policy.max_response_bytes
-
-        def build(
-            values: list[m.EvidenceDelivery],
-            labels: list[str],
-            unit_index: int,
-            line_offset: int,
-        ) -> m.EvidencePage:
-            continuation = None
-            if unit_index < len(deliveries):
-                continuation = encode_continuation(
-                    ContinuationCursor(
-                        repository_id=cursor.repository_id,
-                        context_id=cursor.context_id,
-                        request_id=cursor.request_id,
-                        binding_digest=cursor.binding_digest,
-                        unit_index=unit_index,
-                        line_offset=line_offset,
-                    )
-                )
-            return m.EvidencePage(
-                deliveries=tuple(values),
-                continuation=continuation,
-                omitted=tuple(labels),
-                truncated=continuation is not None,
-            )
-
-        while next_index < len(deliveries):
-            delivery = deliveries[next_index]
-            lines = delivery.unit.content.splitlines(keepends=True)
-            if next_line >= len(lines):
-                next_index += 1
-                next_line = 0
-                continue
-            remaining = lines[next_line:]
-            candidate_delivery = _slice_delivery(delivery, next_line, len(remaining))
-            candidate = build([*pages, candidate_delivery], omitted, next_index + 1, 0)
-            if _encoded_size(candidate) <= limit:
-                committed.append((list(pages), list(omitted), next_index, next_line))
-                pages.append(candidate_delivery)
-                next_index += 1
-                next_line = 0
-                continue
-            fit = 0
-            for count in range(1, len(remaining) + 1):
-                end = next_line + count
-                trial_index = next_index
-                trial_line = end
-                trial_omitted = list(omitted)
-                if end >= len(lines):
-                    trial_index += 1
-                    trial_line = 0
-                else:
-                    trial_omitted.append(_delivery_label(delivery))
-                trial = build(
-                    [*pages, _slice_delivery(delivery, next_line, count)],
-                    trial_omitted,
-                    trial_index,
-                    trial_line,
-                )
-                if _encoded_size(trial) <= limit:
-                    fit = count
-                else:
-                    break
-            if fit == 0:
-                if pages:
-                    omitted.append(_delivery_label(delivery))
-                    break
-                return m.Unavailable(
-                    operation="ask",
-                    failure=(
-                        "one evidence line plus the response envelope exceeds "
-                        f"the {limit}-byte budget"
-                    ),
-                    recovery="ask again with a narrower surface",
-                )
-            committed.append((list(pages), list(omitted), next_index, next_line))
-            pages.append(_slice_delivery(delivery, next_line, fit))
-            next_line += fit
-            if next_line >= len(lines):
-                next_index += 1
-                next_line = 0
-            else:
-                omitted.append(_delivery_label(delivery))
-            break
-        if not pages:
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation has no remaining evidence"
-            )
-        final = build(pages, omitted, next_index, next_line)
-        while _encoded_size(final) > limit and committed:
-            pages, omitted, next_index, next_line = committed.pop()
-            omitted.append(_delivery_label(deliveries[next_index]))
-            final = build(pages, omitted, next_index, next_line)
-        if not pages:
-            return m.Unavailable(
-                operation="ask",
-                failure=(
-                    "the response budget cannot carry the minimum evidence page "
-                    f"within {limit} bytes"
-                ),
-                recovery="ask again with a narrower surface",
-            )
-        return final
 
     def _document(
         self,
@@ -896,7 +763,8 @@ class AnswerService:
                 missing=("no current conclusion on this surface",),
                 source_pointers=self._source_pointers(surface),
             )
-        return m.Answer(
+        selected, history = self._verification(surface)
+        answer = m.Answer(
             surface=surface,
             status=status,
             functional_pyramid=functional_pyramid,
@@ -905,8 +773,9 @@ class AnswerService:
                 for question, views in sorted(grouped.items())
             ),
             gaps=tuple(gaps),
-            verification=self._verification(surface),
+            verification=selected,
         )
+        return self._with_history(answer, surface, history)
 
     # -- bounded response (FD-54–FD-57) -----------------------------------
 
@@ -962,19 +831,10 @@ class AnswerService:
                 omitted=tuple(result.omitted) + omitted,
             )
 
-        if _encoded_size(candidate(total)) <= limit:
-            return candidate(total)
-        low, high = 0, total - 1
-        best: m.AskResult | None = None
-        while low <= high:
-            middle = (low + high) // 2
-            built = candidate(middle)
-            if _encoded_size(built) <= limit:
-                best = built
-                low = middle + 1
-            else:
-                high = middle - 1
-        return best
+        kept = _largest_fitting_prefix(
+            total, lambda count: _encoded_size(candidate(count)) <= limit
+        )
+        return None if kept is None else candidate(kept)
 
     def _fit_answer(self, answer: m.Answer, limit: int) -> m.AskResult:
         conclusions = list(answer.conclusions)
@@ -1083,40 +943,3 @@ def _replace_answer(
 
 def _group_label(view: m.ConclusionView) -> str:
     return view.ref.label
-
-
-def _delivery_label(delivery: m.EvidenceDelivery) -> str:
-    content_range = delivery.unit.content_range
-    if content_range is None:
-        return f"observation:{delivery.observation_id.value}"
-    return (
-        f"observation:{delivery.observation_id.value}:"
-        f"lines:{content_range.start_line}-{content_range.end_line}"
-    )
-
-
-def _slice_delivery(
-    delivery: m.EvidenceDelivery,
-    line_offset: int,
-    line_count: int,
-) -> m.EvidenceDelivery:
-    unit = delivery.unit
-    lines = unit.content.splitlines(keepends=True)
-    selected = "".join(lines[line_offset : line_offset + line_count])
-    base_line = unit.content_range.start_line if unit.content_range is not None else 1
-    total_lines = (
-        unit.content_range.total_lines if unit.content_range is not None else len(lines)
-    )
-    return m.EvidenceDelivery(
-        observation_id=delivery.observation_id,
-        unit=m.EvidenceUnit(
-            evidence_ref=unit.evidence_ref,
-            content=selected,
-            content_fingerprint=unit.content_fingerprint,
-            content_range=m.EvidenceLineRange(
-                start_line=base_line + line_offset,
-                end_line=base_line + line_offset + line_count - 1,
-                total_lines=total_lines,
-            ),
-        ),
-    )

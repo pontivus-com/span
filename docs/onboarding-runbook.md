@@ -62,10 +62,10 @@ Two outcomes are useful:
 Read the implementation and its consumers. Check tests, configuration, runtime
 behavior, and canonical project guidance when they matter.
 
-If source content selected through Span is needed, follow the evidence path
-returned by `ask`. Exact evidence-admission and continuation mechanics are in
-[Using Span](usage.md#start-a-task-with-what-is-already-known) and the
-[MCP reference](mcp.md#ask).
+Read source with your own tools. An explicit evidence `ask` binds the exact
+source reference as support; Span does not return source content. The binding
+mechanics are in [Using Span](usage.md#start-a-task-with-what-is-already-known)
+and the [MCP reference](mcp.md#ask).
 
 The investigation establishes the understanding the task actually requires.
 

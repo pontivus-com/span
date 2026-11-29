@@ -35,7 +35,7 @@ derivation; this layer references rather than restates Layers 0–1.
 | **Conclusion** | One supported statement inside an understanding. |
 | **Curation state** | Reuse maturity of one exact semantic revision: `CAPTURED` until an explicit curation disposition exists for that revision, then `CURATED`. It is independent of support currency and governing authority. |
 | **Curation disposition** | An immutable reviewer-authored acceptance of one exact conclusion revision for shared reuse, with non-empty reasoning and provenance. It does not change semantic content or governing authority. |
-| **Evidence** | Exact source content — locator, range, content identity. |
+| **Evidence** | Exact source reference — locator, range, content identity. Span does not deliver source content. |
 | **Support** | The typed dependency of a conclusion on evidence, a discovery boundary, an authority, or another conclusion. |
 | **Surface status** | The distribution over a surface's own conclusions and its boundary: current, stale, unassessed, and unexamined, with descendant status reported separately. |
 | **Gap** | The absence of usable understanding, with its cause and the means to resolve it. |
@@ -102,7 +102,7 @@ Exactly one form is supplied:
 | Functional Pyramid state | `selector=FunctionalPyramidSelector{repository_id? , pyramid_id?}`, exactly one identity | Read durable participation/instance state, current version/members and live health; no semantic conclusion is generated |
 | Functional Pyramid directory lookup | `selector=FunctionalPyramidDirectorySelector{repository_id, directory, after?}` | Read the governing projection for a directory, including the repository root; `after` continues a truncated page; no semantic surface or mutation |
 | Functional Pyramid candidate validation | `selector=FunctionalPyramidCandidateSelector{action="activate", members}` or `FunctionalPyramidCandidateSelector{action="revise", pyramid_id, expected_version, members}` | Purely validate the exact intended activation/revision against current registered repositories and repository-owned declarations; return complete public findings without mutation |
-| Result continuation | `continuation` | Recover the next page of an exact bound result, evidence, audit or effect selection |
+| Result continuation | `continuation` | Recover the next page of an exact bound result, audit or verification-history selection; never source content |
 
 A surface is an exact `{kind, locator}` identity, never containment. A reference
 must resolve to exactly one surface; otherwise return `AmbiguousSurface` with
@@ -225,36 +225,22 @@ pointers are named in Gap.omitted and its recovery; no directory is misrepresent
 as an observed file. No source bodies are delivered unsolicited.
 
 **Explicit evidence.** `evidence` is a non-empty selection of exact source
-locators and ranges. Admission is restricted to the resolved surface and issued
-scope after registered-root addressing. The context names the canonical owner. Whole-file requests are explicit. A valid selection returns the same
-Answer/Gap classification plus one canonical `EvidenceAdmissionView` shared by
-both result kinds. Its fields are `context: InvestigationContextRef`,
-`outcomes: tuple[EvidenceAdmissionOutcome, ...]`,
-`deliveries: tuple[EvidenceDelivery, ...]`. The enclosing Answer/Gap owns
-all selection, continuation and omission metadata (§4.1), not the nested
-admission view. It reuses the existing evidence request/outcome,
-source-observation and range owners; it does not define parallel source-copy or
-range shapes. `EvidenceDelivery` has exactly `observation_id: SourceObservationId`
-and `unit: EvidenceUnit`. The unit carries the existing EvidenceRef, content,
-content_fingerprint and content_range; the ID associates each whole/partial
-delivery with its admitted observation. Immutable SourceObservation stores the
-reference, content hash and delivered ranges, not the source bytes; delivery
-re-reads and verifies the hash, and a continuation does not mutate the
-observation to represent a page. For disjoint ranges, deliver separately positioned EvidenceUnit fragments
-rather than labeling concatenated text as contiguous. Before admission, `EvidenceRequest` is the exact source-pointer
-and selection carrier; after observation, `EvidenceRef` remains the canonical
-observed/cited source identity inside `SourceObservation`. Each admission
-outcome is tied to its request, and admitted/already-admitted outcomes name the
-observation addressed by each delivery. Admission outcomes collectively cover every requested item in request order.
-ResultPage carries admission_outcomes and evidence_deliveries collection
-parts as specified below; only the next portion is returned. An omitted admission is an explicit
-per-request outcome, distinct from admitted content deferred to another page.
-Source identities/ranges remain exact on every page. Missing, unreadable and
-omitted sources remain explicit. Source or store failure is not semantic absence.
-The request identity binds the complete selection; identical retries recover the
-same context. Admission does not imply the agent read all selected bytes or
-established meaning. The host owns structural navigation; Span never guesses
-relevant symbols/ranges.
+locators and ranges. It is bound as support for the resolved surface after
+registered-root addressing; Span does not return source content. The agent
+reads the selected source with its own tools and remains responsible for its
+interpretation. A valid selection returns the same Answer/Gap classification
+with the exact `EvidenceRef` selection recorded as support. `EvidenceRequest`
+is the exact source-pointer and selection carrier; `EvidenceRef` remains the
+canonical observed/cited source identity. Source identities and ranges remain
+exact. Missing, unreadable and omitted sources remain explicit. Source or store
+failure is not semantic absence. The request identity binds the complete
+selection; identical retries recover the same support binding. Binding evidence
+does not imply the agent read the bytes or established meaning. The host owns
+structural navigation; Span never guesses relevant symbols/ranges. Evidence is
+support, not a public product: there is no source-content result, no
+source-content continuation and no line-level source pager. The shared
+projection is `EvidenceAdmissionView{context: InvestigationContextRef,
+outcomes: tuple[EvidenceAdmissionOutcome, ...]}`; it carries no source bytes.
 
 **Context reference.** A returned `context` is one canonical
 `InvestigationContextRef{repository_id, context_id}`, emitted by its owning
@@ -264,8 +250,8 @@ reference grants no authority; liveness, scope and membership are checked at the
 owner. Pure obtains have no context. Context inspection remains internal/admin.
 
 **Continuation and delivery completeness (L1–L4, L10, L12, L15).**
-The initial result retains its semantic family. Subsequent collection delivery (other than the explicit stale-effect restart
-below) through existing `ask.continuation` returns
+The initial result retains its semantic family. Subsequent collection delivery
+through existing `ask.continuation` returns
 `ResultPage{selection_id: str, result_kind: ResultKind, parts: tuple[ResultPart, ...],
 continuation: str | None, omitted: tuple[str, ...], truncated: bool}`.
 Selection IDs/tokens are opaque. Initial results with more data carry
@@ -305,14 +291,12 @@ binds the collection to its item type and allowed parent; no untyped item.
 | references, missing | str |
 | source_pointers | EvidenceRequest |
 | pending_refs, stale_refs | PendingConclusionRef, StaleConclusionRef respectively |
-| descendants | SurfaceStatusSummary |
 | verification, verification_history | VerificationView |
 | observation_qualifications | ObservationQualification |
 | verification_runs | VerificationView (receipt audit, no live qualification) |
-| run_observations, environment_limitations, limitations | SourceObservationId, str, str respectively |
+| environment_limitations, limitations | str, str respectively |
 | support_findings | SupportFinding |
-| evidence_refs, audit_basis, audit_derivation_inputs | EvidenceRef, SupportBasis, existing ClaimRef/RelationshipRef/EvidenceRef union respectively |
-| admission_outcomes, evidence_deliveries | EvidenceAdmissionOutcome, EvidenceDelivery respectively |
+| evidence_refs, audit_basis | EvidenceRef, SupportBasis respectively |
 | placements, unresolved, validation_findings, graph_findings, status_findings | FunctionalPyramidPlacementView, FunctionalPyramidPublicFinding, FunctionalPyramidValidationFinding, FunctionalPyramidPublicFinding, FunctionalPyramidPublicFinding respectively |
 | member_repository_ids, member_declaration_refs | str, EvidenceRef respectively |
 | audit_conclusions, challenges, curations | AuditConclusion, ChallengeView, CurationDisposition respectively |
@@ -355,36 +339,22 @@ the handle may repeat, not the effect. A complete individual conclusion is
 usable when required evidence and qualification are delivered; if those
 collections are deferred, obtain them before relying on that conclusion.
 Initial selection_id is present whenever any continuation exists, including
-verification_history when primary delivery is complete. Counts are totals, not page lengths. Each page advances by an item or
-exact evidence line range; an empty page with next token is invalid. Final
+verification_history when primary delivery is complete. Counts are totals, not page lengths. Each page advances by an item;
+an empty page with next token is invalid. Final
 page has no token and truncated=false. Original classification never changes
 because of delivery. Nonpageable minimum fields remain complete.
 
 Pure and audit reads bind original selection/version and evaluated public
 qualification state; identical replay against unchanged binding returns the
 same page across restart. Changed state rejects stale continuation with the
-original exact obtain recovery. Evidence admission binds ordered outcomes and
-observation/range delivery; later context additions cannot alter it. Source
-drift invalidates delivery. Complete affected sets are fixed before Changed
-or accepted-write delivery. Resume re-qualifies only pinned refs. An affected
-revision retains its original surface/ref position, whether represented by a
-ChangedConclusion or EffectDisposition. Live state changes may change nested
-findings and encoded page boundaries: never continue from an offset into a
-changed nested collection. Return a typed stale-continuation Rejected with an
-opaque `restart_continuation: str` addressing the beginning of the same pinned
-selection at its new evaluated state. `Rejected.restart_continuation: str |
-None` is present only for this known stale effect selection with
-`cause_kind=CONTINUATION_INVALID`; other rejections omit it. Resuming that
-start-position token returns a fresh initial result of the bound family
-(Changed, UnderstandingRecorded, VerificationRecorded, FunctionalPyramidRecorded
-or Challenged), with its refreshed scalar envelope and fitting prefixes.
-The ask result union includes these existing canonical result families only
-for this recovery path, never as new write operations. No second copy of the
-accepted facts or new recovery carrier. The client replaces the entire old
-result/prefix, not appends to it. No new changed-scope discovery, write or receipt
-is required. Refresh expired contexts only for still-actionable refs.
-Use this restart rule for any state change affecting a live effect page,
-including owner/context change; preserve the immutable accepted set. No new write, silent rescan or lost obligation.
+original exact obtain recovery. Evidence binds exact source references as
+support; later context additions cannot alter the binding. Source drift
+invalidates support currency, not a content delivery. Complete affected sets
+are fixed before Changed or accepted-write delivery. Resume re-qualifies only
+pinned refs. An affected revision retains its original surface/ref position,
+whether represented by a ChangedConclusion or EffectDisposition. Refresh
+expired contexts only for still-actionable refs. No new write, silent rescan
+or lost obligation.
 
 Pure reads expire after existing context lifetime; evidence admission expires
 with its context. Accepted-effect and completed reconsider selections remain
@@ -404,8 +374,7 @@ No omission discharges an obligation; no raised budget, stale substitution,
 or misleading fragment. Evidence lines are indivisible.
 
 **The agent receives** exactly one of the following (ResultPage is valid only
-for bound continuation; the existing initial effect families named above
-are also valid only for the bound stale-effect restart):
+for bound continuation of an exact selected result):
 
 | Result | Meaning |
 | --- | --- |
@@ -417,11 +386,6 @@ are also valid only for the bound stale-effect restart):
 | `RetrievedReceipt` | Exact immutable repository-scoped ordinary receipt retrieval |
 | `RetrievedFunctionalPyramidReceipt` | Exact immutable installation-scoped Functional Pyramid receipt retrieval |
 | `ResultPage` | Exact typed collection slices of a bound initial selection; no new semantic decision or write |
-| `Changed` | Refreshed initial result only for bound stale-effect restart |
-| `UnderstandingRecorded` | Refreshed accepted outcome only for bound stale-effect restart |
-| `VerificationRecorded` | Refreshed accepted outcome only for bound stale-effect restart |
-| `FunctionalPyramidRecorded` | Refreshed accepted outcome only for bound stale-effect restart |
-| `Challenged` | Refreshed accepted opening only for bound stale-effect restart |
 | `FunctionalPyramidStatus` | Exact durable participation/instance state and live health for a Functional Pyramid selector |
 | `FunctionalPyramidView` | Applicable document placements and the declared/absent layer summary for a directory or semantic-scope lookup |
 | `FunctionalPyramidParticipation` | UNCONFIGURED or EXCLUDED participation for a directory lookup |
@@ -600,18 +564,17 @@ intent and the public semantic projections below; no parallel setup grammar.
   `pyramid_id: FunctionalPyramidId | None`,
   `version: FunctionalPyramidVersion | None`,
   `member_repository_ids: tuple[str, ...]`,
-  `member_declaration_refs: tuple[EvidenceRef, ...]` (each exact accepted
-  source reference identifies its member through `EvidenceRef.repository_id`),
+  `member_declaration_refs: tuple[EvidenceRef, ...]` (exact accepted audit
+  evidence, not live configuration),
   `participation_effects: tuple[FunctionalPyramidParticipationEffect, ...]`,
   and `dependency_effects: AcceptedDependencyEffects | HistoricalAcceptanceDetailUnavailable`,
   plus result-page fields. `AcceptedDependencyEffects` contains exactly
   `effects: tuple[AcceptedDependencyEffect, ...]`; the closed alternate
-  is used only for migrated receipts with missing original causes (§4.2). Member declaration references are exact accepted audit evidence,
-  not live configuration; replay digest remains private.
+  is used only for migrated receipts with missing original causes (§4.2).
+  Replay digest remains private.
   It has no investigation-context binding or repository receipt owner. For
-  ACTIVATE/REVISE, member_repository_ids is the resulting ACTIVE member set
-  and member_declaration_refs is its exact repository-qualified source set.
-  For DEACTIVATE/EXCLUDE both are empty. The effects tuple records every repository
+  ACTIVATE/REVISE, member_repository_ids is the resulting ACTIVE member set.
+  For DEACTIVATE/EXCLUDE it is empty. The effects tuple records every repository
   whose durable participation changed.
 
 **Beta-3 curation carriers.** The public curation grammar is exact:
@@ -1188,8 +1151,9 @@ recorded RESOLVED state only when its exact resolution is not already present
 as a matching disposition in the retained history; otherwise the exact
 current challenge_revision selects that disposition. Historical missing
 history remains explicit and the existing resolution is preserved, never
-fabricated. All variable collections are pageable; retain separately recorded
-facts where they differ rather than infer correction. Curations are applicable
+fabricated. Only collections declared pageable in §4.1 are paged; other facts
+stay with their parent and are never turned into parallel inventories. Retain
+separately recorded facts where they differ rather than infer correction. Curations are applicable
 as of that version, never later dispositions attached retroactively. Live
 qualification does not rewrite the snapshot.
 

@@ -318,17 +318,19 @@ class ChangeCarrierTest(unittest.TestCase):
         ask = set(typing.get_args(m.AskResult))
         record = set(typing.get_args(m.RecordResult))
         reconsider = set(typing.get_args(m.ReconsiderResult))
+        # The ask union follows lifecycle contract §4.1 as amended by the
+        # 2026-11-28 scope remediation: no EvidencePage and no effect-family
+        # restart result. Effect families belong to record/reconsider only.
         self.assertEqual(
             ask,
             {
+                m.ResultPage,
                 m.Answer,
                 m.Gap,
                 m.AmbiguousSurface,
                 m.RetrievedUnderstanding,
                 m.RetrievedReceipt,
                 m.RetrievedFunctionalPyramidReceipt,
-                m.EvidencePage,
-                m.ResultPage,
                 m.FunctionalPyramidStatus,
                 m.FunctionalPyramidView,
                 m.FunctionalPyramidParticipation,

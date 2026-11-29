@@ -1076,7 +1076,7 @@ class LifecycleService:
             (m.EvidenceRequest(locator, ranges),),
             DEFAULT_SERVICE_BOUNDS_POLICY.default_query_bounds,
         )
-        outcome = result.outcomes[0]
+        outcome = result[0]
         if isinstance(outcome, (m.AdmittedEvidence, m.AlreadyAdmittedEvidence)):
             return outcome.observation_id
         raise RecordingValidationError(

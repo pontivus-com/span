@@ -1,8 +1,8 @@
 # Functional Pyramid governance — Beta 5 implementation plan
 
-**Status:** Public lifecycle boundary remediation API-01–23 design amended; PUB-01 owner-confirmed complete; PUB-02–10 implementation/verification OPEN (§3B). Initial governed installation/public projection implemented and CI-verified at `261d055b4c2bbdba781358d500ba288a48cb750d`; S-FIELD-01 verified at `49f43b8798fd`; S-FIELD-01–03 candidate CI green at `8d6548d71f49`; exhaustive recovery/acceptance closeout remains open. Follow-up S-FIELD-05–07 implemented in candidate; full CI, native host delivery and operator-output boundary acceptance remain open.
+**Status:** Public lifecycle boundary remediation API-01–23 design amended; PUB-01 owner-confirmed complete; PUB-02–10 implementation/verification OPEN (§3B); the 2026-11-28/29 scope remediation removed source-content delivery and its plan targets, and its audit is recorded in docs/acceptance.md. Initial governed installation/public projection implemented and CI-verified at `261d055b4c2bbdba781358d500ba288a48cb750d`; S-FIELD-01 verified at `49f43b8798fd`; S-FIELD-01–03 candidate CI green at `8d6548d71f49`; exhaustive recovery/acceptance closeout remains open. Follow-up S-FIELD-05–07 implemented in candidate; full CI, native host delivery and operator-output boundary acceptance remain open.
 **Historical baseline:** `pontivus-com/span`, `release/1.0.0-beta5`, `8ea0ba291867dd3433373e00069af97df655088d`. **Field-remediation baseline:** `261d055b4c2bbdba781358d500ba288a48cb750d`.  
-**Authority:** G7–G8, F1/F4/F5/F7/F11/F12/F14, L4/L7/L8/L12–L16, amended FD-88A–C/FD-93/FD-94 and TD §§17, 17.1, 17.2, 20, 21. The plan implements these documents; it does not own another product design. The release programme remains the historical/release-gate record.  
+**Authority:** G1/G7–G8, F1/F2/F4/F5/F7/F11/F12/F14, L4/L7/L8/L12–L16, amended FD-54–57/FD-88A–C/FD-93/FD-94 and TD §§13, 17, 17.1, 17.2, 20, 21. The plan implements these documents; it does not own another product design. The release programme remains the historical/release-gate record.  
 **Governance and historical evidence:** This tracked plan is the single current Functional Pyramid implementation plan, superseding the previously local `.context/functional-pyramid-governance-implementation-plan.md`. The local plan was not available in Git for inspection; preserve its historical evidence and reconcile any independent outstanding obligations with the tracked release record before execution. It is not a second active plan. Do not infer completion from this document.
 
 ## 1. Objective and completion
@@ -233,7 +233,7 @@ delivery or semantic budget changed. S-FIELD-02–04 remain open.
    locators with distinct section/span binding identities, invalid locator
    beyond the old first page, foreign identity, unreadable/provider failure,
    identity retention, and complete rejection before repository-state or
-   generated-artifact mutation. Preserve existing bounded retrieval tests.
+   generated-artifact mutation. Preserve the surviving admission-bound and scope tests.
 
 4. Add a synthetic installed governed initialization fixture with more than
    1,100 distinct valid authority locators and their canonical bindings,
@@ -241,8 +241,7 @@ delivery or semantic budget changed. S-FIELD-02–04 remain open.
    owner-reported field-scale regression evidence, not a capacity threshold
    or assertion about the adopter's distinct-locator count. Verify the exact
    complete persisted binding set by canonical identity and attributes and
-   the complete placed document coverage, not by a single bounded evidence
-   response or count alone. Repeat identical
+   the complete placed document coverage, not by an admission count or a response bound alone. Repeat identical
    input without a duplicate participation write; test a missing/unreadable
    locator late in the large set and prove rejection before pending intent,
    generated declarations or repository-state mutation. Use the existing
@@ -544,8 +543,8 @@ CI and the adopter's reported version 8 are not closure of FIELD-01–03.
 **Status:** OPEN — source review at `fd571b4a9fc2d28dc4e9177537a590e5ab7490b1`.
 This is the single task owner for this cross-cutting Beta-5 correction, including
 ordinary lifecycle prerequisites; no implementation or installed acceptance is
-asserted. Authority: lifecycle §5, F2/F4/F6–F9/F11–F13, L1–L17, FD-27/54–57,
-FD-62/88B/88C, TD §§9/17.1/21. The canonical P2/P3/P4 changes now own the public outcome, deterministic
+asserted. Authority: lifecycle §§4–5, F2/F4/F6–F9/F11–F13, L1–L17, amended
+FD-27/54–57/FD-62/88B/88C, TD §§9/13/17.1/21. The canonical P2/P3/P4 changes now own the public outcome, deterministic
 behavior and mechanism; this register owns execution and evidence, not a
 second product authority. PUB-01 verifies their exact generated-schema and
 runtime conformance before dependent code is accepted. Preserve S-FIELD-01–07 obligations and release gates.
@@ -587,8 +586,8 @@ consolidate the public-boundary investigation; API-23 is the new field report.
 | API-18 / 03,12 | core/model/support.py:36–80,178–272; core/model/functional_pyramid.py:751–760 | Correct existing qualification projection: DependencyFinding currently embeds internal SupportDependency even in compact results. Semantic causes and evidence/premise/governing coordinates only; all non-current causes retained. | Generated schema and installed wire across every nested consumer. |
 | API-19 / 04,06,10 | service/lifecycle.py:858–898 | Return exact accepted effects rather than snapshot membership; semantic_effects computed then not used for normal updates. | One of two revisions, gap-only/no-op, confirm, withdraw, curate. |
 | API-20 / 04,10 | service/effects.py:300–432 | Track change reasons per exact revision, separately aggregate surface reasons; no reason bleed. | Direct-only and indirect-only in one surface; true multi-reason case. |
-| API-21 / 04,07,12 | service/answer.py:451–536,771–806; service/evidence.py:76–84; service/continuation.py:24–32 | Pin ordered admitted selection/ranges at issuance; same sequence in initial and continuation, not all mutable context observations in sorted ID order. | Reverse order, later context extension, drift and restart replay. |
-| API-22 / 01,07,08,09 | service/answer.py:451–536,1008–1141; service/evidence.py:244–270 | Page admission outcomes and source content; distinguish omitted admission and deferred content, no duplicate omission inventory or lost accepted context. | Large batch, failure/range metadata, oversized line. |
+| API-21 / 04,07,12 | service/answer.py:_with_admission; service/evidence.py:admit; service/continuation.py | Bind the exact selected source references and ranges as support at issuance; later context extensions must not alter the binding. There is no source-content continuation. | Reverse order, later context extension, source drift invalidating support currency. DISCHARGED by the 2026-11-28 scope remediation. |
+| API-22 / 01,07,08,09 | service/answer.py; service/evidence.py | Discharged by removal: admission outcomes are explicit in the enclosing Answer/Gap; source content and line paging are prohibited by lifecycle §4.1 and FD-55. No duplicate omission inventory or lost accepted context. | Large batch, failure/range metadata, explicit omission. No acceptance case for an oversized source line. |
 | API-23 / 02,04,06,10 | service/functional_pyramid.py:404–449; shell/functional_pyramid.py:66–73; core/model/functional_pyramid.py:517–529,620–675; shell/mcp/adapter.py:60–99,397–450 | Correct directory address ownership before participation; FD-62/88C and TD §17.1. Same exact applicable governance and parent-root public locations via either address; directly usable in ordinary lifecycle; no namespace discovery preflight. | Nested registered roots, direct/parent-relative equivalence, explicit non-ACTIVE and ambiguous/unavailable cases, stable pages and no leak. |
 
 ### API-23 field evidence and decision
@@ -653,8 +652,8 @@ claims of already passing tests.
 | API-18 | §4.2 public support | FD-16,27 | §§9,9.2,11 | PUB-02 / FA-65,66,71 |
 | API-19 | §4.2 exact effects | FD-37,60 | §§12,24.2 | PUB-07 / FA-47,53–59,66 |
 | API-20 | §4.3 per-ref reasons | FD-20–21 | §§11,20.3 | PUB-03 / FA-24,25,38 |
-| API-21 | §4.1 evidence continuation | FD-2,55,59 | §§9.2,13 | PUB-04 / FA-28,66,72 |
-| API-22 | §4.1 admission pages | FD-29,54–57 | §§9.2,13 | PUB-04 / FA-28,72 |
+| API-21 | §4.1 evidence support binding (continuation removed 2026-11-28) | FD-2,55,59 | §§9.2,13 | DISCHARGED / FA-28,66,72 |
+| API-22 | §4.1 admission outcomes (no source-content pages) | FD-29,54–57 | §§9.2,13 | DISCHARGED by removal / FA-28,72 |
 | API-23 | §4.1 directory/location | FD-62,74,88B–C | §§17,17.1,20.1 | PUB-06 / FA-09,10,14,16,72 |
 
 ### Ordered implementation tasks and effective execution state
@@ -864,37 +863,45 @@ lifecycle.py, reconsider.py, functional_pyramid.py and shell/mcp/{adapter,wire,
 schemas}.py; use existing store/retention owners for immutable ordered
 delivery selection. Extend existing token grammar to typed selection owner,
 namespace, exact request/receipt/version, collection position and binding;
-source outcomes/ranges pinned when admitted. Implement canonical ResultPage/ResultPart and exact allowed item/parent pairs
-(P2 §4.1), not continued Answer or separate VerificationHistory. Use §13
+exact source references and ranges bound as support when admitted; source
+content is never delivered or paged by Span (P2 §4.1, scope.md). Implement
+canonical ResultPage/ResultPart only for the collections the public contract
+declares independently pageable (P2 §4.1 as amended 2026-11-28), not continued
+Answer or a separate VerificationHistory. Use §13
 selection/cursor tables in installation schema 2 and existing retention;
 directory after routes to the same ResultPage, pending keyset retains its
 canonical form. Test stale state vs timestamp-only changes, exact restart,
 missing/forged cursor, mixed nested collection, no-progress rejection,
 expiry with undisposed effects, receipt recovery after manifest loss.
-Test state changes between nested effect pages (including context expiry):
-restart with a fresh initial envelope of the same pinned selection via the
-typed rejection recovery token, no offset reuse, no new traversal or write. Verify one enclosing delivery metadata owner and exact count/ref
-equality on complete delivery; reject misleading partial status.
-Test repeated admission retry against the same durable manifest, successor
-becoming non-current, and primary-complete Answer with history cursor. No
-second evidence selection or semantic writer. Fit mandatory subject/state/
-receipt envelope first, primary content then aux, page all P2 variable
-collections (including nested findings, evidence metadata, exact receipts
-and contexts), constant omission description, no lost commit. Preflight
+Test stale state against the original obtain recovery and exact restart of
+the bound selection, no offset reuse, no new traversal or write. Verify one
+enclosing delivery metadata owner and exact count/ref equality on complete
+delivery; reject misleading partial status. The stale-effect restart token and
+typed rejection recovery path were removed by the 2026-11-28 scope remediation
+because no producer existed and no evaluated state was bound; this test target
+is superseded, not deferred. Test repeated evidence binding retry against the
+same context binding, successor becoming non-current, and primary-complete
+Answer with history cursor. No second evidence selection or semantic writer.
+Fit mandatory subject/state/receipt envelope first, primary content then aux;
+only P2-declared pageable collections are paged, and every other fact stays
+with its parent. Constant omission description, no lost commit. Preflight
 minimum acceptance envelope before write; postcommit delivery failure returns
 receipt recovery. Invalidate stale reads, exact restart and replay; re-evaluate
 pinned accepted effects without dropping undelivered obligations. Verify
-encoded size in both MCP channels using existing budget, max-size single
-unit/line, empty page/progress, unbounded metadata, large candidate/status/
+encoded size in both MCP channels using existing budget, indivisible oversized
+fact handled by FD-57, empty page/progress, unbounded metadata, large candidate/status/
 receipt/changed writes, cross-repo scope, exact multi-path orientation,
 order drift and later context extension, restart and postcommit failure.
 Gate: all independently pageable selections recoverable without new ceiling
 or gate edits; FD-57 handles a genuinely indivisible oversized fact explicitly.
-Use PUB-02's shared recorded-fact components and P2's nested slices; never
-avoid delivery by making a whole retained run, challenge or member atomic.
-Test single run with large observations/limitations, single challenge with
-large target/disposition/resolution evidence collections, and one member with
-large declaration inventory. Reassemble exact ordered semantic facts across
+Use PUB-02's shared recorded-fact components and P2's declared nested slices;
+a fact that P2 does not declare independently pageable stays with its parent
+and is never split into a parallel inventory. Test a single run with large
+observations/limitations and a single challenge with large
+target/disposition/resolution collections where P2 declares them pageable.
+Large member declaration inventories are not a public pageable collection;
+status carries member IDs and only the immutable receipt carries exact
+declaration evidence. Reassemble exact ordered semantic facts across
 pages without partial stored records or mirrored DTOs.
 Architecture gate: TD §13 single canonical encoder and pure fitting decision,
 one service continuation owner, closed typed selection/part variants, no
@@ -1170,34 +1177,33 @@ for the disposition and outstanding ref deletion.
 2. PUB-04 is the principal integration blocker. Existing commits
    `e3ea559`, `4a8bc08`, `4ca866e`, `2302aa2`, `053bc71` provide
    `core/paging.py`, `core/model/delivery.py`, durable selection/cursor
-   tables and governance-only `ContinuationService`. Extend this single
-   owner to every pageable collection in L2 §4.1 and TD §13, including
-   nested typed parent chains and mixed-collection maximal fitting prefixes.
-   Keep full retained records; preserve initial classification, exact
-   count/ref totals, context handles and first-remaining omission metadata.
-   Current `service/answer.py` still uses `_fit_answer`, `_fit_gap`,
-   `_fit_functional_pyramid`, `_fit_evidence_page` and `_evidence_page`;
-   `service/continuation.py` still defines the stateless `span1_` codec,
-   `shell/mcp/wire.py` decodes repository from it, and
-   `shell/mcp/adapter.py` routes the new token by family/prefix. Remove
-   these superseded mechanisms through the shared service, not another
-   wrapper. Bind pure/audit reads to original selector and evaluated
+   tables and `ContinuationService`. The 2026-11-28 scope remediation
+   retired source-content delivery, `EvidencePage`, the `span1_` codec,
+   cursor-family routing and the line-level source pager. Extend this one
+   owner only to the collections that lifecycle §4.1 declares independently
+   pageable; every other fact stays with its parent and is never turned into
+   a parallel inventory. Keep full retained records; preserve initial
+   classification, exact count/ref totals, context handles and
+   first-remaining omission metadata. `service/answer.py` still has
+   `_fit_answer`, `_fit_gap` and `_fit_functional_pyramid`; consolidate their
+   prefix decision on the core fitting helper rather than adding another
+   delivery owner. Bind pure/audit reads to original selector and evaluated
    semantic state excluding clock-only changes. Deliver ordinary Answer,
    Gap, ambiguity, exact snapshot/receipt, embedded governance, status and
    verification history. Preserve pending curation keyset semantics.
-   Pin explicit admission's ordered outcomes, observations and ranges
-   atomically with context attachment via existing transaction owners;
-   subsequent context extensions must not modify the admission. Current
-   `EvidenceService._admit` writes observations and attachments separately
-   and continuation reads the context's current observations. Do not retain
-   source bytes or introduce another admission writer. Retire EvidencePage.
+   Explicit evidence binds exact source references and ranges as support in
+   the context transaction; later context extensions must not alter the
+   binding. Span never retains, delivers or pages source bytes.
    Complete accepted-write and Changed selections; store receipt pointers
-   rather than copies of immutable effects, preserve all pinned obligations,
-   stale-effect restart with `Rejected.restart_continuation`, and resume
-   to the same refreshed initial family without a new traversal or write.
-   Bind actual owner/path basis; current durable delivery is scoped to
-   governance only. Verify every PUB-04 acceptance case, byte parity and
-   expiry/restart/forgery behavior.
+   rather than copies of immutable effects and preserve all pinned obligations.
+   The stale-effect restart token, `Rejected.restart_continuation` and the
+   refreshed-initial-family recovery were removed by the 2026-11-28 scope
+   remediation: they had no producer and bound no evaluated state. A stale
+   continuation rejects to the original exact obtain; no effect-family
+   restart target remains. Bind actual owner/path basis; current durable
+   delivery is scoped to governance and verification history only. Verify
+   every remaining PUB-04 acceptance case, byte parity and
+   expiry/fresh-process-replay/forgery behavior.
 3. PUB-07B: use the immutable acceptance already composed by
    `LifecycleService` and the existing receipt writer. Add minimum
    envelope preflight before commit and exact receipt recovery on
@@ -1223,18 +1229,16 @@ for the disposition and outstanding ref deletion.
    `service/understand.py::challenge_opening` and
    `service/reconsider.py`. Use PUB-04 nested delivery and accepted
    receipt recovery. No second challenge owner.
-7. PUB-09: update the single canonical generated schema and actual
-   consumers. `AGENTS.md` still mentions retired
-   `UnderstandingRecorded.qualification`; update the owning managed
-   guidance, skills, hooks, MCP docs, installer examples and FA references
-   to final page/receipt/obligation behavior. Do not hand-edit generated
-   artifacts. The current conformance test
+7. PUB-09: complete the single canonical generated schema and actual
+   consumer reconciliation after the 2026-11-28 scope remediation. The
+   managed guidance, skills, MCP docs, installer examples and FA references
+   have been amended to remove retired `UnderstandingRecorded.qualification`,
+   source-byte promises and source continuations. Do not hand-edit generated
+   artifacts. The conformance test
    `tests/unit/test_surface_conformance.py::SurfaceConformanceTest::test_result_union_declarations_agree`
-   correctly fails: AskResult still contains EvidencePage and lacks the
-   five existing refreshed initial effect families (Changed,
-   UnderstandingRecorded, VerificationRecorded, FunctionalPyramidRecorded,
-   Challenged). Implement the semantics first; do not merely add union
-   members or change the test to match incomplete code.
+   now passes: AskResult contains no EvidencePage and the five effect
+   families were removed with the stale-effect restart. Remaining work is
+   consumer/FA evidence reconciliation only, not union repair.
 8. PUB-10: run all original §3B task gates and complete exact-head CI,
    including non-editable installed MCP, native host where required,
    distribution, lint, typing, invariant/FA checks, plugin notices and
@@ -1242,11 +1246,33 @@ for the disposition and outstanding ref deletion.
    evidence owners. No gates may be loosened. No master merge, tag,
    publication or live adopter mutation is authorized.
 
+**Working-tree execution update (2026-11-28/29, not an accepted gate).** The
+scope remediation deleted every source-returning public path and amended the
+binding documents first. `ask` binds exact source references as support and
+returns no source bytes; `EvidencePage`, the line pager, source continuations,
+standalone evidence paths, the context-inspection family, declaration
+inventories on status/candidate, the restart bundle and the `span1_` codec
+are gone. The single `ContinuationService` owns durable governance and
+verification-history selections; receipt retention preserves replacement
+edges; PUB-05 delivers scoped verification history; ordinary record paths
+resolve one registered owner before mutation. Two independent audits under
+the Functional Pyramid confirmed no source content is reachable from any
+public result and that stale public wording was corrected. Local verification
+is green (1077 passed, 1 skipped, 253 subtests; Ruff, Black, zero-error
+typing), but this establishes no PUB gate. Still open strictly: PUB-06
+origin/owner transaction arbitration, PUB-07B minimum-envelope preflight and
+postcommit receipt recovery, PUB-08 nested challenge delivery, PUB-09
+consumer/FA evidence reconciliation, and PUB-10 exact-head CI with
+installed/native/plugin/distribution lanes. Two documented residuals are not
+public MCP results: the internal evidence-inventory paging carrier and the
+ordinary Answer/Gap fitter that still uses its own bounded drop loop. No
+commit, push or release action is authorized.
+
 ## 4. Execution sequence
 
 Original delivery sequence (historical): S-DOC-01 → S-INIT-01 → S-INIT-02 → S-INIT-03 → S-PUBLIC-01 → S-PUBLIC-02 → S-VERIFY-01 → S-VERIFY-02 → S-VERIFY-03. Field amendment execution sequence: S-FIELD-01 → S-FIELD-02 → S-FIELD-03; S-FIELD-05–07 follow the existing owners and design, then S-FIELD-04 closes all gates. The PUB-01–10 sequence in §3B is the additional active public-boundary track;
-S-FIELD-04 and release readiness depend on its closure as well. The tests at each task gate must pass before dependent work is accepted. Public boundary tasks follow §3B's ordered dependencies and integrated persisted-contract cutover; final installed acceptance is a single end-to-end gate. Reuse all existing owners; if a governing contradiction is discovered, stop at its owner and amend the design, not a downstream workaround.
+S-FIELD-04 and release readiness depend on its closure as well. The tests at each task gate must pass before dependent work is accepted. Public boundary tasks follow §3B's ordered dependencies and integrated persisted-contract cutover; final installed acceptance is a single end-to-end gate. PUB-04 now covers only the collections lifecycle §4.1 declares independently pageable; no gate may depend on source-content delivery, a line-level source pager or the removed stale-effect restart. Reuse all existing owners; if a governing contradiction is discovered, stop at its owner and amend the design, not a downstream workaround.
 
 ## 5. Explicit non-scope
 
-No replacement of the V3 resolver, route-support engine, repository store or installation store; the only active storage-format target for PUB is TD §14 (16/2), not a second storage owner or schema for setup convenience; no changes to the repository's canonical governance content; no LLM discovery or automatic semantic re-establishment; no new public MCP tool; no compatibility bridge for V1/V2 declaration grammar; no manual metadata-authoring alternative to the governed setup contract; no release publication or live adopter cutover. Any genuine additional architectural requirement must be raised against the governing layer before implementation.
+No replacement of the V3 resolver, route-support engine, repository store or installation store; the only active storage-format target for PUB is TD §14 (16/2), not a second storage owner or schema for setup convenience; no changes to the repository's canonical governance content; no LLM discovery or automatic semantic re-establishment; no new public MCP tool; no source-code return, source-content continuation or line-level source pager in any public result; no compatibility bridge for V1/V2 declaration grammar; no manual metadata-authoring alternative to the governed setup contract; no release publication or live adopter cutover. Any genuine additional architectural requirement must be raised against the governing layer before implementation.

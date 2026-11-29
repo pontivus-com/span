@@ -13,11 +13,6 @@ from dataclasses import dataclass as _dataclass
 
 from span.core.schema import constraints as _constraints
 from span.core.model.claims import AssertionNature
-from span.core.model.investigation import (
-    DiscoveryObservation,
-    InvestigationContext,
-    SourceObservation,
-)
 from span.core.model.primitives import (
     ChallengeId,
     ChallengeRevision,
@@ -694,18 +689,6 @@ class UnderstandingSnapshotSelector:
 
 
 @_dataclass(frozen=True)
-class ContextRetrievalSelector:
-    """Select one recoverable investigation context and its admitted content."""
-
-    repository_id: str
-    context_id: str
-
-    def __post_init__(self) -> None:
-        _require_non_empty("ContextRetrievalSelector.repository_id", self.repository_id)
-        _require_non_empty("ContextRetrievalSelector.context_id", self.context_id)
-
-
-@_dataclass(frozen=True)
 class ReceiptRetrievalSelector:
     """Select one retained recording receipt by its request identity."""
 
@@ -729,22 +712,6 @@ class ReceiptRetrievalSelector:
 
     def __post_init__(self) -> None:
         _constraints.validate_structural_rules(self)
-
-
-RetrieveRequest = _typing.Union[
-    UnderstandingSnapshotSelector,
-    ContextRetrievalSelector,
-    ReceiptRetrievalSelector,
-]
-
-
-@_dataclass(frozen=True)
-class RetrievedContext:
-    """One context with its admitted source and discovery observations."""
-
-    context: InvestigationContext
-    observations: tuple[SourceObservation, ...]
-    discovery: tuple[DiscoveryObservation, ...] = ()
 
 
 @_dataclass(frozen=True)
@@ -830,13 +797,6 @@ class RetrievedReceipt:
 
     def __post_init__(self) -> None:
         _require_aware("RetrievedReceipt.committed_at", self.committed_at)
-
-
-RetrieveResult = _typing.Union[
-    RetrievedUnderstanding,
-    RetrievedContext,
-    RetrievedReceipt,
-]
 
 
 @_dataclass(frozen=True)
