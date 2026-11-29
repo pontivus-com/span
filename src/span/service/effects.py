@@ -175,6 +175,7 @@ class DependencyEffectService:
         accepted: m.AcceptedDependencyEffects,
         *,
         required_governance: frozenset[str] = frozenset(),
+        retained_contexts: tuple[m.InvestigationContextRef, ...] = (),
     ) -> tuple[
         tuple[m.ChangedSurface, ...],
         tuple[m.InvestigationContextRef, ...],
@@ -203,7 +204,9 @@ class DependencyEffectService:
             )
             for surface in containment.order_surfaces(reasons)
         )
-        return surfaces, self._reestablishment_contexts(surfaces, {})
+        return surfaces, self._reestablishment_contexts(
+            surfaces, {}, retained_contexts=retained_contexts
+        )
 
     def retained_dispositions(
         self,

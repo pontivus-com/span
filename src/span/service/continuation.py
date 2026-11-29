@@ -502,6 +502,7 @@ class ContinuationService:
                 result.receipt_selector,
                 _ordinary.effect_kind(result),
                 tuple(_ordinary.delivery_range(part) for part in parts),
+                () if isinstance(result, m.Challenged) else result.reestablishment_contexts,
             )
             fitted = self._initial_effect(result, binding, limit)
             if isinstance(
@@ -525,7 +526,7 @@ class ContinuationService:
         return m.Unavailable(
             "reconsider",
             "completed change cannot fit its minimum delivery envelope",
-            "retry the original changed-scope operation with a deliverable response budget",
+            "select a narrower changed scope or resolve the indivisible result unit",
         )
 
     def _initial_effect(
@@ -598,6 +599,9 @@ class ContinuationService:
         contexts = (
             () if isinstance(result, m.Challenged) else result.reestablishment_contexts
         )
+        if contexts != binding.contexts:
+            with self._transaction() as transaction:
+                transaction.refresh_delivery_contexts(selection, contexts)
         page = self._fit_page(
             bound,
             kind,

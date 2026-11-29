@@ -8,6 +8,7 @@ files. Runtime open never creates or migrates this database.
 from __future__ import annotations
 
 import contextlib as _contextlib
+import dataclasses as _dataclasses
 import datetime as _datetime
 import json as _json
 import pathlib as _pathlib
@@ -764,6 +765,23 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
                 _canonical_json(selection),
             ),
         )
+
+    def refresh_delivery_contexts(
+        self, selection: m.DeliverySelection,
+        contexts: tuple[m.InvestigationContextRef, ...],
+    ) -> None:
+        binding = selection.binding
+        if not isinstance(binding, (m.AcceptedWriteBinding, m.CompletedChangeBinding)):
+            raise ValueError("only effect selections carry re-establishment contexts")
+        updated = _dataclasses.replace(
+            selection, binding=_dataclasses.replace(binding, contexts=contexts)
+        )
+        cursor = self._connection.execute(
+            "UPDATE delivery_selections SET canonical_json=? WHERE selection_id=? AND canonical_json=?",
+            (_canonical_json(updated), selection.selection_id, _canonical_json(selection)),
+        )
+        if cursor.rowcount != 1:
+            raise FunctionalPyramidInstallationStoreError("effect selection changed before context refresh")
 
     def issue_delivery_cursor(
         self, selection_id: str, position: m.DeliveryPosition, cursor_id: str

@@ -232,6 +232,7 @@ class OrdinaryReadBinding:
     request: AskRequest
     result_kind: ResultKind
     ranges: tuple[DeliveryRange, ...]
+    contexts: tuple[InvestigationContextRef, ...] = ()
     history_run_ids: tuple[VerificationRunId, ...] = ()
 
     def __post_init__(self) -> None:

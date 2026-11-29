@@ -238,14 +238,17 @@ class LifecycleService:
             raise ValueError("record differs from its reserved request")
         return binding.content_digest
 
-    def replay(self, receipt: m.RecordReceipt) -> m.RecordResult:
+    def replay(
+        self, receipt: m.RecordReceipt, *,
+        retained_contexts: tuple[m.InvestigationContextRef, ...] = (),
+    ) -> m.RecordResult:
         """Render the retained acceptance, without re-resolving submitted paths."""
         effect = receipt.accepted_effect
         if isinstance(effect, m.AcceptedSurfaceEffect):
             return self._qualify_surface(receipt)
         if isinstance(effect, m.AcceptedVerificationEffect):
             return self.qualify_verification(receipt)
-        return self.qualify_understanding(receipt)
+        return self.qualify_understanding(receipt, retained_contexts=retained_contexts)
 
     def _declare_surface(self, wire: _rw.RecordRequestWire) -> m.RecordResult:
         digest = self._record_digest(wire)
@@ -877,7 +880,8 @@ class LifecycleService:
         )
 
     def qualify_understanding(
-        self, receipt: m.RecordReceipt
+        self, receipt: m.RecordReceipt, *,
+        retained_contexts: tuple[m.InvestigationContextRef, ...] = (),
     ) -> m.UnderstandingRecorded | m.AcceptedDetailUnavailable:
         effect = receipt.accepted_effect
         if not isinstance(effect, m.AcceptedUnderstandingEffect):
@@ -923,11 +927,12 @@ class LifecycleService:
                             is not None
                         )
                         dependent, contexts = evaluator.retained_effects(
-                            effect.dependency_effects, required_governance=required
+                            effect.dependency_effects, required_governance=required,
+                            retained_contexts=retained_contexts,
                         )
                 elif self._effects is not None:
                     dependent, contexts = self._effects.retained_effects(
-                        effect.dependency_effects
+                        effect.dependency_effects, retained_contexts=retained_contexts
                     )
                 else:
                     return accepted_detail_unavailable(receipt)
