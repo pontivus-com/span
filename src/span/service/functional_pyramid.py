@@ -369,6 +369,25 @@ class FunctionalPyramidService:
                     pending_request=pending,
                 ):
                     approved.append((receipt, expiry))
+            if any(
+                isinstance(receipt, m.RecordReceipt)
+                and isinstance(receipt.accepted_effect, m.AcceptedUnderstandingEffect)
+                and any(
+                    effect.replaced_ref is not None
+                    for effect in receipt.accepted_effect.revision_effects
+                )
+                for receipt, _ in approved
+            ):
+                protected = _support_rules.replacement_receipts_to_retain(
+                    transaction.retained_receipts(),
+                    tuple(receipt for receipt, _ in approved),
+                )
+                approved = [
+                    (receipt, expiry)
+                    for receipt, expiry in approved
+                    if not isinstance(receipt, m.RecordReceipt)
+                    or receipt.key not in protected
+                ]
             return transaction.reap_approved(now, tuple(approved))
 
     def continuation_service(self) -> ContinuationService:

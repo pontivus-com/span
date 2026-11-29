@@ -89,6 +89,7 @@ def functional_pyramid_record_digest(
         }
     )
 
+
 def recording_key(identity: RecordingIdentity) -> RecordingKey:
     """Project one recording identity into its unique request key (FD-3)."""
     return RecordingKey(

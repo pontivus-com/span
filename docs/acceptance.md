@@ -143,6 +143,22 @@ and immutable audit gate is complete. Shared bounded delivery remains PUB-04;
 actual adopter/native-host evidence remains a release obligation. PUB-03 is
 now the sole active implementation task.
 
+### PUB-03 transaction-bound retention — 2026-11-29
+
+Candidate `4f6212ffe73756dc095f02d38179fe0ac0ee3128` passed
+[CI 46233613828](https://github.com/pontivus-com/span/actions/runs/46233613828).
+The preceding run at `fa0ad523` passed 1050 tests and 246 subtests with
+zero typing errors and 85% coverage, but failed formatting. The corrected
+candidate changes only that formatting and its measured test-line delta.
+The integrated reaper evaluates both receipt namespaces under attached
+write reservations, protects pending receipt identity and retains
+unavailable/actionable dispositions without issuing new contexts.
+The subsequent changes validate pending administrative evidence against
+the canonical command digest and protect replacement lineage required
+by other retained receipts. Those changes remain unverified until the
+owner-directed combined candidate verification at PUB-10. No persisted
+format transition or live migration is authorized by these changes.
+
 ### PUB-03 pure retention decisions and persisted-format gate
 
 At `d9b30fd8930a97a217a195a65fbc1a708d3adb18`,

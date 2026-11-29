@@ -313,6 +313,21 @@ def functional_route_state(
     return evaluation(_m.SupportState.CURRENT, observed_at)
 
 
+def _replacement_edges(
+    ref: _m.ConclusionRevisionRef,
+    accepted: tuple[_m.AcceptedUnderstandingEffect, ...],
+) -> tuple[_m.AcceptedRevisionEffect, ...]:
+    return tuple(
+        effect
+        for transition in accepted
+        for effect in transition.revision_effects
+        if effect.replaced_ref is not None
+        and effect.replaced_ref.understanding_id == ref.understanding_id
+        and effect.replaced_ref.conclusion_id == ref.conclusion_id
+        and effect.replaced_ref.revision.value >= ref.revision.value
+    )
+
+
 def retained_successor(
     ref: _m.ConclusionRevisionRef,
     membership: tuple[_m.ConclusionRevisionRef, ...],
@@ -336,18 +351,63 @@ def retained_successor(
         if current is not None:
             return current
         replacements = {
-            effect.ref
-            for transition in accepted
-            for effect in transition.revision_effects
-            if effect.replaced_ref is not None
-            and effect.replaced_ref.understanding_id == selected.understanding_id
-            and effect.replaced_ref.conclusion_id == selected.conclusion_id
-            and effect.replaced_ref.revision.value >= selected.revision.value
+            effect.ref for effect in _replacement_edges(selected, accepted)
         }
         if len(replacements) != 1:
             return None
         selected = next(iter(replacements))
     return None
+
+
+def replacement_receipts_to_retain(
+    retained: tuple[_m.RecordReceipt | _m.FunctionalPyramidReceipt, ...],
+    eligible: tuple[_m.RecordReceipt | _m.FunctionalPyramidReceipt, ...],
+) -> frozenset[_m.RecordingKey]:
+    """Keep exact replacement edges needed by obligations outside the reap set.
+
+    FD-43: eligibility of an individual receipt is insufficient when another
+    retained receipt still needs its lineage. Close transitively over the
+    original obligations and replacement successors, including mixed expiry.
+    """
+    eligible_keys = {
+        receipt.key for receipt in eligible if isinstance(receipt, _m.RecordReceipt)
+    }
+    eligible_participation = {
+        receipt.request_id
+        for receipt in eligible
+        if isinstance(receipt, _m.FunctionalPyramidReceipt)
+    }
+    transitions = tuple(
+        receipt
+        for receipt in retained
+        if isinstance(receipt, _m.RecordReceipt)
+        and isinstance(receipt.accepted_effect, _m.AcceptedUnderstandingEffect)
+    )
+    frontier: set[_m.ConclusionRevisionRef] = set()
+    for receipt in retained:
+        if isinstance(receipt, _m.RecordReceipt):
+            if receipt.key not in eligible_keys:
+                frontier.update(receipt.obligation_refs)
+        elif receipt.request_id not in eligible_participation:
+            frontier.update(receipt.dependency_refs)
+    visited: set[_m.ConclusionRevisionRef] = set()
+    protected: set[_m.RecordingKey] = set()
+    while frontier:
+        ref = frontier.pop()
+        if ref in visited:
+            continue
+        visited.add(ref)
+        for receipt in transitions:
+            effect = receipt.accepted_effect
+            assert isinstance(effect, _m.AcceptedUnderstandingEffect)
+            edges = _replacement_edges(ref, (effect,))
+            if not edges:
+                continue
+            if receipt.key in eligible_keys and receipt.key not in protected:
+                protected.add(receipt.key)
+                frontier.update(receipt.obligation_refs)
+            frontier.update(edge.ref for edge in edges)
+    return frozenset(protected)
 
 
 def effects_disposed(

@@ -375,42 +375,74 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
             f"repository is not attached to this pyramid transaction: {repository_id}"
         )
 
+    def retained_receipts(
+        self,
+    ) -> tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, ...]:
+        return tuple(receipt for receipt, _ in self._receipt_candidates(None))
+
     def expired_receipts(
         self, now: _datetime.datetime
     ) -> tuple[
         tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime], ...
     ]:
-        """Read exact expired candidates under the existing attached write locks."""
-        cutoff = now.astimezone(_datetime.timezone.utc).isoformat()
+        return tuple(
+            (receipt, expiry)
+            for receipt, expiry in self._receipt_candidates(now)
+            if expiry is not None
+        )
+
+    def _receipt_candidates(
+        self, before: _datetime.datetime | None
+    ) -> tuple[
+        tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime | None],
+        ...,
+    ]:
+        """Decode exact retained facts under the existing attached write locks."""
+        condition = "" if before is None else " WHERE replay_expires_at < ?"
+        params = (
+            ()
+            if before is None
+            else (before.astimezone(_datetime.timezone.utc).isoformat(),)
+        )
         candidates: list[
-            tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime]
+            tuple[
+                m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime | None
+            ]
         ] = []
         rows = self._connection.execute(
             "SELECT * FROM functional_pyramid_receipts"
-            " WHERE replay_expires_at IS NOT NULL AND replay_expires_at < ?"
-            " ORDER BY request_id",
-            (cutoff,),
+            + condition
+            + " ORDER BY request_id",
+            params,
         ).fetchall()
         for row in rows:
             candidates.append(
                 (
                     _decode_receipt(row),
-                    _datetime.datetime.fromisoformat(row["replay_expires_at"]),
+                    (
+                        None
+                        if row["replay_expires_at"] is None
+                        else _datetime.datetime.fromisoformat(row["replay_expires_at"])
+                    ),
                 )
             )
         for repository_id, alias in self._aliases:
             rows = self._connection.execute(
                 "SELECT repository_id, request_id, canonical_json, replay_expires_at"
                 f' FROM "{alias}".record_receipts'
-                " WHERE replay_expires_at IS NOT NULL AND replay_expires_at < ?"
-                " ORDER BY repository_id, request_id",
-                (cutoff,),
+                + condition
+                + " ORDER BY repository_id, request_id",
+                params,
             ).fetchall()
             for row in rows:
                 receipt = m.from_canonical(
                     m.RecordReceipt, _json.loads(row["canonical_json"])
                 )
-                expiry = _datetime.datetime.fromisoformat(row["replay_expires_at"])
+                expiry = (
+                    None
+                    if row["replay_expires_at"] is None
+                    else _datetime.datetime.fromisoformat(row["replay_expires_at"])
+                )
                 if (
                     receipt.key.repository_id != repository_id
                     or receipt.key.repository_id != row["repository_id"]

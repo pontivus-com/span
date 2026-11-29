@@ -82,6 +82,10 @@ class FunctionalPyramidStateTransaction(_typing.Protocol):
 
     def receipt(self, request_id: m.RequestId) -> m.FunctionalPyramidReceipt | None: ...
 
+    def retained_receipts(
+        self,
+    ) -> tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, ...]: ...
+
     def expired_receipts(
         self, now: _datetime.datetime
     ) -> tuple[

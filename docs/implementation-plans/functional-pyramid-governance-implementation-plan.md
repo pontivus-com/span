@@ -701,7 +701,7 @@ Heading retains inbound historical links; the following is the sole current exec
 | S-FIELD-01–03,05–07 | candidate increments; audit/fix only demonstrated gaps | OPEN exact candidate |
 | PUB-01 | owner-confirmed baseline | historical accepted |
 | PUB-02 | exact canonical support projection, mixed-loss/audit equivalence, recursive schema, historical stdio and exact membership verified at `1d67db00` | TASK-LOCAL COMPLETE; bounded delivery remains PUB-04 |
-| PUB-03 | sole active task; pure FD-43 decision verified at `41ec4422`; complete effect and retention integration outstanding | OPEN |
+| PUB-03 | active; locked ordinary/installation retention and concurrent writer exclusion verified at `4f6212ff`; pending ownership and replacement-lineage protection added in subsequent commits | final combined acceptance deferred to PUB-10 |
 | PUB-07A | source-side audit confirms non-equivalent 16/2 manifest/admission shapes; actual preview/archive custody and exact owner-authorized transition required | HOLD pending decision |
 | PUB-04 | proven orphan cleanup verified at `0f3096c1`; shared delivery requires exact consumer and persistence prerequisites | orphan slice green; remaining OPEN |
 | PUB-05 | pure FD-28 verification identity selection verified at `84e58f8b`; history binding/fingerprint/offset and shared delivery integration remain | pure selection slice green; remaining OPEN |
@@ -723,13 +723,18 @@ evidence that any code, installed artifact or release has passed acceptance.
 Use the connected GitHub repository and its existing GitHub Actions CI
 as the execution and verification environment for this campaign. Commit
 coherent, signed-off increments directly to the canonical release branch;
-use the push-triggered workflow to run the existing full test, build,
-format, lint, typing and installed-stdio gates and inspect exact-head
-job results and failure diagnostics. Do not require a local checkout,
-Codex execution or a separate approval for each routine commit. Do not
-alter CI to weaken a gate. Close each task's specified implementation and
-task-local acceptance criteria before moving to the next, in the
-dependency order below. A green isolated increment is not closure.
+Complete the implementation and regression-test additions of each task
+in serial order before advancing to the next. Do not repeatedly trigger,
+poll, wait for, or debug full CI between implementation increments.
+The existing push-triggered workflow may run automatically; do not
+disable it or weaken any gate. At PUB-10, run the full GitHub Actions
+verification against the accumulated candidate, resolve failures at
+their producing owners, and repeat only as needed to establish an
+exact green final candidate. Until then record implementation-complete
+separately from acceptance-complete; a source-complete task is not
+verified acceptance. No local checkout, Codex execution, or separate
+approval for routine commits is required. Preserve explicit design,
+persisted-format, and operational custody prerequisites.
 Do not count later-task integration as an extra prerequisite for earlier
 task-local closure: PUB-02 owns exact canonical projections and wire
 equivalence; PUB-04 owns shared bounded delivery. Where the actual
@@ -753,8 +758,8 @@ and native-host release evidence remain separately required.
 Preserve S-FIELD-01→02→03 and 05–07 owner dependencies. Within the dependent
 public-lifecycle stream, PUB-02/03 precede PUB-07A with PUB-06 transaction
 prerequisites, then PUB-04, PUB-05/06/07B, PUB-08 and PUB-09/10. Combine
-mutually dependent edits in one tested increment; do not commit incompatible
-intermediate runtime. Existing focused/full gates remain in force until
+mutually dependent edits in one coherent increment; do not commit incompatible
+intermediate runtime. Verify the accumulated candidate at PUB-10. Existing focused/full gates remain in force until
 obsolete provider-specific assertions are replaced with their governing
 boundary tests; never lower legitimate checks. The above table interprets
 the existing task definitions, not a second execution ledger or new workstream.

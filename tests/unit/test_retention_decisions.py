@@ -170,6 +170,50 @@ def test_replacement_requires_disposition_of_predecessor():
     assert _eligible(receipt, (_disposition(REF),))
 
 
+def test_reaping_preserves_transitive_replacement_lineage_for_retained_receipts():
+    third = replace(REF, conclusion_id=m.ConclusionId("third"))
+
+    def replacement(request, predecessor, successor):
+        return replace(
+            _ordinary(
+                m.AcceptedUnderstandingEffect(
+                    REF.understanding_id,
+                    m.UnderstandingVersionNumber(2),
+                    (
+                        m.AcceptedRevisionEffect(
+                            m.RevisionEffectAction.REPLACE,
+                            successor,
+                            True,
+                            m.CurationState.CAPTURED,
+                            predecessor,
+                        ),
+                    ),
+                    (),
+                    m.AcceptedDependencyEffects(()),
+                )
+            ),
+            key=m.RecordingKey("repo", m.RequestId(request)),
+        )
+
+    first = replacement("first", REF, OTHER)
+    second = replacement("second", OTHER, third)
+    pending = _participation(REF)
+    retained = (first, second, pending)
+    eligible = (first, second)
+    assert support_rules.replacement_receipts_to_retain(
+        retained, eligible
+    ) == frozenset({first.key, second.key})
+    assert support_rules.replacement_receipts_to_retain(retained, retained) == (
+        frozenset()
+    )
+    assert support_rules.replacement_receipts_to_retain(
+        retained, (first, pending)
+    ) == frozenset()
+    assert support_rules.replacement_receipts_to_retain(
+        retained, (second, pending)
+    ) == frozenset({second.key})
+
+
 def test_challenge_requires_verified_resolution_of_exact_opening():
     opening = m.AcceptedChallengeOpeningEffect(
         m.ChallengeId("challenge"),
