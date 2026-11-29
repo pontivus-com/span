@@ -20,6 +20,7 @@ from span.ports.functional_pyramid import (
     FunctionalPyramidStateTransaction,
 )
 from span.ports.lifecycle import LifecycleStorePort
+from span.ports.evidence import RegisteredRepositoryRoots
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
 from span.shell.mcp import ServiceContext
 from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
@@ -117,6 +118,8 @@ def _open_store(
 def open_repository_runtime(
     data_dir: str | _pathlib.Path,
     repository_locator: str,
+    *,
+    registered_roots: RegisteredRepositoryRoots | None = None,
 ) -> RepositoryRuntime:
     """Open raw repository capabilities without composing semantic services."""
     data_root = _pathlib.Path(data_dir)
@@ -126,7 +129,9 @@ def open_repository_runtime(
     return RepositoryRuntime(
         repository_id=repository_id,
         root=root,
-        evidence=FilesystemEvidenceSource(repository_id, root),
+        evidence=FilesystemEvidenceSource(
+            repository_id, root, registered_roots=registered_roots
+        ),
         store=store,
     )
 

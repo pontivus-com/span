@@ -131,6 +131,7 @@ class AnswerService:
         request: m.AskRequest,
         *,
         addressing: m.RequestBinding | None = None,
+        original_selection: m.AskRequest | None = None,
     ) -> m.AskResult:
         if request.continuation is not None:
             if self._continuation is None:
@@ -160,9 +161,11 @@ class AnswerService:
                 "the continuation does not bind a supported result"
             )
         result, history = self._obtain(request)
+        if request.evidence is None:
+            return self._fit(original_selection or request, result, history)
         if isinstance(result, (m.Answer, m.Gap)):
             return self._with_admission(request, result, history, addressing)
-        return self._fit(request, result)
+        return self._fit(original_selection or request, result)
 
     def recover_admission(self, context: m.InvestigationContext) -> m.AskResult:
         """Recover the exact bound surface and outcomes without fresh routing."""
@@ -664,7 +667,15 @@ class AnswerService:
         self._store.require_repository(binding.repository_id)
         assert self._continuation is not None
         try:
-            result, history = self._obtain(binding.request)
+            request = binding.request
+            if self._addressing is not None:
+                request = self._addressing.obtain(request)
+                owner = request.repository_id
+                if isinstance(request.selector, m.RecordedQuestionSelector):
+                    owner = request.selector.repository_id
+                if owner is not None and owner != binding.repository_id:
+                    raise self._continuation.stale(selection)
+            result, history = self._obtain(request)
         except RecordingValidationError as exc:
             raise self._continuation.stale(selection) from exc
         if not isinstance(

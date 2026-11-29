@@ -87,7 +87,9 @@ class InstallationRuntime:
             raise LifecycleStoreError(
                 f"unknown registered repository: {repository_id!r}"
             ) from exc
-        runtime = open_repository_runtime(self._data_dir, locator)
+        runtime = open_repository_runtime(
+            self._data_dir, locator, registered_roots=self.registered_roots
+        )
         if runtime.repository_id != repository_id:
             runtime.store.close()
             raise LifecycleStoreError(

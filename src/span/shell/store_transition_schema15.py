@@ -751,13 +751,19 @@ def _expired_dispositions(
     if not receipt.dependency_refs:
         return ()
     runtimes: dict[str, RepositoryRuntime] = {}
+    from span.shell.repository_identity import repository_id_from_config
+
+    by_id = {repository_id_from_config(root): root for root in roots}
+    if len(by_id) != len(roots):
+        raise TransitionError("historical disposition repository identities conflict")
+    registered = tuple(sorted(by_id))
+    registry = FilesystemRegisteredRoots(by_id.__getitem__, lambda: registered)
     with _ExitStack() as resources:
         state = FunctionalPyramidInstallationStore(
             paths.staging, retention=DEFAULT_LIFECYCLE_RETENTION
         )
         resources.callback(state.close)
-        for root in roots:
-            repository_id = _Path(root).name
+        for repository_id, root in by_id.items():
             staged = TransitionPaths(
                 paths.data_dir, repository_id, target_schema=16
             ).staging
@@ -765,6 +771,7 @@ def _expired_dispositions(
                 staged,
                 retention=DEFAULT_LIFECYCLE_RETENTION,
                 initialize_schema=False,
+                clock=lambda: now,
             )
             resources.callback(lifecycle.close)
             if lifecycle.require_repository(repository_id) != root:
@@ -772,19 +779,18 @@ def _expired_dispositions(
             runtimes[repository_id] = RepositoryRuntime(
                 repository_id,
                 root,
-                FilesystemEvidenceSource(repository_id, root),
+                FilesystemEvidenceSource(
+                    repository_id, root, registered_roots=registry
+                ),
                 lifecycle,
             )
-        registered = tuple(sorted(runtimes))
         repository_paths = tuple(
             (owner, str(runtimes[owner].store.path)) for owner in registered
         )
         service = compose_functional_pyramid_service(
             state=state,
             repository_runtime=runtimes.__getitem__,
-            registered_roots=FilesystemRegisteredRoots(
-                lambda owner: runtimes[owner].root, lambda: registered
-            ),
+            registered_roots=registry,
             repository_paths=lambda owners: tuple(
                 (owner, str(runtimes[owner].store.path)) for owner in owners
             ),

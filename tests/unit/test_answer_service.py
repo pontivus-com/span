@@ -1764,6 +1764,39 @@ class AnswerServiceTest(unittest.TestCase):
         with self.assertRaises(RecordingValidationError):
             self.service.ask(m.AskRequest(continuation=answer.continuation))
 
+    def test_addressed_history_binds_original_selection_and_rechecks_owner(self) -> None:
+        from unittest.mock import Mock, patch
+
+        for age in range(2):
+            self._record_verification_paths(
+                f"addressed-history-{age}",
+                ("src/a.py",),
+                description="Repeated scope",
+                observed_at=NOW - datetime.timedelta(minutes=age),
+            )
+        origin = m.AskRequest(repository_id="parent", reference="child/src/a.py")
+        normalized = m.AskRequest(
+            repository_id="repo-1",
+            surface=m.SurfaceReference(m.SurfaceKind.FILE, "src/a.py"),
+        )
+        addressing = Mock()
+        addressing.obtain.return_value = normalized
+        with patch.object(self.service, "_addressing", addressing):
+            initial = self.service.ask(normalized, original_selection=origin)
+            assert isinstance(initial, m.Answer)
+            assert initial.continuation is not None
+            assert self.service._continuation is not None
+            selection, _ = self.service._continuation.load(initial.continuation)
+            assert isinstance(selection.binding, m.OrdinaryReadBinding)
+            self.assertEqual(selection.binding.request, origin)
+            self.assertEqual(selection.binding.repository_id, "repo-1")
+            request = m.AskRequest(continuation=initial.continuation)
+            self.assertIsInstance(self.service.ask(request), m.ResultPage)
+            addressing.obtain.assert_called_once_with(origin)
+            addressing.obtain.return_value = origin
+            with self.assertRaises(RecordingValidationError):
+                self.service.ask(request)
+
     def test_verification_history_ignores_unrelated_growth_and_live_clock(self) -> None:
         for age in range(2):
             self._record_verification_paths(

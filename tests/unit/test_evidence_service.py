@@ -11,7 +11,10 @@ from span.core import model as m
 from span.service.contexts import context_binding, issue_context
 from span.service.evidence import EvidenceService
 from span.service.discovery import enumerate_target_inventory
-from span.shell.filesystem_evidence import FilesystemEvidenceSource
+from span.shell.filesystem_evidence import (
+    FilesystemEvidenceSource,
+    FilesystemRegisteredRoots,
+)
 from span.shell.sqlite_store.lifecycle import LifecycleStore
 
 NOW = datetime.datetime(2026, 10, 31, 12, 0, tzinfo=datetime.timezone.utc)
@@ -80,6 +83,45 @@ class EvidenceServiceTest(unittest.TestCase):
             new_context_id=lambda: "ctx-ev-1",
         )
         return self.service.admit(context, requests, BOUNDS)
+
+    def test_registered_descendants_are_excluded_from_every_evidence_operation(self) -> None:
+        child = self.root / "nested"
+        _write(child, "src/a.py", "child\n")
+        sibling = self.root / "nested-other"
+        _write(sibling, "own.py", "parent\n")
+        grandchild = child / "grandchild"
+        _write(grandchild, "file.py", "grandchild\n")
+        (self.root / "child-alias.py").symlink_to(child / "src/a.py")
+        roots = {
+            "repo-1": str(self.root),
+            "child": str(child),
+            "grandchild": str(grandchild),
+        }
+        registry = FilesystemRegisteredRoots(
+            roots.__getitem__, lambda: tuple(sorted(roots))
+        )
+        source = FilesystemEvidenceSource(
+            "repo-1", self.root, registered_roots=registry
+        )
+        blocked = ("nested/src/a.py", "nested/grandchild/file.py", "child-alias.py")
+        own = ("src/app.py", "nested-other/own.py")
+        inventory, fingerprints = source.list_inventory_entries(
+            "repo-1", m.EvidenceScope(), (*blocked, *own)
+        )
+        self.assertEqual(set(fingerprints), set(own))
+        self.assertTrue(set(own).issubset({path for path, _ in inventory}))
+        self.assertTrue(set(blocked).isdisjoint({path for path, _ in inventory}))
+        for locator in blocked:
+            self.assertFalse(source.is_servable("repo-1", locator))
+            self.assertIsInstance(
+                source.read_exact("repo-1", m.EvidenceRequest(locator), None),
+                m.EvidenceSourceFailure,
+            )
+        member = FilesystemEvidenceSource(
+            "child", child, registered_roots=registry
+        )
+        pairs, _ = member.list_inventory_entries("child", m.EvidenceScope())
+        self.assertEqual(tuple(path for path, _ in pairs), ("src/a.py",))
 
     def test_exact_inventory_membership_does_not_read_source(self) -> None:
         from unittest.mock import patch

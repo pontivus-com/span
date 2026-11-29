@@ -102,9 +102,9 @@ def scope_surfaces(repository_id: str, scope: EvidenceScope) -> tuple[SurfaceKey
     )
 
 
-def surface_sort_key(key: SurfaceKey) -> tuple[int, str, str]:
+def surface_sort_key(key: SurfaceKey) -> tuple[int, str, str, str]:
     """Narrowest to widest, then by kind and identity (FD-21)."""
-    return (_kind_width(key.kind), key.kind.value, key.locator)
+    return (_kind_width(key.kind), key.kind.value, key.locator, key.repository_id)
 
 
 def order_surfaces(

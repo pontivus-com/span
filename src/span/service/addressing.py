@@ -140,7 +140,10 @@ class AddressingService:
             if isinstance(match, m.AmbiguousSurface):
                 return request
             selected = _dataclasses.replace(
-                request, repository_id=match.repository_id, reference=match.locator
+                request,
+                repository_id=match.repository_id,
+                reference=None,
+                surface=m.SurfaceReference(match.kind, match.locator),
             )
         else:
             selected = self._selection(request)

@@ -222,12 +222,14 @@ class McpAdapter:
                 outcome = self.addressed_operation(request)
             else:
                 assert repository_id is not None
+                original_selection: m.AskRequest | None = None
                 if (
                     self.addressing is not None
                     and not bound_continuation
                     and isinstance(request, m.AskRequest)
                     and repository_id in self.registered_repository_ids()
                 ):
+                    original_selection = request
                     request = self.addressing.obtain(request)
                     repository_id = repository_route(tool_name, request, None)
                 if (
@@ -239,7 +241,12 @@ class McpAdapter:
                     request = self.addressing.record(request)
                     repository_id = request.bound_repository_id
                 context = self._context(repository_id)
-                outcome = _call_operation(tool_name, request, context)
+                if original_selection is not None and isinstance(request, m.AskRequest):
+                    outcome = context.answer.ask(
+                        request, original_selection=original_selection
+                    )
+                else:
+                    outcome = _call_operation(tool_name, request, context)
         except RecordingConflict as exc:
             if tool_name in _RESULT_UNION_TOOLS:
                 return _encoded_result(_rejected(request, exc))

@@ -34,8 +34,14 @@ from span.service.functional_pyramid import FunctionalPyramidService
 class FilesystemFunctionalPyramidDeclarations(FunctionalPyramidDeclarationPort):
     """Read strict declarations from registered repository roots."""
 
-    def __init__(self, repository_root: _typing.Callable[[str], str]) -> None:
+    def __init__(
+        self,
+        repository_root: _typing.Callable[[str], str],
+        *,
+        registered_roots: RegisteredRepositoryRoots | None = None,
+    ) -> None:
         self._repository_root = repository_root
+        self._registered_roots = registered_roots
 
     def _source(self, repository_id: str) -> FilesystemEvidenceSource:
         try:
@@ -44,7 +50,9 @@ class FilesystemFunctionalPyramidDeclarations(FunctionalPyramidDeclarationPort):
             raise FunctionalPyramidRepositoryUnavailable(
                 f"Functional Pyramid member {repository_id!r} is unavailable"
             ) from exc
-        return FilesystemEvidenceSource(repository_id, root)
+        return FilesystemEvidenceSource(
+            repository_id, root, registered_roots=self._registered_roots
+        )
 
     def read_bootstrap(
         self, repository_id: str
@@ -193,7 +201,9 @@ def compose_functional_pyramid_service(
 ) -> FunctionalPyramidService:
     """Compose the one installation-wide Functional Pyramid service."""
     return FunctionalPyramidService(
-        declarations=FilesystemFunctionalPyramidDeclarations(registered_roots.root),
+        declarations=FilesystemFunctionalPyramidDeclarations(
+            registered_roots.root, registered_roots=registered_roots
+        ),
         authority=_InstallationAuthorityResolver(repository_runtime),
         state=state,
         policy=policy,

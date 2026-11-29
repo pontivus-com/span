@@ -19,6 +19,7 @@ import posixpath as _posixpath
 import typing as _typing
 
 from span.core import containment
+from span.ports.evidence import RegisteredRepositoryRoots
 from span.shell.evidence_source import EvidenceSourceBase
 
 __all__ = ["FilesystemEvidenceSource", "is_probably_text"]
@@ -75,17 +76,42 @@ class FilesystemRegisteredRoots:
 class FilesystemEvidenceSource(EvidenceSourceBase):
     """EvidenceSource over a repository working tree."""
 
-    def __init__(self, repository_id: str, root: str | _pathlib.Path) -> None:
+    def __init__(
+        self,
+        repository_id: str,
+        root: str | _pathlib.Path,
+        *,
+        registered_roots: RegisteredRepositoryRoots | None = None,
+    ) -> None:
         super().__init__(repository_id)
         self._root = _pathlib.Path(root)
+        self._registered_roots = registered_roots or FilesystemRegisteredRoots(
+            lambda _owner: str(self._root), lambda: (repository_id,)
+        )
+
+    def _owns(self, locator: str) -> bool:
+        try:
+            owner, _ = self._registered_roots.resolve(self._repository_id, locator)
+        except ValueError:
+            return False
+        return owner == self._repository_id
 
     def _paths(self) -> list[str]:
         found: list[str] = []
         # Prune skipped trees before descending: identical output set to the
         # unpruned walk (same is_file/membership/text filters below), without
         # entering .git/graft/caches.
+        if not self._owns("."):
+            return found
         for current, dirnames, filenames in _os.walk(self._root):
-            dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
+            directory = _pathlib.Path(current)
+            dirnames[:] = sorted(
+                name
+                for name in dirnames
+                if name not in _SKIP_DIRS
+                and not (directory / name).is_symlink()
+                and self._owns((directory / name).relative_to(self._root).as_posix())
+            )
             for name in sorted(filenames):
                 if name in _SKIP_DIRS:
                     continue
@@ -96,13 +122,15 @@ class FilesystemEvidenceSource(EvidenceSourceBase):
                     relative = path.relative_to(self._root)
                 except ValueError:
                     continue
+                if path.is_symlink() and not self._owns(relative.as_posix()):
+                    continue
                 if not is_probably_text(path):
                     continue
                 found.append(relative.as_posix())
         return sorted(found)
 
     def _exists(self, locator: str) -> bool:
-        return (self._root / locator).is_file()
+        return (self._root / locator).is_file() and self._owns(locator)
 
     def _is_servable(self, locator: str) -> bool:
         """Membership rule for one locator, matching the walked inventory."""
@@ -125,7 +153,7 @@ class FilesystemEvidenceSource(EvidenceSourceBase):
             prefix = prefix / part
             if prefix.is_symlink():
                 return False
-        if not candidate.is_file():
+        if not candidate.is_file() or not self._owns(locator):
             return False
         return is_probably_text(candidate)
 
@@ -135,7 +163,7 @@ class FilesystemEvidenceSource(EvidenceSourceBase):
             resolved = candidate.resolve()
         except OSError as exc:
             raise ValueError(f"unknown evidence locator: {locator}") from exc
-        if self._root.resolve() not in resolved.parents:
+        if self._root.resolve() not in resolved.parents or not self._owns(locator):
             raise ValueError(f"evidence escapes repository: {locator}")
         try:
             return resolved.read_bytes()
