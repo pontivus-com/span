@@ -499,6 +499,13 @@ The active transition and public delivery acceptance remain open.
 
 ## Remaining gates
 
+**Owner decision (2026-11-29):** unavailable actual preview/adopter-store
+and archive evidence no longer blocks implementation of PUB-07A or its
+dependents. TD §14 requires isolated GitHub Actions transition fixtures,
+strict distinguishable format identity and refusal of incompatible previews.
+Actual conversion, custody and release acceptance remain unverified; no live
+store, receipt or backup is altered by this decision.
+
 **IR-08–11 documentation reconciliation:** confirmed independent refactoring
 may proceed under the implementation plan §4 task-local gates. The provider
 retirement now uses TD §17.2's scoped offline maintenance option; obsolete
@@ -509,9 +516,10 @@ Historical conversion requires verified canonical acceptance/disposition or
 explicit unresolved custody. These are design decisions, not executed proof.
 
 - S-DOC-01: continue actual installed corpus/provider/migration/backup/log and
-  consumer-boundary audit in parallel. Settle consumer necessity before the
-  affected public changes, TD §14 candidate-format decision before persisted
-  changes, and historical acceptance/disposition before affected conversion.
+  consumer-boundary audit in parallel. Implement the confirmed P2 collection
+  allowlist and TD §14 canonical target using isolated fixtures. Verify actual
+  candidate formats and historical acceptance/disposition before operational
+  conversion.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;

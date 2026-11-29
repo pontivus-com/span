@@ -94,7 +94,6 @@ SCHEMA2_DDL = (
         owner_repository_id TEXT,
         created_at TEXT NOT NULL,
         expires_at TEXT NOT NULL,
-        admission_context_id TEXT UNIQUE,
         canonical_json TEXT NOT NULL
     )
     """,

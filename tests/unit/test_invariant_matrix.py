@@ -330,7 +330,9 @@ class FunctionalPyramidArchitectureTest(unittest.TestCase):
             path = REPO_ROOT / owner
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
-                if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+                if not isinstance(node, ast.Call) or not isinstance(
+                    node.func, ast.Name
+                ):
                     continue
                 if node.func.id in {
                     "SupportService",

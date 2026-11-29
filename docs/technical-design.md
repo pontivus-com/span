@@ -840,26 +840,26 @@ coordinate; do not fabricate a progress token or raise the ceiling.
 
 ## 14. Offline schema transition
 
-**Candidate format gate (before PUB-07A).** The pushed candidate already
-identifies stores as 16/2. Inspect its DDL and canonical persisted types,
-including context outcomes, addressed-origin identity, obsolete admission
-manifest column, delivery selection/position and receipt branches; compare
-with the final typed contract. Exercise actual preview/development stores and
-representative archived fixtures, including outstanding effects and history.
-The version number alone is not proof of format compatibility. If old and
-final shapes are identical/strictly compatible, prove exact load, replay and
-retention without conversion. If incompatible, stop affected implementation
-until the release owner authorizes an exact offline source-to-target format
-transition with distinguishable format identity, verified archive, stage,
-activation/rollback and runtime refusal of incompatible stores. Use the
-existing transition owner and §19 transaction mechanism. Specify mapping of
-every retained fact and any ephemeral state invalidation before code changes;
-never invent lost admission outcomes or discard outstanding obligations. No
-runtime fallback/defaulting, same-number silent conversion, destructive reset
-or speculative schema-version bump. Retain 16/2 as the unreleased target until
-that evidence-backed decision; if the target changes, reconcile this section,
-release record and plan before implementation. A missing candidate-store audit
-is a hold, not a compatibility assertion.
+**Owner-directed separation of implementation and operational verification (2026-11-29).**
+Complete PUB-07A and every dependent implementation task using the canonical
+contracts and isolated GitHub Actions fixtures. The unavailable actual-store
+audit is not an implementation prerequisite. Do not defer source changes,
+fixture-based transition verification, or public delivery integration on that
+account. Retain the existing staged archive, mapping, verification,
+activation/rollback and runtime refusal mechanisms. Verify historical
+preservation against representative supported source formats. A pushed
+schema-16/2 preview is not proof of compatibility with the completed contract.
+The completed candidate must have a distinguishable persisted format identity;
+unidentified or incompatible previews are refused, never silently relabeled,
+defaulted, reset, or converted at runtime. Actual preview/development and
+archived-store inspection, exact mapping for any incompatible existing
+preview, and operational conversion authorization remain deployment/acceptance
+requirements. No actual store is changed by this engineering authorization.
+No lost admission outcome or outstanding obligation may be invented or
+discarded. Use the existing offline owner and §19 transaction mechanism.
+The owner has authorized proceeding with implementation and fixture-based
+verification without actual adopter-store evidence; this is not a release,
+custody, or destructive-maintenance authorization.
 
 **Active target (PUB remediation): repository schema 16, installation schema 2.**
 The explicit offline owner remains shell/store_transition.py, target

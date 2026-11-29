@@ -917,7 +917,7 @@ class LifecycleService:
                 dependent_effects=dependent,
                 reestablishment_contexts=contexts,
             )
-        except (StopIteration, ValueError, TypeError) + operational_errors:
+        except (StopIteration,) + operational_errors:
             return accepted_detail_unavailable(receipt)
 
     def qualify_verification(
@@ -949,7 +949,7 @@ class LifecycleService:
                 outcome=run.facts.outcome,
                 qualification=qualification,
             )
-        except (ValueError, TypeError, LookupError) + operational_errors:
+        except operational_errors:
             return accepted_detail_unavailable(receipt)
 
     def qualify_challenge(self, receipt: m.RecordReceipt) -> m.ChallengeRecorded:
