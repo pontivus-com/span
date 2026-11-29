@@ -577,6 +577,12 @@ def _encoded_result(
             "Span could not encode the operation result",
             "report the operation failure without internal diagnostics",
         )
+    if len(content.encode("utf-8")) > limit:
+        return encode_error(
+            "transport",
+            "the minimum result cannot be delivered",
+            "report the response delivery blocker",
+        )
     return ToolResult(content=content, structured_content=payload, is_error=False)
 
 

@@ -145,6 +145,47 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertIsNone(page.continuation)
         self.assertEqual(page.parts[0].items, resolved.surfaces)
 
+    def test_blocker_identity_larger_than_budget_preserves_exact_cursor(self) -> None:
+        from span.service.bounds import encoded_size
+
+        state = FunctionalPyramidInstallationStore.create(
+            pathlib.Path(self._tmp.name) / "large-identity.db", retention=RETENTION
+        )
+        self.addCleanup(state.close)
+        service = ContinuationService(state, lambda: NOW)
+        ref = m.ConclusionRevisionRef(
+            m.UnderstandingId("u-long"),
+            m.ConclusionId("c" * (PAGED_RESPONSE_BUDGET + 1)),
+            m.ConclusionRevisionNumber(1),
+        )
+        key = m.SurfaceKey("repo-1", m.SurfaceKind.FILE, "src/a.py")
+        reasons = (m.ChangeReason.DIRECT,)
+        result = m.Changed(
+            surfaces=(
+                m.ChangedSurface(
+                    key,
+                    reasons,
+                    (
+                        m.EffectDisposition(
+                            ref, reasons, m.EffectDispositionState.WITHDRAWN, "withdrawn"
+                        ),
+                    ),
+                ),
+            ),
+        )
+        blocked = service.initial_completed(result, PAGED_RESPONSE_BUDGET)
+        assert isinstance(blocked, m.Unavailable)
+        self.assertLessEqual(encoded_size(blocked), PAGED_RESPONSE_BUDGET)
+        cursor = blocked.recovery.split("continuation=", 1)[1]
+        bound = service.load(cursor)
+        binding = bound[0].binding
+        assert isinstance(binding, m.CompletedChangeBinding)
+        self.assertEqual(binding.surfaces[0].effects[0].ref, ref)
+        replay = service.resume_effect(bound, result, PAGED_RESPONSE_BUDGET)
+        assert isinstance(replay, m.Unavailable)
+        self.assertLessEqual(encoded_size(replay), PAGED_RESPONSE_BUDGET)
+        self.assertEqual(service.load(cursor), bound)
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)

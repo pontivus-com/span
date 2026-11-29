@@ -186,6 +186,24 @@ def _effect_coordinate(part: m.ResultPart) -> str:
     return f"{extent.collection.value}[{extent.start}]"
 
 
+def _blocked_effect(
+    operation: str, part: m.ResultPart, recovery: str, limit: int
+) -> m.Unavailable:
+    """Measure the failure itself; the bound cursor identifies its exact unit."""
+    detail = m.Unavailable(
+        operation,
+        f"Response budget cannot carry the required unit {_effect_coordinate(part)}",
+        recovery,
+    )
+    if encoded_size(detail) <= limit:
+        return detail
+    return m.Unavailable(
+        operation,
+        "The exact unit at the retained continuation position cannot fit",
+        recovery,
+    )
+
+
 def _receipt_effects(
     result: m.RetrievedFunctionalPyramidReceipt,
 ) -> tuple[m.AcceptedDependencyEffect, ...] | tuple[m.ConclusionRevisionRef, ...]:
@@ -621,17 +639,17 @@ class ContinuationService:
             return None
         part = _ordinary.part_at(_ordinary.effect_collections(result), position, 1)
         cursor = server_cursor_id()
-        failure = f"Response budget cannot carry the required unit {_effect_coordinate(part)}"
-        recovery = "Resolve the named blocker, then retry ask with continuation="
-        unavailable = m.Unavailable("reconsider", failure, recovery + cursor)
-        if encoded_size(unavailable) > limit:
-            return None
         with self._transaction() as transaction:
             transaction.write_delivery_selection(selection)
             issued = transaction.issue_delivery_cursor(
                 selection.selection_id, position, cursor
             )
-        return m.Unavailable("reconsider", failure, recovery + issued)
+        return _blocked_effect(
+            "reconsider",
+            part,
+            "Retry ask with continuation=" + issued,
+            limit,
+        )
 
     def resume_effect(
         self, bound: _BoundCursor, result: _ordinary.EffectResult, limit: int
@@ -671,11 +689,7 @@ class ContinuationService:
         )
         if page is None:
             blocked = _ordinary.part_at(parts, position, 1)
-            return m.Unavailable(
-                "ask",
-                f"Response budget cannot carry the required unit {_effect_coordinate(blocked)}",
-                _recovery(binding),
-            )
+            return _blocked_effect("ask", blocked, _recovery(binding), limit)
         return page
 
     def issue_at(
