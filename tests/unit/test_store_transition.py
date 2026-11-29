@@ -2197,7 +2197,9 @@ class PubSchemaTransitionTest(unittest.TestCase):
                 st.TransitionError, "disposition is not verified"
             ):
                 _convert_governed_receipt(paths, admin, (str(root),), expiry)
-            result = _convert_governed_receipt(paths, admin, (str(root),), moment)
+            result = _convert_governed_receipt(
+                paths, dict(admin), (str(root),), moment
+            )
             self.assertEqual(
                 result[ACCEPTED]["demo"]["participation_receipts"],
                 [m.to_canonical(selector)],
