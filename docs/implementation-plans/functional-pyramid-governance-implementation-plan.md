@@ -697,15 +697,15 @@ Heading retains inbound historical links; the following is the sole current exec
 | Owner | Implementation state | Acceptance state |
 | --- | --- | --- |
 | S-DOC-01 | operational provider/signature, historical excerpt and receipt duplication defects confirmed; remaining corpus/consumer/format audit open | PARTIAL evidence; gate OPEN |
-| S-INIT/S-PUBLIC | independent S-INIT-02 provider retirement ready; canonical receipt conversion and dependent integration held at §4 prerequisites | OPEN exact candidate |
+| S-INIT/S-PUBLIC | provider-free runtime and isolated retirement verified at `0f3096c1`; canonical receipt conversion and dependent integration held at §4 prerequisites | provider slice green; remaining OPEN |
 | S-FIELD-01–03,05–07 | candidate increments; audit/fix only demonstrated gaps | OPEN exact candidate |
 | PUB-01 | owner-confirmed baseline | historical accepted |
 | PUB-02 | partial audit/public projection | OPEN |
 | PUB-03 | partial effects; pure rules including FD-43 pending/finalized retention ready; dependent persistence gated | OPEN |
 | PUB-07A | 16/2 candidate; TD §14 compatibility/transition decision prerequisite | HOLD pending decision |
-| PUB-04 | proven orphan cleanup ready after reachability/failure-before check; shared delivery requires exact consumer and persistence prerequisites | OPEN |
+| PUB-04 | proven orphan cleanup verified at `0f3096c1`; shared delivery requires exact consumer and persistence prerequisites | orphan slice green; remaining OPEN |
 | PUB-05 | history binding/offset defects confirmed | OPEN |
-| PUB-06 | provider-free raw runtime work ready with S-INIT-02; admission/arbitration requires PUB-07A | OPEN |
+| PUB-06 | provider-free runtime verified at `0f3096c1`; admission/arbitration requires PUB-07A | provider slice green; remaining OPEN |
 | PUB-07B | minimum envelope and postcommit recovery incomplete | OPEN |
 | PUB-08 | exact opening increment; nested delivery incomplete | OPEN |
 | PUB-09 | guidance/matrix/consumer reconciliation | OPEN |

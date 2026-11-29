@@ -10,7 +10,7 @@ semantic behavior in their owning later phase.
 import datetime
 import unittest
 
-from span.core import model as m
+from span.core import model as m, selection
 
 
 def _subject_id(kind=m.SubjectKind.COMPONENT, locator="src/example.py"):
@@ -554,6 +554,31 @@ class IngressFaultAggregationTest(unittest.TestCase):
             )
         else:
             self.fail("expected CanonicalDecodeError")
+
+
+class VerificationSelectionTest(unittest.TestCase):
+    """FD-28: one exact verification run appears once in the selection."""
+
+    def test_duplicate_run_is_selected_once(self):
+        moment = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+        facts = m.VerificationRunFacts(
+            run_id=m.VerificationRunId("run-1"),
+            repository_id="repo-1",
+            scope=m.VerificationScope("scope", m.EvidenceScope(paths=("src",))),
+            command="pytest",
+            scenario=None,
+            outcome=m.VerificationOutcome.PASS,
+            observed_at=moment,
+            observer="operator",
+            provenance="recorded",
+        )
+        view = m.verification_view(
+            m.VerificationRun(facts, (m.SourceObservationId("obs-1"),)),
+            m.VerificationQualification(m.SupportState.CURRENT, moment, (), ()),
+        )
+        primary, history = selection.select_verification((view, view))
+        self.assertEqual(primary, (view,))
+        self.assertEqual(history, ())
 
 
 class CorePurityTest(unittest.TestCase):

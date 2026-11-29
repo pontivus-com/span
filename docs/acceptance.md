@@ -70,6 +70,16 @@ defect in the installed retirement test; plugin notices and coverage upload
 were skipped. Apply the exact Black-reported formatting change without
 changing behavior. Exact-head full CI remains required.
 
+The corrected exact head `0f3096c11ba48e728b7dfb887aba87ba7aab05fd` passed
+[CI 46223214688](https://github.com/pontivus-com/span/actions/runs/46223214688):
+1022 Python tests, 243 subtests, 15 plugin tests, no skips; 85% coverage,
+zero typing errors, diff hygiene, Ruff, Black, coverage upload, sdist/wheel
+and distribution verification all passed. The S-INIT-02 provider-free runtime,
+isolated retirement and corresponding PUB-04 orphan/PUB-06 runtime slices
+have exact-candidate repository evidence. Actual adopter quiescence, custody,
+historical conversion and dependent public/persistence gates remain OPEN.
+No deployment action or release authorization follows.
+
 ### Exact pre-retirement baseline (2026-11-29)
 
 Canonical head `28ffc3a2bc586fb0338a3b9753df0e9d95eb3efa` passed
