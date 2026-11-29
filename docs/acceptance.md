@@ -48,10 +48,10 @@ also reported one fixture formatting defect. No acceptance claim.
 
 The retirement ownership refinement preserves the conservative process
 quiescence requirement. Real fixture-child enumeration tests isolate only the
-process census; unreadable process metadata remains a conflict. Actual
-read-only inspection of the installed legacy pointer, npm package metadata,
-and both cache roots showed the pinned version and .graph/wiring.json plus
-generated Markdown cards. The candidate recognizes those verified shapes
+process census; unreadable process metadata remains a conflict. The canonical S-DOC-01 evidence and historical provider source identify
+the managed wiring and generated Markdown-card layout. A supplementary
+read-only connected-workspace inspection was outside this campaign's
+GitHub-only mandate and is not accepted as additional custody evidence. The candidate recognizes those verified shapes
 and rejects arbitrary Markdown, unknown graph entries and unverified cache
 formats; no speculative extraction-cache deletion. Dry-run explicitly does
 not certify quiescence. No live deletion or release acceptance is inferred.
@@ -60,6 +60,15 @@ entry and post-retirement verify-only. Its successful deletion fixture
 isolates only the process census; the real child and unreadable metadata
 probes remain independently tested. This is not full deployment quiescence
 or adopter custody evidence; those gates remain open.
+
+The combined installed retirement candidate
+`e5d867f7928f7527d4ff0f506fd8a9e81b3b26f7` ran
+[CI 46222931249](https://github.com/pontivus-com/span/actions/runs/46222931249).
+Build, diff hygiene, Ruff, zero-error typing and all Python tests passed
+(1022 passed, 243 subtests, no skips). Black reported one formatting-only
+defect in the installed retirement test; plugin notices and coverage upload
+were skipped. Apply the exact Black-reported formatting change without
+changing behavior. Exact-head full CI remains required.
 
 ### Exact pre-retirement baseline (2026-11-29)
 

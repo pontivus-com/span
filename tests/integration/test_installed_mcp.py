@@ -662,9 +662,7 @@ dispose();
             "--venv-dir",
             str(venv),
         ]
-        planned = self._execute_installer(
-            [command[0], *retire_args, "--dry-run"], env
-        )
+        planned = self._execute_installer([command[0], *retire_args, "--dry-run"], env)
         self.assertEqual(_json.loads(planned.stdout)["status"], "planned")
         self.assertTrue(cache.is_dir())
         self.assertEqual(receipt_path.read_bytes(), receipt_before)
