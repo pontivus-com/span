@@ -61,10 +61,15 @@ class FilesystemRegisteredRoots:
         if not path or relative.is_absolute() or ".." in relative.parts:
             raise ValueError("path must be relative to its requested repository")
         origin = _pathlib.Path(roots[repository_id])
-        selected = (origin / path).resolve()
+        addressed = origin / relative
+        selected = addressed.resolve()
         if not selected.is_relative_to(origin):
             raise ValueError("path is outside its requested repository")
-        return containment.registered_path_owner(roots, str(selected))
+        lexical_owner, _ = containment.registered_path_owner(roots, str(addressed))
+        owner, locator = containment.registered_path_owner(roots, str(selected))
+        if lexical_owner != owner:
+            raise ValueError("path alias crosses registered repository ownership")
+        return owner, locator
 
 
 class FilesystemEvidenceSource(EvidenceSourceBase):

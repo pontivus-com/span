@@ -1720,6 +1720,7 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         child_id = "repo-child"
         child = self.repo / "projects" / child_id
         _write(child, "src/child.py", "child source\n")
+        (self.repo / "alias-to-child").symlink_to(child, target_is_directory=True)
         store = LifecycleStore(
             self.data / f"{child_id}.db",
             retention=DEFAULT_LIFECYCLE_RETENTION,
@@ -1759,7 +1760,11 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(rejected["$type"], "Rejected")
             self.assertIn(REPOSITORY_ID, rejected["cause"])
             self.assertIn(child_id, rejected["cause"])
-            for invalid_path in (str(child / "src/child.py"), "../outside.py"):
+            for invalid_path in (
+                str(child / "src/child.py"),
+                "../outside.py",
+                "alias-to-child/src/child.py",
+            ):
                 invalid = await self._call(
                     session,
                     "ask",
