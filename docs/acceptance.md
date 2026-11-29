@@ -86,6 +86,14 @@ metadata-only membership port (not the orphan source-delivery pager),
 tests complete membership without source reads and identity conflicts,
 and corrects EOF hygiene. Exact-head CI remains required.
 
+The inventory correction at `16c59c1e189cfd1874bbcfeaf6f13dfc0b258a8f`
+ran [CI 46221283080](https://github.com/pontivus-com/span/actions/runs/46221283080):
+1004 tests and 243 subtests passed, no skips, distribution build,
+diff hygiene, Ruff and zero-error typing passed. Black reported two
+import-line formatting defects in `install_verify.py` and
+`installation_runtime.py`; plugin notices and coverage were skipped.
+The exact Black-reported import changes follow; no semantic change.
+
 ### Current public-boundary implementation candidate (2026-11-28)
 
 Exact code head `053bc712e6bb5f113041dfedda04dbe114b56ddf` on the
