@@ -17,6 +17,7 @@ from pathlib import Path
 
 if _typing.TYPE_CHECKING:
     from span.core import model as m
+    from span.ports.evidence import RegisteredRepositoryRoots
 
 from span.shell.install.arguments import parse_args
 from span.shell.install.backup import (
@@ -368,6 +369,7 @@ def _initialize_repositories(
     requests: tuple[m.InitializeRepositoryRequest, ...],
     *,
     pending: dict[str, object] | None = None,
+    registered_roots: RegisteredRepositoryRoots | None = None,
 ) -> tuple[m.InitializeRepositoryResult, ...]:
     """Initialize selected repositories through the canonical setup owner."""
     if env.dry:
@@ -391,9 +393,12 @@ def _initialize_repositories(
                     env.data_dir,
                     request,
                     prepare_store=partial(prepare_store, env.data_dir, pending),
+                    registered_roots=registered_roots,
                 )
             else:
-                runtime, result = provision_repository_runtime(env.data_dir, request)
+                runtime, result = provision_repository_runtime(
+                    env.data_dir, request, registered_roots=registered_roots
+                )
         except (OSError, ValueError) as exc:
             raise administrative_failure(
                 exc,
@@ -486,11 +491,18 @@ def _provision_runtime(
     )
     if pending is not None:
         authority_bindings.update(governed.bindings_for(pending))
-    requests = (
-        ()
-        if env.dry
-        else validate_authority_files(env.targets, authority_seeds, authority_bindings)
-    )
+    registry = None
+    requests: tuple[m.InitializeRepositoryRequest, ...] = ()
+    if not env.dry:
+        from span.shell.filesystem_evidence import FilesystemRegisteredRoots
+
+        roots = governed.setup_roots(env.data_dir, env.targets, pending)
+        registry = FilesystemRegisteredRoots(
+            roots.__getitem__, lambda: tuple(sorted(roots))
+        )
+        requests = validate_authority_files(
+            env.targets, authority_seeds, authority_bindings, registered_roots=registry
+        )
     preflight = preflight_facts(
         env.targets,
         binding_files=args.authority_bindings_file,
@@ -525,7 +537,9 @@ def _provision_runtime(
 
     if pending is not None and not env.dry:
         governed.publish(pending, artifacts, bootstrap=False)
-    initializations = _initialize_repositories(env, requests, pending=pending)
+    initializations = _initialize_repositories(
+        env, requests, pending=pending, registered_roots=registry
+    )
     if pending is not None and not env.dry:
         governed.establish(env.data_dir, pending)
         governed.publish(pending, artifacts, bootstrap=True)

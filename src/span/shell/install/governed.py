@@ -190,6 +190,27 @@ def _existing_roots(
     return roots
 
 
+def setup_roots(
+    data_dir: Path, targets: tuple[Path, ...], pending: dict[str, object] | None
+) -> dict[str, str]:
+    """Use the existing registry plus every selected root before setup effects."""
+    from span.shell.repository_identity import (
+        canonical_root_from_config,
+        repository_id_from_config,
+    )
+
+    roots = _existing_roots(data_dir, pending)
+    selected: set[str] = set()
+    for target in targets:
+        owner = repository_id_from_config(str(target))
+        root = canonical_root_from_config(str(target))
+        if owner in selected or (owner in roots and roots[owner] != root):
+            raise ValueError(f"repository root conflict: {owner}")
+        selected.add(owner)
+        roots[owner] = root
+    return roots
+
+
 def _bindings(
     data_dir: Path, repository_id: str, pending: dict[str, object] | None = None
 ) -> tuple[m.AuthorityBinding, ...]:
@@ -540,12 +561,9 @@ def prepare(
         "participation_results" in _object(entry) for entry in accepted.values()
     ) or (pending is not None and "participation_result" in pending):
         raise ValueError("historical participation copies require offline conversion")
-    registered = _existing_roots(data_dir, pending)
-    for repository_id, root in roots.items():
-        if repository_id in registered and registered[repository_id] != str(root):
-            raise ValueError(f"repository root conflict: {repository_id}")
+    registered = setup_roots(data_dir, targets, pending)
     classification, entries, fingerprints = _classify(
-        {**{owner: Path(root) for owner, root in registered.items()}, **roots}, mapped
+        {owner: Path(root) for owner, root in registered.items()}, mapped
     )
     members, artifacts = _artifacts(classification)
     _configuration(data_dir, entries, classification, fingerprints, accepted, pending)

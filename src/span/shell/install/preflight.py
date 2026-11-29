@@ -12,6 +12,7 @@ from pathlib import Path
 
 if _typing.TYPE_CHECKING:
     from span.core import model as m
+    from span.ports.evidence import RegisteredRepositoryRoots
 
 
 def check_prereqs() -> None:
@@ -200,6 +201,8 @@ def validate_authority_files(
     targets: tuple[Path, ...],
     seeds: dict[str, tuple[m.EvidenceRef, ...]],
     bindings: dict[str, tuple[m.AuthorityBinding, ...]],
+    *,
+    registered_roots: RegisteredRepositoryRoots,
 ) -> tuple[m.InitializeRepositoryRequest, ...]:
     """Preflight explicit replacements through the single service validator."""
     from span.core import model as m
@@ -224,7 +227,9 @@ def validate_authority_files(
                     request,
                     repository_id=repository_id,
                     evidence=FilesystemEvidenceSource(
-                        repository_id, canonical_root_from_config(str(target))
+                        repository_id,
+                        canonical_root_from_config(str(target)),
+                        registered_roots=registered_roots,
                     ),
                 )
             )

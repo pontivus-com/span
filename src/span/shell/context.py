@@ -322,6 +322,7 @@ def provision_repository_runtime(
     data_dir: str | _pathlib.Path,
     request: m.InitializeRepositoryRequest,
     *,
+    registered_roots: RegisteredRepositoryRoots | None = None,
     prepare_store: (
         _typing.Callable[[_pathlib.Path, _typing.Callable[[_pathlib.Path], None]], None]
         | None
@@ -349,7 +350,9 @@ def provision_repository_runtime(
             ownership_root=data_root,
         )
     try:
-        evidence = FilesystemEvidenceSource(repository_id, root)
+        evidence = FilesystemEvidenceSource(
+            repository_id, root, registered_roots=registered_roots
+        )
         result = initialize_repository(
             request,
             repository_id=repository_id,

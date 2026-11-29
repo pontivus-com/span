@@ -42,6 +42,67 @@ def _ready(data: pathlib.Path, repository_id: str, root: pathlib.Path) -> None:
 
 
 class StoreProbeTest(unittest.TestCase):
+    def test_setup_authority_respects_registered_and_selected_descendants(self):
+        from span.shell.context import (
+            close_repository_runtime,
+            provision_repository_runtime,
+        )
+        from span.shell.filesystem_evidence import FilesystemRegisteredRoots
+        from span.shell.install.governed import setup_roots
+        from span.shell.install.preflight import validate_authority_files
+        from span.core.rejection import Rejection
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            parent = base / "parent"
+            child = parent / "child"
+            child.mkdir(parents=True)
+            data = base / "data"
+            (parent / "own.md").write_text("parent\n")
+            (child / "rules.md").write_text("child\n")
+            wrong = m.EvidenceRef(
+                m.EvidenceId("wrong"),
+                "parent",
+                m.EvidenceSourceKind.DOCUMENTATION,
+                "child/rules.md",
+            )
+            right = m.EvidenceRef(
+                m.EvidenceId("right"),
+                "parent",
+                m.EvidenceSourceKind.DOCUMENTATION,
+                "own.md",
+            )
+            for registered in (False, True):
+                if registered:
+                    _ready(data, "child", child)
+                targets = (parent,) if registered else (parent, child)
+                roots = setup_roots(data, targets, None)
+                registry = FilesystemRegisteredRoots(
+                    roots.__getitem__, lambda: tuple(sorted(roots))
+                )
+                with self.assertRaises(SystemExit):
+                    validate_authority_files(
+                        targets, {"parent": (wrong,)}, {}, registered_roots=registry
+                    )
+                self.assertFalse((data / "parent.db").exists())
+                requests = validate_authority_files(
+                    targets, {"parent": (right,)}, {}, registered_roots=registry
+                )
+                self.assertEqual(requests[0].authority_seeds[0].locator, "own.md")
+            request = m.InitializeRepositoryRequest(
+                repository_locator=str(parent), authority_seeds=(wrong,)
+            )
+            with self.assertRaises(Rejection):
+                provision_repository_runtime(data, request, registered_roots=registry)
+            runtime, result = provision_repository_runtime(
+                data, requests[0], registered_roots=registry
+            )
+            try:
+                self.assertEqual(result.authority_seeds[0].locator, "own.md")
+                self.assertFalse(runtime.evidence.is_servable("parent", "child/rules.md"))
+            finally:
+                close_repository_runtime(runtime)
+
     def test_missing_store_reports_setup_and_creates_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = pathlib.Path(tmp) / "data"
