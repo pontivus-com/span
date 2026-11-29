@@ -6,6 +6,32 @@ import sqlite3 as _sqlite3
 import typing as _typing
 
 SCHEMA_VERSION = 16
+FORMAT_IDENTITY = "beta5-pub-contract"
+
+
+def mark_format(connection: _sqlite3.Connection) -> None:
+    """Stamp only newly provisioned or explicitly migrated stores."""
+    connection.execute(
+        "INSERT OR IGNORE INTO meta(key, value) VALUES('format_identity', ?)",
+        (FORMAT_IDENTITY,),
+    )
+    require_format(connection, error_factory=ValueError)
+
+
+def require_format(
+    connection: _sqlite3.Connection,
+    *,
+    error_factory: _typing.Callable[[str], Exception],
+    schema: str = "main",
+) -> None:
+    """Reject unidentified preview formats, even with equal schema numbers."""
+    row = connection.execute(
+        f"SELECT value FROM {schema}.meta WHERE key='format_identity'"
+    ).fetchone()
+    if row is None or row[0] != FORMAT_IDENTITY:
+        raise error_factory(
+            "unsupported persisted format; preserve the store for offline transition"
+        )
 
 
 def validate_schema(
@@ -38,6 +64,7 @@ def validate_schema(
             f"unsupported lifecycle store schema {row['value']}; "
             f"expected {SCHEMA_VERSION}"
         )
+    require_format(connection, error_factory=error_factory)
 
 
 DDL = (

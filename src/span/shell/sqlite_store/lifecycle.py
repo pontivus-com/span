@@ -49,6 +49,7 @@ from span.shell.sqlite_store.contexts import (
 from span.shell.sqlite_store.schema import (
     DDL as _DDL,
     SCHEMA_VERSION,
+    mark_format,
     validate_schema as _validate_schema,
 )
 from span.shell.sqlite_store.transactions import immediate_transaction as _transaction
@@ -209,6 +210,7 @@ class LifecycleStore:
                     f"INSERT INTO {self._schema}.meta(key, value) VALUES('schema_version', ?)",
                     (str(SCHEMA_VERSION),),
                 )
+                mark_format(connection)
 
     # -- repository binding ------------------------------------------------
 

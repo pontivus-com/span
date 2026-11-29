@@ -849,8 +849,11 @@ account. Retain the existing staged archive, mapping, verification,
 activation/rollback and runtime refusal mechanisms. Verify historical
 preservation against representative supported source formats. A pushed
 schema-16/2 preview is not proof of compatibility with the completed contract.
-The completed candidate must have a distinguishable persisted format identity;
-unidentified or incompatible previews are refused, never silently relabeled,
+The target keeps the schema-16/2 numbers and distinguishes the PUB contract
+with the shared `meta.format_identity = beta5-pub-contract` marker, written
+only during new provisioning or supported offline staging and checked on open
+and attached transactions. Unidentified or incompatible previews are refused,
+never silently relabeled,
 defaulted, reset, or converted at runtime. Actual preview/development and
 archived-store inspection, exact mapping for any incompatible existing
 preview, and operational conversion authorization remain deployment/acceptance

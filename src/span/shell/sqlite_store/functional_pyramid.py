@@ -21,7 +21,11 @@ from span.shell.sqlite_store.contexts import (
     insert_context_row,
 )
 from span.shell.sqlite_store.lifecycle import LifecycleStore
-from span.shell.sqlite_store.schema import SCHEMA_VERSION as REPOSITORY_SCHEMA_VERSION
+from span.shell.sqlite_store.schema import (
+    SCHEMA_VERSION as REPOSITORY_SCHEMA_VERSION,
+    mark_format,
+    require_format,
+)
 from span.shell.sqlite_store.transactions import immediate_transaction
 
 INSTALLATION_SCHEMA_VERSION = 2
@@ -788,6 +792,9 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
                     raise FunctionalPyramidInstallationSchemaError(
                         "existing installation store requires an offline transition"
                     )
+                require_format(
+                    connection, error_factory=FunctionalPyramidInstallationSchemaError
+                )
             for statement in (*_DDL, *SCHEMA2_DDL):
                 connection.execute(statement)
             row = connection.execute(
@@ -798,6 +805,7 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
                     "INSERT INTO meta(key, value) VALUES('schema_version', ?)",
                     (str(INSTALLATION_SCHEMA_VERSION),),
                 )
+                mark_format(connection)
             elif int(row["value"]) != INSTALLATION_SCHEMA_VERSION:
                 raise FunctionalPyramidInstallationSchemaError(
                     "unsupported Functional Pyramid installation schema "
@@ -838,6 +846,9 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
                 "unsupported Functional Pyramid installation schema "
                 f"{observed}; expected {INSTALLATION_SCHEMA_VERSION}"
             )
+        require_format(
+            self._connection, error_factory=FunctionalPyramidInstallationSchemaError
+        )
         required = {
             "functional_pyramid_versions",
             "functional_pyramids",
@@ -894,6 +905,11 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
                     raise FunctionalPyramidInstallationStoreError(
                         f"repository store has incompatible schema: {repository_id}"
                     )
+                require_format(
+                    self._connection,
+                    error_factory=FunctionalPyramidInstallationStoreError,
+                    schema=alias,
+                )
                 mode = str(
                     self._connection.execute(
                         f'PRAGMA "{alias}".journal_mode'

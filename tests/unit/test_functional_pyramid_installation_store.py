@@ -4,6 +4,7 @@ import dataclasses
 import datetime
 import json
 import pathlib
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -85,6 +86,30 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
                     retention=DEFAULT_LIFECYCLE_RETENTION,
                 )
             self.assertFalse(path.exists())
+
+    def test_unidentified_preview_format_is_not_relabelled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = functional_pyramid_installation_path(tmp)
+            store = FunctionalPyramidInstallationStore.create(
+                path, retention=DEFAULT_LIFECYCLE_RETENTION
+            )
+            store.close()
+            with sqlite3.connect(path) as connection:
+                connection.execute("DELETE FROM meta WHERE key='format_identity'")
+            for opener in (
+                FunctionalPyramidInstallationStore,
+                FunctionalPyramidInstallationStore.create,
+            ):
+                with self.assertRaisesRegex(
+                    FunctionalPyramidInstallationSchemaError, "persisted format"
+                ):
+                    opener(path, retention=DEFAULT_LIFECYCLE_RETENTION)
+            with sqlite3.connect(path) as connection:
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT value FROM meta WHERE key='format_identity'"
+                    ).fetchone()
+                )
 
     def test_explicit_setup_creates_only_installation_owned_tables(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

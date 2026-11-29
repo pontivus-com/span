@@ -15,6 +15,7 @@ from pathlib import Path as _Path
 
 from span.core import model as m
 from span.shell.sqlite_store.functional_pyramid import SCHEMA2_DDL
+from span.shell.sqlite_store.schema import FORMAT_IDENTITY, mark_format
 from span.shell.store_transition import (
     TransitionError,
     TransitionPaths,
@@ -384,6 +385,7 @@ def upgrade_repository_payloads(connection: _sqlite3.Connection) -> None:
     ):
         _replace_payloads(connection, table, "canonical_json", transform)
     connection.execute("UPDATE meta SET value='16' WHERE key='schema_version'")
+    mark_format(connection)
 
 
 def _backup(source: _Path, target: _Path) -> None:
@@ -438,6 +440,7 @@ def stage_installation_schema1(paths: TransitionPaths) -> None:
             for statement in SCHEMA2_DDL:
                 connection.execute(statement)
             connection.execute("UPDATE meta SET value='2' WHERE key='schema_version'")
+            mark_format(connection)
     finally:
         connection.close()
     verify_installation_schema1_staging(paths)
@@ -467,6 +470,17 @@ def _verify_table(
             position = columns.index(transform[0])
             values[position] = _canonical_text(_json.loads(str(values[position])))
         expected[_canonical_row(values)] += 1
+    if table == "meta":
+        marker = source.execute(
+            "SELECT value FROM meta WHERE key='format_identity'"
+        ).fetchone()
+        if marker is None:
+            values = [None] * len(columns)
+            values[columns.index("key")] = "format_identity"
+            values[columns.index("value")] = FORMAT_IDENTITY
+            expected[_canonical_row(values)] += 1
+        elif marker[0] != FORMAT_IDENTITY:
+            raise TransitionError("unrecognized source format identity")
     for row in staged_rows:
         values = list(row)
         if transform is not None:
@@ -506,7 +520,10 @@ def _verify_copy(
             raise TransitionError("migration changed retained table inventory")
         for table in sorted(original_tables):
             query = f"SELECT COUNT(*) FROM {_quoted(table)}"
-            if old.execute(query).fetchone()[0] != new.execute(query).fetchone()[0]:
+            # The explicit new format marker is verified cell-for-cell below.
+            if table != "meta" and (
+                old.execute(query).fetchone()[0] != new.execute(query).fetchone()[0]
+            ):
                 raise TransitionError(f"migration changed row count: {table}")
             _verify_table(
                 old, new, table, version=version, transform=transforms.get(table)
