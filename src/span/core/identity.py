@@ -23,6 +23,7 @@ from span.core.model.primitives import (
 )
 from span.core.model.functional_pyramid import (
     FunctionalPyramidAction,
+    FunctionalPyramidCandidateSelector,
     FunctionalPyramidId,
     FunctionalPyramidMemberIntent,
     FunctionalPyramidVersion,
@@ -111,6 +112,19 @@ def understanding_identity(identity: RecordingIdentity) -> UnderstandingId:
 def functional_pyramid_identity(request_id: RequestId) -> FunctionalPyramidId:
     """Derive the stable server-owned instance identity of one activation request."""
     return FunctionalPyramidId(f"fp:{request_id.value}")
+
+
+def functional_pyramid_candidate_coordinate(
+    request_id: RequestId, candidate: FunctionalPyramidCandidateSelector
+) -> tuple[FunctionalPyramidId, FunctionalPyramidVersion]:
+    """Derive the exact version addressed by an original participation intent."""
+    if candidate.action is FunctionalPyramidAction.ACTIVATE:
+        return functional_pyramid_identity(request_id), FunctionalPyramidVersion(1)
+    assert candidate.pyramid_id is not None and candidate.expected_version is not None
+    return (
+        candidate.pyramid_id,
+        FunctionalPyramidVersion(candidate.expected_version.value + 1),
+    )
 
 
 def challenge_identity(identity: RecordingIdentity) -> ChallengeId:

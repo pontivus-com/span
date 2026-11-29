@@ -185,7 +185,8 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "install.json"
             self.assertEqual(
-                pending_participation(path.parent, lambda _: None), (False, None)
+                pending_participation(path.parent, lambda _: None, lambda *_: ()),
+                (False, None),
             )
             member = m.FunctionalPyramidMemberIntent(
                 repository_id="repo",
@@ -239,17 +240,30 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
                 "prior_version": None,
             }
 
-            def observed(payload, retained=receipt):
+            def observed(payload, retained=receipt, historical=None):
                 path.write_text(json.dumps(payload), encoding="utf-8")
                 return pending_participation(
                     path.parent,
                     lambda key: retained if key == receipt.request_id else None,
+                    lambda *_: (
+                        (() if retained is None else retained.members)
+                        if historical is None
+                        else historical
+                    ),
                 )
 
             self.assertEqual(observed(outer), (True, None))
             self.assertEqual(observed({**outer, PENDING: pending}), (True, selector))
             self.assertEqual(
                 observed({**outer, PENDING: pending}, None), (True, selector)
+            )
+            self.assertEqual(
+                observed({**outer, PENDING: pending}, None, receipt.members),
+                (False, None),
+            )
+            self.assertEqual(
+                observed({**outer, PENDING: pending}, receipt, ()),
+                (False, None),
             )
             self.assertEqual(
                 observed(
@@ -280,7 +294,10 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
             )
             path.write_text("not JSON", encoding="utf-8")
             self.assertEqual(
-                pending_participation(path.parent, lambda _: receipt), (False, None)
+                pending_participation(
+                    path.parent, lambda _: receipt, lambda *_: receipt.members
+                ),
+                (False, None),
             )
 
     def test_installation_receipt_retention_is_not_repository_owned(self) -> None:

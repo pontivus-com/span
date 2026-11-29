@@ -956,6 +956,31 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
                 members=(other_intent,),
             )
 
+    def test_activation_cannot_reuse_expired_historical_identity(self) -> None:
+        request = m.RequestId("expired-activation")
+        intent = self._install_v3("repo-a")
+        first = self.admin_service.record(
+            request_id=request,
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(intent,),
+        )
+        assert first.pyramid_id is not None and first.version is not None
+        self.admin_service.record(
+            request_id=m.RequestId("deactivate-expired"),
+            action=m.FunctionalPyramidAction.DEACTIVATE,
+            pyramid_id=first.pyramid_id,
+            expected_version=first.version,
+        )
+        del self.state.receipts[request.value]
+        with self.assertRaisesRegex(RecordingConflict, "retained history"):
+            self.admin_service.record(
+                request_id=request,
+                action=m.FunctionalPyramidAction.ACTIVATE,
+                members=(intent,),
+            )
+        self.assertNotIn(request.value, self.state.receipts)
+        self.assertIsNone(self.state.active_pyramid_id("repo-a"))
+
     def test_revision_compare_and_set_and_deactivate(self) -> None:
         first = self.admin_service.record(
             request_id=m.RequestId("activate-revise"),

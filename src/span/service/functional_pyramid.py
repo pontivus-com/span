@@ -11,7 +11,7 @@ from span.core import functional_pyramid as _fp
 from span.core import model as m
 from span.core import support_rules as _support_rules
 from span.core.identity import (
-    functional_pyramid_identity,
+    functional_pyramid_candidate_coordinate,
     functional_pyramid_record_digest,
     payload_digest,
 )
@@ -1210,6 +1210,17 @@ class FunctionalPyramidService:
             pyramid_id=pyramid_id,
             expected_version=expected_version,
         )
+        selected_id, version = functional_pyramid_candidate_coordinate(
+            request_id, selector
+        )
+        if (
+            action is m.FunctionalPyramidAction.ACTIVATE
+            and transaction.pyramid_members(selected_id, version)
+        ):
+            raise RecordingConflict(
+                "activation identity has retained history but no receipt",
+                cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
+            )
         candidate, validated_members, _ = self._candidate(selector, transaction)
         stale = next(
             (
@@ -1239,10 +1250,7 @@ class FunctionalPyramidService:
             )
 
         old_members: tuple[m.FunctionalPyramidMemberView, ...] = ()
-        if action is m.FunctionalPyramidAction.ACTIVATE:
-            selected_id = functional_pyramid_identity(request_id)
-            version = m.FunctionalPyramidVersion(1)
-        else:
+        if action is m.FunctionalPyramidAction.REVISE:
             assert pyramid_id is not None
             assert expected_version is not None
             current = transaction.pyramid_version(pyramid_id)
@@ -1255,8 +1263,6 @@ class FunctionalPyramidService:
                     current_version=observed,
                 )
             old_members = transaction.pyramid_members(pyramid_id, current)
-            selected_id = pyramid_id
-            version = m.FunctionalPyramidVersion(expected_version.value + 1)
 
         effects = self._participation_effects(
             action=action,

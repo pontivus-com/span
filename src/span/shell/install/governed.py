@@ -61,10 +61,17 @@ def _canonical_bindings(value: object) -> tuple[m.AuthorityBinding, ...]:
 def pending_participation(
     data_dir: Path,
     receipt_for: typing.Callable[[m.RequestId], m.FunctionalPyramidReceipt | None],
+    members_for: typing.Callable[
+        [m.FunctionalPyramidId, m.FunctionalPyramidVersion],
+        tuple[m.FunctionalPyramidMemberView, ...],
+    ],
 ) -> tuple[bool, m.FunctionalPyramidReceiptSelector | None]:
     """Read the administrative handoff under the caller's installation lock."""
     from span.core import model as m
-    from span.core.identity import functional_pyramid_record_digest
+    from span.core.identity import (
+        functional_pyramid_candidate_coordinate,
+        functional_pyramid_record_digest,
+    )
 
     try:
         receipt = read_receipt(data_dir)
@@ -114,6 +121,10 @@ def pending_participation(
             return False, None
         selector = m.FunctionalPyramidReceiptSelector(m.RequestId(_string(request)))
         accepted = receipt_for(selector.request_id)
+        accepted_id, accepted_version = functional_pyramid_candidate_coordinate(
+            selector.request_id, candidate
+        )
+        historical = members_for(accepted_id, accepted_version)
         if accepted is not None:
             digest = functional_pyramid_record_digest(
                 action=candidate.action,
@@ -128,8 +139,9 @@ def pending_participation(
                 or accepted.action is not candidate.action
                 or {member.repository_id for member in accepted.members}
                 != set(repositories)
-                or accepted.pyramid_id is None
-                or accepted.version is None
+                or accepted.pyramid_id != accepted_id
+                or accepted.version != accepted_version
+                or accepted.members != historical
             ):
                 return False, None
             if (
@@ -140,7 +152,7 @@ def pending_participation(
                 and pending["accepted_version"] != accepted.version.value
             ):
                 return False, None
-        elif any(
+        elif historical or any(
             key in pending
             for key in (
                 "accepted_pyramid_id",
@@ -566,6 +578,11 @@ def _check_pending_participation(
 ) -> None:
     from span.core import model as m
 
+    from span.core.identity import (
+        functional_pyramid_candidate_coordinate,
+        functional_pyramid_record_digest,
+    )
+
     selected = {member.repository_id for member in members}
     with _state(data_dir) as state:
         raw = pending.get("request_id")
@@ -576,17 +593,50 @@ def _check_pending_participation(
         )
         expected_id = pending.get("prior_pyramid_id")
         expected_version = pending.get("prior_version")
-        if accepted is not None:
-            if accepted.pyramid_id is None or accepted.version is None:
-                raise ValueError("recovery conflict: invalid accepted participation")
-            expected_id, expected_version = (
-                accepted.pyramid_id.value,
-                accepted.version.value,
+        if raw is not None:
+            candidate = m.from_canonical(
+                m.FunctionalPyramidCandidateSelector, pending["candidate"]
             )
-            if {member.repository_id for member in accepted.members} != selected:
-                raise ValueError("recovery conflict: accepted membership differs")
-        elif raw is not None and pending.get("accepted_pyramid_id") is not None:
-            raise ValueError("recovery conflict: accepted receipt unavailable")
+            accepted_id, accepted_version = functional_pyramid_candidate_coordinate(
+                m.RequestId(_string(raw)), candidate
+            )
+            if candidate.members != members:
+                raise ValueError("recovery conflict: candidate membership differs")
+            historical = (
+                () if state is None
+                else state.pyramid_members(accepted_id, accepted_version)
+            )
+            if accepted is not None:
+                digest = functional_pyramid_record_digest(
+                    action=candidate.action,
+                    members=candidate.members,
+                    pyramid_id=candidate.pyramid_id,
+                    expected_version=candidate.expected_version,
+                    repository_id=None,
+                )
+                if (
+                    accepted.pyramid_id != accepted_id
+                    or accepted.version != accepted_version
+                    or accepted.content_digest != digest
+                    or accepted.action is not candidate.action
+                    or {member.repository_id for member in accepted.members} != selected
+                    or accepted.members != historical
+                ):
+                    raise ValueError(
+                        "recovery conflict: accepted participation differs"
+                    )
+                expected_id, expected_version = (
+                    accepted_id.value, accepted_version.value
+                )
+            elif historical or any(
+                key in pending
+                for key in (
+                    "accepted_pyramid_id",
+                    "accepted_version",
+                    "participation_result",
+                )
+            ):
+                raise ValueError("recovery conflict: accepted receipt unavailable")
         if state is None:
             if expected_id is not None:
                 raise ValueError("recovery conflict: installation state unavailable")
@@ -686,6 +736,7 @@ def establish(data_dir: Path, pending: dict[str, object]) -> None:
         m.from_canonical(m.FunctionalPyramidMemberIntent, item)
         for item in _array(pending["members"])
     )
+    _check_pending_participation(data_dir, pending, members)
     roots = _existing_roots(data_dir)
     raw = pending["candidate"]
     with open_installation_runtime(

@@ -170,7 +170,7 @@ def open_functional_pyramid_service(
                     for repository_id in repository_ids
                 ),
                 pending_participation=lambda: pending_participation(
-                    root, state.receipt
+                    root, state.receipt, state.pyramid_members
                 ),
             )
         finally:
