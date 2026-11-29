@@ -19,6 +19,7 @@ from span.ports.functional_pyramid import (
     FunctionalPyramidStatePort,
 )
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
+from span.shell.install.governed import pending_participation
 from span.shell.sqlite_ownership import store_use_ownership
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
@@ -126,35 +127,6 @@ class _InstallationAuthorityResolver:
         )
 
 
-def _pending_participation(
-    data_dir: _pathlib.Path,
-) -> tuple[bool, m.FunctionalPyramidReceiptSelector | None]:
-    """Read the current administrative owner; uncertainty retains receipts."""
-    from span.shell.install.receipt import read_receipt
-
-    try:
-        receipt = read_receipt(data_dir)
-        if receipt is None:
-            return False, None
-        pending = receipt.get("pending_governed_initialization")
-        if pending is None:
-            return True, None
-        if not isinstance(pending, dict) or "restore_intent" in pending:
-            return False, None
-        if "candidate" not in pending or "request_id" not in pending:
-            return False, None
-        candidate = pending["candidate"]
-        request = pending["request_id"]
-        if candidate is None and request is None:
-            return True, None
-        if not isinstance(request, str) or not request:
-            return False, None
-        m.from_canonical(m.FunctionalPyramidCandidateSelector, candidate)
-        return True, m.FunctionalPyramidReceiptSelector(m.RequestId(request))
-    except (OSError, ValueError, TypeError, KeyError, SystemExit):
-        return False, None
-
-
 @_contextlib.contextmanager
 def open_functional_pyramid_service(
     data_dir: str | _pathlib.Path,
@@ -197,7 +169,9 @@ def open_functional_pyramid_service(
                     (repository_id, str(root / f"{repository_id}.db"))
                     for repository_id in repository_ids
                 ),
-                pending_participation=lambda: _pending_participation(root),
+                pending_participation=lambda: pending_participation(
+                    root, state.receipt
+                ),
             )
         finally:
             state.close()

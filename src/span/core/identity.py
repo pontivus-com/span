@@ -21,7 +21,12 @@ from span.core.model.primitives import (
     SourceObservationId,
     UnderstandingId,
 )
-from span.core.model.functional_pyramid import FunctionalPyramidId
+from span.core.model.functional_pyramid import (
+    FunctionalPyramidAction,
+    FunctionalPyramidId,
+    FunctionalPyramidMemberIntent,
+    FunctionalPyramidVersion,
+)
 from span.core.model.recording import (
     RecordingIdentity,
     RecordingKey,
@@ -62,6 +67,27 @@ def record_content_digest(command: RecordCommand) -> ContentDigest:
     content.pop("identity", None)
     return payload_digest(content)
 
+
+def functional_pyramid_record_digest(
+    *,
+    action: FunctionalPyramidAction,
+    members: tuple[FunctionalPyramidMemberIntent, ...],
+    pyramid_id: FunctionalPyramidId | None,
+    expected_version: FunctionalPyramidVersion | None,
+    repository_id: str | None,
+) -> ContentDigest:
+    """Hash the exact canonical participation command at its receipt key."""
+    return payload_digest(
+        {
+            "action": action.value,
+            "members": [to_canonical(item) for item in members],
+            "pyramid_id": None if pyramid_id is None else pyramid_id.value,
+            "expected_version": (
+                None if expected_version is None else expected_version.value
+            ),
+            "repository_id": repository_id,
+        }
+    )
 
 def recording_key(identity: RecordingIdentity) -> RecordingKey:
     """Project one recording identity into its unique request key (FD-3)."""

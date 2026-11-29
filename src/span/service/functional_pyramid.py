@@ -10,7 +10,11 @@ from span.core import containment
 from span.core import functional_pyramid as _fp
 from span.core import model as m
 from span.core import support_rules as _support_rules
-from span.core.identity import functional_pyramid_identity, payload_digest
+from span.core.identity import (
+    functional_pyramid_identity,
+    functional_pyramid_record_digest,
+    payload_digest,
+)
 from span.core.recording import (
     RecordingConflict,
     RecordingValidationError,
@@ -1010,7 +1014,7 @@ class FunctionalPyramidService:
             expected_version=expected_version,
             repository_id=repository_id,
         )
-        digest = self._record_digest(
+        digest = functional_pyramid_record_digest(
             action=action,
             members=members,
             pyramid_id=pyramid_id,
@@ -1152,27 +1156,6 @@ class FunctionalPyramidService:
                 raise ValueError("exclude requires repository_id only")
             return
         raise ValueError(f"unsupported Functional Pyramid action: {action!r}")
-
-    @staticmethod
-    def _record_digest(
-        *,
-        action: m.FunctionalPyramidAction,
-        members: tuple[m.FunctionalPyramidMemberIntent, ...],
-        pyramid_id: m.FunctionalPyramidId | None,
-        expected_version: m.FunctionalPyramidVersion | None,
-        repository_id: str | None,
-    ) -> m.ContentDigest:
-        return payload_digest(
-            {
-                "action": action.value,
-                "members": [m.to_canonical(item) for item in members],
-                "pyramid_id": None if pyramid_id is None else pyramid_id.value,
-                "expected_version": (
-                    None if expected_version is None else expected_version.value
-                ),
-                "repository_id": repository_id,
-            }
-        )
 
     def _attached_paths(
         self, repository_ids: tuple[str, ...]

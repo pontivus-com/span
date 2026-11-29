@@ -1,5 +1,6 @@
 """Installation-scoped Functional Pyramid persistence tests (T07)."""
 
+import dataclasses
 import datetime
 import json
 import pathlib
@@ -8,6 +9,9 @@ import threading
 import unittest
 
 from span.core import model as m
+from span.core.identity import functional_pyramid_record_digest
+from span.shell.install.constants import INSTALL_VERSION
+from span.shell.install.governed import PENDING, pending_participation
 from span.shell.install.recovery import create_backup, restore_backup, verify_backup
 from span.core.support_rules import receipt_reap_eligible
 from span.shell.install.repository_backup import create_repository_backup
@@ -176,6 +180,108 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
                 )
             finally:
                 store.close()
+
+    def test_pending_receipt_identity_requires_valid_administrative_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "install.json"
+            self.assertEqual(
+                pending_participation(path.parent, lambda _: None), (False, None)
+            )
+            member = m.FunctionalPyramidMemberIntent(
+                repository_id="repo",
+                declaration_sources=(m.EvidenceRequest("decl.json"),),
+            )
+            candidate = m.FunctionalPyramidCandidateSelector(
+                m.FunctionalPyramidAction.ACTIVATE, (member,)
+            )
+            receipt = m.FunctionalPyramidReceipt(
+                request_id=m.RequestId("governed:original"),
+                content_digest=functional_pyramid_record_digest(
+                    action=candidate.action,
+                    members=candidate.members,
+                    pyramid_id=None,
+                    expected_version=None,
+                    repository_id=None,
+                ),
+                committed_at=NOW,
+                action=candidate.action,
+                pyramid_id=m.FunctionalPyramidId("fp:governed:original"),
+                version=m.FunctionalPyramidVersion(1),
+                members=(
+                    m.FunctionalPyramidMemberView(
+                        repository_id="repo",
+                        declaration_refs=(
+                            m.EvidenceRef(
+                                evidence_id=m.EvidenceId("decl"),
+                                repository_id="repo",
+                                source_kind=m.EvidenceSourceKind.CONFIGURATION,
+                                locator="decl.json",
+                                revision_or_fingerprint="digest",
+                            ),
+                        ),
+                    ),
+                ),
+                participation_effects=(),
+                dependency_effects=m.AcceptedDependencyEffects(()),
+            )
+            selector = m.FunctionalPyramidReceiptSelector(receipt.request_id)
+            outer = {
+                "install_version": INSTALL_VERSION,
+                "repos": [],
+                "host_registration": {},
+            }
+            pending = {
+                "repositories": {"repo": {}},
+                "members": m.to_canonical((member,)),
+                "candidate": m.to_canonical(candidate),
+                "request_id": receipt.request_id.value,
+                "prior_pyramid_id": None,
+                "prior_version": None,
+            }
+
+            def observed(payload, retained=receipt):
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                return pending_participation(
+                    path.parent,
+                    lambda key: retained if key == receipt.request_id else None,
+                )
+
+            self.assertEqual(observed(outer), (True, None))
+            self.assertEqual(observed({**outer, PENDING: pending}), (True, selector))
+            self.assertEqual(
+                observed({**outer, PENDING: pending}, None), (True, selector)
+            )
+            self.assertEqual(
+                observed(
+                    {**outer, PENDING: pending},
+                    dataclasses.replace(
+                        receipt, content_digest=m.ContentDigest("wrong")
+                    ),
+                ),
+                (False, None),
+            )
+            for malformed in (
+                None,
+                {},
+                {**pending, "members": []},
+                {**pending, "repositories": {"other": {}}},
+                {**pending, "accepted_version": 2},
+                {**pending, "request_id": None},
+                {**pending, "restore_intent": {}},
+            ):
+                self.assertEqual(
+                    observed({**outer, PENDING: malformed}), (False, None)
+                )
+            self.assertEqual(
+                observed(
+                    {**outer, PENDING: {**pending, "accepted_version": 1}}, None
+                ),
+                (False, None),
+            )
+            path.write_text("not JSON", encoding="utf-8")
+            self.assertEqual(
+                pending_participation(path.parent, lambda _: receipt), (False, None)
+            )
 
     def test_installation_receipt_retention_is_not_repository_owned(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

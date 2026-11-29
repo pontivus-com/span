@@ -58,6 +58,102 @@ def _canonical_bindings(value: object) -> tuple[m.AuthorityBinding, ...]:
     return tuple(m.from_canonical(m.AuthorityBinding, item) for item in _array(value))
 
 
+def pending_participation(
+    data_dir: Path,
+    receipt_for: typing.Callable[[m.RequestId], m.FunctionalPyramidReceipt | None],
+) -> tuple[bool, m.FunctionalPyramidReceiptSelector | None]:
+    """Read the administrative handoff under the caller's installation lock."""
+    from span.core import model as m
+    from span.core.identity import functional_pyramid_record_digest
+
+    try:
+        receipt = read_receipt(data_dir)
+        if receipt is None:
+            return False, None
+        if PENDING not in receipt:
+            return True, None
+        pending = _object(receipt[PENDING])
+        if "restore_intent" in pending:
+            return False, None
+        members = tuple(
+            m.from_canonical(m.FunctionalPyramidMemberIntent, item)
+            for item in _array(pending["members"])
+        )
+        repositories = _object(pending["repositories"])
+        if (
+            not members
+            or len(members) != len(repositories)
+            or {member.repository_id for member in members} != set(repositories)
+        ):
+            return False, None
+        raw, request = pending["candidate"], pending["request_id"]
+        prior_id, prior_version = pending["prior_pyramid_id"], pending["prior_version"]
+        if raw is None and request is None:
+            if (
+                not isinstance(prior_id, str)
+                or not prior_id
+                or type(prior_version) is not int
+                or prior_version < 1
+            ):
+                return False, None
+            return True, None
+        candidate = m.from_canonical(m.FunctionalPyramidCandidateSelector, raw)
+        candidate_id = (
+            None if candidate.pyramid_id is None else candidate.pyramid_id.value
+        )
+        candidate_version = (
+            None
+            if candidate.expected_version is None
+            else candidate.expected_version.value
+        )
+        if (
+            candidate.members != members
+            or candidate_id != prior_id
+            or candidate_version != prior_version
+        ):
+            return False, None
+        selector = m.FunctionalPyramidReceiptSelector(m.RequestId(_string(request)))
+        accepted = receipt_for(selector.request_id)
+        if accepted is not None:
+            digest = functional_pyramid_record_digest(
+                action=candidate.action,
+                members=candidate.members,
+                pyramid_id=candidate.pyramid_id,
+                expected_version=candidate.expected_version,
+                repository_id=None,
+            )
+            if (
+                accepted.request_id != selector.request_id
+                or accepted.content_digest != digest
+                or accepted.action is not candidate.action
+                or {member.repository_id for member in accepted.members}
+                != set(repositories)
+                or accepted.pyramid_id is None
+                or accepted.version is None
+            ):
+                return False, None
+            if (
+                "accepted_pyramid_id" in pending
+                and pending["accepted_pyramid_id"] != accepted.pyramid_id.value
+            ) or (
+                "accepted_version" in pending
+                and pending["accepted_version"] != accepted.version.value
+            ):
+                return False, None
+        elif any(
+            key in pending
+            for key in (
+                "accepted_pyramid_id",
+                "accepted_version",
+                "participation_result",
+            )
+        ):
+            return False, None
+        return True, selector
+    except (OSError, ValueError, TypeError, KeyError, SystemExit):
+        return False, None
+
+
 def _existing_roots(
     data_dir: Path, pending: dict[str, object] | None = None
 ) -> dict[str, str]:
