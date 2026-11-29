@@ -124,12 +124,18 @@ No persisted shape or public result schema changed. This is exact-commit
 verification, not closure of PUB-02. The failure-before ownership finding
 is source inspection, not a separately executed pre-change test.
 
-The following increment extends pure audit and actual canonical wire/schema
-coverage for mixed loss, retained derivation, separate maturity and live
-qualification, historical withdrawal and exclusion of private identifiers.
-Its exact-head verification remains separate. Full PUB-02 remains OPEN for
-the applicable consumer-boundary evidence and shared result-delivery
-integration under plan §4; no later PUB task is advanced in this increment.
+Commit `90e28833f7873d4f7d454c2c10e2202acdb2ee5b` passed
+[CI 46230280606](https://github.com/pontivus-com/span/actions/runs/46230280606):
+1048 tests, 246 subtests, 15 plugin tests; 86% coverage, zero typing
+errors, build, diff hygiene and Ruff/Black green. The pure audit and
+canonical wire/schema coverage exercises mixed loss, retained derivation,
+separate maturity and live qualification, historical withdrawal and
+exclusion of private identifiers. The next increment checks exact stored
+membership and real MCP stdio equivalence of historical withdrawals,
+verification receipts after source drift, and targeted challenge history.
+Its exact-head GitHub Actions evidence remains pending. PUB-02's own
+projection gate is distinct from PUB-04's shared bounded delivery gate;
+actual adopter/native-host evidence remains a release obligation.
 
 ### PUB-03 pure retention decisions and persisted-format gate
 

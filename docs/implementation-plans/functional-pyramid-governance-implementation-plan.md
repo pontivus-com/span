@@ -700,7 +700,7 @@ Heading retains inbound historical links; the following is the sole current exec
 | S-INIT/S-PUBLIC | provider-free runtime and isolated retirement verified at `0f3096c1`; canonical receipt conversion and dependent integration held at §4 prerequisites | provider slice green; remaining OPEN |
 | S-FIELD-01–03,05–07 | candidate increments; audit/fix only demonstrated gaps | OPEN exact candidate |
 | PUB-01 | owner-confirmed baseline | historical accepted |
-| PUB-02 | sole active implementation task; pure support-basis owner and exact observation projection verified at `c350ad7a`; mixed-loss/audit wire tests added in next increment; consumer confirmation and shared delivery integration still required | pure projection CI green; full task OPEN |
+| PUB-02 | active; pure support-basis ownership and exact mixed-loss/audit wire equivalence verified at `90e28833`; exact store membership and historical stdio equivalence probes in next increment | task-local closure pending exact-head CI; bounded delivery remains PUB-04 |
 | PUB-03 | pure FD-43 decision verified at `41ec4422`; transaction-bound integration gated | pure retention slice green; remaining OPEN |
 | PUB-07A | source-side audit confirms non-equivalent 16/2 manifest/admission shapes; actual preview/archive custody and exact owner-authorized transition required | HOLD pending decision |
 | PUB-04 | proven orphan cleanup verified at `0f3096c1`; shared delivery requires exact consumer and persistence prerequisites | orphan slice green; remaining OPEN |
@@ -719,16 +719,26 @@ for unrelated operational audit evidence before starting independently
 specified refactoring. Equally, do not interpret implementation readiness as
 evidence that any code, installed artifact or release has passed acceptance.
 
-**Owner-directed serial execution (2026-11-29).** Complete the active PUB
-task against its existing acceptance gate before advancing to another task.
-Commit coherent, signed-off increments to the canonical release branch and
-verify their exact heads; a green increment is not task closure. Do not
-start independent slices of other PUB tasks merely because they are ready.
-If the active task cannot be closed because its existing prerequisite or
-mutually dependent integration lies in a later task, identify that exact
-dependency and obtain an explicit owner disposition on the execution
-sequence before advancing. This execution discipline does not alter the
-governing design, the dependency order below or any acceptance gate.
+**Owner-directed serial execution and GitHub Actions (2026-11-29).**
+Use the connected GitHub repository and its existing GitHub Actions CI
+as the execution and verification environment for this campaign. Commit
+coherent, signed-off increments directly to the canonical release branch;
+use the push-triggered workflow to run the existing full test, build,
+format, lint, typing and installed-stdio gates and inspect exact-head
+job results and failure diagnostics. Do not require a local checkout,
+Codex execution or a separate approval for each routine commit. Do not
+alter CI to weaken a gate. Close each task's specified implementation and
+task-local acceptance criteria before moving to the next, in the
+dependency order below. A green isolated increment is not closure.
+Do not count later-task integration as an extra prerequisite for earlier
+task-local closure: PUB-02 owns exact canonical projections and wire
+equivalence; PUB-04 owns shared bounded delivery. Where the actual
+implementation requires a mutually dependent persisted cutover, execute
+that coherent cutover under PUB-07A with its existing TD §14 gate rather
+than create a temporary implementation. Record the distinction between
+task-local completion and cross-task/release acceptance in this ledger.
+Use isolated CI fixtures for operational tests; actual adopter custody
+and native-host release evidence remain separately required.
 
 | Work | Authorization / prerequisite |
 | --- | --- |

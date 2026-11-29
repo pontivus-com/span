@@ -1371,7 +1371,8 @@ class LifecycleStore:
     def get_version_conclusions(
         self, understanding_id: str, version: int
     ) -> tuple[m.ConclusionRevision, ...]:
-        """Return only the conclusion revisions in one exact version."""
+        """Return exact canonical version membership or report unavailable data."""
+        selected = self.get_version(understanding_id, version)
         rows = self._connection.execute(
             "SELECT c.canonical_json FROM understanding_membership m"
             " JOIN conclusions c"
@@ -1382,10 +1383,21 @@ class LifecycleStore:
             " ORDER BY m.conclusion_id",
             (understanding_id, version),
         ).fetchall()
-        return tuple(
+        revisions = tuple(
             m.from_canonical(m.ConclusionRevision, _json.loads(row["canonical_json"]))
             for row in rows
         )
+        by_ref = {
+            m.ConclusionRevisionRef(
+                revision.understanding_id, revision.conclusion_id, revision.revision
+            ): revision
+            for revision in revisions
+        }
+        if len(revisions) != len(selected.conclusions) or set(by_ref) != set(
+            selected.conclusions
+        ):
+            raise LifecycleStoreDataError("exact understanding membership is unavailable")
+        return tuple(by_ref[ref] for ref in selected.conclusions)
 
     def has_conclusion_revision(
         self, understanding_id: str, conclusion_id: str, revision: int

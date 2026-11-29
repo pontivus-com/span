@@ -275,6 +275,28 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(snapshot["$type"], "RetrievedUnderstanding")
             self.assertIn("The explanation is retracted.", str(snapshot))
+            withdrawn = snapshot["conclusions"][0]
+            self.assertEqual(withdrawn["content"]["$type"], "WithdrawnAuditContent")
+            self.assertNotIn("qualification", withdrawn["content"])
+            self.assertNotIn("maturity", withdrawn["content"])
+            original = await self._call(
+                session,
+                "ask",
+                {
+                    "selector": {
+                        "$type": "UnderstandingSnapshotSelector",
+                        "repository_id": REPOSITORY_ID,
+                        "understanding_id": uid,
+                        "version": 1,
+                    }
+                },
+            )
+            self.assertEqual(original["conclusions"][0]["ref"]["revision"]["value"], 1)
+            self.assertEqual(
+                original["conclusions"][0]["content"]["statement"],
+                "The app emits line1.",
+            )
+            self.assertEqual(original["curations"], [])
 
         await self._session(journey)
 
@@ -557,7 +579,13 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                 },
             )
             self.assertEqual(recorded["$type"], "VerificationRecorded")
-            return await self._call(
+            selector = {
+                "$type": "ReceiptRetrievalSelector",
+                "repository_id": REPOSITORY_ID,
+                "request_id": "verify-1",
+            }
+            receipt = await self._call(session, "ask", {"selector": selector})
+            answer = await self._call(
                 session,
                 "ask",
                 {
@@ -565,6 +593,19 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                     "surface": {"kind": "FILE", "locator": "src/app.py"},
                 },
             )
+            self.assertEqual(receipt["$type"], "RetrievedReceipt")
+            run = receipt["accepted_effect"]["verification_runs"][0]
+            live = answer["verification"][0]
+            self.assertEqual(run["facts"], live["facts"])
+            self.assertEqual(run["observations"], live["observations"])
+            self.assertEqual(
+                run["environment_limitations"], live["environment_limitations"]
+            )
+            self.assertIsNone(run["qualification"])
+            _write(self.repo, "src/app.py", "changed\n")
+            after = await self._call(session, "ask", {"selector": selector})
+            self.assertEqual(after, receipt)
+            return answer
 
         answer = await self._session(journey)
         self.assertEqual(answer["$type"], "Answer")
@@ -1191,6 +1232,39 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                     ],
                 },
             )
+            historical = await self._call(
+                session,
+                "ask",
+                {
+                    "selector": {
+                        "$type": "UnderstandingSnapshotSelector",
+                        "repository_id": REPOSITORY_ID,
+                        "understanding_id": understanding_id,
+                        "version": 1,
+                    }
+                },
+            )
+            self.assertEqual(historical["$type"], "RetrievedUnderstanding")
+            self.assertEqual(len(historical["challenges"]), 1)
+            self.assertEqual(
+                historical["challenges"][0]["facts"]["state"], "UNRESOLVED"
+            )
+            self.assertEqual(
+                historical["challenges"][0]["facts"]["target_version"]["value"], 1
+            )
+            current = await self._call(
+                session,
+                "ask",
+                {
+                    "selector": {
+                        "$type": "UnderstandingSnapshotSelector",
+                        "repository_id": REPOSITORY_ID,
+                        "understanding_id": understanding_id,
+                        "version": 2,
+                    }
+                },
+            )
+            self.assertEqual(current["challenges"], [])
             return {
                 "challenge_id": challenge_id,
                 "challenge_revision": challenge_revision,
