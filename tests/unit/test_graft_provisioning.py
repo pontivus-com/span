@@ -217,7 +217,7 @@ class ProvisioningLifecycleTest(unittest.TestCase):
         source = inspect.getsource(hooks)
         self.assertNotIn("ensure_current", source)
 
-    def test_failed_binary_is_actionable_setup_failure(self):
+    def test_setup_does_not_require_a_structural_binary(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = pathlib.Path(tmp) / "repo"
             repo.mkdir()
@@ -225,20 +225,21 @@ class ProvisioningLifecycleTest(unittest.TestCase):
             data = pathlib.Path(tmp) / "data"
             from span.shell.context import provision_repository_runtime
 
-            # An explicit override outranks PATH lookup, so the
-            # no-indexer path is only reachable with the override absent.
-            with mock.patch.dict(g._os.environ):
-                g._os.environ.pop(g.INDEXER_BINARY_ENV_VAR, None)
-                with mock.patch.object(g._shutil, "which", return_value=None):
-                    with self.assertRaises(ValueError) as ctx:
-                        provision_repository_runtime(
-                            data,
-                            m.InitializeRepositoryRequest(
-                                repository_locator=str(repo),
-                                authority_seeds=(),
-                            ),
-                        )
-            self.assertIn("unavailable", str(ctx.exception).lower())
+            with mock.patch.object(
+                g, "resolve_indexer_binary", side_effect=AssertionError("provider")
+            ):
+                runtime, result = provision_repository_runtime(
+                    data,
+                    m.InitializeRepositoryRequest(
+                        repository_locator=str(repo), authority_seeds=()
+                    ),
+                )
+            try:
+                self.assertTrue(result.store_ready)
+                self.assertEqual(result.canonical_root, str(repo.resolve()))
+                self.assertFalse((data / "structural").exists())
+            finally:
+                runtime.store.close()
 
     def test_malformed_output_is_unavailable_not_empty(self):
         with tempfile.TemporaryDirectory() as tmp:

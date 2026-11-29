@@ -50,7 +50,16 @@ verified legacy pointer preimages remain recoverable under the original
 pending intent. Existing provider ownership evidence is retained for the
 separately governed retirement. No actual adopter artifacts are touched;
 S-DOC-01 and all outstanding implementation and release gates remain open.
-This increment requires its own exact-head CI; no result is inferred.
+Exact correction commit `c62d9e45c03c8130eeedf414639de20ca09902e0`
+ran [CI 46219890594](https://github.com/pontivus-com/span/actions/runs/46219890594).
+Build, diff hygiene, lint/format and zero-error typing passed; pytest:
+1076 passed, 1 failed, 255 subtests passed (no skips). Both installed
+failure-before subtests now pass. The sole failure is the superseded
+`test_failed_binary_is_actionable_setup_failure` expectation that
+missing Graft must reject setup. F6/P2 and TD §§9.2/17.2 instead require
+provider-independent setup. Replace that test with an explicit forbidden
+provider-resolution probe, retaining canonical root and store assertions.
+Plugin notices and coverage upload were skipped; full gate still open.
 
 ### Current public-boundary implementation candidate (2026-11-28)
 
