@@ -15,6 +15,8 @@ from span.shell.install.constants import INSTALL_VERSION
 from span.shell.install.governed import PENDING, pending_participation
 from span.shell.install.recovery import create_backup, restore_backup, verify_backup
 from span.core.support_rules import receipt_reap_eligible
+from span.service.continuation import ContinuationService
+from span.service.bounds import encoded_size
 from span.shell.install.repository_backup import create_repository_backup
 from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
 from span.shell.readiness import probe_functional_pyramid_installation_store
@@ -143,6 +145,60 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
             readiness = probe_functional_pyramid_installation_store(tmp)
             self.assertTrue(readiness["ready"])
             self.assertEqual(readiness["schema_version"], 2)
+
+    def test_completed_change_continues_pinned_membership_after_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "installation.db"
+            retention = DEFAULT_LIFECYCLE_RETENTION
+            state = FunctionalPyramidInstallationStore.create(path, retention=retention)
+            surface = m.SurfaceKey("repo", m.SurfaceKind.FILE, "src/a.py")
+            refs = tuple(
+                m.ConclusionRevisionRef(
+                    m.UnderstandingId("u"),
+                    m.ConclusionId(f"c-{index}"),
+                    m.ConclusionRevisionNumber(1),
+                )
+                for index in range(12)
+            )
+            reasons = (m.ChangeReason.DIRECT,)
+            dispositions = tuple(
+                m.EffectDisposition(
+                    ref, reasons, m.EffectDispositionState.UNAVAILABLE,
+                    "Unavailable retained evidence " + "detail " * 30,
+                    "Restore the retained evidence",
+                )
+                for ref in refs
+            )
+            result = m.Changed(
+                surfaces=(m.ChangedSurface(surface, reasons, dispositions),)
+            )
+            delivery = ContinuationService(state, lambda: NOW)
+            limit = encoded_size(result) // 2
+            first = delivery.initial_completed(result, limit)
+            assert isinstance(first, m.Changed) and first.continuation is not None
+            delivered = [item.ref for item in first.surfaces[0].conclusions]
+            token = first.continuation
+            state.close()
+            state = FunctionalPyramidInstallationStore(path, retention=retention)
+            try:
+                delivery = ContinuationService(state, lambda: NOW)
+                while token is not None:
+                    selection, position = delivery.load(token)
+                    assert isinstance(selection.binding, m.CompletedChangeBinding)
+                    self.assertEqual(selection.binding.refs, refs)
+                    page = delivery.resume_effect((selection, position), result, limit)
+                    assert isinstance(page, m.ResultPage)
+                    self.assertLessEqual(encoded_size(page), limit)
+                    part = page.parts[0]
+                    assert isinstance(part, m.AffectedConclusionsPart)
+                    delivered.extend(item.ref for item in part.items)
+                    token = page.continuation
+                self.assertEqual(tuple(delivered), refs)
+                with state.transaction() as transaction:
+                    self.assertEqual(len(transaction.retained_completed_selections()), 1)
+                    self.assertEqual(transaction.reap_approved(NOW, ()), 0)
+            finally:
+                state.close()
 
     def test_bound_delivery_cursor_survives_reopen_and_reuses_position(self) -> None:
         selection = m.DeliverySelection(

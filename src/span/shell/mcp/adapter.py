@@ -81,6 +81,9 @@ class McpAdapter:
         ]
         | None
     ) = None
+    resume_accepted: _Callable[
+        [tuple[m.DeliverySelection, m.DeliveryPosition]], m.AskResult
+    ] | None = None
     policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY
 
     def register(self, repository_id: str, context: ServiceContext) -> None:
@@ -139,6 +142,14 @@ class McpAdapter:
         bound = self.functional_pyramid.continuation_service().load(cursor_id)
         selection, position = bound
         binding = selection.binding
+        if isinstance(binding, m.AcceptedWriteBinding) and isinstance(
+            binding.selector, m.ReceiptRetrievalSelector
+        ):
+            if self.resume_accepted is None:
+                raise RecordingValidationError.continuation_invalid(
+                    "accepted delivery owner is unavailable"
+                )
+            return self.resume_accepted(bound)
         if isinstance(binding, m.OrdinaryReadBinding):
             repository_id = binding.repository_id
             if repository_id not in self.registered_repository_ids():

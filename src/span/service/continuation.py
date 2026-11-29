@@ -13,7 +13,8 @@ import typing as _typing
 
 from span.core import model as m
 from span.core.paging import largest_fitting_prefix
-from span.core.recording import RecordingValidationError
+from span.core.identity import payload_digest
+from span.core.recording import RecordingValidationError, acceptance_envelope
 from span.core.rejection import RejectionCauseKind
 from span.ports.functional_pyramid import (
     FunctionalPyramidStatePort,
@@ -107,7 +108,11 @@ def _omission(selection: m.DeliverySelection, delivered: int) -> tuple[str, ...]
     return (f"{position.collection.value}: {remaining} remaining selected items",)
 
 
-def _recovery(binding: m.ReadBinding) -> str:
+def _recovery(binding: m.SelectionBinding) -> str:
+    if isinstance(binding, m.CompletedChangeBinding):
+        return "Retry the existing continuation when the named blocker is resolved"
+    if isinstance(binding, m.AcceptedWriteBinding):
+        return "Retrieve the accepted receipt or retry the existing continuation"
     if isinstance(binding, m.OrdinaryReadBinding):
         return "Repeat the original ask selection with no continuation"
     selector = binding.selector
@@ -366,7 +371,10 @@ class ContinuationService:
             ),
         )
         stale = (
-            self._clock() >= selection.expires_at
+            (
+                not isinstance(selection.binding, (m.AcceptedWriteBinding, m.CompletedChangeBinding))
+                and self._clock() >= selection.expires_at
+            )
             or position.state_fingerprint != selection.state_fingerprint
         )
         if selector is not None:
@@ -485,6 +493,104 @@ class ContinuationService:
         unavailable = _unavailable(selection, delivered)
         return m.Unavailable("ask", unavailable.failure, unavailable.recovery)
 
+    def initial_accepted(
+        self, result: _ordinary.AcceptedResult, limit: int
+    ) -> _ordinary.AcceptedResult | m.AcceptedDetailUnavailable:
+        if encoded_size(result) <= limit:
+            return result
+        try:
+            parts = _ordinary.effect_collections(result)
+            binding = m.AcceptedWriteBinding(
+                result.receipt_selector, _ordinary.effect_kind(result),
+                tuple(_ordinary.delivery_range(part) for part in parts),
+            )
+            fitted = self._initial_effect(result, binding, limit)
+            if isinstance(fitted, (m.UnderstandingRecorded, m.FunctionalPyramidRecorded, m.Challenged)):
+                return fitted
+        except (OSError, ValueError, TypeError, LookupError):
+            pass
+        return acceptance_envelope(result.receipt_selector, result.committed_at)
+
+    def initial_completed(
+        self, result: m.Changed, limit: int
+    ) -> m.Changed | m.Unavailable:
+        if encoded_size(result) <= limit:
+            return result
+        binding = _ordinary.completed_binding(result)
+        fitted = self._initial_effect(result, binding, limit)
+        if isinstance(fitted, m.Changed):
+            return fitted
+        return m.Unavailable(
+            "reconsider", "completed change cannot fit its minimum delivery envelope",
+            "retry the original changed-scope operation with a deliverable response budget",
+        )
+
+    def _initial_effect(
+        self, result: _ordinary.EffectResult,
+        binding: m.AcceptedWriteBinding | m.CompletedChangeBinding, limit: int,
+    ) -> _ordinary.EffectResult | None:
+        now = self._clock()
+        selection = m.DeliverySelection(
+            server_selection_id(), now,
+            now + self._state.retention.replay_retention,
+            payload_digest(binding), binding,
+        )
+        maximum = _total(selection) - 1
+        if maximum < 1:
+            return None
+        cursor_id = server_cursor_id()
+
+        def candidate(count: int) -> _ordinary.EffectResult:
+            return _ordinary.effect_prefix(
+                result, count, selection.selection_id, cursor_id,
+                _omission(selection, count),
+            )
+
+        offset = largest_fitting_prefix(
+            maximum - 1, lambda n: encoded_size(candidate(n + 1)) <= limit
+        )
+        if offset is None:
+            return None
+        count = offset + 1
+        position = m.delivery_position(selection, count)
+        assert position is not None
+        fitted = candidate(count)
+        with self._transaction() as transaction:
+            transaction.write_delivery_selection(selection)
+            issued = transaction.issue_delivery_cursor(
+                selection.selection_id, position, cursor_id
+            )
+        return _dataclasses.replace(fitted, continuation=issued)
+
+    def resume_effect(
+        self, bound: _BoundCursor, result: _ordinary.EffectResult, limit: int
+    ) -> m.ResultPage | m.Unavailable:
+        selection, position = bound
+        binding = selection.binding
+        parts = _ordinary.effect_collections(result)
+        kind = _ordinary.effect_kind(result)
+        if isinstance(binding, m.AcceptedWriteBinding):
+            valid = (
+                not isinstance(result, m.Changed)
+                and result.receipt_selector == binding.selector
+                and kind is binding.result_kind
+            )
+        else:
+            valid = isinstance(binding, m.CompletedChangeBinding) and isinstance(result, m.Changed)
+        if not valid or not isinstance(binding, (m.AcceptedWriteBinding, m.CompletedChangeBinding)):
+            raise self.stale(selection)
+        if tuple(_ordinary.delivery_range(part) for part in parts) != binding.ranges:
+            raise self.stale(selection)
+        contexts = () if isinstance(result, m.Challenged) else result.reestablishment_contexts
+        page = self._fit_page(
+            bound, kind, lambda n: _ordinary.part_at(parts, position, n),
+            limit, contexts=contexts,
+        )
+        if page is None:
+            delivered, _ = m.delivery_offset(selection, position)
+            return self._ordinary_unavailable(selection, delivered)
+        return page
+
     def issue_at(
         self, selection: m.DeliverySelection, position: m.DeliveryPosition
     ) -> str:
@@ -575,6 +681,8 @@ class ContinuationService:
         result_kind: m.ResultKind,
         part: _typing.Callable[[int], m.ResultPart],
         limit: int,
+        *,
+        contexts: tuple[m.InvestigationContextRef, ...] = (),
     ) -> m.ResultPage | None:
         """One exact encoded-size and position fitter for bound results."""
         selection, position = bound
@@ -586,10 +694,12 @@ class ContinuationService:
 
         def build(count: int) -> m.ResultPage:
             omitted = _omission(selection, delivered + count)
+            selected = part(count)
             return m.ResultPage(
                 selection_id=selection.selection_id,
                 result_kind=result_kind,
-                parts=(part(count),),
+                parts=(selected,),
+                reestablishment_contexts=_ordinary.page_contexts(selected, contexts),
                 continuation=cursor_id if omitted else None,
                 omitted=omitted,
                 truncated=bool(omitted),

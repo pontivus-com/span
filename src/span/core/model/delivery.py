@@ -11,6 +11,9 @@ import enum as _enum
 from dataclasses import dataclass as _dataclass
 
 from span.core.model.answers import ResultKind
+from span.core.model.investigation import InvestigationContextRef
+from span.core.model.surfaces import AcceptedDependencyEffect, ChangeReason, SurfaceKey
+from span.core.model.understanding import ReceiptRetrievalSelector
 from span.core.model.commands import AskRequest
 from span.core.model.functional_pyramid import (
     FunctionalPyramidCandidateSelector,
@@ -22,6 +25,8 @@ from span.core.model.functional_pyramid import (
     FunctionalPyramidVersion,
 )
 from span.core.model.primitives import (
+    ChallengeId,
+    ConclusionRevisionRef,
     ContentDigest,
     VerificationRunId,
     _require_non_empty,
@@ -41,6 +46,13 @@ class DeliveryCollection(_enum.Enum):
     ACCEPTED_DEPENDENCY_EFFECTS = "accepted_dependency_effects"
     DEPENDENT_EFFECT_REFS = "dependent_effect_refs"
     VERIFICATION_HISTORY = "verification_history"
+    RECORDED_REVISION_EFFECTS = "recorded_revision_effects"
+    ACCEPTED_CHALLENGE_DISPOSITIONS = "accepted_challenge_dispositions"
+    AFFECTED_SURFACES = "affected_surfaces"
+    AFFECTED_CONCLUSIONS = "affected_conclusions"
+    PRIOR_CONCLUSIONS = "prior_conclusions"
+    CHALLENGE_TARGETS = "challenge_targets"
+    CHALLENGE_EVIDENCE = "challenge_evidence"
     CONCLUSIONS = "conclusions"
     GROUPS = "groups"
     GROUP_CONCLUSIONS = "group_conclusions"
@@ -143,15 +155,23 @@ class DeliveryRange:
     collection: DeliveryCollection
     start: int
     count: int
-    parent: str | None = None
+    parent: str | SurfaceKey | ChallengeId | None = None
 
     def __post_init__(self) -> None:
         _require_non_negative_int("range start", self.start)
         if self.count <= 0:
             raise ValueError("delivery range must advance")
-        if (self.collection is DeliveryCollection.GROUP_CONCLUSIONS) != (
-            self.parent is not None
+        if self.collection is DeliveryCollection.GROUP_CONCLUSIONS:
+            valid = isinstance(self.parent, str) and bool(self.parent)
+        elif self.collection is DeliveryCollection.AFFECTED_CONCLUSIONS:
+            valid = isinstance(self.parent, SurfaceKey)
+        elif self.collection in (
+            DeliveryCollection.CHALLENGE_TARGETS, DeliveryCollection.CHALLENGE_EVIDENCE
         ):
+            valid = isinstance(self.parent, ChallengeId)
+        else:
+            valid = self.parent is None
+        if not valid:
             raise ValueError("delivery range has the wrong parent")
 
 
@@ -190,14 +210,79 @@ ReadBinding = GovernanceReadBinding | OrdinaryReadBinding
 
 
 @_dataclass(frozen=True)
+class AcceptedWriteBinding:
+    """An accepted receipt identity and its stable public collection positions."""
+
+    selector: ReceiptRetrievalSelector | FunctionalPyramidReceiptSelector
+    result_kind: ResultKind
+    ranges: tuple[DeliveryRange, ...]
+
+    def __post_init__(self) -> None:
+        if isinstance(self.selector, FunctionalPyramidReceiptSelector):
+            valid = self.result_kind is ResultKind.FUNCTIONAL_PYRAMID_RECORDED
+        else:
+            valid = self.result_kind in (
+                ResultKind.UNDERSTANDING_RECORDED, ResultKind.CHALLENGED
+            )
+        if not valid:
+            raise ValueError("accepted selection does not match its receipt kind")
+
+
+@_dataclass(frozen=True)
+class ChangedSurfaceSelection:
+    """Immutable considered surface and exact per-revision cause coordinates."""
+
+    surface: SurfaceKey
+    reasons: tuple[ChangeReason, ...]
+    effects: tuple[AcceptedDependencyEffect, ...]
+
+    def __post_init__(self) -> None:
+        if not self.reasons or any(item.surface != self.surface for item in self.effects):
+            raise ValueError("completed change must preserve its exact owner and causes")
+        if len({item.ref for item in self.effects}) != len(self.effects):
+            raise ValueError("completed change has duplicate revision coordinates")
+
+
+@_dataclass(frozen=True)
+class CompletedChangeBinding:
+    """Completed traversal membership; no copied qualification or statement."""
+
+    surfaces: tuple[ChangedSurfaceSelection, ...]
+    contexts: tuple[InvestigationContextRef, ...]
+
+    def __post_init__(self) -> None:
+        if len({item.surface for item in self.surfaces}) != len(self.surfaces):
+            raise ValueError("completed change has duplicate surfaces")
+
+    @property
+    def ranges(self) -> tuple[DeliveryRange, ...]:
+        result: list[DeliveryRange] = []
+        for index, surface in enumerate(self.surfaces):
+            result.append(DeliveryRange(DeliveryCollection.AFFECTED_SURFACES, index, 1))
+            if len(surface.effects) > 1:
+                result.append(DeliveryRange(
+                    DeliveryCollection.AFFECTED_CONCLUSIONS, 1,
+                    len(surface.effects) - 1, surface.surface,
+                ))
+        return tuple(result)
+
+    @property
+    def refs(self) -> tuple[ConclusionRevisionRef, ...]:
+        return tuple(effect.ref for surface in self.surfaces for effect in surface.effects)
+
+
+SelectionBinding = ReadBinding | AcceptedWriteBinding | CompletedChangeBinding
+
+
+@_dataclass(frozen=True)
 class DeliverySelection:
-    """One pure-read selection, bound to exact evaluated coordinates and lifetime."""
+    """One typed selection, bound to evaluated or immutable coordinates."""
 
     selection_id: str
     created_at: _datetime.datetime
     expires_at: _datetime.datetime
     state_fingerprint: ContentDigest
-    binding: ReadBinding
+    binding: SelectionBinding
 
     def __post_init__(self) -> None:
         _require_non_empty("selection_id", self.selection_id)
@@ -216,17 +301,17 @@ class DeliveryPosition:
     collection: DeliveryCollection
     offset: int
     state_fingerprint: ContentDigest
-    parent: str | None = None
+    parent: str | SurfaceKey | ChallengeId | None = None
 
     def __post_init__(self) -> None:
         _require_non_negative_int("delivery offset", self.offset)
 
 
 def delivery_extents(
-    binding: ReadBinding,
+    binding: SelectionBinding,
 ) -> tuple[tuple[DeliveryCollection, int], ...]:
     """The exact ordered collections, with ordinal coordinates for findings."""
-    if isinstance(binding, OrdinaryReadBinding):
+    if isinstance(binding, (OrdinaryReadBinding, AcceptedWriteBinding, CompletedChangeBinding)):
         return tuple((item.collection, item.count) for item in binding.ranges)
     if isinstance(binding, DirectoryReadBinding):
         return (
@@ -264,8 +349,8 @@ def delivery_extents(
     )
 
 
-def _delivery_ranges(binding: ReadBinding) -> tuple[DeliveryRange, ...]:
-    if isinstance(binding, OrdinaryReadBinding):
+def _delivery_ranges(binding: SelectionBinding) -> tuple[DeliveryRange, ...]:
+    if isinstance(binding, (OrdinaryReadBinding, AcceptedWriteBinding, CompletedChangeBinding)):
         return binding.ranges
     return tuple(
         DeliveryRange(collection, 0, count)

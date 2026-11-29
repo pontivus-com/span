@@ -12,9 +12,10 @@ import typing as _typing
 from dataclasses import dataclass as _dataclass
 
 from span.core.model.claims import AssertionNature
-from span.core.model.effects import ChangedSurface
+from span.core.model.effects import ChangedConclusion, ChangedSurface, EffectDisposition
 from span.core.model.outcomes import (
     UnderstandingRecorded,
+    RecordedRevisionEffect,
     VerificationRecorded,
 )
 from span.core.model.functional_pyramid import (
@@ -39,6 +40,7 @@ from span.core.model.investigation import (
     InvestigationContextRef,
 )
 from span.core.model.primitives import (
+    ChallengeId,
     ConclusionRevisionRef,
     EvidenceRef,
     EvidenceScope,
@@ -61,6 +63,7 @@ from span.core.model.surfaces import (
     SurfaceStatusSummary,
 )
 from span.core.model.understanding import (
+    AcceptedChallengeDisposition,
     AuditConclusion,
     ChallengeView,
     CurationDisposition,
@@ -309,8 +312,15 @@ class FunctionalPyramidRecorded:
     participation_effects: tuple[FunctionalPyramidParticipationEffect, ...]
     dependent_effects: tuple[ChangedSurface, ...] = ()
     reestablishment_contexts: tuple[InvestigationContextRef, ...] = ()
+    selection_id: str | None = None
+    continuation: str | None = None
+    omitted: tuple[str, ...] = ()
+    truncated: bool = False
 
     def __post_init__(self) -> None:
+        _validate_enclosing_delivery(
+            self.selection_id, self.continuation, self.omitted, self.truncated
+        )
         if self.committed_at.tzinfo is None or self.committed_at.utcoffset() is None:
             raise ValueError("FunctionalPyramidRecorded.committed_at must be aware")
         repositories = tuple(
@@ -333,10 +343,15 @@ class Changed:
     reestablishment_contexts: tuple[InvestigationContextRef, ...] = ()
     surfaces: tuple[ChangedSurface, ...] = ()
     unaffected: tuple[SurfaceKey, ...] = ()
+    selection_id: str | None = None
+    continuation: str | None = None
     omitted: tuple[str, ...] = ()
     truncated: bool = False
 
     def __post_init__(self) -> None:
+        _validate_enclosing_delivery(
+            self.selection_id, self.continuation, self.omitted, self.truncated
+        )
         if self.truncated and self.unaffected:
             raise ValueError("a truncated walk cannot report surfaces as unaffected")
         repositories = tuple(
@@ -362,13 +377,20 @@ class Challenged:
     challenge: ChallengeView
     context: InvestigationContextRef
     prior_conclusions: tuple[AuditConclusion, ...]
+    selection_id: str | None = None
+    continuation: str | None = None
+    omitted: tuple[str, ...] = ()
+    truncated: bool = False
 
     def __post_init__(self) -> None:
         if self.committed_at.tzinfo is None or self.committed_at.utcoffset() is None:
             raise ValueError("challenge commitment timestamp must be aware")
-        if tuple(item.ref for item in self.prior_conclusions) != (
-            self.challenge.target_conclusions
-        ):
+        _validate_enclosing_delivery(
+            self.selection_id, self.continuation, self.omitted, self.truncated
+        )
+        if not self.truncated and tuple(
+            item.ref for item in self.prior_conclusions
+        ) != self.challenge.target_conclusions:
             raise ValueError("challenge prior conclusions must match exact targets")
 
 
@@ -713,7 +735,87 @@ class AmbiguousCandidatesPart:
         _validate_part(self.start, self.total, len(self.items))
 
 
+@_dataclass(frozen=True)
+class RecordedRevisionEffectsPart:
+    start: int
+    total: int
+    items: tuple[RecordedRevisionEffect, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AcceptedChallengeDispositionsPart:
+    start: int
+    total: int
+    items: tuple[AcceptedChallengeDisposition, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AffectedSurfacesPart:
+    start: int
+    total: int
+    items: tuple[ChangedSurface, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AffectedConclusionsPart:
+    parent: SurfaceKey
+    start: int
+    total: int
+    items: tuple[ChangedConclusion | EffectDisposition, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class PriorConclusionsPart:
+    start: int
+    total: int
+    items: tuple[AuditConclusion, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ChallengeTargetsPart:
+    parent: ChallengeId
+    start: int
+    total: int
+    items: tuple[ConclusionRevisionRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ChallengeEvidencePart:
+    parent: ChallengeId
+    start: int
+    total: int
+    items: tuple[EvidenceRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
 ResultPart = _typing.Union[
+    RecordedRevisionEffectsPart,
+    AcceptedChallengeDispositionsPart,
+    AffectedSurfacesPart,
+    AffectedConclusionsPart,
+    PriorConclusionsPart,
+    ChallengeTargetsPart,
+    ChallengeEvidencePart,
     ConclusionsPart,
     GroupsPart,
     GroupConclusionsPart,
@@ -745,6 +847,28 @@ ResultPart = _typing.Union[
 
 
 def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
+    if isinstance(part, RecordedRevisionEffectsPart):
+        return kind is ResultKind.UNDERSTANDING_RECORDED
+    if isinstance(part, AcceptedChallengeDispositionsPart):
+        return kind is ResultKind.UNDERSTANDING_RECORDED
+    if isinstance(part, AffectedSurfacesPart):
+        return kind in (
+            ResultKind.CHANGED,
+            ResultKind.UNDERSTANDING_RECORDED,
+            ResultKind.FUNCTIONAL_PYRAMID_RECORDED,
+        )
+    if isinstance(part, AffectedConclusionsPart):
+        return kind in (
+            ResultKind.CHANGED,
+            ResultKind.UNDERSTANDING_RECORDED,
+            ResultKind.FUNCTIONAL_PYRAMID_RECORDED,
+        )
+    if isinstance(part, PriorConclusionsPart):
+        return kind is ResultKind.CHALLENGED
+    if isinstance(part, ChallengeTargetsPart):
+        return kind is ResultKind.CHALLENGED
+    if isinstance(part, ChallengeEvidencePart):
+        return kind is ResultKind.CHALLENGED
     if isinstance(part, (PlacementsPart, UnresolvedPart)):
         return kind in (
             ResultKind.FUNCTIONAL_PYRAMID_VIEW,
@@ -792,6 +916,11 @@ def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
         return kind is ResultKind.FUNCTIONAL_PYRAMID_STATUS
     if isinstance(part, (ValidationFindingsPart, GraphFindingsPart)):
         return kind is ResultKind.FUNCTIONAL_PYRAMID_CANDIDATE
+    if isinstance(part, ParticipationEffectsPart):
+        return kind in (
+            ResultKind.FUNCTIONAL_PYRAMID_RECORDED,
+            ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT,
+        )
     if isinstance(part, VerificationHistoryPart):
         return kind is ResultKind.ANSWER
     return kind is ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT
@@ -807,6 +936,7 @@ class ResultPage:
     continuation: str | None
     omitted: tuple[str, ...]
     truncated: bool
+    reestablishment_contexts: tuple[InvestigationContextRef, ...] = ()
 
     def __post_init__(self) -> None:
         _require_non_empty("ResultPage.selection_id", self.selection_id)

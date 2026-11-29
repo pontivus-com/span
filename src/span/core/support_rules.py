@@ -360,6 +360,8 @@ def retained_successor(
 def replacement_receipts_to_retain(
     retained: tuple[_m.RecordReceipt | _m.FunctionalPyramidReceipt, ...],
     eligible: tuple[_m.RecordReceipt | _m.FunctionalPyramidReceipt, ...],
+    *,
+    completed_refs: tuple[_m.ConclusionRevisionRef, ...] = (),
 ) -> frozenset[_m.RecordingKey]:
     """Keep exact replacement edges needed by obligations outside the reap set.
 
@@ -381,7 +383,7 @@ def replacement_receipts_to_retain(
         if isinstance(receipt, _m.RecordReceipt)
         and isinstance(receipt.accepted_effect, _m.AcceptedUnderstandingEffect)
     )
-    frontier: set[_m.ConclusionRevisionRef] = set()
+    frontier: set[_m.ConclusionRevisionRef] = set(completed_refs)
     for receipt in retained:
         if isinstance(receipt, _m.RecordReceipt):
             if receipt.key not in eligible_keys:

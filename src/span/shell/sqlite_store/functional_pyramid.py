@@ -136,6 +136,37 @@ def _canonical_json(value: object) -> str:
     return _json.dumps(m.to_canonical(value), sort_keys=True, separators=(",", ":"))
 
 
+def _selection_kind(binding: m.SelectionBinding) -> str:
+    if isinstance(binding, m.AcceptedWriteBinding):
+        return "accepted_write"
+    if isinstance(binding, m.CompletedChangeBinding):
+        return "completed_change"
+    return "pure_read"
+
+
+def _selection_owner(binding: m.SelectionBinding) -> str | None:
+    if isinstance(binding, m.OrdinaryReadBinding):
+        return binding.repository_id
+    if isinstance(binding, m.AcceptedWriteBinding) and isinstance(
+        binding.selector, m.ReceiptRetrievalSelector
+    ):
+        return binding.selector.repository_id
+    return None
+
+
+def _decode_selection(row: _sqlite3.Row) -> m.DeliverySelection:
+    selection = m.from_canonical(
+        m.DeliverySelection, _json.loads(row["canonical_json"])
+    )
+    if (
+        row["kind"] != _selection_kind(selection.binding)
+        or row["selection_id"] != selection.selection_id
+        or row["owner_repository_id"] != _selection_owner(selection.binding)
+    ):
+        raise FunctionalPyramidInstallationStoreError("delivery selection metadata differs")
+    return selection
+
+
 def _member_json(member: m.FunctionalPyramidMemberView) -> str:
     return _canonical_json(member)
 
@@ -348,7 +379,8 @@ class _FunctionalPyramidInstallationReader:
     ) -> tuple[m.DeliverySelection, m.DeliveryPosition] | None:
         try:
             row = self._connection.execute(
-                "SELECT s.selection_id, s.kind, s.canonical_json, c.position_json"
+                "SELECT s.selection_id, s.kind, s.owner_repository_id,"
+                " s.canonical_json, c.position_json"
                 " FROM delivery_cursors c JOIN delivery_selections s"
                 " ON c.selection_id=s.selection_id WHERE c.cursor_id=?",
                 (cursor_id,),
@@ -359,13 +391,7 @@ class _FunctionalPyramidInstallationReader:
             ) from exc
         if row is None:
             return None
-        if row["kind"] != "pure_read":
-            raise FunctionalPyramidInstallationStoreError(
-                "unsupported persisted delivery selection kind"
-            )
-        selection = m.from_canonical(
-            m.DeliverySelection, _json.loads(row["canonical_json"])
-        )
+        selection = _decode_selection(row)
         position = m.from_canonical(
             m.DeliveryPosition, _json.loads(row["position_json"])
         )
@@ -615,6 +641,51 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
                 candidates.append((receipt, expiry))
         return tuple(candidates)
 
+    def retained_completed_selections(self) -> tuple[m.DeliverySelection, ...]:
+        return tuple(
+            _decode_selection(row)
+            for row in self._connection.execute(
+                "SELECT * FROM delivery_selections WHERE kind='completed_change'"
+                " ORDER BY selection_id"
+            )
+        )
+
+    def reap_completed_selections(
+        self, now: _datetime.datetime, approved: tuple[m.DeliverySelection, ...]
+    ) -> int:
+        current = self.retained_completed_selections()
+        if any(item not in current or item.expires_at >= now for item in approved):
+            raise FunctionalPyramidInstallationStoreError(
+                "completed selection changed before retention deletion"
+            )
+        return sum(
+            self._connection.execute(
+                "DELETE FROM delivery_selections WHERE selection_id=?",
+                (item.selection_id,),
+            ).rowcount
+            for item in approved
+        )
+
+    def _delete_accepted_selections(
+        self, receipt: m.RecordReceipt | m.FunctionalPyramidReceipt
+    ) -> int:
+        selector = (
+            receipt.selector if isinstance(receipt, m.RecordReceipt)
+            else m.FunctionalPyramidReceiptSelector(receipt.request_id)
+        )
+        deleted = 0
+        for row in self._connection.execute(
+            "SELECT * FROM delivery_selections WHERE kind='accepted_write'"
+        ).fetchall():
+            selection = _decode_selection(row)
+            binding = selection.binding
+            if isinstance(binding, m.AcceptedWriteBinding) and binding.selector == selector:
+                deleted += self._connection.execute(
+                    "DELETE FROM delivery_selections WHERE selection_id=?",
+                    (selection.selection_id,),
+                ).rowcount
+        return deleted
+
     def reap_approved(
         self,
         now: _datetime.datetime,
@@ -636,6 +707,7 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
             (cutoff,),
         ).rowcount
         for receipt, expiry in approved:
+            deleted += self._delete_accepted_selections(receipt)
             timestamp = expiry.astimezone(_datetime.timezone.utc).isoformat()
             if isinstance(receipt, m.FunctionalPyramidReceipt):
                 deleted += self._connection.execute(
@@ -675,11 +747,12 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
     def write_delivery_selection(self, selection: m.DeliverySelection) -> None:
         self._connection.execute(
             "INSERT INTO delivery_selections"
-            "(selection_id, kind, created_at, expires_at, canonical_json)"
-            " VALUES(?,?,?,?,?)",
+            "(selection_id, kind, owner_repository_id, created_at, expires_at, canonical_json)"
+            " VALUES(?,?,?,?,?,?)",
             (
                 selection.selection_id,
-                "pure_read",
+                _selection_kind(selection.binding),
+                _selection_owner(selection.binding),
                 selection.created_at.astimezone(_datetime.timezone.utc).isoformat(),
                 selection.expires_at.astimezone(_datetime.timezone.utc).isoformat(),
                 _canonical_json(selection),

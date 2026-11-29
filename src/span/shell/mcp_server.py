@@ -228,6 +228,7 @@ def main(argv: list[str] | None = None) -> None:
         adapter.functional_pyramid = installation.functional_pyramid
         adapter.addressing = installation.addressing
         adapter.addressed_operation = installation.addressed_operation
+        adapter.resume_accepted = installation.resume_accepted
         _asyncio.run(_serve(adapter))
 
 

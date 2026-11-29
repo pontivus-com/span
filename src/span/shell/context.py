@@ -238,6 +238,7 @@ def compose_context(
         policy=policy,
         addressing=addressing,
         semantic_transaction=semantic_transaction,
+        continuation_for_transaction=functional_pyramid.continuation_service,
     )
     continuation = (
         functional_pyramid.continuation_service()

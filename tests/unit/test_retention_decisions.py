@@ -197,6 +197,9 @@ def test_reaping_preserves_transitive_replacement_lineage_for_retained_receipts(
 
     first = replacement("first", REF, OTHER)
     second = replacement("second", OTHER, third)
+    assert support_rules.replacement_receipts_to_retain(
+        (first, second), (first, second), completed_refs=(REF,)
+    ) == frozenset({first.key, second.key})
     pending = _participation(REF)
     retained = (first, second, pending)
     eligible = (first, second)

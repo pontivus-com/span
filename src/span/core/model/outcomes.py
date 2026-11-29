@@ -57,6 +57,18 @@ class UnderstandingRecorded:
     challenge_dispositions: tuple[AcceptedChallengeDisposition, ...]
     dependent_effects: tuple[ChangedSurface, ...]
     reestablishment_contexts: tuple[InvestigationContextRef, ...]
+    selection_id: str | None = None
+    continuation: str | None = None
+    omitted: tuple[str, ...] = ()
+    truncated: bool = False
+
+    def __post_init__(self) -> None:
+        if (
+            self.truncated != bool(self.selection_id)
+            or self.truncated != bool(self.continuation)
+            or self.truncated != bool(self.omitted)
+        ):
+            raise ValueError("partial acceptance requires bound delivery")
 
 
 @_dataclass(frozen=True)

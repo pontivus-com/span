@@ -182,9 +182,46 @@ class InstallationRuntime:
                 if accepted is None:
                     raise _UnacceptedOperation(outcome)
                 transaction.bind_request(binding, owner, kind)
-                return outcome
+            if isinstance(outcome, (m.UnderstandingRecorded, m.Challenged)):
+                return service.continuation_service().initial_accepted(
+                    outcome, self._policy.max_response_bytes
+                )
+            return outcome
         except _UnacceptedOperation as exc:
             return exc.outcome
+
+    def resume_accepted(
+        self, bound: tuple[m.DeliverySelection, m.DeliveryPosition]
+    ) -> m.AskResult:
+        service = self._functional_pyramid
+        binding = bound[0].binding
+        if service is None or not isinstance(binding, m.AcceptedWriteBinding):
+            raise LifecycleStoreError("accepted delivery owner is unavailable")
+        selector = binding.selector
+        if isinstance(selector, m.FunctionalPyramidReceiptSelector):
+            return service.resume_delivery(bound)
+        with service.semantic_transaction() as (transaction, _):
+            context = compose_context(
+                runtime=self.repository_runtime(selector.repository_id),
+                functional_pyramid=service, repository_runtime=self.repository_runtime,
+                policy=self._policy, addressing=self.addressing,
+                observational=True, transaction=transaction,
+            )
+            receipt = context.store.get_receipt(m.RecordingKey(
+                selector.repository_id, m.RequestId(selector.request_id)
+            ))
+            delivery = service.continuation_service(transaction)
+            if receipt is None:
+                raise delivery.stale(bound[0])
+            if binding.result_kind is m.ResultKind.CHALLENGED:
+                result = context.understand.challenge_opening(receipt)
+            else:
+                result = context.lifecycle.replay(receipt)
+            if isinstance(result, (m.Challenged, m.UnderstandingRecorded)):
+                return delivery.resume_effect(bound, result, self._policy.max_response_bytes)
+            return m.Unavailable(
+                "ask", "accepted result detail is unavailable", "retrieve the named receipt or retry the continuation"
+            )
 
     @staticmethod
     def _apply_addressed(

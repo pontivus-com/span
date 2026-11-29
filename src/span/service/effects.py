@@ -145,6 +145,28 @@ class DependencyEffectService:
         )
         return tuple(direct)
 
+    def completed_effects(
+        self, binding: m.CompletedChangeBinding, *,
+        required_governance: frozenset[str] = frozenset(),
+    ) -> m.Changed:
+        """Requalify the original completed membership, including empty surfaces."""
+        surfaces = tuple(
+            m.ChangedSurface(
+                surface=surface.surface, reasons=surface.reasons,
+                conclusions=tuple(
+                    self._retained_effect(effect, required_governance)
+                    for effect in surface.effects
+                ),
+            )
+            for surface in binding.surfaces
+        )
+        return m.Changed(
+            surfaces=surfaces,
+            reestablishment_contexts=self._reestablishment_contexts(
+                surfaces, {}, retained_contexts=binding.contexts
+            ),
+        )
+
     def retained_effects(
         self,
         accepted: m.AcceptedDependencyEffects,
@@ -717,6 +739,8 @@ class DependencyEffectService:
         self,
         surfaces: tuple[m.ChangedSurface, ...],
         root_scopes: dict[str, tuple[m.EvidenceScope, ...]],
+        *,
+        retained_contexts: tuple[m.InvestigationContextRef, ...] = (),
     ) -> tuple[m.InvestigationContextRef, ...]:
         actionable: dict[str, list[m.ChangedConclusion]] = {}
         for surface in surfaces:
@@ -805,15 +829,39 @@ class DependencyEffectService:
 
         # All owner scopes and retained observation identities must be known
         # before issuing any context. An interrupted discovery writes nothing.
-        return tuple(
-            self._context_issuer(
-                repository_id,
-                self._new_context_id(),
-                binding,
-                source_ids,
-                discovery_ids,
-            )
-            for repository_id, binding, source_ids, discovery_ids in pending
+        retained = {context.repository_id: context for context in retained_contexts}
+        result: list[m.InvestigationContextRef] = []
+        for repository_id, binding, source_ids, discovery_ids in pending:
+            previous = retained.get(repository_id)
+            if previous is not None and self._context_covers(
+                previous, binding, source_ids, discovery_ids
+            ):
+                result.append(previous)
+            else:
+                result.append(self._context_issuer(
+                    repository_id, self._new_context_id(), binding, source_ids, discovery_ids
+                ))
+        return tuple(result)
+
+    def _context_covers(
+        self, reference: m.InvestigationContextRef, binding: ContextBinding,
+        source_ids: tuple[str, ...], discovery_ids: tuple[str, ...],
+    ) -> bool:
+        store = self._store_for_repository(reference.repository_id)
+        identity = reference.context_id.value
+        context = store.find_context_by_id(identity)
+        if (
+            context is None
+            or context.repository_id != reference.repository_id
+            or context.origin is not m.ContextOrigin.CHANGED_SUPPORT
+            or context.state is not m.ContextState.LIVE
+            or (context.expires_at is not None and context.expires_at <= self._clock())
+            or not m.evidence_scope_contains(context.scope, binding.scope)
+        ):
+            return False
+        return (
+            set(source_ids) <= {item.observation_id.value for item in store.list_context_evidence(identity)}
+            and set(discovery_ids) <= {item.observation_id.value for item in store.list_context_discovery(identity)}
         )
 
     def _issue_reestablishment_context(

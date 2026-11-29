@@ -28,6 +28,7 @@ from span.service.bounds import (
 )
 from span.service.contexts import context_binding, issue_context
 from span.service.evidence import EvidenceService
+from span.service.continuation import ContinuationService
 from span.service.ids import server_context_id
 from span.service.effects import DependencyEffectService
 from span.service.understand import UnderstandService
@@ -57,6 +58,7 @@ class ReconsiderService:
         clock: _typing.Callable[[], _datetime.datetime] | None = None,
         new_context_id: _typing.Callable[[], str] | None = None,
         addressing: AddressingService | None = None,
+        continuation_for_transaction: _typing.Callable[[FunctionalPyramidStateTransaction], ContinuationService] | None = None,
         semantic_transaction: (
             _typing.Callable[
                 [],
@@ -75,6 +77,7 @@ class ReconsiderService:
         self._effects = effects
         self._understand = understand
         self._addressing = addressing
+        self._continuation_for_transaction = continuation_for_transaction
         self._semantic_transaction = semantic_transaction
 
     def reconsider(
@@ -87,8 +90,13 @@ class ReconsiderService:
         try:
             roots = self._changed_roots(request)
             if self._semantic_transaction is not None:
-                with self._semantic_transaction() as (_, evaluator):
-                    return evaluator.repository_change(roots)
+                with self._semantic_transaction() as (transaction, evaluator):
+                    result = evaluator.repository_change(roots)
+                    if self._continuation_for_transaction is not None:
+                        return self._continuation_for_transaction(transaction).initial_completed(
+                            result, self._policy.max_response_bytes
+                        )
+                    return result
             return self._effects.repository_change(roots)
         except (OSError,) + self._store.operational_errors:
             return m.Unavailable(
