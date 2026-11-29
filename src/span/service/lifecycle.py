@@ -222,12 +222,21 @@ class LifecycleService:
     # -- recording ---------------------------------------------------------
 
     def record(self, wire: _rw.RecordRequestWire) -> m.RecordResult:
-        """One public record entry dispatching on the request kind."""
+        """Accept at the canonical writer, then qualify the accepted receipt."""
+        accepted = self.accept_record(wire)
+        if isinstance(accepted, m.Unavailable):
+            return accepted
+        return self.replay(accepted)
+
+    def accept_record(
+        self, wire: _rw.RecordRequestWire
+    ) -> m.RecordReceipt | m.Unavailable:
+        """Return immutable acceptance, without evaluating delivery detail."""
         self._store.require_repository(wire.bound_repository_id)
         if wire.kind is m.RecordKind.SURFACE:
             return self._declare_surface(wire)
         if wire.kind is m.RecordKind.VERIFICATION:
-            return self._record_verification_request(wire)
+            return self._store_verification(wire)
         return self._record_understanding_request(wire)
 
     def _record_digest(self, wire: _rw.RecordRequestWire) -> m.ContentDigest:
@@ -252,7 +261,7 @@ class LifecycleService:
             return self.qualify_verification(receipt)
         return self.qualify_understanding(receipt, retained_contexts=retained_contexts)
 
-    def _declare_surface(self, wire: _rw.RecordRequestWire) -> m.RecordResult:
+    def _declare_surface(self, wire: _rw.RecordRequestWire) -> m.RecordReceipt:
         digest = self._record_digest(wire)
         receipt = self._replay_or_require_capacity(
             wire.bound_repository_id, wire.request_id, digest
@@ -290,7 +299,7 @@ class LifecycleService:
                     cause_kind=RejectionCauseKind.SURFACE_CONFLICT,
                     current_boundary_version=exc.current_boundary_version,
                 ) from exc
-        return self._qualify_surface(receipt)
+        return receipt
 
     @staticmethod
     def _qualify_surface(
@@ -454,15 +463,13 @@ class LifecycleService:
 
     def _record_understanding_request(
         self, wire: _rw.RecordRequestWire
-    ) -> m.RecordResult:
+    ) -> m.RecordReceipt | m.Unavailable:
         digest = self._record_digest(wire)
         replay = self._replay_or_require_capacity(
             wire.identity.repository_id, wire.identity.request_id, digest
         )
         if replay is not None:
-            if isinstance(replay.accepted_effect, m.AcceptedVerificationEffect):
-                return self.qualify_verification(replay)
-            return self.qualify_understanding(replay)
+            return replay
         create = wire.conclusion is not None
         supplied_context = (
             self._store.get_context(wire.context_id)
@@ -504,12 +511,11 @@ class LifecycleService:
             governed = self._derive_normative_governance(command)
             if isinstance(governed, m.Unavailable):
                 return governed
-            receipt = self._accept_understanding(
+            return self._accept_understanding(
                 governed,
                 understanding_id=understanding_identity(governed.identity),
                 content_digest=digest,
             )
-            return self.qualify_understanding(receipt)
         if isinstance(command, m.UpdateUnderstandingCommand):
             if expected_snapshot is None:
                 raise RuntimeError("update command has no expected snapshot")
@@ -530,10 +536,8 @@ class LifecycleService:
                 if ref.conclusion_id in confirmed
                 and self._support.evaluate_revision(ref).state is m.SupportState.CURRENT
             )
-            return self.qualify_understanding(
-                self._accept_understanding(
-                    governed, content_digest=digest, current_confirmations=current
-                )
+            return self._accept_understanding(
+                governed, content_digest=digest, current_confirmations=current
             )
         raise RecordingValidationError("record did not produce a command")
 
@@ -798,11 +802,6 @@ class LifecycleService:
             targets.append(ref)
         return tuple(targets)
 
-    def _record_verification_request(
-        self, wire: _rw.RecordRequestWire
-    ) -> m.RecordResult:
-        return self.qualify_verification(self._store_verification(wire))
-
     def _store_verification(self, wire: _rw.RecordRequestWire) -> m.RecordReceipt:
         """The one verification write path for wire and typed submissions.
 
@@ -952,7 +951,7 @@ class LifecycleService:
                 dependent_effects=dependent,
                 reestablishment_contexts=contexts,
             )
-        except (StopIteration, ValueError, TypeError, LookupError) + operational_errors:
+        except (StopIteration,) + operational_errors:
             return accepted_detail_unavailable(receipt)
 
     def qualify_verification(
@@ -984,7 +983,7 @@ class LifecycleService:
                 outcome=run.facts.outcome,
                 qualification=qualification,
             )
-        except (ValueError, TypeError, LookupError) + operational_errors:
+        except operational_errors:
             return accepted_detail_unavailable(receipt)
 
     def qualify_challenge(self, receipt: m.RecordReceipt) -> m.ChallengeRecorded:

@@ -496,6 +496,14 @@ class ErrorEnvelopeTest(unittest.TestCase):
         self.assertEqual(payload["current_boundary_version"], 2)
         self.assertIsNone(payload["current_version"])
 
+    def test_untyped_programming_value_error_is_internal(self):
+        sentinel = "private semantic evaluator contract defect"
+        result = self._dispatch(_context(), ValueError(sentinel))
+        payload = json.loads(result.content)
+        self.assertTrue(result.is_error)
+        self.assertEqual(payload["kind"], "internal")
+        self.assertNotIn(sentinel, result.content)
+
     def test_store_invariant_is_internal_not_unavailable(self):
         from span.shell.sqlite_store.lifecycle import LifecycleStoreInvariantError
 

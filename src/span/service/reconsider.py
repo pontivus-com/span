@@ -87,9 +87,7 @@ class ReconsiderService:
         self, request: m.ReconsiderRequest
     ) -> m.Changed | m.Challenged | m.AcceptedDetailUnavailable | m.Unavailable:
         if request.challenge is not None:
-            repository_id = request.bound_repository_id
-            self._store.require_repository(repository_id)
-            return self._raise_challenge(repository_id, request.challenge)
+            return self._understand.challenge_opening(self.accept_challenge(request))
         try:
             roots = self._changed_roots(request)
             if self._semantic_transaction is not None:
@@ -126,10 +124,12 @@ class ReconsiderService:
             return (request,)
         return self._addressing.changes(request)
 
-    def _raise_challenge(
-        self, repository_id: str, challenge: m.ChallengeRaise
-    ) -> m.Challenged | m.AcceptedDetailUnavailable:
-        """Accept or replay one explicit dispute through reconsider (L2 §4.3)."""
+    def accept_challenge(self, request: m.ReconsiderRequest) -> m.RecordReceipt:
+        """Accept the exact dispute before composing its historical opening."""
+        challenge = request.challenge
+        assert challenge is not None
+        repository_id = request.bound_repository_id
+        self._store.require_repository(repository_id)
         key = m.RecordingKey(repository_id, m.RequestId(challenge.request_id))
         existing = self._store.get_receipt(key)
         if existing is not None:
@@ -148,7 +148,7 @@ class ReconsiderService:
                     or "the request already committed different content",
                     cause_kind=m.RejectionCauseKind.REPLAY_CONFLICT,
                 )
-            return self._understand.challenge_opening(existing)
+            return existing
 
         require_acceptance_capacity(
             m.ReceiptRetrievalSelector(repository_id, challenge.request_id),
@@ -191,10 +191,9 @@ class ReconsiderService:
                         f"is not admitted in context {context_id.value}"
                     )
         command = self._challenge_command(repository_id, challenge, context_id)
-        receipt = self._store.record_challenge(
+        return self._store.record_challenge(
             command, content_digest=record_content_digest(command)
         )
-        return self._understand.challenge_opening(receipt)
 
     @staticmethod
     def challenge_binding(request: m.ReconsiderRequest) -> m.RequestBinding:

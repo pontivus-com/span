@@ -7,6 +7,7 @@ import pathlib as _pathlib
 import typing as _typing
 
 from span.core import model as m
+from span.core.recording import accepted_detail_unavailable
 from span.core.schema import record_wire as _rw
 from span.shell.context import (
     RepositoryRuntime,
@@ -17,7 +18,15 @@ from span.shell.context import (
 from span.shell.filesystem_evidence import FilesystemRegisteredRoots
 from span.shell.functional_pyramid import open_functional_pyramid_service
 from span.shell.mcp import ServiceContext
-from span.shell.sqlite_store.lifecycle import LifecycleStoreError
+from span.shell.sqlite_store.lifecycle import (
+    LifecycleRecordNotFound,
+    LifecycleStoreConfigurationError,
+    LifecycleStoreError,
+    LifecycleStoreOperationalError,
+)
+from span.shell.sqlite_store.functional_pyramid import (
+    FunctionalPyramidInstallationStoreError,
+)
 from span.shell.repository_identity import (
     canonical_root_from_config,
     repository_id_from_config,
@@ -151,6 +160,8 @@ class InstallationRuntime:
                 return normalized.bound_repository_id
             return request.bound_repository_id
 
+        accepted: m.RecordReceipt | None = None
+        outcome: _IdentityResult | None = None
         try:
             with service.addressed_transaction(
                 binding,
@@ -173,24 +184,59 @@ class InstallationRuntime:
                         binding if kind is m.AddressBindingKind.RECORD else None
                     ),
                 )
-                outcome = self._apply_addressed(context, normalized, binding, retained)
-                accepted: m.InvestigationContext | m.RecordReceipt | None
-                if kind is m.AddressBindingKind.ADMISSION:
-                    accepted = context.store.find_context_by_request(
+                if isinstance(normalized, m.AskRequest):
+                    if retained is None:
+                        outcome = context.answer.ask(normalized, addressing=binding)
+                    else:
+                        assert isinstance(retained, m.InvestigationContext)
+                        outcome = context.answer.recover_admission(retained)
+                    if context.store.find_context_by_request(
                         owner, binding.request_id
-                    )
+                    ) is None:
+                        raise _UnacceptedOperation(outcome)
+                elif isinstance(retained, m.RecordReceipt):
+                    accepted = retained
+                elif isinstance(normalized, _rw.RecordRequestWire):
+                    decision = context.lifecycle.accept_record(normalized)
+                    if isinstance(decision, m.Unavailable):
+                        raise _UnacceptedOperation(decision)
+                    accepted = decision
                 else:
-                    accepted = context.store.get_receipt(
-                        m.RecordingKey(owner, binding.request_id)
-                    )
-                if accepted is None:
-                    raise _UnacceptedOperation(outcome)
+                    accepted = context.reconsider.accept_challenge(normalized)
                 transaction.bind_request(binding, owner, kind)
-            if isinstance(outcome, (m.UnderstandingRecorded, m.Challenged)):
-                return service.fit_accepted(outcome)
-            return outcome
         except _UnacceptedOperation as exc:
             return exc.outcome
+        if accepted is not None:
+            return self._deliver_committed(owner, service, accepted)
+        assert outcome is not None
+        return outcome
+
+    def _deliver_committed(
+        self,
+        owner: str,
+        service: FunctionalPyramidService,
+        receipt: m.RecordReceipt,
+    ) -> _IdentityResult:
+        """Project after the receipt and addressed index have durably committed."""
+        try:
+            context = self.context_for_locator(
+                self._repository_locator(owner), observational=True
+            )
+            if isinstance(receipt.accepted_effect, m.AcceptedChallengeOpeningEffect):
+                result = context.understand.challenge_opening(receipt)
+            else:
+                result = context.lifecycle.replay(receipt)
+            if isinstance(result, (m.UnderstandingRecorded, m.Challenged)):
+                return service.fit_accepted(result)
+            return result
+        except (
+            OSError,
+            LifecycleRecordNotFound,
+            LifecycleStoreConfigurationError,
+            LifecycleStoreOperationalError,
+            FunctionalPyramidInstallationStoreError,
+        ):
+            return accepted_detail_unavailable(receipt)
 
     def resume_accepted(
         self, bound: tuple[m.DeliverySelection, m.DeliveryPosition]
@@ -234,25 +280,6 @@ class InstallationRuntime:
                 "accepted result detail is unavailable",
                 "retrieve the named receipt or retry the continuation",
             )
-
-    @staticmethod
-    def _apply_addressed(
-        context: ServiceContext,
-        request: _IdentityRequest,
-        binding: m.RequestBinding,
-        retained: m.InvestigationContext | m.RecordReceipt | None,
-    ) -> _IdentityResult:
-        if isinstance(request, m.AskRequest):
-            if retained is None:
-                return context.answer.ask(request, addressing=binding)
-            assert isinstance(retained, m.InvestigationContext)
-            return context.answer.recover_admission(retained)
-        if isinstance(request, _rw.RecordRequestWire):
-            if retained is None:
-                return context.lifecycle.record(request)
-            assert isinstance(retained, m.RecordReceipt)
-            return context.lifecycle.replay(retained)
-        return context.reconsider.reconsider(request)
 
     def close(self) -> None:
         self._contexts.clear()

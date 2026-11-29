@@ -3528,7 +3528,49 @@ class LifecycleServiceTest(unittest.TestCase):
                 self.assertEqual(qualified.receipt_selector, result.receipt_selector)
                 self.assertEqual(qualified.committed_at, result.committed_at)
 
-    def test_postcommit_projection_contract_failure_preserves_accepted_receipt(self):
+    def test_addressed_acceptance_commits_before_semantic_projection(self):
+        from span.shell.installation_runtime import open_installation_runtime
+        from span.shell.sqlite_store.functional_pyramid import (
+            FunctionalPyramidInstallationStore,
+            functional_pyramid_installation_path,
+        )
+
+        base = pathlib.Path(self._tmp.name)
+        root = base / "repo-1"
+        (root / "src").mkdir(parents=True)
+        (root / "src/a.py").write_text("a\n", encoding="utf-8")
+        data = base / "addressed"
+        data.mkdir()
+        repository = LifecycleStore(data / "repo-1.db", retention=RETENTION)
+        repository.register_repository("repo-1", str(root))
+        repository.close()
+        FunctionalPyramidInstallationStore.create(
+            functional_pyramid_installation_path(data), retention=RETENTION
+        ).close()
+        wire = self._scope_create(request="addressed-commit", locator="src/a.py")
+        key = m.RecordingKey("repo-1", m.RequestId("addressed-commit"))
+        with open_installation_runtime(
+            data,
+            repository_locator=lambda _: str(root),
+            registered_repository_ids=lambda: ("repo-1",),
+        ) as runtime:
+            with mock.patch.object(
+                LifecycleService,
+                "qualify_understanding",
+                side_effect=ValueError("evaluator programming defect"),
+            ):
+                with self.assertRaisesRegex(ValueError, "evaluator programming defect"):
+                    runtime.addressed_operation(wire)
+            store = runtime.repository_runtime("repo-1").store
+            receipt = store.get_receipt(key)
+            assert receipt is not None
+            replay = runtime.addressed_operation(wire)
+            assert isinstance(replay, m.UnderstandingRecorded)
+            self.assertEqual(replay.receipt_selector, receipt.selector)
+            self.assertEqual(replay.committed_at, receipt.committed_at)
+            self.assertEqual(store.get_receipt(key), receipt)
+
+    def test_postcommit_programming_defect_does_not_erase_accepted_receipt(self):
         result = self.service.record(self._scope_create(locator="src/a.py"))
         receipt = _receipt(self.store, result)
         for error in (ValueError("bad contract"), TypeError("bad projection")):
@@ -3536,15 +3578,14 @@ class LifecycleServiceTest(unittest.TestCase):
                 self.subTest(error=type(error).__name__),
                 mock.patch.object(self.store, "get_understanding", side_effect=error),
             ):
-                outcome = self.service.qualify_understanding(receipt)
-                assert isinstance(outcome, m.AcceptedDetailUnavailable)
-                self.assertEqual(outcome.receipt_selector, receipt.selector)
-                self.assertEqual(outcome.committed_at, receipt.committed_at)
-                self.assertEqual(_receipt(self.store, outcome), receipt)
+                with self.assertRaises(type(error)):
+                    self.service.qualify_understanding(receipt)
+                self.assertEqual(self.store.get_receipt(receipt.key), receipt)
 
     def test_postcommit_programming_failures_are_not_operational_unavailability(self):
         result = self.service.record(self._scope_create(locator="src/a.py"))
         for error in (
+            ValueError("bad contract"),
             sqlite3.ProgrammingError("bad query"),
             sqlite3.IntegrityError("bad invariant"),
         ):

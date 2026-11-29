@@ -285,16 +285,13 @@ class McpAdapter:
                 return _encoded_result(_unavailable(tool_name, exc))
             failure, recovery = _operational_failure(exc)
             return encode_error("unavailable", failure, recovery)
-        except ValueError as exc:
+        except Rejection as exc:
             if tool_name in _RESULT_UNION_TOOLS:
                 return _encoded_result(_rejected(request, exc))
-            rejection = (
-                exc if isinstance(exc, Rejection) else Rejection("invalid request")
-            )
             return encode_error(
-                rejection.cause_kind.value,
-                _public_rejection_cause(rejection.cause_kind),
-                rejection.required_action,
+                exc.cause_kind.value,
+                _public_rejection_cause(exc.cause_kind),
+                exc.required_action,
             )
         except Exception:  # noqa: BLE001 - lifecycle transport boundary
             _LOGGER.exception("unexpected lifecycle operation failure")

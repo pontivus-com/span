@@ -203,9 +203,6 @@ class UnderstandService:
         except (
             OSError,
             RecordingValidationError,
-            ValueError,
-            TypeError,
-            LookupError,
         ) + self._store.operational_errors:
             return accepted_detail_unavailable(receipt)
 

@@ -1245,7 +1245,7 @@ class FunctionalPyramidService:
                 value is not None
                 for value in (pyramid_id, expected_version, repository_id)
             ):
-                raise ValueError(
+                raise RecordingValidationError(
                     "activate requires members and no pyramid/version/repository selector"
                 )
             return
@@ -1256,7 +1256,7 @@ class FunctionalPyramidService:
                 or expected_version is None
                 or repository_id is not None
             ):
-                raise ValueError(
+                raise RecordingValidationError(
                     "revise requires members, pyramid_id and expected_version"
                 )
             return
@@ -1267,7 +1267,7 @@ class FunctionalPyramidService:
                 or expected_version is None
                 or repository_id is not None
             ):
-                raise ValueError(
+                raise RecordingValidationError(
                     "deactivate requires pyramid_id and expected_version only"
                 )
             return
@@ -1279,7 +1279,7 @@ class FunctionalPyramidService:
                 or repository_id is None
                 or not repository_id
             ):
-                raise ValueError("exclude requires repository_id only")
+                raise RecordingValidationError("exclude requires repository_id only")
             return
         raise ValueError(f"unsupported Functional Pyramid action: {action!r}")
 
@@ -1355,7 +1355,7 @@ class FunctionalPyramidService:
             reasons = tuple(
                 item.reason.value for item in candidate.validation_findings
             ) + tuple(item.reason.value for item in candidate.graph_findings)
-            raise ValueError(
+            raise RecordingValidationError(
                 "Functional Pyramid candidate is not activation-ready: "
                 + ", ".join(reasons)
             )
@@ -1442,7 +1442,7 @@ class FunctionalPyramidService:
             )
         old_members = transaction.pyramid_members(pyramid_id, current)
         if not old_members:
-            raise ValueError("cannot deactivate an unknown Functional Pyramid")
+            raise RecordingValidationError("cannot deactivate an unknown Functional Pyramid")
         dependent, contexts, accepted = self._change_effects(
             transaction,
             m.FunctionalPyramidAction.DEACTIVATE,
@@ -1486,7 +1486,7 @@ class FunctionalPyramidService:
         repository_id: str,
     ) -> m.FunctionalPyramidReceipt:
         if repository_id not in self._registered():
-            raise ValueError("cannot exclude an unregistered repository")
+            raise RecordingValidationError("cannot exclude an unregistered repository")
         state = self._require_state()
         with state.transaction() as transaction:
             replay = transaction.receipt(request_id)
@@ -1503,7 +1503,7 @@ class FunctionalPyramidService:
                     cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
                 )
             if transaction.active_pyramid_id(repository_id) is not None:
-                raise ValueError("ACTIVE repository cannot be excluded")
+                raise RecordingValidationError("ACTIVE repository cannot be excluded")
             changed = not transaction.is_excluded(repository_id)
             transaction.set_excluded(repository_id, True)
             effects = (
@@ -1826,7 +1826,7 @@ class FunctionalPyramidService:
         if action is m.FunctionalPyramidAction.REVISE:
             current = transaction.pyramid_version(pyramid_id)
             if current is None:
-                raise ValueError("Functional Pyramid version is unavailable")
+                raise RecordingValidationError("Functional Pyramid version is unavailable")
             route_ids = self._proposed_changed_route_identities(
                 pyramid_id=pyramid_id,
                 proposed_version=m.FunctionalPyramidVersion(current.value + 1),
