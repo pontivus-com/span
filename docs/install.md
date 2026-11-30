@@ -445,15 +445,21 @@ receipt. It is not proof that the data is unused.
 
 ## Upgrade an existing store
 
-Beta 3 uses repository schema 15. Runtime open never performs an implicit store
-migration. A supported older repository store fails closed with an explicit
+Beta 5 uses repository schema 16 and installation schema 2 with the
+`beta5-pub-contract-v1` format identity. Runtime open never performs an implicit
+store migration. A supported older store fails closed with an explicit
 transition action.
 
-The separate installation Functional Pyramid store remains at installation
-schema 1.
+The separate installation Functional Pyramid store is installation schema 2.
+The coordinated apply below transitions the affected repository stores and the
+installation store together.
 
-Stop every process using the repository stores, then run one phase at a time for
-each repository ID:
+Stop every process using the repository stores. When the installation
+Functional Pyramid store exists, run inspect/apply/verify once for the
+coordinated set; the command transitions every affected registered repository
+and the installation store together. Use the repository ID and root of any
+registered member as the trigger. When no installation store exists, run the
+phases once for each repository ID:
 
 ```bash
 span-install --data-dir <DATA_DIR> \
@@ -471,12 +477,13 @@ span-install --data-dir <DATA_DIR> \
 
 `inspect` and `verify` are observational.
 
-`apply` requires an explicit repository root whose basename matches the
-repository ID. It holds exclusive store ownership through activation, archives
-a WAL-consistent copy, writes the lossless export/report, stages schema 15,
-verifies it, and atomically activates it.
+`apply` requires an explicit repository root: any registered member root on
+the coordinated path, or a root whose basename matches the repository ID when
+no installation store exists. It holds exclusive store ownership through
+activation, archives a WAL-consistent copy, writes the lossless export/report,
+stages schema 16, verifies it, and atomically activates it.
 
-Supported source repository schemas are 7 through 14.
+Supported source repository schemas are 7 through 15.
 
 ### What the transition preserves
 
@@ -492,12 +499,18 @@ Functional Pyramid participation, installation receipts, authority support, or
 curation approval are not invented.
 
 Earlier supported schemas retain their documented preservation boundaries while
-targeting schema 15. Older information that cannot be reconstructed remains in
+targeting schema 16. Older information that cannot be reconstructed remains in
 the transition export rather than being fabricated as current state.
 
-After repository transition, run normal installer/setup for the current
-candidate so the separate installation Functional Pyramid database is present
-and verified. Repository transition does not manufacture participation state.
+The coordinated apply transitions the affected repository stores and the
+installation Functional Pyramid store together. Verify every member before
+considering the upgrade complete. Repository transition does not manufacture
+participation state.
+
+Historical participation result copies in `install.json` are verified against
+the retained installation receipt and replaced by canonical selector-only
+references. A historical receipt that retained only exact effect references is
+preserved as explicitly unavailable detail, never fabricated into full effects.
 
 ### Roll back
 

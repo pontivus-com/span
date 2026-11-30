@@ -2091,6 +2091,95 @@ class PubSchemaTransitionTest(unittest.TestCase):
         with self.assertRaisesRegex(st.TransitionError, "differs"):
             verified_participation_selector(copied, lambda _: receipt)
 
+    def test_historical_copy_ignores_removed_members_and_support_evaluation(self):
+        from span.shell.store_transition_schema15 import verified_participation_selector
+
+        request_id = m.RequestId("governed-historical")
+        selector = m.FunctionalPyramidReceiptSelector(request_id)
+        pyramid = m.FunctionalPyramidId("fp:historical")
+        revision = m.ConclusionRevisionRef(
+            understanding_id=m.UnderstandingId("u-1"),
+            conclusion_id=m.ConclusionId("c-1"),
+            revision=m.ConclusionRevisionNumber(2),
+        )
+        receipt = m.FunctionalPyramidReceipt(
+            request_id=request_id,
+            content_digest=m.ContentDigest("sha256:historical"),
+            committed_at=NOW,
+            action=m.FunctionalPyramidAction.REVISE,
+            pyramid_id=pyramid,
+            version=m.FunctionalPyramidVersion(1),
+            members=(
+                m.FunctionalPyramidMemberView(
+                    repository_id="repo-1",
+                    declaration_refs=(
+                        m.EvidenceRef(
+                            evidence_id=m.EvidenceId("ev-1"),
+                            repository_id="repo-1",
+                            source_kind=m.EvidenceSourceKind.SOURCE_CODE,
+                            locator=".span/functional-pyramid/1.json",
+                        ),
+                    ),
+                ),
+            ),
+            participation_effects=(),
+            dependency_effects=m.HistoricalAcceptanceDetailUnavailable(
+                understanding_versions=(),
+                verification_run_ids=(),
+                challenge_ids=(),
+                dependent_effect_refs=(revision,),
+                reason="exact accepted detail was not retained by the historical schema",
+                recovery="retrieve the named historical records; do not repeat the write",
+            ),
+        )
+        copied = {
+            "$type": "FunctionalPyramidRecorded",
+            "receipt_selector": m.to_canonical(selector),
+            "committed_at": NOW.isoformat(),
+            "action": "revise",
+            "pyramid_id": m.to_canonical(pyramid),
+            "version": m.to_canonical(m.FunctionalPyramidVersion(1)),
+            "participation_effects": [],
+            # Removed from the current model; historical copies still carry it.
+            "members": [{"$type": "FunctionalPyramidMemberView"}],
+            "reestablishment_contexts": [],
+            "dependent_effects": [
+                {
+                    "$type": "ChangedSurface",
+                    "surface": m.to_canonical(
+                        m.SurfaceKey("repo-1", m.SurfaceKind.FILE, "src/a.py")
+                    ),
+                    "reasons": ["direct"],
+                    "conclusions": [
+                        {
+                            "$type": "ChangedConclusion",
+                            "ref": m.to_canonical(revision),
+                            "reasons": ["direct"],
+                            "expected_version": 1,
+                            # Removed runtime type; only the ref is compared.
+                            "support": {"$type": "SupportEvaluation"},
+                        }
+                    ],
+                }
+            ],
+        }
+        self.assertEqual(
+            verified_participation_selector(copied, lambda _: receipt), selector
+        )
+        copied["dependent_effects"][0]["conclusions"][0]["$type"] = "EffectDisposition"
+        self.assertEqual(
+            verified_participation_selector(copied, lambda _: receipt), selector
+        )
+        copied["dependent_effects"][0]["conclusions"][0]["ref"] = m.to_canonical(
+            m.ConclusionRevisionRef(
+                understanding_id=m.UnderstandingId("u-2"),
+                conclusion_id=m.ConclusionId("c-2"),
+                revision=m.ConclusionRevisionNumber(1),
+            )
+        )
+        with self.assertRaisesRegex(st.TransitionError, "differs"):
+            verified_participation_selector(copied, lambda _: receipt)
+
     def test_expired_finalized_copy_requires_independent_backup_and_disposition(self):
         self._expired_finalized_copy(with_effect=False)
 

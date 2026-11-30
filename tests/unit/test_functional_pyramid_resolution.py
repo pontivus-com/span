@@ -625,5 +625,78 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
         self.assertEqual(first, second)
 
 
+class FunctionalPyramidSinglePyramidSelectionTest(unittest.TestCase):
+    """A directory returns exactly one pyramid: itself or nearest enclosing."""
+
+    @staticmethod
+    def _resolve(
+        declarations: tuple[tuple[str, m.FunctionalPyramidDeclaration], ...],
+        authorities: dict[tuple[str, str], m.AuthorityBinding],
+        *,
+        directory: str,
+    ) -> m.FunctionalPyramidView:
+        return fp.resolve_functional_pyramid_directory_route(
+            roots={"parent": "/repos/parent", "child": "/repos/parent/child"},
+            pyramid_id=m.FunctionalPyramidId("pyramid"),
+            version=m.FunctionalPyramidVersion(1),
+            members=(_member("parent"), _member("child")),
+            repository_id="child",
+            directory=directory,
+            declarations=declarations,
+            available_repositories=frozenset({"parent", "child"}),
+            authority_bindings=authorities,
+        ).view
+
+    @staticmethod
+    def _p0(repository_id: str, locator: str, scope: str):
+        return _placement(
+            repository_id, repository_id, locator, m.FunctionalPyramidLayer.P0, scope
+        )
+
+    def test_own_pyramid_is_returned_alone(self) -> None:
+        parent = self._p0("parent", "docs/principles.md", ".")
+        child_area = self._p0("child", "docs/area.md", "area")
+        declarations = _declaration_sources(
+            "parent", (_declaration(parent, "ROOT"),)
+        ) + _declaration_sources("child", (_declaration(child_area, "ROOT"),))
+        authorities = {
+            ("parent", "docs/principles.md"): _authority(
+                "parent", "docs/principles.md", "p0"
+            ),
+            ("child", "docs/area.md"): _authority("child", "docs/area.md", "c0"),
+        }
+        view = self._resolve(declarations, authorities, directory="area/sub")
+        self.assertEqual(len(view.placements), 1)
+        self.assertEqual(view.placements[0].declaring_repository_id, "child")
+        self.assertEqual(view.placements[0].scope.path, "child/area")
+
+    def test_nearest_enclosing_pyramid_wins(self) -> None:
+        broad = self._p0("child", "docs/broad.md", "area")
+        narrow = self._p0("child", "docs/narrow.md", "area/nested")
+        declarations = _declaration_sources(
+            "child", (_declaration(broad, "ROOT"),)
+        ) + _declaration_sources("child", (_declaration(narrow, "ROOT"),))
+        authorities = {
+            ("child", "docs/broad.md"): _authority("child", "docs/broad.md", "b"),
+            ("child", "docs/narrow.md"): _authority("child", "docs/narrow.md", "n"),
+        }
+        view = self._resolve(declarations, authorities, directory="area/nested/deep")
+        self.assertEqual(len(view.placements), 1)
+        self.assertEqual(view.placements[0].document.path, "child/docs/narrow.md")
+
+    def test_parent_pyramid_is_returned_when_member_has_none(self) -> None:
+        parent = self._p0("parent", "docs/principles.md", ".")
+        declarations = _declaration_sources("parent", (_declaration(parent, "ROOT"),))
+        authorities = {
+            ("parent", "docs/principles.md"): _authority(
+                "parent", "docs/principles.md", "p0"
+            ),
+        }
+        view = self._resolve(declarations, authorities, directory="empty/deep")
+        self.assertEqual(len(view.placements), 1)
+        self.assertEqual(view.placements[0].declaring_repository_id, "parent")
+        self.assertEqual(view.placements[0].document.path, "docs/principles.md")
+
+
 if __name__ == "__main__":
     unittest.main()

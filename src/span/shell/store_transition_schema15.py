@@ -7,6 +7,7 @@ preserves every non-transformed SQLite cell and every legacy receipt key.
 
 from __future__ import annotations
 
+import dataclasses as _dataclasses
 import datetime as _datetime
 import json as _json
 import sqlite3 as _sqlite3
@@ -575,9 +576,75 @@ def verify_installation_schema1_staging(paths: TransitionPaths) -> None:
     )
 
 
-def _participation_copy(copied: object) -> m.FunctionalPyramidRecorded:
+@_dataclasses.dataclass(frozen=True)
+class _HistoricalParticipation:
+    """Only the retained facts needed to prove a historical selector."""
+
+    receipt_selector: m.FunctionalPyramidReceiptSelector
+    committed_at: _datetime.datetime
+    action: m.FunctionalPyramidAction
+    pyramid_id: m.FunctionalPyramidId | None
+    version: m.FunctionalPyramidVersion | None
+    participation_effects: tuple[m.FunctionalPyramidParticipationEffect, ...]
+    effects: tuple[m.AcceptedDependencyEffect, ...]
+
+
+def _participation_copy(copied: object) -> _HistoricalParticipation:
+    """Read the historical rendered copy without the current runtime decoder.
+
+    Historical copies carry ``members`` and old ``SupportEvaluation`` support
+    that the current public model no longer accepts. Only the immutable facts
+    compared against the retained receipt are decoded here.
+    """
     try:
-        return m.from_canonical(m.FunctionalPyramidRecorded, copied)
+        record = _object(copied, "FunctionalPyramidRecorded")
+        selector = m.from_canonical(
+            m.FunctionalPyramidReceiptSelector, record["receipt_selector"]
+        )
+        committed_at = _datetime.datetime.fromisoformat(str(record["committed_at"]))
+        action = m.FunctionalPyramidAction(str(record["action"]))
+        raw_pyramid = record.get("pyramid_id")
+        pyramid_id = (
+            None
+            if raw_pyramid is None
+            else m.from_canonical(m.FunctionalPyramidId, raw_pyramid)
+        )
+        raw_version = record.get("version")
+        version = (
+            None
+            if raw_version is None
+            else m.from_canonical(m.FunctionalPyramidVersion, raw_version)
+        )
+        participation_effects = tuple(
+            m.from_canonical(m.FunctionalPyramidParticipationEffect, item)
+            for item in _sequence(record.get("participation_effects", []))
+        )
+        effects: list[m.AcceptedDependencyEffect] = []
+        for raw_surface in _sequence(record.get("dependent_effects", [])):
+            surface = _object(raw_surface, "ChangedSurface")
+            key = m.from_canonical(m.SurfaceKey, surface["surface"])
+            for raw_conclusion in _sequence(surface.get("conclusions", [])):
+                if not isinstance(raw_conclusion, dict) or raw_conclusion.get(
+                    "$type"
+                ) not in ("ChangedConclusion", "EffectDisposition"):
+                    raise TransitionError("historical participation conclusion differs")
+                ref = m.from_canonical(m.ConclusionRevisionRef, raw_conclusion["ref"])
+                reasons = tuple(
+                    m.ChangeReason(str(item))
+                    for item in _sequence(raw_conclusion["reasons"])
+                )
+                effects.append(m.AcceptedDependencyEffect(key, ref, reasons))
+        return _HistoricalParticipation(
+            selector,
+            committed_at,
+            action,
+            pyramid_id,
+            version,
+            participation_effects,
+            tuple(effects),
+        )
+    except TransitionError:
+        raise
     except (ValueError, TypeError, KeyError) as exc:
         raise TransitionError(
             "historical participation copy cannot be decoded"
@@ -596,29 +663,34 @@ def verified_participation_selector(
 
 
 def _verify_participation_copy(
-    result: m.FunctionalPyramidRecorded,
+    result: _HistoricalParticipation,
     receipt: m.FunctionalPyramidReceipt | None,
 ) -> m.FunctionalPyramidReceiptSelector:
-    if receipt is None or not isinstance(
-        receipt.dependency_effects, m.AcceptedDependencyEffects
-    ):
+    if receipt is None:
         raise TransitionError(
             "historical participation acceptance is not fully retained"
         )
-    effects = tuple(
-        m.AcceptedDependencyEffect(surface.surface, conclusion.ref, conclusion.reasons)
-        for surface in result.dependent_effects
-        for conclusion in surface.conclusions
-    )
+    effects = result.effects
+    retained = receipt.dependency_effects
+    if isinstance(retained, m.AcceptedDependencyEffects):
+        effects_match = set(effects) == set(retained.effects) and len(effects) == len(
+            retained.effects
+        )
+    elif isinstance(retained, m.HistoricalAcceptanceDetailUnavailable):
+        refs = tuple(effect.ref for effect in effects)
+        effects_match = len(refs) == len(retained.dependent_effect_refs) and set(
+            refs
+        ) == set(retained.dependent_effect_refs)
+    else:
+        effects_match = False
     if (
-        result.receipt_selector.request_id != receipt.request_id
+        not effects_match
+        or result.receipt_selector.request_id != receipt.request_id
         or result.committed_at != receipt.committed_at
         or result.action != receipt.action
         or result.pyramid_id != receipt.pyramid_id
         or result.version != receipt.version
         or result.participation_effects != receipt.participation_effects
-        or set(effects) != set(receipt.dependency_effects.effects)
-        or len(effects) != len(receipt.dependency_effects.effects)
     ):
         raise TransitionError("historical participation copy differs from acceptance")
     return result.receipt_selector
@@ -810,7 +882,7 @@ def _expired_dispositions(
 def _expired_acceptance(
     paths: TransitionPaths,
     administrative: dict[str, object],
-    result: m.FunctionalPyramidRecorded,
+    result: _HistoricalParticipation,
     roots: tuple[str, ...],
     now: _datetime.datetime,
     pending: tuple[bool, m.FunctionalPyramidReceiptSelector | None],

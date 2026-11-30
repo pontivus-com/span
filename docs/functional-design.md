@@ -185,12 +185,17 @@ require an existing directory, then use the resolved owner-relative directory
 unavailability, not parent fallback.
 Determine that repository's own participation and instance, including explicit
 UNCONFIGURED/EXCLUDED or operational unavailability; never substitute the
-addressing repository's governance. For an ACTIVE owner, select every placement
-declared by that repository whose scope contains the resolved directory: the
-directory itself, or an ancestor directory scope including `.`. A placement confined to a descendant directory does not apply to
-its parent. The selection is a point selection; it never enumerates descendant
-files, never uses the file inventory to decide relevance, and never requires a
-semantic surface declaration.
+addressing repository's governance. For an ACTIVE instance, resolve the owner's
+address and participation as above, then select one pyramid: the placements
+declared at the resolved directory's own working-tree scope, or, when none are
+declared there, those of its nearest declared ancestor, walking parents until
+the first declared pyramid is found. Composing each declared scope with its
+registered root gives the working-tree coordinates used for that walk; a
+nested member root is an ancestor scope rather than a second root. No placement
+from another directory's pyramid is added to the selection. The selection is a
+point selection; it never enumerates descendant files, never uses the file
+inventory to decide relevance, and never requires a semantic surface
+declaration.
 
 After selection, the resolver continues through FD-68 without a coverage
 classification branch. For public location projection, choose the outermost
@@ -229,14 +234,14 @@ outside the repository and ambiguous repository identity are rejected. Semantic
 classification, model judgment, file-name heuristics and structural proximity
 never participate. *(G1, G4, G7, F11, F12, L12–L13)*
 
-**FD-63 — Applicable-set construction is monotone.**
-For one normalized directory, start with an empty placement set and walk the
-directory's canonical scope prefixes from `.` through the directory itself.
-At each visited scope, union the placements declared exactly at that scope by
-placement identity. The procedure only adds identities; it has no
-most-specific-wins subtraction step. For a semantic selection with several
-directory seeds, run the same procedure per seed and union the results while
-retaining seed provenance. *(G4, G7, F11)*
+**FD-63 — Applicable-set construction selects one pyramid.**
+For one normalized directory, walk the directory's canonical scope prefixes
+from the directory itself upward through its ancestors to the working-tree
+root. A nested member root is one such prefix, not a new root. Select the
+placements declared at the first prefix that has any, and stop: that is the one
+pyramid for the directory. Do not union placements from the other prefixes. For
+a semantic selection with several directory seeds, select one pyramid per seed
+and union by placement identity while retaining seed provenance. *(G4, G7, F11)*
 
 **FD-64 — Applicability selection and governing traversal are separate.**
 Complete FD-63 placement selection before following any governing-placement
@@ -317,8 +322,12 @@ precedes `P2W`.
 A same-repository governing edge is valid only when the governing placement's
 scope contains the governed placement's scope: a narrower document cannot govern
 a broader location. Cross-repository governing edges are derivation only; their
-scopes are not comparable, and applicability remains local to each declaring
-repository.
+scopes are not comparable. Applicability is not determined by governing edges:
+FD-62 and FD-63 select one declared pyramid for the directory in the
+working-repository space, and declaring membership is provenance rather than a
+selection boundary. Layer rank expresses breadth: P0 is broadest and each deeper layer
+narrows until P4 governs only the selected directory. The returned branch is
+ordered from broad principle to directory-specific requirement.
 
 A valid edge establishes derivation only. It does not prove that the document's
 substantive content is correct. *(G7, G8, F5, F11, F12)*
@@ -362,9 +371,13 @@ Every declaration edge to a placement carries the target registered
 qualified form rather than a second shorthand. Placement and governing
 references may cross repositories only between members of the same Functional
 Pyramid instance. Registration outside the instance is not sufficient.
-Applicability scope is always in the declaring repository; a cross-repository
-document participates in another repository's directory only through a placement
-declared by that repository.
+A placement's declared scope is relative to its declaring repository;
+applicability is evaluated after composing that scope with the registered root
+into the single working-repository tree. A document participates in a directory
+only through the one pyramid FD-62/FD-63 selects for that directory, regardless
+of which member declared that pyramid. A reference to a repository whose root is
+not structurally nested in that tree remains explicit derivation only and does
+not widen applicability by itself.
 
 This qualified identity is what makes failure classification deterministic: if
 the named target repository is a member but unavailable, the relationship is
@@ -647,10 +660,19 @@ L4, L14–L15)*
 **FD-86 — Root-totality validation and layer-summary derivation are
 deterministic.**
 Candidate validation and ACTIVE health evaluate one root-totality predicate per
-member: the declaration graph contains at least one placement with scope `.`,
-layer `P0` and governing relationship `ROOT`. Failure contributes exactly
-`MISSING_ROOT_PLACEMENT`. The check inspects declarations only and never
+declaring member with declarations: the declaration graph contains at least one
+placement whose scope in that member is `.`, whose layer is `P0` and whose
+governing relationship is `ROOT`. Failure contributes exactly
+`MISSING_ROOT_PLACEMENT`. Such a member-root pyramid is the terminal fallback
+for directories inside that member; the parent's root-scoped P0 is the fallback
+for the rest of the working tree. FD-62/FD-63 stop the ancestor walk at the
+first declared pyramid. The check inspects declarations only and never
 enumerates repository directories.
+
+Layer breadth is owner classification meaning, not a Span validation predicate.
+Span does not reject a placement because of its document class, or because of a
+layer-and-scope combination; a conformance check may report such a case to the
+owner as advice. Governing-edge validity remains under FD-67.
 
 For any returned Functional Pyramid selection, first resolve the complete
 placement closure under FD-68. Let `declared_layers` be the ordered unique set
@@ -1661,6 +1683,22 @@ semantic revision can be curated. Review failure under P2 §4.2's input ownershi
 rule uses this same disposition path; qualification checks remain FD-97.
 *(F1, F5, F13, L17)*
 
+**FD-103 — Notice-scoped health uses the complete registered member set.**
+An ACTIVE health projection is installation-wide: every registered member of the
+ACTIVE instance participates, whichever project the caller is working in. A
+caller that selects one project for root resolution, readiness or display still
+supplies the complete registered member set to the health evaluation. A narrowed
+set manufactures `GOVERNANCE_UNAVAILABLE` findings for members that are present
+and registered, and therefore a false `DEGRADED`.
+
+- A session entry notice reports the participation state and health of the
+  installation composition it reads, for every registered member;
+- project scoping may choose which member the notice is about, and never which
+  members the health projection evaluates;
+- a member is unavailable only when it is genuinely unavailable to the
+  installation, never because a notice did not register it. *(FD-83, FD-91,
+  G1, G8, F11, F12)*
+
 ## 14. Derivation
 
 Each FD rule cites the higher-layer goal, foundation, or lifecycle law that
@@ -1701,14 +1739,14 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
    retained members preserve the pyramid identity with a new version, and a stale expected version is reported
    by candidate validation and rejected at write revalidation.
 5. **Root totality.** Activation is impossible without at least one placement
-   whose scope is `.`, whose layer is `P0` and whose governing relationship is
-   `ROOT`. With that placement present, the repository root, every nested
-   directory and a newly created directory each return at least the foundational
-   placement. No directory returns an empty governing projection.
-6. **Inheritance without per-directory declaration.** A directory with no own
-   placement returns the placements declared at its ancestor scopes, including
-   root. Creating that directory does not require a declaration, does not change
-   health and does not produce an uncovered or incomplete state.
+   scope in its declaring member is `.`, whose layer is `P0` and whose governing
+   relationship is `ROOT`. That member-root pyramid ends the ancestor walk for
+   directories inside the member, so every directory returns one pyramid and
+   no directory returns an empty governing projection.
+6. **Fallback without per-directory declaration.** A directory with no pyramid
+   of its own returns the pyramid declared at its nearest ancestor, and only
+   that one. Creating that directory does not require a declaration, does not
+   change health and does not produce an uncovered or incomplete state.
 7. **Degraded-health recovery.** Member/declaration/structural unavailability
    makes ACTIVE health DEGRADED; unaffected routes can still resolve; restoring
    current declaration and document availability returns health to VALID without a
@@ -2007,6 +2045,19 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
     options before operational effects; failure, readiness and recovery
     messages contain public actionable coordinates and no private diagnostics.
     FD-27/88B continue to govern every MCP result, including prose fields.
+76. **One pyramid across nested members.** A directory inside a nested member
+    returns exactly one pyramid: its own if declared there, otherwise the
+    nearest declared ancestor, up to the working-tree root. No parent placement
+    is added to a directory's own pyramid. One member and two nested members
+    follow the same rule; the count of registered members changes declaration
+    ownership, not which single pyramid is returned. The selected pyramid and
+    its ancestor walk drive route identity, support and reconsideration.
+77. **Breadth by layer.** A directory route presents P0 first principles before
+    progressively narrower layers, ending at the placements that apply only to
+    that directory. Layer breadth is owner classification meaning; Span does
+    not reject a placement on that basis, and a conformance check reports a
+    suspicious case to the owner as advice. Governing-edge validity remains
+    under FD-67.
 ### Public lifecycle boundary acceptance amendment (API-01–23)
 
 These extend the named existing FA cases; verification remains OPEN until

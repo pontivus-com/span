@@ -316,22 +316,35 @@ registration is not the product.
 
 ### F11 — Governing applicability is explicit and mechanically composable
 
-An ACTIVE Functional Pyramid repository declares applicability, canonical
-document references, their places in the pyramid and the relationships between
-them. Each declared document placement carries an explicit repository-relative
-directory scope; the repository root is the widest scope. Span resolves every
-placement whose scope contains the requested directory or the effective
-semantic scope, follows the declared relationships between documents, and retains the basis of each resolved branch. A directory lookup includes
-documents that apply to that directory through their own declared scope or a
-declared ancestor scope. A placement confined to a descendant directory does
-not, by that fact alone, apply to its parent.
+An ACTIVE Functional Pyramid declares applicability, canonical document
+references, their places in the pyramid and the relationships between them over
+one working repository tree. Each declared document placement carries an
+explicit scope relative to its declaring repository; that repository's root is
+the widest scope in its own declarations. A nested member repository is a
+directory scope within the working tree, not a second applicability space or a
+second root. Span composes each declared scope with its registered root before
+resolving, so a placement applies wherever its resolved working-tree scope
+contains the requested directory or effective semantic scope, whichever member
+declared it. A directory lookup includes documents that apply through their own
+declared scope or a declared ancestor scope. A placement confined to a
+descendant directory does not, by that fact alone, apply to its parent.
 
-Applicability is a total function for a participating repository. A valid
-activation requires at least one repository-root-scoped P0 placement, so every
-directory resolves to at least the foundational documents and never to an
-absence of governance. The resolved set is bounded by the declarations that
-exist; Span reports declared and absent layers but never invents a placement,
-and documentation completeness remains the declaring owner's responsibility.
+Applicability is a total function for the working repository. A directory is
+answered by exactly one pyramid: the pyramid declared at that directory, or,
+when none is declared there, the pyramid of its nearest declared ancestor. The
+search walks parents until the first declared pyramid is found and returns that
+one alone; it does not combine pyramids from several directories. A valid
+activation requires each member to declare at least one repository-root-scoped
+P0 placement, so the walk always terminates in a foundational pyramid. The resolved set is bounded by the
+declarations that exist; Span reports declared and absent layers but never
+invents a placement, and documentation completeness remains the declaring
+owner's responsibility.
+
+A layer expresses breadth of applicability. P0 declarations are first
+principles that apply across the working repository; each deeper layer narrows
+until P4 governs only the directory selected. This ordering is independent of
+how many repositories participate: registration changes where declarations are
+owned, not how the pyramid applies.
 
 The Functional Pyramid view is the governing projection of that semantic scope:
 it exposes canonical document locations, applicable scopes/layers and unresolved state. Declared relationships and per-path provenance determine the complete selection; their internal graph and traversal representations are not consumer outputs. The consumer can locate the canonical sources without knowing repository namespaces. A relevant document can
@@ -340,8 +353,8 @@ individual rules. When the agent needs substantive content, it follows the
 canonical reference and reads that source through the ordinary evidence
 lifecycle. The view does not ingest, summarize or copy that content.
 
-Matching is additive: a more specific placement adds obligations and never
-silently replaces a broader applicable placement. Missing repositories, unknown
+Selection is exclusive: the nearest declared pyramid is returned alone, and no
+placement from another directory's pyramid is added to it. Missing repositories, unknown
 documents, cycles, invalid declarations and unresolved governing relationships remain
 explicit. Cross-repository authority is followed only through declared stable
 identities and configured repository bindings.

@@ -88,7 +88,17 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 ),
                 self.assertRaises(SystemExit) as caught,
             ):
-                validate_authority_files((repo,), {}, {"repo-a": (self._binding(),)})
+                from span.shell.filesystem_evidence import FilesystemRegisteredRoots
+
+                registry = FilesystemRegisteredRoots(
+                    {"repo-a": str(repo)}.__getitem__, lambda: ("repo-a",)
+                )
+                validate_authority_files(
+                    (repo,),
+                    {},
+                    {"repo-a": (self._binding(),)},
+                    registered_roots=registry,
+                )
             message = str(caught.exception)
             self.assertIn("repo-a/docs/authority.md", message)
             self.assertIn("restore access and retry", message)
@@ -249,7 +259,7 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             venv_dir = root / "venv"
             bin_dir = root / "bin"
 
-            def provision(_data_dir, request):
+            def provision(_data_dir, request, **_kwargs):
                 repository_id = pathlib.Path(request.repository_locator).name
                 runtime = SimpleNamespace(
                     repository_id=repository_id,
@@ -480,7 +490,7 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             bin_dir = root / "bin"
             events = []
 
-            def provision(_data_dir, request):
+            def provision(_data_dir, request, **_kwargs):
                 repository_id = pathlib.Path(request.repository_locator).name
                 events.append(f"provision:{repository_id}")
                 runtime = SimpleNamespace(

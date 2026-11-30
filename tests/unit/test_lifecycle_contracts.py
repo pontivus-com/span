@@ -1237,5 +1237,130 @@ class ChallengeTransitionTest(unittest.TestCase):
         self.assertEqual(effects, ())
 
 
+class DeliveryAllowlistTest(unittest.TestCase):
+    """Collection-to-parent permission matrix for P2 §4.1's closed allowlist.
+
+    ``DeliveryRange`` carries no result-family field; family membership is
+    enforced by the part/binding owner. This matrix covers the parent half:
+    every collection accepts exactly its permitted parent shapes and rejects
+    every other sample, including typed wrong-family parents.
+    """
+
+    @staticmethod
+    def _surface() -> m.SurfaceKey:
+        return m.SurfaceKey("repo-1", m.SurfaceKind.FILE, "src/a.py")
+
+    @staticmethod
+    def _revision() -> m.ConclusionRevisionRef:
+        return m.ConclusionRevisionRef(
+            m.UnderstandingId("u-1"),
+            m.ConclusionId("c-1"),
+            m.ConclusionRevisionNumber(1),
+        )
+
+    @staticmethod
+    def _selector() -> m.ReceiptRetrievalSelector:
+        return m.ReceiptRetrievalSelector("repo-1", "req-1")
+
+    @staticmethod
+    def _accepted() -> m.AcceptedChallengeDispositionRef:
+        return m.AcceptedChallengeDispositionRef(
+            m.ChallengeId("ch-1"), m.ChallengeRevision(1)
+        )
+
+    @classmethod
+    def expected_parents(cls) -> dict[m.DeliveryCollection, tuple[object, ...]]:
+        surface = cls._surface()
+        revision = cls._revision()
+        selector = cls._selector()
+        challenge = m.ChallengeId("ch-1")
+        run = m.VerificationRunId("run-1")
+        observation = m.SourceObservationId("obs-1")
+        subject = m.SurfaceStatusSubject(surface)
+        question = m.QuestionStatusSubject(surface, "question")
+        understanding = m.UnderstandingStatusSubject(
+            surface, m.UnderstandingId("u-1"), m.UnderstandingVersionNumber(1)
+        )
+        accepted = cls._accepted()
+        one = m.DeliveryCollection
+        return {
+            one.PLACEMENTS: (None, surface),
+            one.UNRESOLVED: (None, surface),
+            one.MEMBER_REPOSITORY_IDS: (None,),
+            one.STATUS_FINDINGS: (None,),
+            one.VALIDATION_FINDINGS: (None,),
+            one.GRAPH_FINDINGS: (None,),
+            one.MEMBER_DECLARATION_REFS: (None,),
+            one.PARTICIPATION_EFFECTS: (None,),
+            one.ACCEPTED_DEPENDENCY_EFFECTS: (None, selector),
+            one.DEPENDENT_EFFECT_REFS: (None, selector),
+            one.VERIFICATION_HISTORY: (None,),
+            one.EVIDENCE_REFS: (revision,),
+            one.AUDIT_BASIS: (revision,),
+            one.VERIFICATION_OBSERVATIONS: (run,),
+            one.ENVIRONMENT_LIMITATIONS: (run,),
+            one.OBSERVATION_QUALIFICATIONS: (run,),
+            one.SUPPORT_FINDINGS: ((revision,), (run, observation)),
+            one.LIMITATIONS: ((revision,), (run,), (run, observation)),
+            one.CHALLENGE_DISPOSITIONS: (challenge,),
+            one.RESOLUTION_CONCLUSIONS: (accepted,),
+            one.RESOLUTION_WITHDRAWN: (accepted,),
+            one.RESOLUTION_EVIDENCE: (accepted,),
+            one.VERIFICATION_RUNS: (None,),
+            one.ACCEPTED_REVISION_EFFECTS: (None,),
+            one.HISTORICAL_UNDERSTANDING_VERSIONS: (selector,),
+            one.HISTORICAL_VERIFICATION_RUN_IDS: (selector,),
+            one.HISTORICAL_CHALLENGE_IDS: (selector,),
+            one.RECORDED_REVISION_EFFECTS: (None,),
+            one.ACCEPTED_CHALLENGE_DISPOSITIONS: (None,),
+            one.AFFECTED_SURFACES: (None,),
+            one.AFFECTED_CONCLUSIONS: (surface,),
+            one.PRIOR_CONCLUSIONS: (None,),
+            one.CHALLENGE_TARGETS: (challenge, selector),
+            one.CHALLENGE_EVIDENCE: (challenge,),
+            one.CONCLUSIONS: (None,),
+            one.GROUPS: (None,),
+            one.GROUP_CONCLUSIONS: ("group-1",),
+            one.GAPS: (None,),
+            one.HISTORICAL: (None,),
+            one.CHANGED_EVIDENCE: (None,),
+            one.MISSING: (None,),
+            one.SOURCE_POINTERS: (None,),
+            one.PENDING_REFS: (subject, question, understanding),
+            one.STALE_REFS: (subject, question, understanding),
+            one.DESCENDANTS: (subject,),
+            one.VERIFICATION: (None,),
+            one.AUDIT_CONCLUSIONS: (None,),
+            one.CHALLENGES: (None,),
+            one.CURATIONS: (None,),
+            one.AMBIGUOUS_CANDIDATES: (None,),
+        }
+
+    def test_matrix_covers_every_collection(self) -> None:
+        self.assertEqual(set(self.expected_parents()), set(m.DeliveryCollection))
+
+    def test_permitted_parents_are_accepted(self) -> None:
+        for collection, parents in self.expected_parents().items():
+            for parent in parents:
+                with self.subTest(collection=collection, parent=parent):
+                    m.DeliveryRange(collection, 0, 1, parent)
+
+    def test_every_other_parent_is_rejected(self) -> None:
+        table = self.expected_parents()
+        samples = {parent for parents in table.values() for parent in parents}
+        samples.update({"", object()})
+        for collection, permitted in table.items():
+            for parent in samples - set(permitted):
+                with self.subTest(collection=collection, parent=parent):
+                    with self.assertRaisesRegex(ValueError, "wrong parent"):
+                        m.DeliveryRange(collection, 0, 1, parent)
+
+    def test_range_requires_forward_progress_and_non_negative_start(self) -> None:
+        with self.assertRaises(ValueError):
+            m.DeliveryRange(m.DeliveryCollection.GROUPS, 0, 0)
+        with self.assertRaises(ValueError):
+            m.DeliveryRange(m.DeliveryCollection.GROUPS, -1, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

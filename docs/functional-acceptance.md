@@ -44,8 +44,9 @@ amendment extends FA-68 and FA-70 (and FA-67/69 where exercised): exhaustive
 authority, recovery isolation and exact affected-state proof, all durable
 interruption boundaries, instance-qualified health and finalized receipt
 agreement. These additional cases are OPEN pending executable evidence under
-S-FIELD-01–07 in the single
-[implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md#3a-field-remediation-amendment--2026-11-27).
+the owners mapped in the single
+[implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md#3a-retired-tasks-and-field-findings--2026-11-30)
+(PUB-06/07A/09/10; the retired S-FIELD-01–07 tasks are not active implementations).
 Existing test names below are not proof of the new cases; add actual test
 names and results at closeout, not speculative evidence.
 

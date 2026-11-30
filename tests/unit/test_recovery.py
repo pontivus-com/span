@@ -340,7 +340,15 @@ class GovernedRecoveryTests(unittest.TestCase):
         pending, artifacts = governed.prepare(
             data, (repo,), [[repo.name, str(classification)]], [], prior
         )
-        requests = validate_authority_files((repo,), {}, governed.bindings_for(pending))
+        from span.shell.filesystem_evidence import FilesystemRegisteredRoots
+
+        roots = governed.setup_roots(data, (repo,), None)
+        registry = FilesystemRegisteredRoots(
+            roots.__getitem__, lambda: tuple(sorted(roots))
+        )
+        requests = validate_authority_files(
+            (repo,), {}, governed.bindings_for(pending), registered_roots=registry
+        )
         backup = pathlib.Path(
             governed_recovery.protect_setup(data, prior, pending, requests)
         )

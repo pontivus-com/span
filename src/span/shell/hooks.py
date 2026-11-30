@@ -346,13 +346,14 @@ def cmd_session_start(data_dir, repo_root=None):
     if not mapping:
         print("span: no repositories registered (run span-install).")
         return
-    mapping = scoped_repo_map(mapping, repo_root)
-    for root in sorted(mapping):
+    registered = mapping
+    active = scoped_repo_map(mapping, repo_root)
+    for root in sorted(active):
         line = _readiness_notice(data_dir, root)
         if line:
             print(line)
             continue
-        print(_session_entry_notice(data_dir, mapping, root))
+        print(_session_entry_notice(data_dir, registered, root))
 
 
 def _stdin_paths():

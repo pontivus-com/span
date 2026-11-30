@@ -1081,6 +1081,18 @@ declaring owner supplies it in the classification ledger; the accepted
 placement scope in the derived declaration source is the single runtime owner.
 Resolution never reads document metadata to discover applicability.
 
+The resolver composes each accepted placement scope with its declaring
+member's registered root into working-tree coordinates using the existing root
+mapping and public-path projection. It groups placements by that composed
+scope and selects the one group declared at the asked directory or the nearest
+declared ancestor, walking upward and stopping at the first group found (FD-62,
+FD-63). The declaring repository remains provenance, not a selection boundary,
+and a nested member root is a working-tree prefix, not a second root. No
+placement from another scope's group is added. Root totality is validated per
+declaring member as a repository-root-scoped P0; layer breadth is owner
+classification advice, not a Span validation predicate (FD-67, FD-86). No
+persisted format, second carrier or new public operation participates.
+
 **Placement carriers.** A `FunctionalDocumentRef` is the canonical document
 identity: `{ "repository_id": str, "document_ref": str, "layer":
 FunctionalLayer }`. A `FunctionalDocumentPlacement` adds the declaring
@@ -1162,13 +1174,17 @@ Each named declaration source uses the existing strict Version-3 grammar
 
 The declaring repository of each placement is the member that owns the
 declaration source. A placement may reference a canonical document owned by any
-member of the instance; applicability scope always remains in the declaring
-repository. P0 placements have exactly `ROOT`; other layers use FD-67.
-Governing references use the fully qualified placement form even for local
-references, so there is no local shorthand or second grammar. A governing edge
-within one declaring repository is valid only when the governing placement's
-scope contains the governed placement's scope. Cross-repository governing edges
-are derivation only; their scopes are not compared.
+member of the instance. Its declared scope remains repository-relative owner
+input, but applicability is evaluated on the composed working-tree scope: a
+parent member's pyramid is the fallback for a nested directory that declares no
+pyramid of its own, not an addition to one that does. P0 placements have
+exactly `ROOT`; other layers use FD-67. Governing references
+use the fully qualified placement form even for local references, so there is
+no local shorthand or second grammar. A governing edge within one declaring
+repository is valid only when the governing placement's scope contains the
+governed placement's scope. Cross-repository governing edges are derivation
+only; their scopes are not compared unless both roots are structurally nested
+in the same working tree.
 
 Duplicate non-identical placement identities or document relationships are
 structural findings. A reference whose repository is not an instance member is
@@ -2062,14 +2078,19 @@ compact view (technical design §17.1). FD-62 and
 FD-68 exclusively own the resolver decision procedure and ordering; this layer
 does not duplicate that procedure.
 
-Implement exact-directory selection with one canonical scope constructor plus
-one `contains(placement.scope, selected_directory)` filter over declarations;
-no repository inventory capability is injected. Implement semantic selection by
-asking the existing semantic-containment owner for the directory seed(s) defined
-by FD-62/FD-90, invoking that same placement filter for each seed, and unioning
-by placement identity while retaining the seed-to-placement provenance. The
-repository-wide semantic case uses a direct all-placement seed rather than
-materializing a file list.
+Implement exact-directory selection with one canonical scope constructor and
+the existing containment algebra. Group the already-decoded placements by their
+composed working-tree scope, walk the selected directory's scope prefixes from
+itself upward, and return the placements of the first group found. The declaring
+repository is carried as provenance and is never a separate selection boundary;
+no repository inventory, second resolver or new index is introduced. Implement
+semantic selection by asking the existing semantic-containment owner for the
+directory seed(s) defined by FD-62/FD-90, invoking that same one-pyramid choice
+for each seed, and unioning by placement identity while retaining the
+seed-to-placement provenance. The repository-wide semantic case keeps its direct
+all-placement seed rather than materializing a file list. The same selected
+pyramid drives route identity, finding relevance and
+reconsideration so the public view and retained support cannot disagree.
 
 After route closure and deduplication, one layer-summary helper computes
 `declared_layers` from the layers present in the complete unioned closure in
@@ -2757,6 +2778,13 @@ creation, but it may not change dependency traversal, support qualification,
 containment, premise closure, route/authority analysis or cross-repository
 projection. It performs no semantic, curation, verification, participation,
 authority or support-current write. There is one canonical affected-set owner.
+
+The entry notice composes health from the complete registered member set of the
+installation: project scoping selects the member the notice is about and its
+root, never the members the health projection evaluates. Passing a
+project-scoped repository set to the status projection manufactures
+`GOVERNANCE_UNAVAILABLE` findings for other registered members and reports a
+false `DEGRADED` (FD-103).
 
 Operational bounds apply after canonical lifecycle evaluation. A diagnostic may
 show only a bounded subset of affected identities, but the hook must not slice

@@ -99,7 +99,9 @@ class StoreProbeTest(unittest.TestCase):
             )
             try:
                 self.assertEqual(result.authority_seeds[0].locator, "own.md")
-                self.assertFalse(runtime.evidence.is_servable("parent", "child/rules.md"))
+                self.assertFalse(
+                    runtime.evidence.is_servable("parent", "child/rules.md")
+                )
             finally:
                 close_repository_runtime(runtime)
 

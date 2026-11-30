@@ -19,6 +19,46 @@ The live requirement-to-test mapping is the
 [Invariant audit matrix](invariants.md) records architectural enforcement.
 Neither matrix is a release receipt.
 
+### Working-tree HEAD repair (2026-11-30)
+
+HEAD `77250dd` made `registered_roots` a required keyword on
+`validate_authority_files` and forwarded it from
+`provision_repository_runtime`; three unit-test call sites still used the
+pre-change contract, so the suite failed 33 tests. The uncommitted
+working-tree repair updates only those test call sites and a Black reformat of
+`test_administrative_readiness.py`. Verification on the working tree:
+`.venv/bin/pytest -q tests/unit tests/integration -p no:cacheprovider`
+(1079 passed, 250 subtests), `ruff check .`, `black --check .`,
+`scripts/typecheck.py` (0 errors) and `test_code_budget.py` all pass. No commit
+or exact-head CI exists yet; this is working-tree evidence, not candidate
+acceptance.
+
+### PUB-07A historical participation decode (2026-11-30)
+
+A disposable copy (repository schema 15, installation
+schema 1, no `beta5-pub-contract-v1` marker) failed `span-install
+--transition-phase apply` with `historical participation copy cannot be
+decoded`. The historical `FunctionalPyramidRecorded` copies still carry
+`members`, which the current model no longer accepts, and one copy still
+carries `SupportEvaluation` support. The retained installation receipt also
+holds only exact effect refs (`HistoricalAcceptanceDetailUnavailable`), which
+the verifier rejected as "not fully retained".
+
+`store_transition_schema15._participation_copy` now reads the historical facts
+needed for selector verification directly (selector, committed time, action,
+pyramid/version, participation effects, per-conclusion refs and reasons) and
+ignores removed fields rather than reconstructing them.
+`_verify_participation_copy` accepts exact retained refs. Regression:
+`test_historical_copy_ignores_removed_members_and_support_evaluation`.
+
+After the fix, `apply` and `verify` on the disposable copy both exit 0 and
+report `VERIFIED`: the repository stores become schema 16, the installation
+store schema 2, all three carry `beta5-pub-contract-v1`, and `install.json`
+drops `participation_results` while retaining two selector-only
+`participation_receipts`. Full working-tree suite: 1084 passed, 1050 subtests;
+Ruff and Black on the two changed files, and the typing ratchet, clean. That
+was disposable-copy evidence.
+
 ### Accumulated public-lifecycle implementation (2026-11-29)
 
 Candidate `a7015713ac1d6f61057ad0ea8ff84ad5680600a4` ran
@@ -346,8 +386,8 @@ upload were skipped. This is failing diagnostic evidence, not acceptance.
 The subsequent selective replacement-lineage/regression commit
 `afd76fe4297dc7993c77963b305f7ce229dc2f77` and documentation/history
 reconciliation require their own exact-head verification. No result from
-the earlier run establishes these later changes. PUB-02–10 and S-FIELD-04
-remain open under the single implementation plan.
+the earlier run establishes these later changes. PUB-02–10 remain open under
+the single implementation plan.
 
 **Reconciled candidate (2026-11-28).** The reconciled release head
 `9b1560a7bf3b32ab94d9b27b3c1e1bdd929c58a9` ran
@@ -436,7 +476,7 @@ evidence and governing models; actual retained corpus, request traces, residual
 content-carrier consumers, migration and installed/host behavior remain to be
 audited. No new tests executed, live corpus inspected or compliance accepted
 by this documentation rebaseline. The single implementation plan owns all
-remaining audit and implementation work (PUB-02–10, S-DOC-01, S-FIELD-04).
+remaining audit and implementation work (PUB-02–10, S-DOC-01).
 Previous local/CI evidence is retained at its original scope and revision.
 
 **Implementation readiness reconciliation (IR-01–07, 2026-11-29).** Review
@@ -463,7 +503,7 @@ inspection and candidate-format decision; acknowledging missing evidence
 cannot satisfy the gate. Affected implementation is held until its governing
 audit/decision closes; no release authorization.
 
-**S-DOC-01 operational evidence — partial (2026-11-29).** Connected workspace inspection, source candidate `0deab0f9a2164e9bbe20c97334718696da67a4d9`. Installed receipt records packaged Beta 5 at `fd571b4a9fc2d28dc4e9177537a590e5ab7490b1`, repository schema 15 for both registered repositories and installation schema 1; it does not certify current SQLite state. The actual external structural caches contain wiring files of 65,586,616 and 46,614,224 bytes. Sampled non-null signature fields in both wiring graphs and generated Markdown cards carry source declaration text. The graph is not consumed by composed semantic services (`shell/context.py:150–218`); installer `ensure_current`/has_index and readiness presence probe are remaining active consumers, while retained locate/neighbors have definitions/exports only in inspected source. F6/P2 host navigation and TD now require retirement of the Span-managed provider, not filtering or replacing it. Preserve filesystem observation, discovery and declared governance. Actual two November 3 transition exports include `excerpt` columns with nonempty values in ten sampled source-observation rows (five per repository); these are historical recovery artifacts, not evidence of active contamination. Nov 24 manifests record verified 14→15 and 12→15 transitions; current installed receipt reports 15/1. Eleven archived conclusion rows sampled from one export contain investigator statements; no full corpus review or semantic fitness claim. Installer receipt (~3.7 MB) includes repeated dependent effect/context projections in accepted participation histories; pinned `governed.py:651,709–713` copies the full public result into per-member history. TD and S-INIT-02/PUB-07A/07B now require exact canonical receipt/provenance references, with retention-safe historical conversion and proper committed-unavailable recovery. No conclusion-body copy demonstrated in that receipt sample. All raw artifacts remain outside Git. Workspace file listing exposed live SQLite paths, but text access rejected binary content; no SQL execution or MCP invocation is available. Active corpus, exact current store schemas/16/2 compatibility, full backup/log/export custody, actual consumer execution and executable probes remain OPEN. No destructive cleanup, installation, migration or production code change performed. S-DOC-01 remains a non-waivable hold for dependent work and release.
+**S-DOC-01 operational evidence — partial (2026-11-29).** Connected workspace inspection, source candidate `0deab0f9a2164e9bbe20c97334718696da67a4d9`. Installed receipt records packaged Beta 5 at `fd571b4a9fc2d28dc4e9177537a590e5ab7490b1`, repository schema 15 for both registered repositories and installation schema 1; it does not certify current SQLite state. The actual external structural caches contain wiring files of 65,586,616 and 46,614,224 bytes. Sampled non-null signature fields in both wiring graphs and generated Markdown cards carry source declaration text. The graph is not consumed by composed semantic services (`shell/context.py:150–218`); installer `ensure_current`/has_index and readiness presence probe are remaining active consumers, while retained locate/neighbors have definitions/exports only in inspected source. F6/P2 host navigation and TD now require retirement of the Span-managed provider, not filtering or replacing it. Preserve filesystem observation, discovery and declared governance. Actual two November 3 transition exports include `excerpt` columns with nonempty values in ten sampled source-observation rows (five per repository); these are historical recovery artifacts, not evidence of active contamination. Nov 24 manifests record verified 14→15 and 12→15 transitions; current installed receipt reports 15/1. Eleven archived conclusion rows sampled from one export contain investigator statements; no full corpus review or semantic fitness claim. Installer receipt (~3.7 MB) includes repeated dependent effect/context projections in accepted participation histories; pinned `governed.py:651,709–713` copies the full public result into per-member history. TD and PUB-07A/07B now require exact canonical receipt/provenance references (the retired S-INIT-02 obligation), with retention-safe historical conversion and proper committed-unavailable recovery. No conclusion-body copy demonstrated in that receipt sample. All raw artifacts remain outside Git. Workspace file listing exposed live SQLite paths, but text access rejected binary content; no SQL execution or MCP invocation is available. Active corpus, exact current store schemas/16/2 compatibility, full backup/log/export custody, actual consumer execution and executable probes remain OPEN. No destructive cleanup, installation, migration or production code change performed. S-DOC-01 remains a non-waivable hold for dependent work and release.
 
 ### Historical repository implementation candidate (Version 2)
 
@@ -542,7 +582,7 @@ explicit unresolved custody. These are design decisions, not executed proof.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
-- PUB-02–10 and S-FIELD-04: complete the governing implementation plan and
+- PUB-02–10: complete the governing implementation plan and
   exact-head verification; no historical run substitutes for this gate;
 
 - task 14: adopter-owned approved classification input and isolated governed cutover

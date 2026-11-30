@@ -251,6 +251,40 @@ class LifecycleHooksTest(unittest.TestCase):
                 "",
             )
 
+    def test_session_start_evaluates_health_with_every_registered_member(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            data = base / "data"
+            data.mkdir()
+            one = base / "one"
+            two = base / "two"
+            one.mkdir()
+            two.mkdir()
+            (data / "install.json").write_text(
+                json.dumps(
+                    {
+                        "install_version": INSTALL_VERSION,
+                        "repos": [str(one), str(two)],
+                        "host_registration": {},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            seen = {}
+
+            def status(_data, mapping, _repository_id):
+                seen["mapping"] = dict(mapping)
+                return None
+
+            with (
+                mock.patch.object(hooks, "_readiness_notice", return_value=None),
+                mock.patch.object(
+                    hooks, "_functional_pyramid_status", side_effect=status
+                ),
+            ):
+                _capture(hooks.cmd_session_start, data, str(one))
+            self.assertEqual(sorted(seen["mapping"]), sorted([str(one), str(two)]))
+
     def test_session_start_reports_absent_store_and_creates_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)

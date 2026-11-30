@@ -1546,19 +1546,52 @@ def _semantic_seeds(
     return tuple(seeds)
 
 
+def _scope_depth(scope: str) -> int:
+    return 0 if scope == "." else len(scope.split("/"))
+
+
 def _direct_selection(
     *,
     repository_id: str,
     directory: str | None,
     index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    roots: _collections_abc.Mapping[str, str],
 ) -> tuple[FunctionalDocumentPlacement, ...]:
-    selected = [
-        placement
-        for placement in index
-        if placement.declaring_repository_id == repository_id
-        and (directory is None or directory_scope_contains(placement.scope, directory))
+    """Return the one pyramid declared nearest to the selected directory.
+
+    A pyramid is the set of placements declared at one working-tree directory.
+    The directory itself is tried first, then each ancestor in turn. The first
+    declared pyramid found is returned alone; placements from other scopes are
+    not added to it.
+    """
+    if directory is None:
+        return tuple(
+            sorted(
+                (
+                    placement
+                    for placement in index
+                    if placement.declaring_repository_id == repository_id
+                ),
+                key=_placement_sort_key,
+            )
+        )
+    selected = public_pyramid_path(repository_id, directory, roots)
+    by_scope: dict[tuple[str, str], list[FunctionalDocumentPlacement]] = {}
+    for placement in index:
+        scope = public_pyramid_path(
+            placement.declaring_repository_id, placement.scope, roots
+        )
+        by_scope.setdefault((scope.repository_id, scope.path), []).append(placement)
+    candidates = [
+        (key, placements)
+        for key, placements in by_scope.items()
+        if key[0] == selected.repository_id
+        and directory_scope_contains(key[1], selected.path)
     ]
-    return tuple(sorted(selected, key=_placement_sort_key))
+    if not candidates:
+        return ()
+    nearest = max(candidates, key=lambda item: _scope_depth(item[0][1]))
+    return tuple(sorted(nearest[1], key=_placement_sort_key))
 
 
 def _closure(
@@ -1714,6 +1747,7 @@ def _resolve(
             repository_id=repository_id,
             directory=directory,
             index=index,
+            roots=roots,
         )
         direct.update(selected)
         provenance.append(
