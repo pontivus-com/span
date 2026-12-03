@@ -61,10 +61,13 @@ def _member(repository_id: str) -> m.FunctionalPyramidMemberView:
     )
 
 
+_Declarations = tuple[tuple[str, m.FunctionalPyramidDeclaration], ...]
+
+
 def _declaration_sources(
     repository_id: str,
     entries: tuple[m.FunctionalDocumentDeclaration, ...],
-) -> tuple[tuple[str, m.FunctionalPyramidDeclaration], ...]:
+) -> _Declarations:
     """Group test placements into one Version-4 source per declared scope."""
     grouped: dict[str, list[m.FunctionalDocumentDeclaration]] = {}
     for entry in entries:
@@ -145,17 +148,37 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
             ("repo-a", "docs/ui.md"): _authority("repo-a", "docs/ui.md", "aui"),
         }
 
-    def _directory(self, directory: str) -> m.FunctionalPyramidResolution:
+    def _directory(
+        self,
+        directory: str,
+        *,
+        version: int = 1,
+        members: tuple[str, ...] = ("repo-a",),
+        declarations: _Declarations | None = None,
+        authorities: dict[tuple[str, str], m.AuthorityBinding] | None = None,
+        findings: tuple[m.FunctionalPyramidFinding, ...] = (),
+    ) -> m.FunctionalPyramidResolution:
         return fp.resolve_functional_pyramid_directory_route(
             roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
             pyramid_id=m.FunctionalPyramidId("pyramid"),
-            version=m.FunctionalPyramidVersion(1),
-            members=(_member("repo-a"),),
+            version=m.FunctionalPyramidVersion(version),
+            members=tuple(_member(owner) for owner in members),
             repository_id="repo-a",
             directory=directory,
-            declarations=self.declarations,
-            available_repositories=frozenset({"repo-a"}),
-            authority_bindings=self.authorities,
+            declarations=self.declarations if declarations is None else declarations,
+            available_repositories=frozenset(members),
+            authority_bindings=self.authorities if authorities is None else authorities,
+            declaration_findings=findings,
+        )
+
+    def _health(
+        self, declarations: _Declarations
+    ) -> tuple[m.FunctionalPyramidHealth, tuple[m.FunctionalPyramidFinding, ...]]:
+        return fp.evaluate_functional_pyramid_health(
+            (_member("repo-a"),),
+            declarations,
+            frozenset({"repo-a"}),
+            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
         )
 
     @staticmethod
@@ -346,12 +369,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
                 _declaration(broad, narrow_parent),
             ),
         )
-        health, findings = fp.evaluate_functional_pyramid_health(
-            (_member("repo-a"),),
-            declarations,
-            frozenset({"repo-a"}),
-            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
-        )
+        health, findings = self._health(declarations)
         self.assertEqual(health, m.FunctionalPyramidHealth.DEGRADED)
         self.assertIn(
             m.FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
@@ -360,12 +378,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
 
     def test_missing_root_is_structural_health_finding(self) -> None:
         declarations = _declaration_sources("repo-a", (_declaration(self.p3, self.p1),))
-        health, findings = fp.evaluate_functional_pyramid_health(
-            (_member("repo-a"),),
-            declarations,
-            frozenset({"repo-a"}),
-            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
-        )
+        health, findings = self._health(declarations)
         self.assertEqual(health, m.FunctionalPyramidHealth.DEGRADED)
         self.assertIn(
             m.FunctionalPyramidFindingReason.MISSING_ROOT_PLACEMENT,
@@ -387,18 +400,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
             detail="bad document unavailable",
             recovery="restore it",
         )
-        view = fp.resolve_functional_pyramid_directory_route(
-            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
-            pyramid_id=m.FunctionalPyramidId("pyramid"),
-            version=m.FunctionalPyramidVersion(1),
-            members=(_member("repo-a"),),
-            repository_id="repo-a",
-            directory="src/service",
-            declarations=self.declarations,
-            available_repositories=frozenset({"repo-a"}),
-            authority_bindings=self.authorities,
-            declaration_findings=(finding,),
-        ).view
+        view = self._directory("src/service", findings=(finding,)).view
         self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.RESOLVED)
 
     def test_multi_path_summary_is_union_not_intersection_or_last_path(self) -> None:
@@ -460,17 +462,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
         )
 
     def test_unrelated_member_does_not_change_route_identity(self) -> None:
-        first = fp.resolve_functional_pyramid_directory_route(
-            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
-            pyramid_id=m.FunctionalPyramidId("pyramid"),
-            version=m.FunctionalPyramidVersion(1),
-            members=(_member("repo-a"),),
-            repository_id="repo-a",
-            directory="src/service",
-            declarations=self.declarations,
-            available_repositories=frozenset({"repo-a"}),
-            authority_bindings=self.authorities,
-        ).identity
+        first = self._directory("src/service").identity
         repo_b_root = _placement(
             "repo-b",
             "repo-b",
@@ -481,16 +473,12 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
         repo_b_declarations = _declaration_sources(
             "repo-b", (_declaration(repo_b_root, "ROOT"),)
         )
-        second = fp.resolve_functional_pyramid_directory_route(
-            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
-            pyramid_id=m.FunctionalPyramidId("pyramid"),
-            version=m.FunctionalPyramidVersion(2),
-            members=(_member("repo-a"), _member("repo-b")),
-            repository_id="repo-a",
-            directory="src/service",
+        second = self._directory(
+            "src/service",
+            version=2,
+            members=("repo-a", "repo-b"),
             declarations=(*self.declarations, *repo_b_declarations),
-            available_repositories=frozenset({"repo-a", "repo-b"}),
-            authority_bindings={
+            authorities={
                 **self.authorities,
                 ("repo-b", "docs/foundation.md"): _authority(
                     "repo-b", "docs/foundation.md", "b0"
@@ -512,16 +500,10 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
             "repo-a",
             (*self.declaration_entries, _declaration(changed, self.p3)),
         )
-        second = fp.resolve_functional_pyramid_directory_route(
-            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
-            pyramid_id=m.FunctionalPyramidId("pyramid"),
-            version=m.FunctionalPyramidVersion(1),
-            members=(_member("repo-a"),),
-            repository_id="repo-a",
-            directory="src/service",
+        second = self._directory(
+            "src/service",
             declarations=declarations,
-            available_repositories=frozenset({"repo-a"}),
-            authority_bindings={
+            authorities={
                 **self.authorities,
                 ("repo-a", "docs/extra.md"): _authority(
                     "repo-a", "docs/extra.md", "a4"
@@ -538,17 +520,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
             authority_kind=m.AuthorityKind.REPOSITORY_RULE,
             status=m.AuthorityStatus.DRAFT,
         )
-        second_resolution = fp.resolve_functional_pyramid_directory_route(
-            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
-            pyramid_id=m.FunctionalPyramidId("pyramid"),
-            version=m.FunctionalPyramidVersion(1),
-            members=(_member("repo-a"),),
-            repository_id="repo-a",
-            directory="src/service",
-            declarations=self.declarations,
-            available_repositories=frozenset({"repo-a"}),
-            authority_bindings=draft,
-        )
+        second_resolution = self._directory("src/service", authorities=draft)
         self.assertEqual(first_resolution.identity, second_resolution.identity)
         self.assertEqual(
             first_resolution.view.status, m.FunctionalPyramidRouteStatus.RESOLVED
@@ -556,12 +528,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
         self.assertEqual(
             second_resolution.view.status, m.FunctionalPyramidRouteStatus.RESOLVED
         )
-        health, findings = fp.evaluate_functional_pyramid_health(
-            (_member("repo-a"),),
-            self.declarations,
-            frozenset({"repo-a"}),
-            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
-        )
+        health, findings = self._health(self.declarations)
         self.assertEqual(health, m.FunctionalPyramidHealth.VALID)
         self.assertEqual(findings, ())
 
@@ -588,12 +555,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
                 _declaration(p2w, p2s),
             ),
         )
-        health, findings = fp.evaluate_functional_pyramid_health(
-            (_member("repo-a"),),
-            declarations,
-            frozenset({"repo-a"}),
-            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
-        )
+        health, findings = self._health(declarations)
         self.assertEqual(health, m.FunctionalPyramidHealth.VALID)
         self.assertEqual(findings, ())
 
@@ -620,12 +582,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
                 _declaration(p2s, p2w),
             ),
         )
-        _, findings = fp.evaluate_functional_pyramid_health(
-            (_member("repo-a"),),
-            declarations,
-            frozenset({"repo-a"}),
-            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
-        )
+        _, findings = self._health(declarations)
         self.assertIn(
             m.FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
             {finding.reason for finding in findings},
@@ -656,40 +613,15 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
                         _declaration(child, parent),
                     ),
                 )
-                _, findings = fp.evaluate_functional_pyramid_health(
-                    (_member("repo-a"),),
-                    declarations,
-                    frozenset({"repo-a"}),
-                    roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
-                )
+                _, findings = self._health(declarations)
                 self.assertIn(
                     m.FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
                     {finding.reason for finding in findings},
                 )
 
     def test_route_identity_tracks_applicability_not_pyramid_version(self) -> None:
-        first = fp.resolve_functional_pyramid_directory_route(
-            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
-            pyramid_id=m.FunctionalPyramidId("pyramid"),
-            version=m.FunctionalPyramidVersion(1),
-            members=(_member("repo-a"),),
-            repository_id="repo-a",
-            directory="src/service",
-            declarations=self.declarations,
-            available_repositories=frozenset({"repo-a"}),
-            authority_bindings=self.authorities,
-        ).identity
-        second = fp.resolve_functional_pyramid_directory_route(
-            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
-            pyramid_id=m.FunctionalPyramidId("pyramid"),
-            version=m.FunctionalPyramidVersion(2),
-            members=(_member("repo-a"),),
-            repository_id="repo-a",
-            directory="src/service",
-            declarations=self.declarations,
-            available_repositories=frozenset({"repo-a"}),
-            authority_bindings=self.authorities,
-        ).identity
+        first = self._directory("src/service").identity
+        second = self._directory("src/service", version=2).identity
         self.assertEqual(first, second)
 
 
@@ -767,6 +699,71 @@ class FunctionalPyramidSinglePyramidSelectionTest(unittest.TestCase):
             {"docs/principles.md", "child/docs/broad.md", "child/docs/narrow.md"},
         )
         self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.RESOLVED)
+
+    def test_qualified_parent_witness_union_and_owner_extent(self) -> None:
+        parent = self._p0("parent", "docs/principles.md", ".")
+        child = _placement(
+            "child", "parent", "docs/principles.md", parent.document.layer, "."
+        )
+        rule = _placement(
+            "parent", "parent", "docs/rule.md", m.FunctionalPyramidLayer.P1, "."
+        )
+        local = self._p0("child", "docs/local.md", "area")
+        authorities = {
+            (doc.repository_id, doc.document_ref): _authority(
+                doc.repository_id, doc.document_ref, doc.document_ref
+            )
+            for doc in (parent.document, rule.document, local.document)
+        }
+        roots = {"parent": "/repos/parent", "child": "/repos/parent/child"}
+        members = (_member("parent"), _member("child"))
+        for complete in (True, False):
+            with self.subTest(complete=complete):
+                parents = (parent, child) if complete else (parent,)
+                declarations = _declaration_sources(
+                    "parent",
+                    (
+                        _declaration(parent, "ROOT", excluded_subtrees=("child",)),
+                        _declaration(rule, *parents),
+                    ),
+                ) + _declaration_sources(
+                    "child", (_declaration(child, "ROOT"), _declaration(local, "ROOT"))
+                )
+                health, findings = fp.evaluate_functional_pyramid_health(
+                    members, declarations, frozenset(roots), roots=roots
+                )
+                self.assertEqual(health is m.FunctionalPyramidHealth.VALID, complete)
+                self.assertEqual(
+                    {item.reason for item in findings},
+                    (
+                        set()
+                        if complete
+                        else {m.FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE}
+                    ),
+                )
+                if not complete:
+                    continue
+                for owner in roots:
+                    view = fp.resolve_functional_pyramid_route(
+                        roots=roots,
+                        pyramid_id=m.FunctionalPyramidId("pyramid"),
+                        version=m.FunctionalPyramidVersion(1),
+                        members=members,
+                        surface=m.SurfaceKey(owner, m.SurfaceKind.DOMAIN, "domain"),
+                        semantic_scope=m.EvidenceScope(),
+                        declarations=declarations,
+                        available_repositories=frozenset(roots),
+                        authority_bindings=authorities,
+                    ).view
+                    expected = {"docs/principles.md", "docs/rule.md"}
+                    if owner == "child":
+                        expected.add("child/docs/local.md")
+                    self.assertEqual(
+                        view.status, m.FunctionalPyramidRouteStatus.RESOLVED
+                    )
+                    self.assertEqual(
+                        {item.document.path for item in view.placements}, expected
+                    )
 
     def test_parent_pyramid_is_returned_when_member_has_none(self) -> None:
         parent = self._p0("parent", "docs/principles.md", ".")
