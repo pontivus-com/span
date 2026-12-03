@@ -178,7 +178,6 @@ from span.core.model.classification import (  # noqa: F401
     FunctionalPyramidClassification,
     FunctionalPyramidClassificationCoverage,
     FunctionalPyramidClassificationDisposition,
-    FunctionalPyramidClassificationExclusion,
     FunctionalPyramidClassificationRow,
     FunctionalPyramidDerivation,
 )
@@ -872,7 +871,6 @@ __all__ = [
     "FunctionalPyramidClassification",
     "FunctionalPyramidClassificationCoverage",
     "FunctionalPyramidClassificationDisposition",
-    "FunctionalPyramidClassificationExclusion",
     "FunctionalPyramidClassificationRow",
     "FunctionalPyramidDerivation",
 ]

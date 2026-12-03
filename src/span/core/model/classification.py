@@ -27,7 +27,6 @@ __all__ = [
     "FunctionalPyramidClassification",
     "FunctionalPyramidClassificationDisposition",
     "FunctionalPyramidClassificationCoverage",
-    "FunctionalPyramidClassificationExclusion",
     "FunctionalPyramidClassificationRow",
     "FunctionalPyramidDerivation",
 ]
@@ -135,26 +134,11 @@ class FunctionalPyramidClassificationRow:
 
 
 @_dataclasses.dataclass(frozen=True)
-class FunctionalPyramidClassificationExclusion:
-    """One explicit non-placement decision and its reason."""
-
-    declaring_repository_id: str
-    repository_id: str
-    document_ref: str
-    reason: str
-
-    def __post_init__(self) -> None:
-        _require_non_empty("declaring_repository_id", self.declaring_repository_id)
-        FunctionalDocumentIdentity(self.repository_id, self.document_ref)
-        _require_non_empty("exclusion.reason", self.reason)
-
-
-@_dataclasses.dataclass(frozen=True)
 class FunctionalPyramidDerivation:
     """The canonical Version-4 source set derived from one classification."""
 
     declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...]
-    exclusions: tuple[FunctionalPyramidClassificationExclusion, ...] = ()
+    exclusions: tuple[FunctionalPyramidClassificationRow, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.declarations:

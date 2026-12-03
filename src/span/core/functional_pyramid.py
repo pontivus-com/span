@@ -13,7 +13,6 @@ from span.core.model.classification import (
     FunctionalPyramidClassification,
     FunctionalPyramidClassificationCoverage,
     FunctionalPyramidClassificationDisposition,
-    FunctionalPyramidClassificationExclusion,
     FunctionalPyramidClassificationRow,
     FunctionalPyramidDerivation,
 )
@@ -683,7 +682,7 @@ def derive_functional_pyramid_declarations(
             tuple[FunctionalDocumentPlacement, FunctionalPyramidClassificationCoverage]
         ],
     ] = {}
-    exclusions: list[FunctionalPyramidClassificationExclusion] = []
+    exclusions: list[FunctionalPyramidClassificationRow] = []
     regions: dict[FunctionalDocumentPlacement, CoverageRegion] = {}
     for row in classification.rows:
         if (
@@ -694,15 +693,7 @@ def derive_functional_pyramid_declarations(
                 "canonical document owner is outside the selected member set"
             )
         if row.disposition is FunctionalPyramidClassificationDisposition.EXCLUDE:
-            assert row.exclusion_reason is not None
-            exclusions.append(
-                FunctionalPyramidClassificationExclusion(
-                    row.declaring_repository_id,
-                    row.repository_id,
-                    row.document_ref,
-                    row.exclusion_reason,
-                )
-            )
+            exclusions.append(row)
             continue
         assert row.layer is not None
         document = FunctionalDocumentRef(row.repository_id, row.document_ref, row.layer)
@@ -1913,11 +1904,7 @@ def _relevant_findings(
             continue
         if owner is not None and owner in roots:
             source = coverage_region(owner, scope, (), roots)
-            if _matches_selection((source,), extents, seeds) or any(
-                placement.declaring_repository_id == owner
-                and directory_scope_intersects(scope, placement.scope)
-                for placement in selected
-            ):
+            if _matches_selection((source,), extents, seeds):
                 relevant.append(finding)
                 continue
         if (

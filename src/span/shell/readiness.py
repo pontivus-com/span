@@ -730,16 +730,10 @@ def _active_instance_report(
         "status": status,
         "members": member_reports,
         "findings": [
-            m.public_pyramid_finding(
-                finding,
-                roots,
-                {
-                    entry.placement: entry
-                    for _, declaration in declarations
-                    for entry in declaration.placements
-                },
-            ).reason.value
-            for finding in structural
+            finding.reason.value
+            for finding in _fp.project_functional_pyramid_findings(
+                structural, tuple(declarations), roots
+            )
         ],
         "action": (
             "restore the registered ACTIVE member repository"

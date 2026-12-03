@@ -814,11 +814,7 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
         self.assertEqual(contract.governing_placements, (invariants.placement,))
         self.assertEqual(
             derivation.exclusions,
-            (
-                m.FunctionalPyramidClassificationExclusion(
-                    "repo-a", "repo-a", "docs/legacy.md", "superseded"
-                ),
-            ),
+            (self._rows()[-1],),
         )
         self.assertEqual(
             fp.evaluate_functional_pyramid_source_structure(
