@@ -14,65 +14,68 @@ Superseded Beta-4 and earlier campaign evidence is retained in
 
 The governing functional acceptance authority is
 [Functional Design §15](functional-design.md#15-version-1-beta-functional-acceptance).
-The live requirement-to-test mapping is the
-[functional-acceptance matrix](functional-acceptance.md), and the
-[Invariant audit matrix](invariants.md) records architectural enforcement.
-Neither matrix is a release receipt. The December 3 domain-coverage and field
-lifecycle amendments reopen PY-01 and amend existing PY/PUB tasks; prior
-nearest-group and scalar-scope runs are historical, not acceptance of the
-amended design. Implementation and exact-head verification remain OPEN.
+The [functional-acceptance matrix](functional-acceptance.md) maps live test
+owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
+owns the task scope and gates. Neither substitutes for actual verification.
 
-December 3 residual audit at `b015ea5f`: all 112 production and 73 other
-Python files inspected for exact evidence-carrier/delivery references. No
-`_read_units_within_bytes`, `read_evidence` or `EvidenceInventoryPage` caller
-or definition remains. `EvidenceLineRange`/`content_range` had no production
-consumer; the former carrier-only decoder test is retained using `SourceRange`.
-The transient `EvidenceUnit` remains necessary for support, admission and
-declaration validation; its public codec names are removed. The new codec
-identity regression and amended decoder test are authored, not executed.
-This is source reachability evidence only, not wire, corpus, custody or CI
-acceptance.
+**Repository engineering verification PASS — 2026-12-03.**
+[Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
+at `40406229c33f6bcc72b259a63a5428b2f22b488b` on
+`release/1.0.0-beta5` passed both jobs: 1,109 tests, 1,094 subtests, zero
+failures, 85% measured coverage, diff hygiene, Ruff, Black, the zero-error
+typing ratchet, unchanged architecture/test budgets, installed MCP journeys,
+distribution build/inspection, and 15 plugin notice tests. The prior integrated
+run at `6902176` (Actions 47107196108) passed 1,108 tests and 1,092
+subtests; the subsequent increment adds an independent nested-owner expected
+set and cross-member governing-witness union control. Focused Actions
+[47108687236](https://github.com/pontivus-com/span/actions/runs/47108687236)
+passed 103 tests and 66 subtests, including the unchanged architecture budgets.
+The former nearest-group and scalar-scope evidence is historical, not amended
+design acceptance. Documentation reconciliation does not alter this tested
+code; the final documentation HEAD remains subject to normal CI.
 
-PUB-05: exact current-understanding selection no longer enumerates unrelated
-understandings; question Gap no longer computes discarded verification history.
-The amended pending-to-curated regression injects inventory failure for exact
-Gap and Answer, verification inventory failure for exact and surface Gap, and
-requires Answer verification failure to remain explicit. These controls are
-authored and executed at `bb880035`. Source-pointer production filters
-concrete files and symbol owners without expanding directories or altering
-admission scope. Focused Actions run
-[47076214257](https://github.com/pontivus-com/span/actions/runs/47076214257):
-93 passed, 4 subtests; includes residual codec controls, retrieval and
-evidence service, result carriers and three MCP consumer journeys.
-Remaining task gates and integrated verification remain OPEN.
+The accumulated candidate demonstrates:
 
-PUB-07B committed-delivery boundary at `61fe443d`:
-[focused Actions 47087421599](https://github.com/pontivus-com/span/actions/runs/47087421599)
-passed 224 tests, 51 subtests and changed-file Ruff/Black. Unexpected
-semantic evaluator errors still propagate when called directly; after
-durable acceptance the same defects retain internal diagnostics and return
-the exact committed receipt handoff. One exception owner serves detail and
-encoding; an uncommitted encoding defect is not acceptance. The previous
-two replay expectations incorrectly classified postcommit delivery as
-semantic evaluation (TD §12, FD-57); the evaluator assertions remain and
-the receipt/diagnostic controls are strengthened. Full task gates OPEN.
+- PY-01–04: Version-2 classification and Version-4 declarations, cumulative
+  qualified coverage, exact nested ownership and governing-witness union,
+  inherited root coverage, disjoint document reuse, grouped projection and
+  equivalent-partition route identity. The earlier algebra control passed
+  Actions 47088113959 at `a987293c`; the route-impact control passed
+  Actions 47091426096 at `854f9c0c`. The integrated implementation and
+  consumer reconciliation are now exercised in the current suite.
+- PUB-03/07A: complete normalized extent discovery, retained effect positions,
+  disposition-aware retention and pending-handoff protection. Isolated
+  populated prior-format retirement, accepted/completed position preservation,
+  incompatible-format refusal and coordinated publication/interruption/rollback
+  execute against the amended 16/2 format; no actual live adopter transition
+  is established by these fixtures.
+- PUB-04/05/06: exact bound owner, immutable admission, ordered result
+  selection, history suffix/replay, concrete source pointers, grouped route
+  delivery and blocked continuation recovery. Focused retrieval
+  [47107087475](https://github.com/pontivus-com/span/actions/runs/47107087475)
+  passed 94 tests and 4 subtests at `2acd897`; the prior exact-selection and
+  source-pointer controls passed Actions 47076214257 at `bb880035`.
+- PUB-07B/08/09: known-commit handoff, exact accepted challenge history,
+  conditional capture/recovery, strict operation-result grammar and recursive
+  carrier/field projection. Focused committed acceptance
+  [47107087533](https://github.com/pontivus-com/span/actions/runs/47107087533)
+  passed 230 tests, 56 subtests and unchanged architecture budgets at
+  `2acd897`; the integrated suite verifies the accumulated corrections.
+- S-DOC-01 source reachability: the December 3 audit at `b015ea5f`
+  inspected all 112 production and 73 other Python files for the exact
+  removed evidence carriers. No `_read_units_within_bytes`,
+  `read_evidence` or `EvidenceInventoryPage` caller/definition remains.
+  The obsolete `EvidenceLineRange` and `content_range` are removed; the
+  transient `EvidenceUnit` remains necessary for support, admission and
+  declaration validation, not public source delivery. Residual codec
+  controls ran in Actions 47076214257 and the current integrated suite.
+  Source reachability is not actual corpus/custody evidence.
 
-PY-01/02 prerequisite: the pure qualified coverage algebra at `a987293c`
-passed [focused Actions 47088113959](https://github.com/pontivus-com/span/actions/runs/47088113959):
-95 tests, 57 subtests, changed-file Ruff/Black and the unchanged architecture
-budget gate. Tests cover symbolic union, difference, intersection, nested
-qualification, segment boundaries, re-inclusion and malformed exclusions.
-The prior runtime representation remains unchanged pending the integrated
-coverage/format transition; PY-01/02 remain OPEN.
-
-PUB-03 changed-extent controls executed at `82b2c120`: focused Actions
-[47077912392](https://github.com/pontivus-com/span/actions/runs/47077912392)
-passed 83 tests, 24 subtests and changed-file Ruff/Black. Root/directory,
-declared and symbol extents reach retained dependency discovery, including
-deleted source; missing required boundary returns Unavailable. Full
-cross-owner membership, retention and integrated acceptance remain OPEN.
-
-PY-03 route-impact discovery at `854f9c0c`: [focused Actions 47091426096](https://github.com/pontivus-com/span/actions/runs/47091426096) passed 226 tests, 53 subtests, Ruff/Black and the unchanged architecture budget. Instance membership scopes retained route-index reads before repository access; exact current revisions, former-member obligations, root/declaration changes, unrelated-root exclusion and explicit missing index/revision failures are covered. Integrated coverage resolution, format transition and full task gates remain OPEN.
+The current engineering run does not by itself discharge the complete
+task-specific acceptance matrices, actual installed/adopter corpus and
+artifact custody, native host/model-visible measurements, independent
+owner-side conformance or release authorization. See Remaining gates.
+The previous current-state record is retained at `be012d0` in Git history.
 
 ### Working-tree HEAD repair (2026-11-30)
 
@@ -611,7 +614,7 @@ previous candidate used Version-3 declarations and schema 16/2. The amended
 unreleased target uses Version-4 declarations, Version-2 classification and
 TD §14's explicit schema-16/2 format transition.
 The public MCP surface remains exactly ask, record and reconsider.
-The active transition and public delivery acceptance remain open.
+The amended format transition and public delivery pass the isolated repository suite; operational transition and complete acceptance remain open.
 
 ## Remaining gates
 
@@ -639,8 +642,11 @@ explicit unresolved custody. These are design decisions, not executed proof.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
-- PUB-02–10: complete the governing implementation plan and
-  exact-head verification; no historical run substitutes for this gate;
+- PUB-02–10/PY-01–05: repository engineering CI is green at `4040622`.
+  Preserve its passing evidence; complete any remaining task-specific
+  acceptance discriminators, actual consumer measurements and independent
+  conformance under the governing plan. The documentation HEAD must pass
+  ordinary CI;
 
 - task 14: adopter-owned approved classification input and isolated governed cutover
   rehearsal outside the Span repository;
