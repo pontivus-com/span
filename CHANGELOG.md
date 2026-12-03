@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0b5 — unreleased candidate
 
 ### Fixed
 

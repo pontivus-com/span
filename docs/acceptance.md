@@ -57,6 +57,14 @@ two replay expectations incorrectly classified postcommit delivery as
 semantic evaluation (TD §12, FD-57); the evaluator assertions remain and
 the receipt/diagnostic controls are strengthened. Full task gates OPEN.
 
+PY-01/02 prerequisite: the pure qualified coverage algebra at `a987293c`
+passed [focused Actions 47088113959](https://github.com/pontivus-com/span/actions/runs/47088113959):
+95 tests, 57 subtests, changed-file Ruff/Black and the unchanged architecture
+budget gate. Tests cover symbolic union, difference, intersection, nested
+qualification, segment boundaries, re-inclusion and malformed exclusions.
+The prior runtime representation remains unchanged pending the integrated
+coverage/format transition; PY-01/02 remain OPEN.
+
 PUB-03 changed-extent controls executed at `82b2c120`: focused Actions
 [47077912392](https://github.com/pontivus-com/span/actions/runs/47077912392)
 passed 83 tests, 24 subtests and changed-file Ruff/Black. Root/directory,

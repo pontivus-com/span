@@ -10,6 +10,11 @@ on:
       - 'src/span/core/model/classification.py'
       - 'tests/unit/test_functional_pyramid.py'
       - 'tests/unit/test_functional_pyramid_resolution.py'
+      - 'tests/unit/test_invariant_matrix.py'
+      - 'tests/unit/test_release_notes.py'
+      - 'docs/functional-acceptance.md'
+      - 'docs/functional-design.md'
+      - 'CHANGELOG.md'
       - '.github/workflows/focused-coverage.yml'
 
 permissions:
@@ -36,4 +41,6 @@ jobs:
             tests/unit/test_functional_pyramid_resolution.py \
             tests/unit/test_functional_pyramid_v3_validation.py \
             tests/unit/test_functional_pyramid_service.py \
-            tests/unit/test_code_budget.py::CodeBudgetGateTest::test_no_metric_regresses
+            tests/unit/test_code_budget.py::CodeBudgetGateTest::test_no_metric_regresses \
+            tests/unit/test_invariant_matrix.py::FunctionalAcceptanceMatrixTest \
+            tests/unit/test_release_notes.py::ReleaseNotesTest::test_the_shipped_version_has_release_notes

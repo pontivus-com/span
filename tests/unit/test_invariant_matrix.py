@@ -28,6 +28,7 @@ from span.core import model as m
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 MATRIX = REPO_ROOT / "docs" / "invariants.md"
 FUNCTIONAL_ACCEPTANCE = REPO_ROOT / "docs" / "functional-acceptance.md"
+FUNCTIONAL_DESIGN = REPO_ROOT / "docs" / "functional-design.md"
 
 _ROW = re.compile(
     r"^\|\s*(I-\d{2})\s*\|\s*(.+?)\s*\|\s*(Test|Review)\s*\|\s*(.+?)\s*\|\s*$"
@@ -150,10 +151,19 @@ class FunctionalAcceptanceMatrixTest(unittest.TestCase):
         self.index = _live_tests()
 
     def test_matrix_lists_every_version_one_acceptance_case_once_in_order(self):
+        design = FUNCTIONAL_DESIGN.read_text(encoding="utf-8")
+        _, heading, remainder = design.partition(
+            "## 15. Version 1 Beta functional acceptance\n"
+        )
+        self.assertTrue(heading, "the governing acceptance section is missing")
+        section, _, _ = remainder.partition("\n## 16.")
+        cases = [int(number) for number in re.findall(r"(?m)^(\d+)\. \*\*", section)]
+        self.assertTrue(cases, "the governing acceptance cases are missing")
+        self.assertEqual(cases, list(range(1, len(cases) + 1)))
         self.assertEqual(
             [row[0] for row in self.rows],
-            [f"FA-{number:02d}" for number in range(1, 76)],
-            "the Version-1 acceptance matrix must carry FA-01..FA-75 in order",
+            [f"FA-{number:02d}" for number in cases],
+            "the matrix must carry each governing §15 case exactly once in order",
         )
 
     def test_every_acceptance_case_names_live_boundary_tests(self):
