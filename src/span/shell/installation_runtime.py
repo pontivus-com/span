@@ -27,7 +27,7 @@ from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStoreError,
 )
 from span.shell.repository_identity import (
-    canonical_root_from_config,
+    repo_root_from_config,
     repository_id_from_config,
 )
 from span.service.addressing import (
@@ -66,7 +66,7 @@ class InstallationRuntime:
         self._data_dir = _pathlib.Path(data_dir)
         self._repository_locator = repository_locator
         self.registered_roots = FilesystemRegisteredRoots(
-            lambda identity: canonical_root_from_config(repository_locator(identity)),
+            lambda identity: str(repo_root_from_config(repository_locator(identity))),
             registered_repository_ids,
         )
         self.addressing = AddressingService(

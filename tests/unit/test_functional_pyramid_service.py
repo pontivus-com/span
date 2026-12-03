@@ -681,6 +681,29 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             ("docs/foundation.md", "docs/design.md"),
         )
 
+    def test_unrelated_unresolvable_registered_root_does_not_block_route(self) -> None:
+        import pathlib
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            unrelated = pathlib.Path(tmp) / "unrelated"
+            unrelated.symlink_to(unrelated)
+            self.declarations.roots["repo-b"] = str(unrelated)
+            self.admin_service.record(
+                request_id=m.RequestId("activate-independent"),
+                action=m.FunctionalPyramidAction.ACTIVATE,
+                members=(self._install_v3("repo-a", local_scope="src"),),
+            )
+            view = self.admin_service.directory(
+                m.FunctionalPyramidDirectorySelector("repo-a", "src")
+            )
+            assert isinstance(view, m.FunctionalPyramidView)
+            self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.RESOLVED)
+            self.assertEqual(
+                tuple(item.document.path for item in view.placements),
+                ("docs/foundation.md", "docs/design.md"),
+            )
+
     def test_nested_directory_uses_child_participation(self) -> None:
         self.declarations.roots["repo-b"] = "/repos/repo-a/nested"
         self.admin_service.record(

@@ -13,6 +13,7 @@ fingerprints cover raw bytes so preflight comparison stays exact.
 
 from __future__ import annotations
 
+import errno as _errno
 import os as _os
 import pathlib as _pathlib
 import posixpath as _posixpath
@@ -37,6 +38,18 @@ def is_probably_text(path: _pathlib.Path) -> bool:
         return False
 
 
+def _canonical_path(path: _pathlib.Path) -> _pathlib.Path:
+    """Resolve an existing path or a normalized path with a missing suffix."""
+    try:
+        try:
+            return path.resolve(strict=True)
+        except FileNotFoundError:
+            return path.resolve()
+    except RuntimeError as exc:
+        # pathlib before Python 3.13 reports symlink cycles as RuntimeError.
+        raise OSError(_errno.ELOOP, "registered path cannot be resolved") from exc
+
+
 class FilesystemRegisteredRoots:
     """Resolve filesystem facts against the installation's existing registry."""
 
@@ -51,21 +64,75 @@ class FilesystemRegisteredRoots:
     def repository_ids(self) -> tuple[str, ...]:
         return self._registered_repository_ids()
 
+    def _locator(self, repository_id: str) -> _pathlib.Path:
+        try:
+            locator = self._repository_root(repository_id)
+            if not locator:
+                raise ValueError("empty registered root coordinate")
+            return _pathlib.Path(locator)
+        except (KeyError, ValueError) as exc:
+            raise OSError("registered root coordinate is unavailable") from exc
+
     def root(self, repository_id: str) -> str:
-        return str(_pathlib.Path(self._repository_root(repository_id)).resolve())
+        return str(_canonical_path(self._locator(repository_id)))
+
+    def _related_roots(
+        self,
+        required: dict[str, str],
+        extents: tuple[_pathlib.Path, ...],
+        *,
+        subtrees: bool,
+    ) -> dict[str, str]:
+        def relevant(root: _pathlib.Path) -> bool:
+            return any(
+                extent.is_relative_to(root)
+                or (subtrees and root.is_relative_to(extent))
+                for extent in extents
+            )
+
+        roots = dict(required)
+        for identity in sorted(set(self.repository_ids()) - required.keys()):
+            locator = self._locator(identity)
+            try:
+                root = _canonical_path(locator)
+            except OSError as exc:
+                # A proved cycle cannot alias another root. Its independently
+                # resolved parent still identifies the potentially affected branch.
+                if exc.errno != _errno.ELOOP or relevant(
+                    _canonical_path(locator.parent) / locator.name
+                ):
+                    raise
+                continue
+            if relevant(root):
+                roots[identity] = str(root)
+        return roots
+
+    def coordinates(
+        self, required: frozenset[str], *, subtrees: bool = True
+    ) -> dict[str, str]:
+        if not required:
+            return {}
+        roots = {identity: self.root(identity) for identity in sorted(required)}
+        return self._related_roots(
+            roots,
+            tuple(_pathlib.Path(root) for root in roots.values()),
+            subtrees=subtrees,
+        )
 
     def resolve(self, repository_id: str, path: str) -> tuple[str, str]:
-        roots = {identity: self.root(identity) for identity in self.repository_ids()}
-        if repository_id not in roots:
+        if repository_id not in self.repository_ids():
             raise ValueError("unknown registered repository")
         relative = _pathlib.PurePosixPath(path)
         if not path or relative.is_absolute() or ".." in relative.parts:
             raise ValueError("path must be relative to its requested repository")
-        origin = _pathlib.Path(roots[repository_id])
+        origin = _pathlib.Path(self.root(repository_id))
         addressed = origin / relative
-        selected = addressed.resolve()
+        selected = _canonical_path(addressed)
         if not selected.is_relative_to(origin):
             raise ValueError("path is outside its requested repository")
+        roots = self._related_roots(
+            {repository_id: str(origin)}, (addressed, selected), subtrees=False
+        )
         lexical_owner, _ = containment.registered_path_owner(roots, str(addressed))
         owner, locator = containment.registered_path_owner(roots, str(selected))
         if lexical_owner != owner:

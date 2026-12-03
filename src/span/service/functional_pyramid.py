@@ -446,9 +446,12 @@ class FunctionalPyramidService:
     def _registered(self) -> frozenset[str]:
         return frozenset(self._roots().repository_ids())
 
-    def _root_coordinates(self) -> dict[str, str]:
-        roots = self._roots()
-        return {identity: roots.root(identity) for identity in roots.repository_ids()}
+    def _root_coordinates(
+        self, members: tuple[m.FunctionalPyramidMemberView, ...]
+    ) -> dict[str, str]:
+        return self._roots().coordinates(
+            frozenset(member.repository_id for member in members)
+        )
 
     def registered_repository_ids(self) -> tuple[str, ...]:
         """Return the exact installation registry used by Functional Pyramid state."""
@@ -548,10 +551,10 @@ class FunctionalPyramidService:
         participation, pyramid_id, version, members = self._active_participation(
             selector
         )
-        roots = self._root_coordinates()
         if participation is not m.FunctionalPyramidParticipationState.ACTIVE:
             result = m.FunctionalPyramidStatus(state=participation)
-            return result, _read_fingerprint(result, roots, ())
+            return result, _read_fingerprint(result, {}, ())
+        roots = self._root_coordinates(members)
         assert pyramid_id is not None
         assert version is not None
         context = self._load_active_context(members)
@@ -746,18 +749,22 @@ class FunctionalPyramidService:
         participation, pyramid_id, version, members = self._active_participation(
             m.FunctionalPyramidSelector(repository_id=owner)
         )
-        roots = self._root_coordinates()
-        if participation is not m.FunctionalPyramidParticipationState.ACTIVE:
-            if bound is not None:
-                raise delivery.stale(bound[0])
-            return m.FunctionalPyramidParticipation(
-                participation,
-                resolved_repository_id=owner,
-                directory=m.public_pyramid_path(owner, directory, roots),
-            )
-        assert pyramid_id is not None
-        assert version is not None
         try:
+            if participation is not m.FunctionalPyramidParticipationState.ACTIVE:
+                if bound is not None:
+                    raise delivery.stale(bound[0])
+                return m.FunctionalPyramidParticipation(
+                    participation,
+                    resolved_repository_id=owner,
+                    directory=m.public_pyramid_path(
+                        owner,
+                        directory,
+                        self._roots().coordinates(frozenset({owner}), subtrees=False),
+                    ),
+                )
+            assert pyramid_id is not None
+            assert version is not None
+            roots = self._root_coordinates(members)
             if not self._declarations.directory_exists(owner, directory):
                 if bound is not None:
                     raise delivery.stale(bound[0])
@@ -977,7 +984,9 @@ class FunctionalPyramidService:
             eligible,
             validation,
         ) = self._candidate_lifecycle(selector, state)
-        roots = self._root_coordinates()
+        roots = self._roots().coordinates(
+            frozenset(intent.repository_id for intent in eligible)
+        )
         if not eligible:
             result = m.FunctionalPyramidCandidate(
                 action=selector.action,
@@ -2188,7 +2197,7 @@ class FunctionalPyramidService:
             declarations=context.declarations,
             available_repositories=context.available,
             authority_bindings=context.authority_bindings,
-            roots=self._root_coordinates(),
+            roots=self._root_coordinates(members),
             declaration_findings=context.findings,
         )
 

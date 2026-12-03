@@ -22,6 +22,10 @@ class RegisteredRepositoryRoots(_typing.Protocol):
 
     def root(self, repository_id: str) -> str: ...
 
+    def coordinates(
+        self, required: frozenset[str], *, subtrees: bool = True
+    ) -> dict[str, str]: ...
+
     def resolve(self, repository_id: str, path: str) -> tuple[str, str]: ...
 
 

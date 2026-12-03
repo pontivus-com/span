@@ -123,6 +123,54 @@ class EvidenceServiceTest(unittest.TestCase):
         pairs, _ = member.list_inventory_entries("child", m.EvidenceScope())
         self.assertEqual(tuple(path for path, _ in pairs), ("src/a.py",))
 
+    def test_root_resolution_excludes_only_provably_unrelated_cycles(self) -> None:
+        from unittest.mock import patch
+
+        unrelated = self.root.parent / "unrelated"
+        unrelated.symlink_to(unrelated)
+        nested = self.root / "nested"
+        nested.symlink_to(nested)
+        roots = {"repo-1": str(self.root), "unrelated": str(unrelated)}
+        registry = FilesystemRegisteredRoots(
+            roots.__getitem__, lambda: tuple(roots)
+        )
+        self.assertEqual(
+            registry.resolve("repo-1", "src/deleted.py"),
+            ("repo-1", "src/deleted.py"),
+        )
+        self.assertEqual(
+            registry.coordinates(frozenset({"repo-1"})), {"repo-1": str(self.root)}
+        )
+        roots["nested"] = str(nested)
+        self.assertEqual(
+            registry.resolve("repo-1", "src/app.py"), ("repo-1", "src/app.py")
+        )
+        with self.assertRaises(OSError):
+            registry.resolve("repo-1", "nested")
+        with self.assertRaises(OSError):
+            registry.coordinates(frozenset({"repo-1"}))
+        del roots["nested"]
+        with self.assertRaises(OSError):
+            registry.coordinates(frozenset({"unrelated"}))
+
+        def inaccessible(key: str) -> str:
+            if key != "repo-1":
+                raise PermissionError("unknown root extent")
+            return roots[key]
+
+        with patch.object(registry, "_repository_root", side_effect=inaccessible):
+            with self.assertRaises(PermissionError):
+                registry.resolve("repo-1", "src/app.py")
+        roots["unknown"] = ""
+        with patch.object(
+            registry,
+            "_repository_root",
+            side_effect=lambda key: roots[key] if key != "unknown" else "",
+        ):
+            # A missing registered locator cannot establish irrelevance.
+            with self.assertRaises(OSError):
+                registry.resolve("repo-1", "src/app.py")
+
     def test_exact_inventory_membership_does_not_read_source(self) -> None:
         from unittest.mock import patch
 
