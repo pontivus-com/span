@@ -935,7 +935,9 @@ class FunctionalPyramidService:
         # instance. Retain those owners; do not enumerate unrelated stores.
         owners = {member.repository_id for member in members}
         for number in range(1, version.value):
-            prior = state.pyramid_members(pyramid_id, m.FunctionalPyramidVersion(number))
+            prior = state.pyramid_members(
+                pyramid_id, m.FunctionalPyramidVersion(number)
+            )
             if not prior:
                 raise OSError("retained Functional Pyramid membership is unavailable")
             owners.update(member.repository_id for member in prior)
@@ -1799,7 +1801,9 @@ class FunctionalPyramidService:
             member.repository_id for member in new_members
         }
         changed: set[m.FunctionalRouteIdentity] = set()
-        for surface, dependency in self._indexed_route_dependencies(pyramid_id, retained):
+        for surface, dependency in self._indexed_route_dependencies(
+            pyramid_id, retained
+        ):
             resolution = self.resolve(
                 pyramid_id=pyramid_id,
                 version=proposed_version,
