@@ -171,6 +171,7 @@ def _region_partition(
             parent = _boundary_parent(point, transitions.keys())
             assert parent is not None and parent in regions
             regions[parent].append(point)
+
     def key(point: FunctionalPyramidPath) -> tuple[str, str]:
         return point.repository_id, point.path
 
