@@ -1,0 +1,35 @@
+name: Focused retrieval verification
+
+on:
+  push:
+    branches:
+      - release/1.0.0-beta5
+    paths:
+      - 'src/span/service/answer.py'
+      - 'tests/unit/test_answer_service.py'
+      - '.github/workflows/focused-retrieval.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  retrieval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e '.[test,dev]'
+      - name: Retrieval producer and consumers
+        run: |
+          python -m pytest -q \
+            tests/unit/test_core_model.py::IngressFaultAggregationTest::test_single_fault_text_is_unchanged \
+            tests/unit/test_core_model.py::IngressFaultAggregationTest::test_transient_evidence_has_no_public_schema_identity \
+            tests/unit/test_answer_service.py \
+            tests/unit/test_surface_answers.py \
+            tests/unit/test_evidence_service.py \
+            tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_three_tool_journey_and_restart \
+            tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_exact_recorded_question_selector_through_stdio \
+            tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_parent_address_admits_evidence_at_registered_child

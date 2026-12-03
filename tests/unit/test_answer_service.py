@@ -1198,6 +1198,57 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertIsInstance(result, m.Gap)
         assert isinstance(result, m.Gap)
         self.assertEqual(result.reason, m.GapReason.UNASSESSED)
+        self.assertEqual(result.source_pointers, ())
+
+    def test_gap_source_pointers_are_concrete_owned_files(self) -> None:
+        (self.root / "src/b.py").write_text("b\n", encoding="utf-8")
+        for kind, locator, expected in (
+            (m.SurfaceKind.FILE, "src/b.py", ("src/b.py",)),
+            (m.SurfaceKind.SYMBOL, "src/b.py::B", ("src/b.py",)),
+        ):
+            with self.subTest(kind=kind):
+                result = self.service.ask(
+                    m.AskRequest(
+                        repository_id="repo-1",
+                        surface=m.SurfaceReference(kind=kind, locator=locator),
+                    )
+                )
+                assert isinstance(result, m.Gap)
+                self.assertEqual(
+                    result.source_pointers,
+                    tuple(m.EvidenceRequest(path) for path in expected),
+                )
+
+        for name, boundary, expected in (
+            ("directory-svc", m.SurfaceBoundary(paths=("src",)), ()),
+            (
+                "mixed-svc",
+                m.SurfaceBoundary(
+                    paths=("src", "src/b.py"),
+                    symbols=("src/b.py::B",),
+                ),
+                ("src/b.py",),
+            ),
+        ):
+            with self.subTest(boundary=boundary):
+                key = m.SurfaceKey("repo-1", m.SurfaceKind.SERVICE, name)
+                self.store.put_surface(m.Surface(key=key, boundary=boundary))
+                result = self.service.ask(
+                    m.AskRequest(
+                        selector=m.RecordedQuestionSelector(
+                            repository_id="repo-1",
+                            surface=m.SurfaceReference(
+                                kind=key.kind, locator=key.locator
+                            ),
+                            question="What does the service do?",
+                        )
+                    )
+                )
+                assert isinstance(result, m.Gap)
+                self.assertEqual(
+                    result.source_pointers,
+                    tuple(m.EvidenceRequest(path) for path in expected),
+                )
 
     def test_unknown_current_understanding_selector_is_rejected(self) -> None:
         with self.assertRaises(RecordingValidationError):
@@ -1647,6 +1698,8 @@ class AnswerServiceTest(unittest.TestCase):
         )
 
         self.assertIsInstance(result, m.Gap)
+        assert isinstance(result, m.Gap)
+        self.assertEqual(result.source_pointers, (m.EvidenceRequest("src/a.py"),))
         self.assertEqual(
             seen,
             [m.EvidenceScope(paths=("src/a.py::A",))],

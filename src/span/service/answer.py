@@ -566,7 +566,25 @@ class AnswerService:
         )
 
     def _source_pointers(self, surface: m.SurfaceKey) -> tuple[m.EvidenceRequest, ...]:
-        return tuple(m.EvidenceRequest(path) for path in self._surface_paths(surface))
+        if surface.kind is m.SurfaceKind.FILE:
+            paths = {surface.locator}
+        elif surface.kind is m.SurfaceKind.SYMBOL:
+            owner = containment.surface_file_locator(surface.locator)
+            paths = {owner} if owner is not None else set()
+        else:
+            declared = self._store.find_surface(surface)
+            if declared is None:
+                return ()
+            paths = set(declared.boundary.paths)
+            for symbol in declared.boundary.symbols:
+                owner = containment.surface_file_locator(symbol)
+                if owner is not None:
+                    paths.add(owner)
+        return tuple(
+            m.EvidenceRequest(path)
+            for path in sorted(paths)
+            if self._evidence.is_servable(surface.repository_id, path)
+        )
 
     def _with_admission(
         self,

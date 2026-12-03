@@ -38,8 +38,11 @@ understandings; question Gap no longer computes discarded verification history.
 The amended pending-to-curated regression injects inventory failure for exact
 Gap and Answer, verification inventory failure for exact and surface Gap, and
 requires Answer verification failure to remain explicit. These controls are
-authored, not executed; source pointers, remaining task gates and integrated
-verification remain OPEN.
+authored, not executed. Source-pointer production now filters concrete files
+and symbol owners through the existing source-membership capability without
+expanding directories or altering admission scope. FILE/SYMBOL, missing and
+declared-boundary controls are authored, not executed; remaining task gates
+and integrated verification remain OPEN.
 
 ### Working-tree HEAD repair (2026-11-30)
 
