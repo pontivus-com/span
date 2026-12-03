@@ -41,13 +41,13 @@ derivation; this layer references rather than restates Layers 0–1.
 | **Gap** | The absence of usable understanding, with its cause and the means to resolve it. |
 | **Challenge** | An explicit dispute against a conclusion revision. |
 | **Verification** | An independent run recorded against the observations or evidence actually tested. |
-| **Functional Pyramid placement** | A canonical document reference at its authoritative layer, with a declaring repository, an explicit directory coverage branch and its governing placements (F11). |
-| **Functional Pyramid** | The declared relationships from repository directories through applicable document placements to their governing document branches. |
+| **Functional Pyramid placement** | The domain concept defined in [foundations §1](foundations.md#1-what-span-is); its typed coordinates are specified in §4.1. |
+| **Functional Pyramid** | The governing hierarchy defined in [foundations §1](foundations.md#1-what-span-is) and F11. |
 | **Functional Pyramid instance** | One explicit, versioned set of registered repositories whose repository-owned declarations may resolve together. Membership makes cross-repository references reachable. Applicability follows from declarations. |
 | **Functional Pyramid participation state** | Durable repository participation is exactly `UNCONFIGURED`, `EXCLUDED`, or `ACTIVE`. Only an accepted Functional Pyramid `record` changes it. |
 | **Functional Pyramid health** | Live qualification of an ACTIVE pyramid: `VALID` or `DEGRADED`, computed from present declarations/member availability and never persisted by a hidden read-time transition. |
-| **Functional Pyramid totality** | Every directory in an ACTIVE working tree receives its complete applicable hierarchy or an explicit unresolved/unavailable result; foundational coverage is required (F11–F12). Absent layers do not manufacture documents. |
-| **Functional Pyramid view** | The governing projection for one directory or semantic scope: the applicable whole-document placements, the declared/absent layer summary and unresolved public findings. A truncated directory selection is continued through its `after` token; embedded orientation uses the enclosing result continuation. Governing edges, reverse dependencies, per-path provenance, internal findings and authority-binding payloads are internal resolution state, not part of this projection. |
+| **Functional Pyramid totality** | For F11–F12, every directory in an ACTIVE working tree has a governing result; structural and operational failure remain explicit. FD-86 owns foundational coverage validation. |
+| **Functional Pyramid view** | The governing projection for one directory or semantic scope: the applicable canonical documents with coverage, the declared/absent layer summary and unresolved public findings. A truncated directory selection is continued through its `after` token; embedded orientation uses the enclosing result continuation. Governing edges, reverse dependencies, per-path provenance, internal findings and authority-binding payloads are internal resolution state, not part of this projection. |
 | **Route support** | Server-derived support binding a normative conclusion to the exact Functional Pyramid route that applied when the conclusion was established. |
 
 An understanding may be unsupported or captured-but-uncurated. An **Answer is

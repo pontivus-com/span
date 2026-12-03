@@ -1826,19 +1826,19 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
 33. **Three-tool host surface.** Governed initialization uses the existing
     administrative entry and canonical participation writer; governed runtime
     and re-alignment use `ask`, `record`, `reconsider`. No new MCP tool exists.
-34. **No uncovered answer.** Every directory in an ACTIVE repository returns a
-    Functional Pyramid result. A directory whose only applicable placement is the
-    repository root returns that placement. `UNCOVERED_PATH`,
-    `OUTSIDE_FUNCTIONAL_SCOPE` and an empty governing projection are not
-    producible outcomes.
-35. **Explicit scope, no placement inference.** A canonical document that sits
-    under `docs/` does not govern `src/` unless a placement declares that scope.
-    Moving a document without changing its declaration changes no route; changing
-    a declared scope changes every affected route and its normative dependents.
+34. **Total directory result.** Every directory in an ACTIVE repository returns
+    its applicable canonical documents or explicit unresolved/unavailable state
+    under FD-68/86. If foundational coverage is missing and no document applies,
+    an empty placement collection must carry the relevant unresolved finding;
+    it is never a successful empty governing hierarchy.
+35. **Explicit coverage, no placement inference.** A document located under
+    `docs/` governs `src/` only if its declared effective coverage includes it.
+    Directory or filename similarity does not change applicability; changes to
+    effective coverage or canonical identity requalify affected routes under FD-73/79.
 36. **Health iff structural findings.** ACTIVE health is VALID exactly when the
     FD-83 structural finding set is empty and DEGRADED exactly when it is
-    non-empty; authority currency, absent documentation layers and ancestor-only
-    resolution do not change health.
+    non-empty; authority currency, absent non-foundational layers and inherited
+    valid coverage do not change health.
 37. **Activation of pre-existing normative understanding.** A repository with a
     retained NORMATIVE revision recorded before ACTIVE participation is activated;
     that revision is returned as a direct dependent effect and becomes

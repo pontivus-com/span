@@ -1102,12 +1102,9 @@ sentinel and is valid. Every non-root value must already be canonical POSIX
 relative-directory form: non-empty, not absolute, no empty segment, no `.` or
 `..` segment, no trailing separator and no non-POSIX separator. Invalid input
 is rejected rather than rewritten into another scope.
-A scope is always relative to the declaring repository. It is explicit
-declaration input and is never inferred from the document's location, file
-name, directory placement, genre or similarity. In the current flat import, the
-declaring owner supplies it in the classification ledger; the accepted
-placement scope in the derived declaration source is the single runtime owner.
-Resolution never reads document metadata to discover applicability.
+The scope constructor serves the coverage entries of §17.2 and their derived
+declarations. Runtime resolution consumes those declared coordinates, not
+classification prose or document metadata (FD-62/66).
 
 Use the existing registered-root mapping and `public_pyramid_path` coordinate
 owner to compose inclusion roots and excluded subtrees. Extend the existing
@@ -2168,13 +2165,11 @@ The same declaration graph owns reverse navigation. Reverse traversal derives
 dependent documents/placements from the forward declaration edges; no second
 impact registry is stored.
 
-For FD-88 canonical-owner navigation, exact semantic selection of a canonical
-document is itself a document-resolution seed even when that selected document
-scope has no placement of its own. The resolver maps the exact selected document
-reference through the already-resolved `AuthorityBinding` set, then uses the
-same forward/reverse declaration graph to derive downstream documents and
-placements. It does not perform semantic similarity, source scanning or maintain
-a second authority-to-document registry.
+For FD-88 change/impact navigation, an exact canonical document reference seeds
+reverse traversal through the existing authority and placement graph even when
+its physical location has no applicable placement of that document. This is an
+impact seed, not an applicability seed for FD-62/90 obtain. Use the same graph,
+not source scanning or a second authority-to-document registry.
 
 **Health.** One health evaluator consumes current ACTIVE member/declaration graph
 state and returns `VALID` when the FD-83 structural finding set is empty,

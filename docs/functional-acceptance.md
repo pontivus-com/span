@@ -4,105 +4,23 @@
 > you need to see which live tests demonstrate each Functional Design acceptance
 > case. For the current candidate verdict, start with [Acceptance and evidence](acceptance.md).
 
-This matrix is the executable traceability surface for
-[Functional Design §15](functional-design.md#15-version-1-beta-functional-acceptance).
-It does not redefine the acceptance cases. Each row names live boundary tests
-that support the corresponding behavior. The test suite validates required FA identities and that every named test
-still exists; the amended cases 76–77 require live mappings at PY-04.
+This matrix maps [Functional Design §15](functional-design.md#15-version-1-beta-functional-acceptance)
+to existing test owners. It does not define behavior, implementation tasks or
+acceptance status. The [single implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
+owns engineering gates (§§3B, 4, 6, 7); [acceptance](acceptance.md) owns executed
+candidate evidence.
 
-FA-28 was strengthened during the reopened Beta-3 T14 lifecycle-hook review.
-The branch now carries the hook-specific executable evidence for composed
-session entry, complete changed-scope evaluation, multi-edit accumulation,
-canonical read-only preview parity, managed data-directory identity, Codex
-native `apply_patch` PostToolUse translation including clean-preview handoff,
-Claude Code native `Write|Edit` absolute-path translation/incomplete-input
-diagnostics, OpenCode native patch/incomplete-scope handling, clean-preview and
-clean-completion handoff, no session eviction, stale-notice invalidation with
-full-union retry, and a wheel-bundled OpenCode -> installed span-hooks ->
-temporary-store path. Exact-head release closure remains owned by T14-H7.
+**Amended coverage and lifecycle acceptance is OPEN.** FA-02/05–17/19/21–27/29/34–36/68–72/76–77
+are reconciled under PY-04 and PUB-09. Existing names identify tests to inspect
+and, where superseded, correct against the governing behavior; they do not
+certify the amended design. Preserve valid assertions and all existing
+acceptance obligations. The historical matrix, including prior amendment
+traceability and actual recorded test names, is available at the
+[immutable pre-cleanup revision](https://github.com/pontivus-com/span/blob/6512b5f685098154116e5d0072c0d853e84b15d4/docs/functional-acceptance.md).
+The current matrix retains its test names rather than inventing new executable
+evidence. Actual execution and the non-waivable custody gate remain PUB-10/PY-05.
 
-**Total-resolution amendment (2026-11-25).** The Beta-5 executable
-matrix now follows Functional Design cases 1–66 exactly. The document-placement
-replacement tests prove root totality, ancestor inheritance, exact directory
-selection, additive and disconnected applicability, multi-path aggregation,
-cross-repository document authority, explicit-scope selection and structural
-health. The former member-scope/coverage/context acceptance rows are retired
-rather than translated into compatibility behavior.
-
-**Version-3 source amendment (2026-11-26; historical).** Existing mappings
-retain earlier source-model evidence. The December 3 domain-coverage amendment
-changes FD-62–75/86/88A and cases 5–17/76–77. PY-01–04 and PUB-03/04/06/07A/09
-own new exact independent expected-set, exclusions, inherited totality,
-canonical document deduplication, qualified findings, route/support/effect and
-format-transition tests. Prior nearest-wins and multi-scope rejection checks
-are defective expectations, not valid acceptance. Correct their assertions at
-the existing test owners; keep real duplicate, overlap, layer and source
-integrity negatives. All amended acceptance is OPEN; existing test names
-are traceability, not proof of the new model.
-
-**End-to-end initialization amendment.** FD-88A–C and functional acceptance
-cases 67–72 specify the single document-driven governed installation, strict
-preflight, replay/revision, metadata ownership, public projection and paging.
-The original installed acceptance evidence is retained. The 2026-11-27 field
-amendment extends FA-68 and FA-70 (and FA-67/69 where exercised): exhaustive
-authority, recovery isolation and exact affected-state proof, all durable
-interruption boundaries, instance-qualified health and finalized receipt
-agreement. These additional cases are OPEN pending executable evidence under
-the owners mapped in the single
-[implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md#3a-retired-tasks-and-field-findings--2026-11-30)
-(PUB-06/07A/09/10; the retired S-FIELD-01–07 tasks are not active implementations).
-Existing test names below are not proof of the new cases; add actual test
-names and results at closeout, not speculative evidence.
-
-**Public lifecycle boundary amendment (API-01–23; review F01–F09).** Functional Design §15's
-public-boundary acceptance amendment extends the existing FA cases; the
-implementation plan §3B owns the exact per-finding task and acceptance mapping.
-All added obligations are OPEN; retain existing executable evidence and add
-actual test names at PUB-09/10. No new ordinal, passing-test claim or weakened
-matrix assertion is introduced by this document amendment.
-
-**2026-11-29 rebaseline:** the existing FA-28/45/47/53–59/62/65/66/71/72 cases
-also require the amended lifecycle input/custody, exact admission/replay,
-semantic-only result delivery, bound ownership, effect disposition/retention
-and accepted receipt recovery evidence. FA-67–75 retain all governed
-installation/field gates. Actual operational corpus and all free-text ingress
-paths are an explicit S-DOC-01 audit, not demonstrated by schema shape or a
-passing unit suite. PUB-09/10 map real tests and sanitized evidence at
-closeout; no test is claimed here.
-
-**IR-01–07 readiness amendments:** P2 §4.1's exact consumer/family/parent
-permissions are the delivery boundary; verify every permitted and forbidden
-combination, single enclosing history continuation and no omission-ref/
-unaffected inventory. Under FD-55 verify whole live qualification at pinned
-effect positions (variant switch, changed nested findings, too-large unit)
-and no skipped obligation. Under FD-2/57 verify equivalent admission replay,
-new refusal vs blocked existing binding, and minimal accepted receipt
-handoff for postcommit failure distinct from historical loss. TD §14 actual
-16/2 candidate compatibility or approved offline conversion is required
-before PUB-07A. The actual custody audit is non-waivable; unavailable evidence
-remains an open acceptance blocker. All added cases remain OPEN.
-
-**S-DOC-01 operational findings:** FA-31/67–75 and relevant ordinary lifecycle
-cases must exercise the actual installed target without a managed navigation
-provider, preserving real readiness and recovery failures. Verify no generated
-signatures/cards/wiring/indexer pointer or provider execution; exact evidence,
-discovery and governing routes remain correct. Verify administrative receipt
-provenance and canonical accepted receipt recovery without copied full results
-or lost outstanding effects. Historical custody/format and live corpus checks
-remain OPEN; no test claim.
-
-**IR-08–11:** extend FA-70/73/75 at their existing owners for TD §17.2's
-scoped offline retirement, dry-run, ownership conflict, interrupted/repeated
-retirement and unchanged logical stores/provenance/host state; verify fresh
-setup has no provider-pointer publication. Retain interruption coverage at
-all remaining protected mutation boundaries. Exercise FD-43 pending accepted
-receipt beyond replay expiry with zero effects, unknown pending evidence,
-finalization/reaping race, finalized disposed receipt expiry without invalid
-provenance, finalized outstanding effects, and historical conversion with
-verified or unavailable disposition. An absent pending receipt alone does not prove nonacceptance. No new pass claimed. Task-local implementation prerequisites
-and non-waivable release gates follow the active plan §4.
-
-| ID | Functional acceptance case | Live test evidence |
+| ID | Functional acceptance case | Existing test owners / evidence status |
 |---|---|---|
 | FA-01 | Unconfigured versus excluded | `test_status_projects_unconfigured_excluded_and_rejects_unknown`; `test_exclude_is_explicit_nonparticipation`; `test_descriptive_recording_does_not_gain_route_support` |
 | FA-02 | Pure action-aware candidate validation | `test_valid_candidate_is_pure_and_ready`; `test_explicit_p2w_to_p2s_governing_edge_is_valid`; `test_revision_candidate_reports_unknown_and_stale_target`; `test_duplicate_unregistered_and_other_active_members_accumulate`; `test_recoverable_bad_scope_is_graph_only`; `test_candidate_v2_source_is_validation_error_only` |
@@ -126,7 +44,7 @@ and non-waivable release gates follow the active plan §4.
 | FA-20 | Descriptive create | `test_descriptive_recording_does_not_gain_route_support` |
 | FA-21 | Authority-content change | `test_authority_currency_does_not_change_route_identity_or_health`; `test_authority_source_change_is_considered_not_forced_stale`; `test_authority_support_status_and_presence` |
 | FA-22 | Applicability change | `test_material_applicability_change_changes_route_identity`; `test_functional_route_support_distinguishes_route_states`; `test_governance_only_change_crosses_physical_repository_boundary` |
-| FA-23 | Internal reverse dependency traversal; no public impact selector | `test_installed_cross_repository_governance_journey`; preserve the Beta-5 over-fetch remediation R-1–R-6 (no reverse/internal fields on public views) |
+| FA-23 | Internal reverse dependency traversal; no public impact selector | `test_installed_cross_repository_governance_journey`; verify FD-74 public projection (PUB-04/06) |
 | FA-24 | Cross-repository reconsideration | `test_governance_only_change_crosses_physical_repository_boundary`; `test_receipt_retention_uses_locked_live_disposition_and_pending_owner` (completed selection retention and rollback; execution OPEN) |
 | FA-25 | Implementation change | `test_changed_path_maps_containment_direct_and_indirect`; `test_discovery_membership_change_is_direct` |
 | FA-26 | Mixed answer | `test_descriptive_answer_survives_unresolved_governing_route`; `test_mixed_answer_excludes_noncurrent_normative_conclusion`; `test_unresolved_governance_is_retained_but_qualified_unverifiable` |
@@ -137,7 +55,7 @@ and non-waivable release gates follow the active plan §4.
 | FA-31 | Initialization handoff | `test_activation_commits_members_effects_and_receipt`; `test_installed_lifecycle_over_stdio`; `test_installed_cross_repository_governance_journey`; document-only installed handoff pending FA-67 |
 | FA-32 | One active instance per repository | `test_concurrent_overlapping_activation_serializes_to_one_active_instance`; `test_duplicate_unregistered_and_other_active_members_accumulate` |
 | FA-33 | Three-tool host surface | `test_only_the_three_core_tools_are_registered`; `test_installed_lifecycle_over_stdio` |
-| FA-34 | No uncovered answer | `test_root_totality_and_additive_ancestor_composition`; `test_directory_without_own_placement_inherits_all_ancestors`; `test_installed_cross_repository_governance_journey` |
+| FA-34 | Total directory result (amended evidence OPEN) | `test_root_totality_and_additive_ancestor_composition`; `test_directory_without_own_placement_inherits_all_ancestors`; `test_installed_cross_repository_governance_journey` |
 | FA-35 | Explicit scope, no placement inference | `test_document_locator_never_infers_applicability`; `test_descendant_placement_does_not_apply_to_ancestor`; `test_invalid_scope_is_graph_finding_not_source_failure`; `test_mismatched_placement_is_reported_at_its_actual_scope` |
 | FA-36 | Health iff structural findings | `test_status_keeps_active_v1_instance_active_but_degraded`; `test_status_keeps_active_v2_instance_active_but_degraded`; `test_unaffected_route_can_resolve_while_health_is_degraded`; `test_authority_currency_does_not_change_route_identity_or_health`; `test_placement_less_finding_affects_its_area_only`; `test_unrelated_member_defect_does_not_unresolve_a_route`; `test_cross_source_duplicate_reaches_every_affected_route` |
 | FA-37 | Activation of pre-existing normative understanding | `test_newly_active_repository_reassesses_pre_route_normative_revision`; `test_retained_activation_effect_stays_actionable_without_route_support`; `test_installed_cross_repository_governance_journey` |

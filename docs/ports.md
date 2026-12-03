@@ -28,8 +28,8 @@ qualified by repository identity; a conclusion in repository A may therefore
 evaluate canonical authority/evidence owned by repository B without copying B
 state into A.
 
-The declaration port reads only exact whole-document Version-3 declaration
-sources and the optional Version-2 navigation bootstrap. It does not infer source
+The declaration port reads only the exact declaration sources and navigation
+bootstrap defined by [technical design §17](technical-design.md#17-canonical-carriers-directory-scope-and-declaration-boundary). It does not infer source
 kind, scope or membership, and it does not own validation. Source-set,
 membership and graph validation is one pure core/service owner; the installer
 consumes that same structural outcome rather than introducing a second validator

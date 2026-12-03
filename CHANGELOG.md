@@ -10,21 +10,20 @@
   notice had not registered. The notice now keeps the complete registered
   member set for health and uses the project-scoped set only for root and
   readiness selection (FD-103).
-- Directory Functional Pyramid resolution now returns exactly one pyramid.
-  The selected directory's own declared pyramid is used; if none is declared
-  there, the nearest declared ancestor is used, up to the working-tree root.
-  Placements from other directories' pyramids are no longer added to the
-  answer, and a directory with no pyramid of its own is no longer empty.
-  Repository-wide semantic selection is unchanged (FD-62, FD-63, F11).
 
-## 1.0.0b5 — 2026-11-25
+### Pending
 
-### Version-3 whole-document governance and lifecycle delivery
+- Functional Pyramid domain-coverage correction and field lifecycle work:
+  see the [active implementation plan](docs/implementation-plans/functional-pyramid-governance-implementation-plan.md).
+  The prior nearest-group resolution change is withdrawn as incorrect;
+  the corrected implementation and acceptance are not yet complete.
 
-- Replace rule/context/coverage graphs with Version-3 whole-document placements,
-  mandatory root P0, additive scoped applicability and explicit cross-repository
-  authority. Existing declarations require an explicit governed revision;
-  no compatibility graph is inferred.
+### Beta 5 whole-document governance and lifecycle delivery
+
+- Replace the former rule/context graphs with canonical document governance.
+  The current domain-coverage and declaration target is specified by the
+  [binding designs](docs/README.md#binding-authority); exact-candidate acceptance
+  remains open.
 - Retire Span-managed structural indexing and source-body delivery. Evidence
   admission binds exact source references and ranges without copying source
   bodies. Preserve exactly `ask`, `record` and `reconsider`.

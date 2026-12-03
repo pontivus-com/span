@@ -71,10 +71,10 @@ For ACTIVE repositories, the ordinary lifecycle remains unchanged:
 
 - `ask` returns retained understanding plus governing orientation for the same
   semantic scope;
-- a directory lookup returns that directory's declared document placements from
-  P0 through the deepest applicable layer, including ancestor and root
-  placements. Every participating directory returns a result; there is no
-  uncovered-path answer. Absent layers are reported as absent;
+- a directory lookup returns the complete applicable canonical authority for
+  that point, including matching coverage branches and unresolved findings.
+  Use the returned references rather than infer applicability from document
+  location or derivation; see the MCP reference;
 - a conformance judgment is NORMATIVE and is recorded with
   assertion_nature=NORMATIVE; Span derives route/authority support;
 - `reconsider` after implementation or governance edits returns the same

@@ -96,8 +96,9 @@ same tool:
 
 Ordinary surface/reference `Answer` and `Gap` results also carry the
 `functional_pyramid` projection. Inactive repositories project participation;
-ACTIVE repositories project the same compact governing document list for the
-surface's directory, or an explicit Functional Pyramid unavailability result.
+ACTIVE repositories project the compact governing document list for the exact
+selected semantic extent (FD-90), or an explicit Functional Pyramid
+unavailability result.
 Governance is never inferred from the question text.
 
 

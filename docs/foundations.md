@@ -290,9 +290,7 @@ status is a distribution over its conclusions and its boundary, never a single
 stamp. A larger surface may contain both current and stale understanding, and
 that is expected rather than a defect. Span reports the status of the selected semantic population; surface obtains describe the whole surface, narrower obtains identify their narrower population. Acceptance of a write reports its own effects, not an unrelated surface distribution.
 
-Functional Pyramid applicability is reported separately from semantic ownership.
-A path can match several document placements without causing surface ambiguity,
-and one placement can cover every directory in its scope.
+Functional Pyramid applicability (F11) is independent of semantic ownership.
 
 Status is not an optional feature. If the product's job is to distinguish current
 from stale, it must report which is which, or the reader cannot determine it. If
@@ -335,11 +333,9 @@ placement, document class, prominence, similarity, source age or structural
 adjacency. It resolves the declared hierarchy and relationships deterministically,
 retaining missing, unavailable or conflicted authority explicitly.
 
-The governing projection exposes canonical source references, applicable coverage
-and unresolved state, not internal graph machinery or copied authority. For
-normative understanding Span derives its governing route and authority
-dependencies from the conclusion's semantic scope. The caller cannot omit or
-override them.
+Normative understanding depends on all applicable declared authority for its
+semantic scope. Span derives this dependency; the investigator cannot omit or
+override it.
 
 *Demonstration:* one domain document governs disjoint implementation subtrees;
 both receive their applicable first principles and shared domain authority
@@ -355,11 +351,9 @@ the registered repositories whose governance may resolve together. A repository
 belongs to at most one ACTIVE instance. Membership supplies reachability,
 not applicability.
 
-Durable participation state is exactly `UNCONFIGURED`, `EXCLUDED`, or
-`ACTIVE`. Only an accepted Functional Pyramid `record` changes it. Explicit
-governed initialization authorizes that existing participation write; ordinary
-registration, runtime and hooks do not. ACTIVE health is computed from present declarations and member availability:
-`VALID` or `DEGRADED`. Health is not a second durable participation state.
+Participation changes only through explicit accepted lifecycle decisions.
+Registration, observation and hooks do not change it. Health is a live
+qualification of declared governance, not a second participation state.
 
 Participation is whole-repository. Each independent participating working tree
 must have foundational coverage throughout; a nested member can inherit

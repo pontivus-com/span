@@ -139,20 +139,10 @@ a Functional Pyramid. The durable participation states are
 `UNCONFIGURED`, `EXCLUDED`, or `ACTIVE`. Registration alone does not mean
 participation.
 
-**Placement scope** — One explicit repository-relative directory scope on a
-declared document placement, with `.` as the repository root and widest scope.
-Scopes are declared, never inferred from document location.
-
-**Functional Scope** — Retired term. The prior model used it for a member-wide
-portion of a repository; the current model declares a directory scope on each
-placement.
-
-**Functional Context** — Retired term. The current model declares document
-placements with explicit directory scopes; applicable placements compose rather
-than following a most-specific-wins rule.
-
-**Functional Rule** — Retired term. The Functional Pyramid references whole
-canonical documents, not individual rule identities.
+**Coverage branch** — See F11 and [FD-62–66](functional-design.md#4-functional-pyramid-resolution)
+for the declared applicability of a document to an implementation extent.
+**Placement scope** is its inclusion-root coordinate. The exact declaration
+and public carriers are defined in lifecycle §4.1.
 
 **Functional route support** — Server-derived support identifying the exact
 Functional Pyramid route that governed a normative conclusion when it was

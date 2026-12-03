@@ -1,6 +1,6 @@
 # Functional Pyramid governance — Beta 5 implementation plan
 
-**Rebaseline: 2026-12-03; domain coverage and field lifecycle corrections. Status: PY-01 reopened, PY/PUB implementation and amended format transition OPEN; prior live conversion completed, S-DOC-01 partial, release acceptance OPEN.** Sole active engineering plan for Beta 5. Planning baseline: `da50f46b9fe0655fb1c50ca974e0ef3209021fe4` on `release/1.0.0-beta5`; current candidate `77250dd` plus the working-tree repairs recorded in §3C. Supersedes prior active execution ledgers, handovers and local plans. The S-INIT/S-PUBLIC/S-VERIFY/S-FIELD tasks are complete or absorbed; §3A maps each to its current PUB/FA owner and they are not kept as parallel instructions. Prior [plan and evidence history](https://github.com/pontivus-com/span/blob/da50f46b9fe0655fb1c50ca974e0ef3209021fe4/docs/implementation-plans/functional-pyramid-governance-implementation-plan.md) is historical, not a second task authority. Preserve established evidence, accepted decisions and every still-valid acceptance obligation; if a historical case has no current owner, map it at the audit gate before accepting dependent implementation. The release record owns release tasks 14–17 and authorization.
+**Rebaseline: 2026-12-03; domain coverage and field lifecycle corrections. Status: PY-01 reopened, PY/PUB implementation and amended format transition OPEN; prior live conversion completed, S-DOC-01 partial, release acceptance OPEN.** Sole active engineering plan for Beta 5. Canonical branch: `release/1.0.0-beta5`. The November planning baseline was `da50f46b9fe0655fb1c50ca974e0ef3209021fe4`; §3C records historical candidate `77250dd` and its subsequent repairs. Current candidate identity and verification belong in acceptance.md. Supersedes prior active execution ledgers, handovers and local plans. The S-INIT/S-PUBLIC/S-VERIFY/S-FIELD tasks are complete or absorbed; §3A maps each to its current PUB/FA owner and they are not kept as parallel instructions. Prior [plan and evidence history](https://github.com/pontivus-com/span/blob/da50f46b9fe0655fb1c50ca974e0ef3209021fe4/docs/implementation-plans/functional-pyramid-governance-implementation-plan.md) is historical, not a second task authority. Preserve established evidence, accepted decisions and every still-valid acceptance obligation; if a historical case has no current owner, map it at the audit gate before accepting dependent implementation. The release record owns release tasks 14–17 and authorization.
 
 ## 1. Objective and completion
 
@@ -40,11 +40,11 @@ Source inspection establishes paths and risks; executable failure-before/fix-aft
 
 For IR-05, inspect the actual 16/2 candidate DDL and canonical JSON against the finalized design, including the existing admission_context_id column, current context outcome absence, delivery binding variants and receipt identity. Implement the complete target and exact input/output fixtures under TD §14. Actual preview store compatibility and any additional conversion remain operational acceptance obligations. No speculative version bump or same-version silent conversion.
 
-For IR-06, the operational artifact inspection below confirms source-bearing provider artifacts and historical excerpts. Inspect the remaining actual request/corpus, backup, logs and migration artifacts as specified above. If any producer persists prohibited material, identify exact path, necessary legitimate function and root-cause change; settle its P4 mechanism and add executable task/acceptance at existing owner before implementation. No automatic content classifier or blanket provider rewrite. Verify the governed one-command administrative boundary, metadata publication/revision failure, authority ownership and semantic effect completion; check all derived guides for retired manual/materialise-only setup. Retain FD/FA-13,23,31,33,43,67–72 and R-1–R-6 decisions. Owner confirms remaining evidence-backed design choices; unresolved ones hold affected tasks. Record findings in acceptance.md, not another plan.
+For IR-06, the operational artifact inspection below confirms source-bearing provider artifacts and historical excerpts. Inspect the remaining actual request/corpus, backup, logs and migration artifacts as specified above. If any producer persists prohibited material, identify exact path, necessary legitimate function and root-cause change; settle its P4 mechanism and add executable task/acceptance at existing owner before implementation. No automatic content classifier or blanket provider rewrite. Verify the governed one-command administrative boundary, metadata publication/revision failure, authority ownership and semantic effect completion; check all derived guides for retired manual/materialise-only setup. Retain the still-valid FD/FA-13,23,31,33,43,67–72 obligations; the active public projection and bounds are owned by P2 §4.1, FD-54–57/74 and PUB-04/06. Owner confirms remaining evidence-backed design choices; unresolved ones hold affected tasks. Record findings in acceptance.md, not another plan.
 
 **S-DOC-01 operational evidence (2026-11-29, connected workspace; source HEAD `0deab0f9a2164e9bbe20c97334718696da67a4d9`):** Installed receipt reports packaged Beta 5 at `fd571b4a9fc2d28dc4e9177537a590e5ab7490b1`, both repository schema versions 15 and installation schema 1 (receipt lines 78550, 78562, 78640–78653); this is historical receipt evidence, not a query of live schema. Actual structural cache wiring for both registered repositories contains non-null source-signature fields; generated cards contain source declarations, including defaults and type annotations. The two wiring files total 112,200,840 bytes (metadata and source signatures, not all copied source). Actual historical November 3 raw exports in both repositories have an `excerpt` column and nonempty values in each of ten examined observation rows; later exports from Nov 24 report 14→15 and 12→15 transitions. These are recovery artifacts, not proof of active excerpt persistence. Archived conclusion sample (11 rows, 4 distinct understanding identities, first export segment) contains investigator statements; the sample cannot certify the corpus. The installed receipt contains duplicated `dependent_effects`/context arrays across accepted participation histories; `governed.py:651,709–713` persists the entire returned result and repeats it per member. No conclusion-body copy was established in that receipt sample. Active semantic corpus, actual present schema/preview 16/2 stores, complete exports/logs/backups, installed consumer execution and failure-before tests remain OPEN. Do not infer cleanliness or incompatibility from historical receipt alone.
 
-**Evidence-backed root corrections:** (1) retire Span-managed structural navigation/indexer under PUB-06 at F6/P2/TD; direct inspection of pinned context.py:119–128,150–218,274–321 shows graph is merely carried in runtime and required at provisioning, never consumed by semantic service construction. Workspace source-wide searches find locate/neighbors definitions and exports only, no production invocation; readiness.py:1306–1318 probes cache presence, not semantic readiness. No substitute index or filter-only correction. (2) PUB-07A/07B remove full participation result copies from administrative receipts (the retired S-INIT-02 receipt obligation) and preserve only verified canonical selector/provenance, including correct postcommit recovery. (3) PUB-04 trace/remove orphan source-content fitter/read_evidence path; preserve legitimate transient read_exact and complete reference inventory. (4) actual preview/archive compatibility remains a deployment gate; live conversion itself is done at `2026-11-30T02:12:39Z` and no longer blocks. Historical excerpt cleanup/retirement requires separately authorized recovery custody decision; no destructive work here. Record sanitized findings in acceptance.md.
+**Evidence-backed root corrections:** (1) retire Span-managed structural navigation/indexer under PUB-06 at F6/P2/TD; direct inspection of pinned context.py:119–128,150–218,274–321 shows graph is merely carried in runtime and required at provisioning, never consumed by semantic service construction. Workspace source-wide searches find locate/neighbors definitions and exports only, no production invocation; readiness.py:1306–1318 probes cache presence, not semantic readiness. No substitute index or filter-only correction. (2) PUB-07A/07B remove full participation result copies from administrative receipts (the retired S-INIT-02 receipt obligation) and preserve only verified canonical selector/provenance, including correct postcommit recovery. (3) PUB-04 trace/remove orphan source-content fitter/read_evidence path; preserve legitimate transient read_exact and complete reference inventory. (4) actual preview/archive compatibility and the amended format transition remain deployment gates under PUB-07A; the November 30 conversion is prior-format evidence only. Historical excerpt cleanup/retirement requires separately authorized recovery custody decision; no destructive work here. Record sanitized findings in acceptance.md.
 
 ## 3A. Retired tasks and field findings — 2026-11-30
 
@@ -148,36 +148,18 @@ consolidate the public-boundary investigation; API-23 is the new field report.
 
 ### API-23 field evidence and decision
 
-Owner-reported installed runtime (not independently reproduced): parent-relative
-queries into two nested member directories returned 7 root placements, versus
-47 and 74 from equivalent member-relative queries. This is a plausible but
-mis-scoped RESOLVED answer, not proof of a missing declaration or a graph defect.
-The directory service currently calls _active_participation on the supplied ID,
-then passes the same ID and relative path to the pure resolver. The filesystem
-existence check permits nested paths but does not establish owner. Registry
-roots already exist; no new metadata or adopter shim is required.
+Owner-reported installed runtime (not independently reproduced): equivalent
+parent-relative and member-relative directory selections returned different
+governance sets (7 versus 47 and 74 placements). The pinned service passed
+the supplied repository ID to participation and resolution without first
+establishing canonical ownership. This established a separate addressing
+defect, not the correctness of either authority set.
 
-Adopt existing directory selector with server-side ownership resolution, not
-a new root-relative selector, root map in status, or adopter path rewrite.
-Strict nested roots are intentionally supported; only non-unique deepest
-ownership is ambiguous. Registered ownership precedes participation (including
-a nested registered repository in another instance or UNCONFIGURED/EXCLUDED);
-never combine ancestor and child governance merely by filesystem nesting.
-Owner decision (2026-11-27): return the resolved owner and all governance
-locations in the outermost registered parent root's coordinates, regardless
-of whether the parent or member addressed the directory. This includes the
-selected directory, every document path, placement scope and finding directory;
-the member-root scope is its prefix from the parent, not `.`. The public
-placement/path carriers in lifecycle §4.1 are the sole projection; keep
-canonical owner-relative identities internal, never publish duplicate local
-and translated paths. Explicitly qualify references outside that root tree
-by their own registered root; never use absolute paths or traversal. The
-directory contract is distinct from automatic rewrites of semantic identity:
-audit ordinary surface/reference obtain, evidence admission, record scope,
-changed-scope reconsideration and hooks for the same namespace assumption;
-document exact ownership semantics for each before any broader change. Do not
-silently reroute a retained revision or split a write across owners. Existing
-classification scope and document authority remain independent.
+The November 27 decision is implemented by FD-62/88C and TD §17.1 at
+PUB-06's existing registered-root owner. The December 3 domain-coverage
+decision (§6) independently corrects applicability. Verify exact equivalent
+owner selection, qualified public coordinates and complete coverage; do not
+treat any historical document count as expected authority.
 
 ### Canonical traceability and execution gates
 
@@ -252,7 +234,7 @@ claims of already passing tests.
 
 **Detailed gate:** Preserve I-02/03/04/18/23–25/28/34/39; update actual glossary/operator and host guidance, runtime tool descriptions and generated request/result schemas at their existing owners, remove obsolete exports/call sites, reconcile actual FA and invariant test names. Verify distinct private/source sentinels never leak on reference-only paths, including provider failures and free-text recovery; do not treat arbitrary semantic-text strings as machine-classifiable. Record actual retained corpus and artifacts audit; no new matrix.
 
-**PUB-10 — Full exact-candidate verification: OPEN.** Run original task gates, full CI, Ruff/Black, zero-error typing, architecture and measured code/test budgets, recursive schema conformance, plugin notices, distribution identity and installed MCP. Integrated non-editable journey from empty data dir: actual governed installer with only canonical docs/classification, no fixture-created participation/authority/receipts; root/nested/sibling/cross-repo, exact applicable references, independent source/authority currency, native source read + reference admission, descriptive/normative record and separate curation, verification, bounded ordinary and exact audit retrieval, source/governance change with complete pinned effect delivery and disposition, challenge, replay/restart/expiry/owner changes, changed input revision and idempotent rerun, binding-only changes and independent binding preservation, partial/degraded/excluded/unconfigured, interruption and same-input recovery, no-write modes. Preserve the retired S-VERIFY-02 installed journey and §3A field cases. Prove real inputs/retained stores and provider/backup artifacts meet the S-DOC-01 non-waivable custody gate with authorized evidence, not just acknowledged blockers; no private captures committed. Native Codex/OpenCode delivery, executable identity, preview and external adopter rehearsal separately evidenced. Record exact candidate, commands, results, budgets and blockers in acceptance.md. No release advance without the §3A field acceptance and independent review/owner authorization.
+**PUB-10 — Full exact-candidate verification: OPEN.** Run original task gates, full CI, Ruff/Black, zero-error typing, architecture and measured code/test budgets, recursive schema conformance, plugin notices, distribution identity and installed MCP. Preserve the cold participation regression with two generic repositories: reproduce the published-baseline failure, validate in one MCP process, then exercise acceptance as the first call in a fresh process (using the supported governed-initialization/participation owner, not a new MCP activation path). Integrated non-editable journey from empty data dir: actual governed installer with only canonical docs/classification, no fixture-created participation/authority/receipts; root/nested/sibling/cross-repo, exact applicable references, independent source/authority currency, native source read + reference admission, descriptive/normative record and separate curation, verification, bounded ordinary and exact audit retrieval, source/governance change with complete pinned effect delivery and disposition, challenge, replay/restart/expiry/owner changes, changed input revision and idempotent rerun, binding-only changes and independent binding preservation, partial/degraded/excluded/unconfigured, interruption and same-input recovery, no-write modes. Preserve the retired S-VERIFY-02 installed journey and §3A field cases. Prove real inputs/retained stores and provider/backup artifacts meet the S-DOC-01 non-waivable custody gate with authorized evidence, not just acknowledged blockers; no private captures committed. Native Codex/OpenCode delivery, executable identity, preview and external adopter rehearsal separately evidenced. Record exact candidate, commands, results, budgets and blockers in acceptance.md. No release advance without the §3A field acceptance and independent review/owner authorization.
 
 **Detailed gate:** Use existing scripts/typecheck.py and architecture/invariant guards, review actual annotation/dependency edges; zero errors and no new suppressions or invented ratchet values. Confirm no duplicate codec/writer/registry/evaluator/engine and no shell semantic logic, using real architecture tests rather than string-only checks. Prove all valid original per-task gates and all field cases; preserve exact historical CI scope and measure candidate's own changes.
 
@@ -315,14 +297,17 @@ and native-host release evidence remain separately required.
 | S-DOC-01 remaining audit | Continue in parallel, read-only. Record exact missing evidence and scope; settle any newly discovered design gap at its owning layer before affected work. |
 | PUB-06 residual raw-runtime + PUB-04 orphan removal | Provider retirement is complete at `0f3096c1`; the `77250dd` registered-root test contract and the PUB-04 parent-permission matrix are repaired in the working tree. Complete any remaining reachability/removal checks and preserve actual installation, evidence and governance. Verify the already-implemented TD §17.2 retirement option; do not run it on live installations. |
 | PUB-02/03 pure canonical facts/effect/retention rules and independently specified PUB-05/06/07B pure decisions | Ready for the already confirmed governing behavior, following focused failure-before probes and applicable consumer checks. No persisted format or new public behavior assumed. |
-| PUB-07A persistence, historical administrative conversion and PUB-06 persisted arbitration/admission prerequisites | Fixture-based conversion is verified on the real 15/1 shape, including historical `members`/`SupportEvaluation` copies and ref-only receipts; preserve unverifiable historical facts explicitly and refuse incompatible preview formats. Use one coherent cutover, no temporary incompatible runtime. |
-| PUB-04 shared delivery and PUB-02/05 public integration | Hold affected collection work until exact consumer purpose/parent confirmation, then integrate with canonical facts, persistence and owner binding. |
+| PY-01/02 | Implement the coordinated coverage ingress, pure resolver and validation changes in §6.3 before dependent projection/support integration. |
+| PUB-07A persistence, historical administrative conversion and PUB-06 persisted arbitration/admission prerequisites | Prior 15/1 fixture evidence is retained; verify the amended TD §14 transition, including the prior 16/2 format. Use one coherent cutover with PY-03 and affected consumers, no temporary incompatible runtime. |
+| PUB-04 shared delivery and PUB-02/05 public integration; PY-03 | After applicable consumer checks and PY-01/02, integrate the same coverage selection into projection, route/support/effects and bounded delivery with PUB-03/05/06/07A. |
 | PUB-05/06/07B integration, PUB-08 | Integrate shared mechanisms after respective prerequisites; no duplicate writer/receipt or alternate recovery path. |
-| PUB-09, PUB-10 | Close guidance/schema/invariant/FA reconciliation and exact installed candidate acceptance. |
+| PY-04, PUB-09 | Reconcile existing test expectations, generated schemas, guidance, invariants and FA mappings; record actual test identities. |
+| PUB-10 / PY-05 | Single exact-candidate engineering acceptance gate. |
 
 Preserve the §3A retired-task acceptance mappings; they are acceptance evidence, not implementation prerequisites. Within the dependent
-public-lifecycle stream, PUB-02/03 precede PUB-07A with PUB-06 transaction
-prerequisites, then PUB-04, PUB-05/06/07B, PUB-08 and PUB-09/10. Combine
+stream, PY-01/02 and PUB-02/03 precede the integrated PUB-07A/PY-03 cutover
+with PUB-06 transaction prerequisites and affected delivery/effect consumers;
+finish PUB-04, PUB-05/06/07B, PUB-08, PY-04/PUB-09 and PUB-10/PY-05. Combine
 mutually dependent edits in one coherent increment; do not commit incompatible
 intermediate runtime. Verify the accumulated candidate at PUB-10. Existing focused/full gates remain in force until
 obsolete provider-specific assertions are replaced with their governing
@@ -339,8 +324,8 @@ mutation.
 Release tasks 14–17, exact master/publication and explicit operator cutover
 authorization remain separate. Do not perform real historical conversion,
 artifact deletion or live migration without that authorization; the 2026-11-30
-live cutover was performed under the operator authorization recorded in
-acceptance.md. If new
+prior-format live cutover was performed under the operator authorization recorded in
+acceptance.md; that authorization does not cover the amended candidate. If new
 evidence changes a governing decision, stop only affected work and correct
 the owning documents/tasks before proceeding.
 
@@ -403,9 +388,7 @@ domain authority. Retain the historical evidence; reopen the task and replace
 only demonstrably invalid expectations. No current implementation or
 installed acceptance is claimed by this amendment.
 
-PY-01/02 are coordinated core/ingress work; PY-03 integrates their same
-selection into all consumers and the existing PUB tasks. PY-04 maps real
-tests; PY-05 remains the exact-candidate gate. No live installation changes.
+Execution prerequisites and integration order are owned by §4.
 
 ### 6.4 Repository-owner-side tasks
 
@@ -416,9 +399,7 @@ tests; PY-05 remains the exact-candidate gate. No live installation changes.
 | PY-R3 | Independent declared-versus-resolved conformance oracle for all declared boundaries, representative child/sibling and cross-member points, exact semantic extents and relevant findings; verify grouped document identities and applicable support. Owner corpus stays outside Span. |
 | PY-R4 | Correct external host orientation enforcement at its native preflight owner: successful completed result only, canonical repository-qualified scope, actual typed target extraction (search text is not a path), shared permission/execute coverage, no wildcard or suffix match, preserve separate task authorization. Verify actual completed-result API, continuation and parent/member/native path parity. No new Span permission API. |
 
-An existing installation requires owner-approved Version-2 classification and
-governed revision under the existing initializer. No inferred conversion of
-old authority, no live store mutation or release authorization in this plan.
+Operator transition: TD §§14, 21 and release tasks 14–17.
 
 ## 7. Addendum — field lifecycle corrections (2026-12-03)
 
