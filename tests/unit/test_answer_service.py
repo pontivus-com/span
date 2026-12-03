@@ -13,7 +13,7 @@ from span.core.recording import RecordingValidationError
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
 from span.service.answer import AnswerService
 from span.service.understand import UnderstandService
-from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY, encoded_size
 from span.service.continuation import ContinuationService
 from span.service.evidence import EvidenceService
 from span.service.support import SupportService
@@ -1025,8 +1025,6 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertTrue(first.truncated)
         self.assertEqual(len(first.items), 1)
         self.assertEqual(first.next_after, first.items[0].ref)
-
-        from span.service.bounds import encoded_size
 
         blocked = self._service(encoded_size(first) - 1, max_results=1).ask(
             m.AskRequest(selector=m.PendingCurationSelector(repository_id="repo-1"))
