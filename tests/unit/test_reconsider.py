@@ -184,8 +184,7 @@ class ReconsiderServiceTest(unittest.TestCase):
             registered_repository_ids=lambda: ("repo-1",),
             support_for_repository=support_for_repository,
             functional_route_impacts=(
-                functional_route_impacts
-                or (lambda _repository_id, _scope: ())
+                functional_route_impacts or (lambda _repository_id, _scope: ())
             ),
             clock=selected_clock,
             new_context_id=new_context_id,
