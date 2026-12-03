@@ -7,6 +7,7 @@ import dataclasses as _dataclasses
 import datetime as _datetime
 import typing as _typing
 
+from span.core import containment
 from span.core import functional_pyramid as _fp
 from span.core import model as m
 from span.core import support_rules as _support_rules
@@ -857,64 +858,99 @@ class FunctionalPyramidService:
             return current.view, current.identity
         return current, None
 
+    def _indexed_route_dependencies(
+        self,
+        pyramid_id: m.FunctionalPyramidId,
+        repository_ids: _typing.Iterable[str],
+    ) -> _typing.Iterator[tuple[m.SurfaceKey, m.FunctionalRouteSupport]]:
+        """Read current indexed route dependencies only from relevant owners."""
+        for owner in sorted(set(repository_ids)):
+            store = self._runtime(owner).store
+            for ref in store.current_functional_route_dependents(pyramid_id.value):
+                understanding = store.get_understanding(ref.understanding_id.value)
+                revisions = store.get_version_conclusions(
+                    ref.understanding_id.value, understanding.current_version.value
+                )
+                revision = next(
+                    (
+                        item
+                        for item in revisions
+                        if item.conclusion_id == ref.conclusion_id
+                        and item.revision == ref.revision
+                    ),
+                    None,
+                )
+                if revision is None or not isinstance(
+                    revision.content, m.SupportedConclusion
+                ):
+                    raise OSError("indexed current route revision is unavailable")
+                dependencies = tuple(
+                    dependency
+                    for dependency in revision.content.support
+                    if isinstance(dependency, m.FunctionalRouteSupport)
+                    and dependency.pyramid_id == pyramid_id
+                )
+                if (
+                    understanding.repository_id != owner
+                    or not dependencies
+                    or any(
+                        dependency.repository_id != owner for dependency in dependencies
+                    )
+                ):
+                    raise OSError(
+                        "indexed current route owner or dependency is inconsistent"
+                    )
+                for dependency in dependencies:
+                    yield understanding.surface, dependency
+
     def changed_route_identities(
         self,
         repository_id: str,
         changed_scope: m.EvidenceScope,
     ) -> tuple[m.FunctionalRouteIdentity, ...]:
-        """Return recorded routes whose governing declaration change is now non-current."""
+        """Qualify retained routes after a relevant declaration or member-root change."""
+        state = self._require_state()
+        pyramid_id = state.active_pyramid_id(repository_id)
+        if pyramid_id is None:
+            return ()
+        version = state.pyramid_version(pyramid_id)
+        if version is None:
+            raise OSError("active Functional Pyramid version is unavailable")
+        members = state.pyramid_members(pyramid_id, version)
+        changed_member = next(
+            (member for member in members if member.repository_id == repository_id),
+            None,
+        )
+        if changed_member is None:
+            raise OSError("active Functional Pyramid member is unavailable")
+        if not any(
+            containment.scope_intersects(
+                changed_scope, m.EvidenceScope(evidence_refs=(ref,))
+            )
+            for ref in changed_member.declaration_refs
+        ):
+            return ()
+
+        # Removed members can still have current revisions supported by this
+        # instance. Retain those owners; do not enumerate unrelated stores.
+        owners = {member.repository_id for member in members}
+        for number in range(1, version.value):
+            prior = state.pyramid_members(pyramid_id, m.FunctionalPyramidVersion(number))
+            if not prior:
+                raise OSError("retained Functional Pyramid membership is unavailable")
+            owners.update(member.repository_id for member in prior)
+
         impacted: set[m.FunctionalRouteIdentity] = set()
-        for owner_repository_id in sorted(self._registered()):
-            store = self._runtime(owner_repository_id).store
-            for understanding in store.list_understandings(owner_repository_id):
-                version = store.get_version(
-                    understanding.understanding_id.value,
-                    understanding.current_version.value,
-                )
-                revisions = {
-                    (revision.conclusion_id, revision.revision): revision
-                    for revision in store.get_conclusions(
-                        understanding.understanding_id.value
-                    )
-                }
-                for ref in version.conclusions:
-                    revision = revisions.get((ref.conclusion_id, ref.revision))
-                    if revision is None or not isinstance(
-                        revision.content, m.SupportedConclusion
-                    ):
-                        continue
-                    for dependency in revision.content.support:
-                        if not isinstance(dependency, m.FunctionalRouteSupport):
-                            continue
-                        members = self._require_state().pyramid_members(
-                            dependency.pyramid_id
-                        )
-                        changed_member = next(
-                            (
-                                member
-                                for member in members
-                                if member.repository_id == repository_id
-                            ),
-                            None,
-                        )
-                        if changed_member is None or not any(
-                            m.evidence_scope_contains(
-                                changed_scope, m.EvidenceScope(evidence_refs=(ref,))
-                            )
-                            for ref in changed_member.declaration_refs
-                        ):
-                            continue
-                        current, route_identity = self.support_route(
-                            dependency, understanding.surface
-                        )
-                        evaluation = _support_rules.functional_route_state(
-                            recorded=dependency,
-                            current=current,
-                            current_route_identity=route_identity,
-                            observed_at=self._clock(),
-                        )
-                        if evaluation.state is not m.SupportState.CURRENT:
-                            impacted.add(dependency.route_identity)
+        for surface, dependency in self._indexed_route_dependencies(pyramid_id, owners):
+            current, route_identity = self.support_route(dependency, surface)
+            evaluation = _support_rules.functional_route_state(
+                recorded=dependency,
+                current=current,
+                current_route_identity=route_identity,
+                observed_at=self._clock(),
+            )
+            if evaluation.state is not m.SupportState.CURRENT:
+                impacted.add(dependency.route_identity)
         return tuple(sorted(impacted, key=lambda item: item.value))
 
     def candidate(
@@ -1763,44 +1799,19 @@ class FunctionalPyramidService:
             member.repository_id for member in new_members
         }
         changed: set[m.FunctionalRouteIdentity] = set()
-        for repository_id in sorted(retained):
-            store = self._runtime(repository_id).store
-            for understanding in store.list_understandings(repository_id):
-                version = store.get_version(
-                    understanding.understanding_id.value,
-                    understanding.current_version.value,
-                )
-                revisions = {
-                    (revision.conclusion_id, revision.revision): revision
-                    for revision in store.get_conclusions(
-                        understanding.understanding_id.value
-                    )
-                }
-                for ref in version.conclusions:
-                    revision = revisions.get((ref.conclusion_id, ref.revision))
-                    if revision is None or not isinstance(
-                        revision.content, m.SupportedConclusion
-                    ):
-                        continue
-                    for dependency in revision.content.support:
-                        if (
-                            not isinstance(dependency, m.FunctionalRouteSupport)
-                            or dependency.pyramid_id != pyramid_id
-                        ):
-                            continue
-                        resolution = self.resolve(
-                            pyramid_id=pyramid_id,
-                            version=proposed_version,
-                            members=new_members,
-                            surface=understanding.surface,
-                            semantic_scope=dependency.semantic_scope,
-                        )
-                        if (
-                            resolution.view.status
-                            is not m.FunctionalPyramidRouteStatus.RESOLVED
-                            or resolution.identity != dependency.route_identity
-                        ):
-                            changed.add(dependency.route_identity)
+        for surface, dependency in self._indexed_route_dependencies(pyramid_id, retained):
+            resolution = self.resolve(
+                pyramid_id=pyramid_id,
+                version=proposed_version,
+                members=new_members,
+                surface=surface,
+                semantic_scope=dependency.semantic_scope,
+            )
+            if (
+                resolution.view.status is not m.FunctionalPyramidRouteStatus.RESOLVED
+                or resolution.identity != dependency.route_identity
+            ):
+                changed.add(dependency.route_identity)
         return tuple(sorted(changed, key=lambda item: item.value))
 
     def _change_effects(

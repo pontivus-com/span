@@ -284,6 +284,7 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             store.retention = self.state.retention
             store.require_repository.return_value = f"/repos/{repository_id}"
             store.list_understandings.return_value = ()
+            store.current_functional_route_dependents.return_value = ()
             store.support_dependents.return_value = ()
             store.load_authority_bindings.return_value = ()
             evidence = mock.Mock()
@@ -360,6 +361,84 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             repository_id=repository_id,
             declaration_refs=(_ref(repository_id, locator),),
         )
+
+    def test_route_change_uses_index_and_retained_member_owners(self) -> None:
+        pyramid_id = m.FunctionalPyramidId("fp-change")
+        version = m.FunctionalPyramidVersion(2)
+        self.state.active["repo-a"] = pyramid_id
+        self.state.versions[pyramid_id] = version
+        self.state.members[(pyramid_id, m.FunctionalPyramidVersion(1))] = (
+            self._active_member("repo-a"),
+            self._active_member("repo-b"),
+        )
+        self.state.members[(pyramid_id, version)] = (self._active_member("repo-a"),)
+        self.declarations.roots["unrelated"] = "/repos/unrelated"
+        owner = "repo-b"
+        store = self.runtime_stores[owner]
+        surface = m.SurfaceKey(owner, m.SurfaceKind.FILE, "src/code.py")
+        scope = m.EvidenceScope(paths=("src/code.py",))
+        ref = m.ConclusionRevisionRef(
+            m.UnderstandingId("u-route"),
+            m.ConclusionId("c-route"),
+            m.ConclusionRevisionNumber(1),
+        )
+        dependency = m.FunctionalRouteSupport(
+            owner, pyramid_id, scope, m.FunctionalRouteIdentity("route")
+        )
+        revision = m.ConclusionRevision(
+            ref.understanding_id,
+            ref.conclusion_id,
+            ref.revision,
+            m.UnderstandingVersionNumber(1),
+            m.SupportedConclusion(
+                "governed behavior", m.AssertionNature.NORMATIVE, scope, (dependency,)
+            ),
+            m.SemanticBasis(m.DerivationKind.EXPLICIT_EVIDENCE, "read", ()),
+        )
+        store.current_functional_route_dependents.return_value = (ref,)
+        store.get_understanding.return_value = m.Understanding(
+            ref.understanding_id,
+            owner,
+            surface,
+            "question",
+            scope,
+            m.UnderstandingVersionNumber(1),
+            datetime.datetime(2026, 11, 21, tzinfo=datetime.timezone.utc),
+        )
+        store.get_version_conclusions.return_value = (revision,)
+        with mock.patch.object(
+            self.admin_service,
+            "support_route",
+            return_value=(
+                m.FunctionalPyramidParticipation(
+                    m.FunctionalPyramidParticipationState.UNCONFIGURED
+                ),
+                None,
+            ),
+        ) as qualify:
+            self.assertEqual(
+                self.admin_service.changed_route_identities(
+                    "repo-a", m.EvidenceScope(paths=("decl.json-other",))
+                ),
+                (),
+            )
+            store.current_functional_route_dependents.assert_not_called()
+            for changed in (m.EvidenceScope(), m.EvidenceScope(paths=("decl.json",))):
+                with self.subTest(changed=changed):
+                    self.assertEqual(
+                        self.admin_service.changed_route_identities("repo-a", changed),
+                        (dependency.route_identity,),
+                    )
+            qualify.assert_called_with(dependency, surface)
+        store.list_understandings.assert_not_called()
+        store.get_conclusions.assert_not_called()
+        store.get_version_conclusions.assert_called_with("u-route", 1)
+        store.get_version_conclusions.return_value = ()
+        with self.assertRaisesRegex(OSError, "indexed current route revision"):
+            self.admin_service.changed_route_identities("repo-a", m.EvidenceScope())
+        store.current_functional_route_dependents.side_effect = OSError("index")
+        with self.assertRaisesRegex(OSError, "index"):
+            self.admin_service.changed_route_identities("repo-a", m.EvidenceScope())
 
     def test_optional_bootstrap_absence_does_not_imply_exclusion(self) -> None:
         self.assertIsNone(self.service.discover_bootstrap("repo-a"))

@@ -43,5 +43,6 @@ jobs:
             tests/unit/test_lifecycle_surface.py \
             tests/unit/test_answer_service.py::AnswerServiceTest::test_accepted_encoding_failure_preserves_receipt_identity \
             tests/unit/test_retention_decisions.py \
+            tests/unit/test_code_budget.py::CodeBudgetGateTest::test_no_metric_regresses \
             tests/unit/test_reconsider.py \
             tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_three_tool_journey_and_restart
