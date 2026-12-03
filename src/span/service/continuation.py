@@ -455,7 +455,8 @@ class ContinuationService:
             "the bound selection is no longer current",
             cause_kind=RejectionCauseKind.CONTINUATION_INVALID,
             public_identity=selection.selection_id,
-            public_cause=f"The bound selection is stale or expired. {_recovery(selection.binding)}",
+            public_cause="The bound selection is no longer available at this position.",
+            required_action=_recovery(selection.binding),
         )
 
     def load(

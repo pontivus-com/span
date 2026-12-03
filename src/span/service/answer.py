@@ -774,12 +774,12 @@ class AnswerService:
         return m.Unavailable(
             operation="ask",
             failure=(
-                "one pending-curation item plus the response envelope exceeds "
-                f"the {response_limit}-byte budget"
+                f"Pending-curation revision {eligible[0].ref.label} and its "
+                "minimum result cannot fit the response budget"
             ),
             recovery=(
-                "use a server configuration with a response budget large enough "
-                "to carry one exact pending-curation reference"
+                "report the named indivisible delivery blocker; "
+                "do not advance the pending-curation selection"
             ),
         )
 

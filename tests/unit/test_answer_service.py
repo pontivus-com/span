@@ -190,6 +190,9 @@ class AnswerServiceTest(unittest.TestCase):
         binding = bound[0].binding
         assert isinstance(binding, m.CompletedChangeBinding)
         self.assertEqual(binding.surfaces[0].effects[0].ref, ref)
+        rejection = service.stale(bound[0])
+        self.assertIn("existing continuation", rejection.required_action)
+        self.assertNotIn("original obtain", rejection.required_action)
         replay = service.resume_effect(bound, result, PAGED_RESPONSE_BUDGET)
         assert isinstance(replay, m.Unavailable)
         self.assertLessEqual(encoded_size(replay), PAGED_RESPONSE_BUDGET)
@@ -1022,6 +1025,22 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertTrue(first.truncated)
         self.assertEqual(len(first.items), 1)
         self.assertEqual(first.next_after, first.items[0].ref)
+
+        blocked = self._service(_encoded_size(first) - 1, max_results=1).ask(
+            m.AskRequest(selector=m.PendingCurationSelector(repository_id="repo-1"))
+        )
+        assert isinstance(blocked, m.Unavailable)
+        self.assertIn(first.items[0].ref.label, blocked.failure)
+        self.assertIn("do not advance", blocked.recovery)
+        self.assertNotIn("configuration", blocked.recovery)
+        self.assertEqual(
+            first,
+            service.ask(
+                m.AskRequest(
+                    selector=m.PendingCurationSelector(repository_id="repo-1")
+                )
+            ),
+        )
 
         second = service.ask(
             m.AskRequest(

@@ -152,12 +152,14 @@ class RecordingValidationError(Rejection):
         cause_kind: RejectionCauseKind = RejectionCauseKind.VALIDATION,
         public_identity: str | None = None,
         public_cause: str | None = None,
+        required_action: str | None = None,
     ) -> None:
         super().__init__(
             cause,
             cause_kind=cause_kind,
             public_identity=public_identity,
             public_cause=public_cause,
+            required_action=required_action,
         )
 
     @classmethod

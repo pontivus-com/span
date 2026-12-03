@@ -20,7 +20,6 @@ from span.core import model as m
 from span.core.schema import encode_result_payload
 from span.core.schema.wire import result_member
 from span.core.recording import (
-    RecordingConflict,
     RecordingValidationError,
     acceptance_envelope,
 )
@@ -57,7 +56,6 @@ from span.service.functional_pyramid import FunctionalPyramidService
 
 __all__ = ["McpAdapter"]
 
-_RESULT_UNION_TOOLS = frozenset({"ask", "record", "reconsider"})
 _LOGGER = _logging.getLogger(__name__)
 
 
@@ -177,13 +175,7 @@ class McpAdapter:
             request = decode_request(tool_name, arguments)
             _, route = strip_route(tool_name, arguments)
         except StructuralValidationError as exc:
-            if tool_name in _RESULT_UNION_TOOLS:
-                return encode(_structural_rejected(tool_name, arguments, exc))
-            return encode_error(
-                "ingress",
-                "the request does not match the declared tool schema",
-                "correct the named request fields, then retry",
-            )
+            return encode(_structural_rejected(tool_name, arguments, exc))
         except (RoutingError, ValueError) as exc:
             return encode_error("ingress", str(exc))
         installation_scoped = _is_functional_pyramid_request(tool_name, request)
@@ -255,32 +247,13 @@ class McpAdapter:
                     )
                 else:
                     outcome = _call_operation(tool_name, request, context)
-        except RecordingConflict as exc:
-            if tool_name in _RESULT_UNION_TOOLS:
-                return encode(_rejected(request, exc))
-            return encode_error(
-                exc.cause_kind.value,
-                _public_rejection_cause(exc.cause_kind),
-                exc.required_action,
-            )
-        except RecordingValidationError as exc:
-            if tool_name in _RESULT_UNION_TOOLS:
-                return encode(_rejected(request, exc))
-            return encode_error(
-                exc.cause_kind.value,
-                _public_rejection_cause(exc.cause_kind),
-                exc.required_action,
-            )
         except (
             OSError,
             SchemaVersionError,
             FunctionalPyramidInstallationSchemaError,
             FunctionalPyramidInstallationStoreError,
         ) as exc:
-            if tool_name in _RESULT_UNION_TOOLS:
-                return encode(_unavailable(tool_name, exc))
-            failure, recovery = _operational_failure(exc)
-            return encode_error("unavailable", failure, recovery)
+            return encode(_unavailable(tool_name, exc))
         except LifecycleStoreInvariantError:
             _LOGGER.exception("unexpected lifecycle store invariant failure")
             return encode_error(
@@ -289,18 +262,9 @@ class McpAdapter:
                 "report the operation failure without internal diagnostics",
             )
         except LifecycleStoreError as exc:
-            if tool_name in _RESULT_UNION_TOOLS:
-                return encode(_unavailable(tool_name, exc))
-            failure, recovery = _operational_failure(exc)
-            return encode_error("unavailable", failure, recovery)
+            return encode(_unavailable(tool_name, exc))
         except Rejection as exc:
-            if tool_name in _RESULT_UNION_TOOLS:
-                return encode(_rejected(request, exc))
-            return encode_error(
-                exc.cause_kind.value,
-                _public_rejection_cause(exc.cause_kind),
-                exc.required_action,
-            )
+            return encode(_rejected(request, exc))
         except Exception:  # noqa: BLE001 - lifecycle transport boundary
             _LOGGER.exception("unexpected lifecycle operation failure")
             return encode_error(

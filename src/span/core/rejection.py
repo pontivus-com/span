@@ -118,7 +118,11 @@ def required_action_for(kind: RejectionCauseKind) -> str:
     if kind is RejectionCauseKind.CONTEXT_REQUIRED:
         return "supply the context that admitted these references, or provide explicit scope with direct source/discovery evidence"
     if kind is RejectionCauseKind.CONTINUATION_INVALID:
-        return "repeat the original obtain; there is no source-content continuation"
+        return (
+            "use a previously issued continuation for the same selection; "
+            "repeat the original pure obtain or retrieve the accepted receipt "
+            "as appropriate; report an unavailable completed-effect selection"
+        )
     if kind is RejectionCauseKind.OBSERVATION_NOT_ADMITTED:
         return (
             "use an observation admitted to this context, or cite a direct locator "
@@ -150,11 +154,12 @@ class Rejection(ValueError):
         current_boundary_version: int | None = None,
         public_identity: str | None = None,
         public_cause: str | None = None,
+        required_action: str | None = None,
     ) -> None:
         super().__init__(cause)
         self.cause = cause
         self.cause_kind = cause_kind
-        self.required_action = required_action_for(cause_kind)
+        self.required_action = required_action or required_action_for(cause_kind)
         self.current_version = current_version
         self.current_boundary_version = current_boundary_version
         self.public_identity = public_identity
