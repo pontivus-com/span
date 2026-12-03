@@ -830,41 +830,87 @@ def _inject_dataclass(cls: type, value: object, path: str, *, keep_tag: bool) ->
     return out
 
 
-def to_wire(value: object, hint: object) -> object:
-    """Project a canonical object to the compact grammar (S6.4)."""
-    if value is None:
-        return None
-    origin = _typing.get_origin(hint)
-    args = _typing.get_args(hint)
-    if origin is _typing.Union or origin is _types.UnionType:
-        dms = [a for a in args if isinstance(a, type) and _dataclasses.is_dataclass(a)]
-        if len(dms) >= 2:
-            tag = value.get("$type") if isinstance(value, dict) else None
-            member = next((mm for mm in dms if mm.__name__ == tag), None)
-            if member is None:
-                return value
-            return _compact_dataclass(member, value, keep_tag=True)
-        if len(dms) == 1:
-            return _compact_dataclass(dms[0], value, keep_tag=False)
-        non_none = [a for a in args if a is not type(None)]
-        if len(non_none) == 1:
-            return to_wire(value, non_none[0])
+def _union_wire(
+    value: object, args: tuple[object, ...], *, strict: bool
+) -> object:
+    members = [
+        arg
+        for arg in args
+        if isinstance(arg, type) and _dataclasses.is_dataclass(arg)
+    ]
+    if isinstance(value, dict):
+        tag = value.get("$type")
+        member = next((item for item in members if item.__name__ == tag), None)
+        if member is not None:
+            return _compact_dataclass(
+                member, value, keep_tag=len(members) >= 2, strict=strict
+            )
+        if not strict and len(members) == 1:
+            return _compact_dataclass(
+                members[0], value, keep_tag=False, strict=False
+            )
+        if strict:
+            raise TypeError("canonical value is not a declared union member")
         return value
-    if isinstance(hint, type) and _dataclasses.is_dataclass(hint):
-        return _compact_dataclass(hint, value, keep_tag=False)
-    if origin in (tuple, list):
-        if not isinstance(value, list):
-            raise TypeError(f"expected canonical list, got {value!r}")
-        item = args[0] if args else None
-        return [to_wire(v, item) for v in value]
+    for arg in args:
+        if arg in members:
+            continue
+        try:
+            return to_wire(value, arg, strict=strict)
+        except TypeError:
+            continue
+    if strict:
+        raise TypeError("canonical value is not a declared union member")
     return value
 
 
-def canonical_result_payload(result: object) -> dict[str, object]:
+def to_wire(value: object, hint: object, *, strict: bool = True) -> object:
+    """Project only values admitted by the declared compact grammar (S6.4)."""
+    origin = _typing.get_origin(hint)
+    args = _typing.get_args(hint)
+    if origin in (_typing.Union, _types.UnionType):
+        return _union_wire(value, args, strict=strict)
+    if value is None and not strict:
+        return None
+    if isinstance(hint, type) and _dataclasses.is_dataclass(hint):
+        return _compact_dataclass(hint, value, keep_tag=False, strict=strict)
+    if origin in (tuple, list):
+        if not isinstance(value, list):
+            raise TypeError("expected canonical list")
+        item = args[0] if args else None
+        return [to_wire(v, item, strict=strict) for v in value]
+    if strict:
+        from span.core.model.canonical import from_canonical
+        from span.core.model.primitives import CanonicalDecodeError
+
+        try:
+            from_canonical(_typing.cast(type, hint), value)
+        except (CanonicalDecodeError, ValueError, TypeError) as exc:
+            raise TypeError("canonical value does not match its declared type") from exc
+    return value
+
+
+def result_member(result: object, grammar: object) -> type:
+    """Require the exact root carrier in the operation's declared result grammar."""
+    members = (
+        _typing.get_args(grammar)
+        if _typing.get_origin(grammar) in (_typing.Union, _types.UnionType)
+        else (grammar,)
+    )
+    cls = type(result)
+    if cls not in members or not _dataclasses.is_dataclass(cls):
+        raise TypeError("result is not a declared operation result member")
+    return cls
+
+
+def canonical_result_payload(
+    result: object, grammar: object | None = None
+) -> dict[str, object]:
     """The single result projection shared by fitting and MCP delivery."""
     from span.core.model.canonical import to_canonical
 
-    payload = to_wire_root(type(result), to_canonical(result))
+    cls = result_member(result, type(result) if grammar is None else grammar)
+    payload = to_wire_root(cls, to_canonical(result))
     if not isinstance(payload, dict):
         raise TypeError("a canonical result must be an object")
     return payload
@@ -880,17 +926,32 @@ def to_wire_root(cls: type, canonical: object) -> object:
     return _compact_dataclass(cls, canonical, keep_tag=True)
 
 
-def _compact_dataclass(cls: type, value: object, *, keep_tag: bool) -> object:
+def _compact_dataclass(
+    cls: type, value: object, *, keep_tag: bool, strict: bool = True
+) -> object:
     if not isinstance(value, dict):
+        if strict:
+            raise TypeError("expected a canonical object")
         return value
     hints = _typing.get_type_hints(cls)
+    if strict:
+        fields = {field.name: field for field in _dataclasses.fields(cls)}
+        if value.get("$type") != cls.__name__ or value.keys() - {"$type", *fields}:
+            raise TypeError("canonical object does not match its declared carrier")
+        if any(
+            field.name not in value
+            and field.default is _dataclasses.MISSING
+            and field.default_factory is _dataclasses.MISSING
+            for field in fields.values()
+        ):
+            raise TypeError("canonical object is missing a required field")
     out: dict = {}
     for key, v in value.items():
         if key == "$type":
             if keep_tag:
                 out[key] = public_type_tag(cls)
             continue
-        out[key] = to_wire(v, hints.get(key))
+        out[key] = to_wire(v, hints.get(key), strict=strict)
     return out
 
 
@@ -901,5 +962,5 @@ def compact_payload(root: type, payload: dict) -> dict:
     field drops ``$type``; a genuine dataclass union keeps it. Unknown
     transport-only keys pass through unchanged.
     """
-    compacted = _compact_dataclass(root, payload, keep_tag=False)
+    compacted = _compact_dataclass(root, payload, keep_tag=False, strict=False)
     return compacted if isinstance(compacted, dict) else payload

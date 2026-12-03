@@ -19,6 +19,7 @@ from span.core.schema import (
     canonical_result_payload,
     encode_result_payload,
     schema_for_result,
+    to_wire_root,
 )
 from span.core.support_rules import combine_states
 from span.core.recording import (
@@ -439,7 +440,14 @@ class RecordedAuditProjectionTest(unittest.TestCase):
             gaps=version.gaps,
             conclusions=(audit,),
         )
-        payload = canonical_result_payload(snapshot)
+        payload = canonical_result_payload(snapshot, m.AskResult)
+        with self.assertRaises(TypeError):
+            canonical_result_payload(snapshot, m.RecordResult)
+        canonical = m.to_canonical(snapshot)
+        assert isinstance(canonical, dict)
+        canonical["private_state"] = "private"
+        with self.assertRaises(TypeError):
+            to_wire_root(m.RetrievedUnderstanding, canonical)
         encoded = encode_result_payload(payload)
         self.assertEqual(json.loads(encoded), payload)
         Draft202012Validator(schema_for_result(m.AskResult)).validate(payload)

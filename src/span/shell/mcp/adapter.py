@@ -13,10 +13,12 @@ import pathlib as _pathlib
 from collections.abc import Callable as _Callable
 from dataclasses import dataclass as _dataclass
 from dataclasses import field as _field
+from functools import partial as _partial
 from typing import cast as _cast
 
 from span.core import model as m
 from span.core.schema import encode_result_payload
+from span.core.schema.wire import result_member
 from span.core.recording import (
     RecordingConflict,
     RecordingValidationError,
@@ -29,7 +31,7 @@ from span.core.rejection import (
 )
 from span.core.schema import record_wire as _rw
 from span.shell.mcp.models import ServiceContext, ToolResult
-from span.shell.mcp.schemas import TOOL_REQUEST_TYPES
+from span.shell.mcp.schemas import TOOL_OUTPUT_TYPES, TOOL_REQUEST_TYPES
 from span.shell.mcp.wire import (
     RoutingError,
     canonical_result_payload,
@@ -166,12 +168,17 @@ class McpAdapter:
         """Invoke one tool; every failure stays a typed envelope."""
         if tool_name not in TOOL_REQUEST_TYPES:
             return encode_error("unknown_tool", f"unknown tool: {tool_name}")
+        encode = _partial(
+            _encoded_result,
+            grammar=TOOL_OUTPUT_TYPES[tool_name],
+            limit=self.policy.max_response_bytes,
+        )
         try:
             request = decode_request(tool_name, arguments)
             _, route = strip_route(tool_name, arguments)
         except StructuralValidationError as exc:
             if tool_name in _RESULT_UNION_TOOLS:
-                return _encoded_result(_structural_rejected(tool_name, arguments, exc))
+                return encode(_structural_rejected(tool_name, arguments, exc))
             return encode_error(
                 "ingress",
                 "the request does not match the declared tool schema",
@@ -199,7 +206,7 @@ class McpAdapter:
                             "the continuation cannot be routed"
                         )
                     )
-                    return _encoded_result(_rejected(request, continuation_rejection))
+                    return encode(_rejected(request, continuation_rejection))
                 return encode_error("ingress", str(exc))
         try:
             if installation_scoped:
@@ -250,7 +257,7 @@ class McpAdapter:
                     outcome = _call_operation(tool_name, request, context)
         except RecordingConflict as exc:
             if tool_name in _RESULT_UNION_TOOLS:
-                return _encoded_result(_rejected(request, exc))
+                return encode(_rejected(request, exc))
             return encode_error(
                 exc.cause_kind.value,
                 _public_rejection_cause(exc.cause_kind),
@@ -258,7 +265,7 @@ class McpAdapter:
             )
         except RecordingValidationError as exc:
             if tool_name in _RESULT_UNION_TOOLS:
-                return _encoded_result(_rejected(request, exc))
+                return encode(_rejected(request, exc))
             return encode_error(
                 exc.cause_kind.value,
                 _public_rejection_cause(exc.cause_kind),
@@ -271,7 +278,7 @@ class McpAdapter:
             FunctionalPyramidInstallationStoreError,
         ) as exc:
             if tool_name in _RESULT_UNION_TOOLS:
-                return _encoded_result(_unavailable(tool_name, exc))
+                return encode(_unavailable(tool_name, exc))
             failure, recovery = _operational_failure(exc)
             return encode_error("unavailable", failure, recovery)
         except LifecycleStoreInvariantError:
@@ -283,12 +290,12 @@ class McpAdapter:
             )
         except LifecycleStoreError as exc:
             if tool_name in _RESULT_UNION_TOOLS:
-                return _encoded_result(_unavailable(tool_name, exc))
+                return encode(_unavailable(tool_name, exc))
             failure, recovery = _operational_failure(exc)
             return encode_error("unavailable", failure, recovery)
         except Rejection as exc:
             if tool_name in _RESULT_UNION_TOOLS:
-                return _encoded_result(_rejected(request, exc))
+                return encode(_rejected(request, exc))
             return encode_error(
                 exc.cause_kind.value,
                 _public_rejection_cause(exc.cause_kind),
@@ -301,7 +308,7 @@ class McpAdapter:
                 "Span could not complete the operation",
                 "report the operation failure without internal diagnostics",
             )
-        return _encoded_result(outcome, limit=self.policy.max_response_bytes)
+        return encode(outcome)
 
 
 def _structural_rejected(
@@ -543,10 +550,23 @@ def _require_same_repository(
 
 
 def _encoded_result(
-    result: object, *, limit: int = DEFAULT_SERVICE_BOUNDS_POLICY.max_response_bytes
+    result: object,
+    *,
+    grammar: object,
+    limit: int = DEFAULT_SERVICE_BOUNDS_POLICY.max_response_bytes,
 ) -> ToolResult:
+    try:
+        result_member(result, grammar)
+    except TypeError:
+        _LOGGER.exception("result violates the declared operation grammar")
+        return encode_error(
+            "internal",
+            "Span could not complete the operation",
+            "report the operation failure without internal diagnostics",
+        )
+
     def encode() -> tuple[dict[str, object], str]:
-        payload = canonical_result_payload(result)
+        payload = canonical_result_payload(result, grammar)
         return payload, encode_result_payload(payload)
 
     encoded = attempt_delivery(encode)
@@ -565,6 +585,7 @@ def _encoded_result(
         # writer or retry the failed detail projection/encoding.
         return _encoded_result(
             acceptance_envelope(result.receipt_selector, result.committed_at),
+            grammar=grammar,
             limit=limit,
         )
     if isinstance(result, m.AcceptedDetailUnavailable) and (

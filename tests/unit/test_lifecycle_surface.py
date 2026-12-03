@@ -71,7 +71,9 @@ class AcceptedEgressTest(unittest.TestCase):
 
     def test_oversized_accepted_detail_preserves_receipt_identity(self):
         accepted = self._accepted(command="x" * 4096)
-        result = adapter_module._encoded_result(accepted, limit=512)
+        result = adapter_module._encoded_result(
+            accepted, grammar=m.RecordResult, limit=512
+        )
         self._assert_handoff(result, accepted)
         self.assertLessEqual(len(result.content.encode("utf-8")), 512)
 
@@ -79,15 +81,15 @@ class AcceptedEgressTest(unittest.TestCase):
         accepted = self._accepted()
         original = adapter_module.canonical_result_payload
 
-        def project(value):
+        def project(value, grammar):
             if value is accepted:
                 raise ValueError("private failure")
-            return original(value)
+            return original(value, grammar)
 
         with mock.patch.object(
             adapter_module, "canonical_result_payload", side_effect=project
         ):
-            result = adapter_module._encoded_result(accepted)
+            result = adapter_module._encoded_result(accepted, grammar=m.RecordResult)
         self._assert_handoff(result, accepted)
 
     def test_accepted_serialization_failure_uses_identity_only(self):
@@ -102,7 +104,7 @@ class AcceptedEgressTest(unittest.TestCase):
         with mock.patch.object(
             adapter_module, "encode_result_payload", side_effect=encode
         ):
-            result = adapter_module._encoded_result(accepted)
+            result = adapter_module._encoded_result(accepted, grammar=m.RecordResult)
         self._assert_handoff(result, accepted)
 
     def test_uncommitted_encoding_defect_is_not_acceptance(self):
@@ -115,15 +117,34 @@ class AcceptedEgressTest(unittest.TestCase):
             self.assertLogs("span.service.continuation", level="ERROR"),
         ):
             result = adapter_module._encoded_result(
-                m.Unavailable("ask", "unavailable", "retry")
+                m.Unavailable("ask", "unavailable", "retry"), grammar=m.AskResult
             )
         self.assertTrue(result.is_error)
         self.assertNotIn("private failure", result.content)
         self.assertNotIn("AcceptedDetailUnavailable", result.content)
 
+    def test_wrong_operation_result_is_not_delivered_as_acceptance(self):
+        context = _context()
+        context.answer.ask.return_value = self._accepted()
+        with self.assertLogs("span.shell.mcp.adapter", level="ERROR"):
+            result = _adapter(context).dispatch(
+                "ask", {"repository_id": REPO, "reference": "src/a.py"}
+            )
+        self.assertTrue(result.is_error)
+        self.assertNotIn("VerificationRecorded", result.content)
+        self.assertNotIn("AcceptedDetailUnavailable", result.content)
+
+    def test_private_nested_result_is_not_delivered(self):
+        accepted = self._accepted()
+        object.__setattr__(accepted, "qualification", m.VerificationRunId("private"))
+        with self.assertLogs("span.service.continuation", level="ERROR"):
+            result = adapter_module._encoded_result(accepted, grammar=m.RecordResult)
+        self._assert_handoff(result, accepted)
+        self.assertNotIn("private", result.content)
+
     def test_accepted_detail_that_fits_is_not_replaced(self):
         accepted = self._accepted()
-        result = adapter_module._encoded_result(accepted)
+        result = adapter_module._encoded_result(accepted, grammar=m.RecordResult)
         self.assertFalse(result.is_error)
         self.assertEqual(json.loads(result.content)["$type"], "VerificationRecorded")
 
