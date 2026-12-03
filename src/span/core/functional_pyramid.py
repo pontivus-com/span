@@ -587,7 +587,9 @@ def decode_functional_pyramid_declaration(
     for item in _require_json_array(raw["placements"], "declaration placements"):
         entry = _require_json_object(
             item,
-            frozenset({"document", "scope", "excluded_subtrees", "governing_placements"}),
+            frozenset(
+                {"document", "scope", "excluded_subtrees", "governing_placements"}
+            ),
         )
         placement, placement_finding = _decode_placement(
             {"document": entry["document"], "scope": entry["scope"]},
@@ -677,7 +679,9 @@ def derive_functional_pyramid_declarations(
         raise ValueError("classification requires registered selected members")
     placed: dict[
         tuple[str, FunctionalDocumentIdentity],
-        list[tuple[FunctionalDocumentPlacement, FunctionalPyramidClassificationCoverage]],
+        list[
+            tuple[FunctionalDocumentPlacement, FunctionalPyramidClassificationCoverage]
+        ],
     ] = {}
     exclusions: list[FunctionalPyramidClassificationExclusion] = []
     regions: dict[FunctionalDocumentPlacement, CoverageRegion] = {}
@@ -686,7 +690,9 @@ def derive_functional_pyramid_declarations(
             row.repository_id not in member_ids
             or row.declaring_repository_id not in member_ids
         ):
-            raise ValueError("canonical document owner is outside the selected member set")
+            raise ValueError(
+                "canonical document owner is outside the selected member set"
+            )
         if row.disposition is FunctionalPyramidClassificationDisposition.EXCLUDE:
             assert row.exclusion_reason is not None
             exclusions.append(
@@ -700,7 +706,9 @@ def derive_functional_pyramid_declarations(
             continue
         assert row.layer is not None
         document = FunctionalDocumentRef(row.repository_id, row.document_ref, row.layer)
-        entries = placed.setdefault((row.declaring_repository_id, document.identity), [])
+        entries = placed.setdefault(
+            (row.declaring_repository_id, document.identity), []
+        )
         for entry in row.coverage:
             placement = FunctionalDocumentPlacement(
                 row.declaring_repository_id, document, entry.scope
@@ -747,7 +755,9 @@ def _classification_governing(
     coverage: FunctionalPyramidClassificationCoverage,
     placed: dict[
         tuple[str, FunctionalDocumentIdentity],
-        list[tuple[FunctionalDocumentPlacement, FunctionalPyramidClassificationCoverage]],
+        list[
+            tuple[FunctionalDocumentPlacement, FunctionalPyramidClassificationCoverage]
+        ],
     ],
     regions: dict[FunctionalDocumentPlacement, CoverageRegion],
 ) -> tuple[FunctionalDocumentPlacement | str, ...]:
@@ -1286,6 +1296,7 @@ def _governing_findings(
 
 def _cycle_findings(
     index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    regions: dict[FunctionalDocumentPlacement, CoverageRegion],
 ) -> tuple[FunctionalPyramidFinding, ...]:
     cycle_nodes: set[FunctionalDocumentPlacement] = set()
     visiting: set[FunctionalDocumentPlacement] = set()
@@ -1309,7 +1320,7 @@ def _cycle_findings(
                 if (
                     not isinstance(parent, str)
                     and parent in index
-                    and _governing_edge_is_valid(node, parent)
+                    and _governing_edge_is_valid(node, parent, regions)
                 ):
                     visit(parent, stack + (node,))
         visiting.remove(node)
@@ -1614,6 +1625,7 @@ def _root_findings(
         and coverage_intersection((region,), uncovered)
     )
 
+
 def _structural_findings(
     declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
     *,
@@ -1654,7 +1666,7 @@ def _structural_findings(
             available_repositories=available_repositories,
             regions=regions,
         ),
-        *_cycle_findings(index),
+        *_cycle_findings(index, regions),
     )
     findings = (
         *findings,
@@ -1796,9 +1808,7 @@ def _selected_coverage(
 ) -> tuple[CoverageRegion, ...]:
     if subtree:
         return coverage_intersection(regions, extent)
-    return tuple(
-        region for region in extent if coverage_point(regions, region[0])
-    )
+    return tuple(region for region in extent if coverage_point(regions, region[0]))
 
 
 def _direct_selection(
@@ -1848,6 +1858,7 @@ def _matches_selection(
         for seed, extent in zip(seeds, extents, strict=True)
     )
 
+
 def _relevant_findings(
     findings: tuple[FunctionalPyramidFinding, ...],
     *,
@@ -1893,14 +1904,14 @@ def _relevant_findings(
             finding.placement.scope if finding.placement is not None else "."
         )
         if finding.reason is FunctionalPyramidFindingReason.MISSING_ROOT_PLACEMENT:
-            if owner in roots:
+            if owner is not None and owner in roots:
                 missing = coverage_intersection(
                     uncovered, (coverage_region(owner, ".", (), roots),)
                 )
                 if _matches_selection(missing, extents, seeds):
                     relevant.append(finding)
             continue
-        if owner in roots:
+        if owner is not None and owner in roots:
             source = coverage_region(owner, scope, (), roots)
             if _matches_selection((source,), extents, seeds) or any(
                 placement.declaring_repository_id == owner
@@ -1916,6 +1927,7 @@ def _relevant_findings(
         ):
             relevant.append(finding)
     return _ordered_findings(relevant)
+
 
 def _witness_key(
     placement: FunctionalDocumentPlacement,
@@ -2051,9 +2063,7 @@ def _grouped_placements(
     index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
     roots: _collections_abc.Mapping[str, str],
 ) -> tuple[FunctionalPyramidPlacementView, ...]:
-    grouped: dict[
-        FunctionalDocumentIdentity, list[FunctionalDocumentDeclaration]
-    ] = {}
+    grouped: dict[FunctionalDocumentIdentity, list[FunctionalDocumentDeclaration]] = {}
     for placement in selected:
         if (
             placement.declaring_repository_id in roots
@@ -2074,6 +2084,7 @@ def _grouped_placements(
         )
         if len({entry.placement.document.layer for entry in entries}) == 1
     )
+
 
 def _resolve(
     *,
@@ -2174,6 +2185,7 @@ def _resolve(
         provenance=provenance,
         findings=unresolved,
     )
+
 
 def resolve_functional_pyramid_route(
     *,

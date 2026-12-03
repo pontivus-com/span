@@ -224,10 +224,12 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
         )
         self.declarations = _declaration_sources("repo-a", (branch,))
         self.assertEqual(
-            self._directory("src/current").view.status, m.FunctionalPyramidRouteStatus.RESOLVED
+            self._directory("src/current").view.status,
+            m.FunctionalPyramidRouteStatus.RESOLVED,
         )
         self.assertEqual(
-            self._directory("src/legacy").view.status, m.FunctionalPyramidRouteStatus.UNRESOLVED
+            self._directory("src/legacy").view.status,
+            m.FunctionalPyramidRouteStatus.UNRESOLVED,
         )
 
     def test_root_totality_and_additive_ancestor_composition(self) -> None:
@@ -555,7 +557,9 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
             second_resolution.view.status, m.FunctionalPyramidRouteStatus.RESOLVED
         )
         health, findings = fp.evaluate_functional_pyramid_health(
-            (_member("repo-a"),), self.declarations, frozenset({"repo-a"}),
+            (_member("repo-a"),),
+            self.declarations,
+            frozenset({"repo-a"}),
             roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
         )
         self.assertEqual(health, m.FunctionalPyramidHealth.VALID)

@@ -3163,6 +3163,7 @@ class LifecycleServiceTest(unittest.TestCase):
                             m.FunctionalDocumentDeclaration(
                                 placement=route.placement,
                                 governing_placements=route.governing_placements,
+                                excluded_subtrees=(),
                             ),
                         ),
                         roots,
@@ -3170,7 +3171,7 @@ class LifecycleServiceTest(unittest.TestCase):
                     for route in routes
                 ),
                 unresolved=tuple(
-                    m.public_pyramid_finding(item, roots) for item in unresolved
+                    m.public_pyramid_finding(item, roots, {}) for item in unresolved
                 ),
                 declared_layers=declared_layers,
                 absent_layers=absent_layers,

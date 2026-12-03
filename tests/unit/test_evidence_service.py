@@ -131,9 +131,7 @@ class EvidenceServiceTest(unittest.TestCase):
         nested = self.root / "nested"
         nested.symlink_to(nested)
         roots = {"repo-1": str(self.root), "unrelated": str(unrelated)}
-        registry = FilesystemRegisteredRoots(
-            roots.__getitem__, lambda: tuple(roots)
-        )
+        registry = FilesystemRegisteredRoots(roots.__getitem__, lambda: tuple(roots))
         self.assertEqual(
             registry.resolve("repo-1", "src/deleted.py"),
             ("repo-1", "src/deleted.py"),

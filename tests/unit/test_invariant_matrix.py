@@ -298,12 +298,11 @@ class FunctionalPyramidArchitectureTest(unittest.TestCase):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
         }
         self.assertIn("_governing_layer_is_valid", owner_calls)
-        self.assertIn("directory_scope_contains", owner_calls)
+        self.assertIn("coverage_intersection", owner_calls)
 
         for consumer_name in (
             "_governing_findings",
             "_cycle_findings",
-            "_closure",
             "_downstream",
         ):
             calls = {

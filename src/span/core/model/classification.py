@@ -191,4 +191,6 @@ class FunctionalPyramidClassification:
             assert row.layer is not None
             decision = (row.layer, row.authority_kind, row.authority_status)
             if decisions.setdefault(document, decision) != decision:
-                raise ValueError("shared document has conflicting layer or authority decisions")
+                raise ValueError(
+                    "shared document has conflicting layer or authority decisions"
+                )

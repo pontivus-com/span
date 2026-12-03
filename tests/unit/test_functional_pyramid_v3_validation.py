@@ -6,7 +6,6 @@ import unittest
 from span.core import functional_pyramid as fp
 from span.core import model as m
 
-
 _ROOTS = {"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"}
 
 
@@ -61,6 +60,7 @@ def _entry(
     return m.FunctionalDocumentDeclaration(
         placement=placement,
         governing_placements=tuple(parents),
+        excluded_subtrees=(),
     )
 
 
@@ -724,9 +724,11 @@ def _classification_row(
                     scope=scope,
                     excluded_subtrees=(),
                     governing_documents=tuple(
-                        (parent.repository_id, parent)
-                        if isinstance(parent, m.FunctionalDocumentIdentity)
-                        else parent
+                        (
+                            (parent.repository_id, parent)
+                            if isinstance(parent, m.FunctionalDocumentIdentity)
+                            else parent
+                        )
                         for parent in governing
                     ),
                 ),
@@ -1110,7 +1112,7 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
             fp.evaluate_functional_pyramid_source_structure(
                 result.declarations, roots=_ROOTS
             ),
-            ()
+            (),
         )
         bindings, owned = fp.reconcile_functional_pyramid_bindings(
             classification,
@@ -1130,7 +1132,7 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
             member_ids=frozenset({"repo-a"}),
             roots=_ROOTS,
         )
-        members = fp.derive_functional_pyramid_member_intents(derivation)
+        members = fp.derive_functional_pyramid_member_intents(derivation, roots=_ROOTS)
         self.assertEqual(len(members), 1)
         member = members[0]
         self.assertEqual(len(member.declaration_sources), 2)

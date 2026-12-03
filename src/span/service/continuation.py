@@ -208,9 +208,7 @@ def _recovery(binding: m.SelectionBinding) -> str:
     )
 
 
-def _unavailable(
-    selection: m.DeliverySelection, delivered: int
-) -> m.Unavailable:
+def _unavailable(selection: m.DeliverySelection, delivered: int) -> m.Unavailable:
     position = m.delivery_position(selection, delivered)
     coordinate = (
         "initial result envelope"

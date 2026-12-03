@@ -399,14 +399,16 @@ def _functional_pyramid_declaration_report(
             )
             valid = False
             continue
-        _, _, graph_findings = result
+        _, declaration, graph_findings = result
         source_reports.append(
             {
                 "locator": coordinate,
                 "status": "valid" if not graph_findings else "invalid",
                 "findings": [
                     m.public_pyramid_finding(
-                        finding, {repository_id: canonical_root}
+                        finding,
+                        {repository_id: canonical_root},
+                        {entry.placement: entry for entry in declaration.placements},
                     ).reason.value
                     for finding in graph_findings
                 ],
@@ -516,14 +518,16 @@ def _active_declaration_report(
             )
             valid = False
             continue
-        _, _, findings = result
+        _, declaration, findings = result
         sources.append(
             {
                 "locator": coordinate,
                 "status": "valid" if not findings else "invalid",
                 "findings": [
                     m.public_pyramid_finding(
-                        finding, {repository_id: canonical_root}
+                        finding,
+                        {repository_id: canonical_root},
+                        {entry.placement: entry for entry in declaration.placements},
                     ).reason.value
                     for finding in findings
                 ],
@@ -615,9 +619,7 @@ def _active_instance_report(
     declarations: list[tuple[str, _m.FunctionalPyramidDeclaration]] = []
     findings: list[m.FunctionalPyramidFinding] = []
     member_reports: list[dict[str, object]] = []
-    registered = {
-        identity: str(root) for identity, root in roots_by_repository.items()
-    }
+    registered = {identity: str(root) for identity, root in roots_by_repository.items()}
     available = frozenset(member.repository_id for member in members)
     for member in members:
         repository_id = member.repository_id
@@ -728,7 +730,15 @@ def _active_instance_report(
         "status": status,
         "members": member_reports,
         "findings": [
-            m.public_pyramid_finding(finding, roots).reason.value
+            m.public_pyramid_finding(
+                finding,
+                roots,
+                {
+                    entry.placement: entry
+                    for _, declaration in declarations
+                    for entry in declaration.placements
+                },
+            ).reason.value
             for finding in structural
         ],
         "action": (

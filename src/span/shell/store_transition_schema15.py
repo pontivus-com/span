@@ -518,14 +518,14 @@ def _prior_delivery_retirement(
             retired.add(selection.selection_id)
     retired_cursors = 0
     for row in connection.execute("SELECT * FROM delivery_cursors"):
-        selection = selections.get(row["selection_id"])
-        if selection is None:
+        cursor_selection = selections.get(row["selection_id"])
+        if cursor_selection is None:
             raise TransitionError("prior delivery cursor has no selection")
         position = m.from_canonical(
             m.DeliveryPosition, _json.loads(row["position_json"])
         )
-        m.delivery_offset(selection, position)
-        retired_cursors += selection.selection_id in retired
+        m.delivery_offset(cursor_selection, position)
+        retired_cursors += cursor_selection.selection_id in retired
     return frozenset(retired), retired_cursors
 
 
@@ -615,9 +615,7 @@ def _verify_table(
             values[columns.index("key")] = "format_identity"
             values[columns.index("value")] = FORMAT_IDENTITY
             expected[_canonical_row(values)] += 1
-        elif marker[0] != (
-            PRIOR_FORMAT_IDENTITY if prior_format else FORMAT_IDENTITY
-        ):
+        elif marker[0] != (PRIOR_FORMAT_IDENTITY if prior_format else FORMAT_IDENTITY):
             raise TransitionError("unrecognized source format identity")
     for row in staged_rows:
         values = list(row)
@@ -665,9 +663,7 @@ def _verify_copy(
             if table in {"delivery_selections", "delivery_cursors"}:
                 expected_count -= sum(
                     row[0] in retired
-                    for row in old.execute(
-                        f"SELECT selection_id FROM {_quoted(table)}"
-                    )
+                    for row in old.execute(f"SELECT selection_id FROM {_quoted(table)}")
                 )
             # The explicit new format marker is verified cell-for-cell below.
             if table != "meta" and expected_count != new.execute(query).fetchone()[0]:

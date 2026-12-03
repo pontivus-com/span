@@ -253,9 +253,7 @@ def _target_matches(inspection: LegacyInspection, paths: TransitionPaths) -> boo
     )
 
 
-def _source_matches(
-    inspection: LegacyInspection, manifest: TransitionManifest
-) -> bool:
+def _source_matches(inspection: LegacyInspection, manifest: TransitionManifest) -> bool:
     return (
         inspection.schema_version == manifest.source_schema_version
         and inspection.format_identity == manifest.source_format_identity
@@ -486,11 +484,15 @@ def _manifest_from_payload(payload: dict[str, object]) -> TransitionManifest:
             repository_id=str(payload["repository_id"]),
             source_path=str(payload["source_path"]),
             source_schema_version=_as_int(payload["source_schema_version"]),
-            source_format_identity=_typing.cast(str | None, payload["source_format_identity"]),
+            source_format_identity=_typing.cast(
+                str | None, payload["source_format_identity"]
+            ),
             root=str(payload["root"]),
             state=TransitionState(str(payload["state"])),
             expected_active_schema=_as_int(payload["expected_active_schema"]),
-            expected_active_format_identity=str(payload["expected_active_format_identity"]),
+            expected_active_format_identity=str(
+                payload["expected_active_format_identity"]
+            ),
             archive_sha256=str(payload["archive_sha256"]),
             export_sha256=str(payload["export_sha256"]),
             staged_sha256=str(payload.get("staged_sha256", "")),
@@ -1396,7 +1398,9 @@ def _require_transitionable(
     if inspection.schema_version == TARGET_SCHEMA:
         if inspection.format_identity == FORMAT_IDENTITY:
             raise TransitionError("store is already current; use inspect or verify")
-        raise TransitionError("same-schema format conversion requires coordinated cutover")
+        raise TransitionError(
+            "same-schema format conversion requires coordinated cutover"
+        )
     if (
         inspection.schema_version not in SUPPORTED_SOURCE_SCHEMAS
         or inspection.format_identity is not None
@@ -1570,9 +1574,7 @@ def _require_cutover_source(
     marker = _read_format_identity(source)
     if (version, marker) != (inspection.schema_version, inspection.format_identity):
         raise TransitionError("cutover source changed after inspection")
-    prior = (
-        version == paths.target_schema and marker == PRIOR_FORMAT_IDENTITY
-    )
+    prior = version == paths.target_schema and marker == PRIOR_FORMAT_IDENTITY
     if paths.installation:
         if not prior and (version, marker) != (1, None):
             raise TransitionError("installation cutover source format is unsupported")
@@ -2305,10 +2307,9 @@ def _restore_archived_store(
         raise TransitionError("active store is missing; refusing destructive rollback")
     version = _read_schema_version(source)
     marker = _read_format_identity(source)
-    if (
-        manifest.state is TransitionState.ROLLING_BACK
-        and (version, marker)
-        == (manifest.source_schema_version, manifest.source_format_identity)
+    if manifest.state is TransitionState.ROLLING_BACK and (version, marker) == (
+        manifest.source_schema_version,
+        manifest.source_format_identity,
     ):
         preserved = _rollback_snapshot(paths, manifest)
         if (

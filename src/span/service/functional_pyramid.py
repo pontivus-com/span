@@ -809,9 +809,7 @@ class FunctionalPyramidService:
             if bound is not None:
                 return delivery.resume(bound, resolution.view, fingerprint, limit)
             initial = delivery.initial(selector, resolution.view, fingerprint, limit)
-            assert isinstance(
-                initial, (m.FunctionalPyramidView, m.Unavailable)
-            )
+            assert isinstance(initial, (m.FunctionalPyramidView, m.Unavailable))
             return initial
         except (OSError, FunctionalPyramidRepositoryUnavailable):
             return m.FunctionalPyramidUnavailable(

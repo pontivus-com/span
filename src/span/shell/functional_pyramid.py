@@ -156,10 +156,9 @@ def open_functional_pyramid_service(
 
         for repository_id in registered_roots.repository_ids():
             repository = root / f"{repository_id}.db"
-            if (
-                repository.is_file()
-                and _read_store_identity_ro(repository)
-                != (SCHEMA_VERSION, FORMAT_IDENTITY)
+            if repository.is_file() and _read_store_identity_ro(repository) != (
+                SCHEMA_VERSION,
+                FORMAT_IDENTITY,
             ):
                 raise ValueError(
                     "registered repository requires a coordinated offline transition"

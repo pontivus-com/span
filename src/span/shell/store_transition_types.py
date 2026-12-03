@@ -25,6 +25,7 @@ _PREVIOUS = "previous.db"
 _SMOKE = "smoke.db"
 _MAPPING = "mapping.json"
 
+
 class TransitionError(ValueError):
     """The transition cannot proceed without risking preserved data."""
 
@@ -223,5 +224,3 @@ class TransitionReport:
     inspection: LegacyInspection
     manifest: TransitionManifest | None
     limitations: tuple[str, ...] = ()
-
-

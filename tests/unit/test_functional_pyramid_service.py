@@ -82,6 +82,7 @@ def _declaration(
                 m.FunctionalDocumentDeclaration(
                     placement=root,
                     governing_placements=("ROOT",),
+                    excluded_subtrees=(),
                 ),
             ),
         )
@@ -104,6 +105,7 @@ def _declaration(
                     m.FunctionalDocumentDeclaration(
                         placement=local,
                         governing_placements=(root,),
+                        excluded_subtrees=(),
                     ),
                 ),
             )
@@ -700,7 +702,8 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
                 dataclasses.replace(
                     intent,
                     declaration_sources=(
-                        *intent.declaration_sources, m.EvidenceRequest("ui.json")
+                        *intent.declaration_sources,
+                        m.EvidenceRequest("ui.json"),
                     ),
                 ),
             ),
@@ -714,9 +717,7 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
                     m.FunctionalPyramidDirectorySelector("repo-a", directory)
                 )
                 assert isinstance(view, m.FunctionalPyramidView)
-                self.assertEqual(
-                    view.status, m.FunctionalPyramidRouteStatus.UNRESOLVED
-                )
+                self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.UNRESOLVED)
 
     def test_unrelated_unresolvable_registered_root_does_not_block_route(self) -> None:
         import pathlib
@@ -855,7 +856,7 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             placements=declaration.placements
             + tuple(
                 m.FunctionalDocumentDeclaration(
-                    placement=item, governing_placements=(root,)
+                    placement=item, governing_placements=(root,), excluded_subtrees=()
                 )
                 for item in extra
             ),

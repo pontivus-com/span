@@ -319,7 +319,9 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
                 )
                 placement = payload["binding"]["placements"][0]
                 witness = placement.pop("coverage")[0]
-                placement["declaring_repository_id"] = witness["declaring_repository_id"]
+                placement["declaring_repository_id"] = witness[
+                    "declaring_repository_id"
+                ]
                 placement["scope"] = witness["scope"]
                 connection.execute(
                     "UPDATE delivery_selections SET canonical_json=?"

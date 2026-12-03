@@ -1459,7 +1459,7 @@ class RefusalTest(unittest.TestCase):
             _legacy_store(data / "demo.db", seeds=(_seed(),))
             with self.assertRaisesRegex(st.TransitionError, "insufficient free space"):
                 st.apply(_config(root, data, free_bytes=lambda _path: 0))
-            self.assertFalse((data / "transitions" / "demo" / "archive.db").exists())
+            self.assertFalse(st.TransitionPaths(data, "demo").archive.exists())
 
     def test_schema11_copies_without_excerpt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1601,7 +1601,7 @@ class RefusalTest(unittest.TestCase):
             finally:
                 connection.close()
             mapping = json.loads(
-                (data / "transitions" / "demo" / "mapping.json").read_text(
+                st.TransitionPaths(data, "demo").mapping.read_text(
                     encoding="utf-8"
                 )
             )
@@ -1640,7 +1640,7 @@ class RefusalTest(unittest.TestCase):
             data.mkdir()
             _legacy_store(data / "demo.db", seeds=(_seed(),))
             st.apply(_config(root, data))
-            with self.assertRaisesRegex(st.TransitionError, "already schema 16"):
+            with self.assertRaisesRegex(st.TransitionError, "already current"):
                 st.apply(_config(root, data))
             inspection, _, state = st.inspect_store_report(_config(root, data))
             self.assertEqual(state, st.TransitionState.ALREADY_CURRENT)
@@ -1665,7 +1665,7 @@ class RecoveryTest(unittest.TestCase):
             _schema10_store(data / "demo.db", root, unresolved=True)
             report = st.apply(_config(root, data))
             self.assertEqual(report.state, st.TransitionState.VERIFIED)
-            mapping_path = data / "transitions" / "demo" / "mapping.json"
+            mapping_path = st.TransitionPaths(data, "demo").mapping
             mapping = json.loads(mapping_path.read_text(encoding="utf-8"))
             self.assertGreaterEqual(mapping["counts"]["unresolved"], 1)
             self.assertTrue(
@@ -1703,7 +1703,7 @@ class RecoveryTest(unittest.TestCase):
                     st.apply(_config(root, data))
             manifest = st._read_manifest(st.TransitionPaths(data, "demo"))
             self.assertEqual(manifest.state, st.TransitionState.ARCHIVED)
-            self.assertTrue((data / "transitions" / "demo" / "archive.db").is_file())
+            self.assertTrue(st.TransitionPaths(data, "demo").archive.is_file())
             report = st.apply(_config(root, data))
             self.assertEqual(report.state, st.TransitionState.VERIFIED)
 
@@ -2025,7 +2025,7 @@ class InstallerCommandTest(unittest.TestCase):
             self.assertEqual(inspection.schema_version, 10)
             report = st.apply(_config(root, data))
             self.assertEqual(report.state, st.TransitionState.VERIFIED)
-            mapping_path = data / "transitions" / "demo" / "mapping.json"
+            mapping_path = st.TransitionPaths(data, "demo").mapping
             self.assertTrue(mapping_path.is_file())
             mapping = json.loads(mapping_path.read_text(encoding="utf-8"))
             self.assertEqual(mapping["counts"]["unresolved"], 0)
@@ -2524,7 +2524,9 @@ class PubSchemaTransitionTest(unittest.TestCase):
                 else:
                     _legacy_installation(functional_pyramid_installation_path(data))
                 members = st._cutover_members(data, roots)
-                before = {paths.active: paths.active.read_bytes() for _, paths in members}
+                before = {
+                    paths.active: paths.active.read_bytes() for _, paths in members
+                }
                 activate = st._activate
 
                 def interrupt(paths, manifest, *, clock):
@@ -2547,7 +2549,9 @@ class PubSchemaTransitionTest(unittest.TestCase):
                     store_use_ownership,
                 )
 
-                with self.assertRaisesRegex(StoreHeldError, "publication is incomplete"):
+                with self.assertRaisesRegex(
+                    StoreHeldError, "publication is incomplete"
+                ):
                     with store_use_ownership(data):
                         self.fail("mixed store set admitted")
                 self.assertEqual(
@@ -2566,7 +2570,9 @@ class PubSchemaTransitionTest(unittest.TestCase):
                         (paths.target_schema, FORMAT_IDENTITY),
                     )
                     with sqlite3.connect(paths.active) as connection:
-                        connection.execute("INSERT INTO meta VALUES('new-write', 'kept')")
+                        connection.execute(
+                            "INSERT INTO meta VALUES('new-write', 'kept')"
+                        )
                 with store_use_ownership(data):
                     pass
                 restore = st._restore_archived_store
@@ -2579,7 +2585,9 @@ class PubSchemaTransitionTest(unittest.TestCase):
                 with mock.patch.object(
                     st, "_restore_archived_store", side_effect=interrupt_rollback
                 ):
-                    with self.assertRaisesRegex(st.TransitionError, "interrupted rollback"):
+                    with self.assertRaisesRegex(
+                        st.TransitionError, "interrupted rollback"
+                    ):
                         st._rollback_installation_cutover(data, roots)
                 with self.assertRaisesRegex(StoreHeldError, "rollback is incomplete"):
                     with store_use_ownership(data):
@@ -2590,7 +2598,9 @@ class PubSchemaTransitionTest(unittest.TestCase):
                 for (_, paths), manifest in zip(members, restored, strict=True):
                     self.assertEqual(manifest.state, st.TransitionState.ROLLED_BACK)
                     self.assertEqual(paths.active.read_bytes(), before[paths.active])
-                    with sqlite3.connect(st._rollback_snapshot(paths, manifest)) as conn:
+                    with sqlite3.connect(
+                        st._rollback_snapshot(paths, manifest)
+                    ) as conn:
                         self.assertEqual(
                             conn.execute(
                                 "SELECT value FROM meta WHERE key='new-write'"

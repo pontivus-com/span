@@ -421,9 +421,12 @@ def public_pyramid_placement(
     return FunctionalPyramidPlacementView(
         document_repository_id=document.repository_id,
         layer=document.layer,
-        document=public_pyramid_path(document.repository_id, document.document_ref, roots),
+        document=public_pyramid_path(
+            document.repository_id, document.document_ref, roots
+        ),
         coverage=coverage,
     )
+
 
 @_dataclass(frozen=True)
 class FunctionalPyramidParticipation:

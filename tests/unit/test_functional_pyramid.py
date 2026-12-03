@@ -171,6 +171,7 @@ class FunctionalPyramidCarrierTest(unittest.TestCase):
                     declaration_locator="secret.json",
                 ),
                 {},
+                {},
             )
             payload = json.dumps(to_wire_root(type(finding), m.to_canonical(finding)))
             self.assertNotIn("declaration_locator", payload)
