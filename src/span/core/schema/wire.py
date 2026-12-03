@@ -830,13 +830,9 @@ def _inject_dataclass(cls: type, value: object, path: str, *, keep_tag: bool) ->
     return out
 
 
-def _union_wire(
-    value: object, args: tuple[object, ...], *, strict: bool
-) -> object:
+def _union_wire(value: object, args: tuple[object, ...], *, strict: bool) -> object:
     members = [
-        arg
-        for arg in args
-        if isinstance(arg, type) and _dataclasses.is_dataclass(arg)
+        arg for arg in args if isinstance(arg, type) and _dataclasses.is_dataclass(arg)
     ]
     if isinstance(value, dict):
         tag = value.get("$type")
@@ -846,9 +842,7 @@ def _union_wire(
                 member, value, keep_tag=len(members) >= 2, strict=strict
             )
         if not strict and len(members) == 1:
-            return _compact_dataclass(
-                members[0], value, keep_tag=False, strict=False
-            )
+            return _compact_dataclass(members[0], value, keep_tag=False, strict=False)
         if strict:
             raise TypeError("canonical value is not a declared union member")
         return value

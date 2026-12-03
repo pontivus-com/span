@@ -1601,9 +1601,7 @@ class RefusalTest(unittest.TestCase):
             finally:
                 connection.close()
             mapping = json.loads(
-                st.TransitionPaths(data, "demo").mapping.read_text(
-                    encoding="utf-8"
-                )
+                st.TransitionPaths(data, "demo").mapping.read_text(encoding="utf-8")
             )
             self.assertEqual(mapping["drained_not_copied"]["investigation_contexts"], 1)
 

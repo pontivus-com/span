@@ -1026,7 +1026,9 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertEqual(len(first.items), 1)
         self.assertEqual(first.next_after, first.items[0].ref)
 
-        blocked = self._service(_encoded_size(first) - 1, max_results=1).ask(
+        from span.service.bounds import encoded_size
+
+        blocked = self._service(encoded_size(first) - 1, max_results=1).ask(
             m.AskRequest(selector=m.PendingCurationSelector(repository_id="repo-1"))
         )
         assert isinstance(blocked, m.Unavailable)
