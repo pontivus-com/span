@@ -861,9 +861,17 @@ The target keeps the schema-16/2 numbers and uses the shared
 `meta.format_identity = beta5-domain-coverage-v1` marker, written only during
 new provisioning or verified offline staging and checked on open and attached
 transactions. The prior `beta5-pub-contract-v1` schema-16/2 format is an
-explicit offline source, not a compatible runtime format. Unidentified or incompatible previews are refused,
-never silently relabeled,
-defaulted, reset, or converted at runtime. Actual preview/development and
+explicit offline source, not a compatible runtime format. Extend the existing
+typed inspection and transition manifest in `shell/store_transition.py` to
+identify each source and target by schema version and format identity. Legacy
+supported pre-marker schemas retain their existing explicit source
+classification; an unidentified 16/2 preview is not a supported source.
+Derive the coordinated group and member artifact namespaces from target format
+as well as schema; preserve earlier manifests, archives and exports without
+reuse or overwrite. Use the same identity in source admissibility, manifest
+binding, stage/mapping selection, already-current, publication, verification,
+resume and rollback decisions. Unidentified or incompatible previews are
+refused, never silently relabeled, defaulted, reset, or converted at runtime. Actual preview/development and
 archived-store inspection, exact mapping for any incompatible existing
 preview, and operational conversion authorization remain deployment/acceptance
 requirements. No actual store is changed by this engineering authorization.
@@ -928,25 +936,30 @@ sources are generated and accepted through governed revision (§21).
 Stage and verify every affected registered repository
 and the installation DB before publication; acquire existing exclusive
 sqlite ownership for the full installation and affected stores, reject
-live runtime, reuse transition manifest and rollback protocol. Activate as
-one explicit administrative transition with restart-safe manifest and
-compensation from verified archive if interrupted; runtime refuses mixed
-schema sets until completion. No automatic installation migration on
-startup or ordinary read. Existing installer/provisioner creates only 16/2
-for fresh setup and uses explicit transition for old stores. Preserve
-rollback of post-transition writes per existing transition contract.
+live runtime, reuse the format-aware transition manifest and rollback
+protocol. Activate as one explicit administrative transition with restart-safe
+manifest and compensation from verified archive if interrupted; runtime
+refuses mixed schema or format sets until completion. Recognize a partially
+published target only through its exact current-transition manifest and verified
+staged/published digest, never numeric schema equality or a prior completed
+manifest. No automatic installation migration on startup or ordinary read.
+Existing installer/provisioner creates only the current 16/2 format for fresh
+setup and uses explicit transition for supported prior formats. Preserve
+post-transition writes and the existing rollback/re-entry restrictions.
 The existing schema-14→15 curation derivation (§25) is historical and is
 composed into the current offline target without intermediate runtime.
 
 Verification: all prior supported source versions plus 15/1 and the prior
-identified schema-16/2 format; reconcile retired pure-read selection/cursor
+identified schema-16/2 format with its earlier completed transition manifests,
+archives and exports present; reconcile retired pure-read selection/cursor
 counts separately and preserve all other applicable row counts, identities,
 curation, support indexes, exact boundary history,
 receipt digest/replay and accepted obligations; prove legacy missing
 detail stays explicitly unavailable, no fabricated historical effects.
 Failure injection at archive, stage, verify, activation and rollback
-boundaries; mixed-version runtime rejects; same original request replays
-after migration. Repository-portable artifacts remain repository state,
+boundaries, including restart after partial same-schema publication; preserve
+prior artifact identities/digests, refuse unidentified previews and mixed
+schema/format runtime sets; same original request replays after migration. Repository-portable artifacts remain repository state,
 installation configuration/delivery state remains installation-local.
 
 ## 15. Host delivery and managed assets
@@ -1587,10 +1600,12 @@ Extend the canonical typed classification row in
 typed coverage entry holds the inclusion scope, exclusions and existing
 qualified governing-document identities). No alternate scalar-scope grammar.
 Index the complete member set by declaring-member/document identity and
-derive stable placements per branch. For each qualified governing document
-reference, resolve all its intersecting applicable parent branches and
-validate union-containment under FD-67. Reject ambiguous coverage, unknown
-parents and conflicting canonical layer/kind/status before mutation.
+derive stable placements per branch. Resolve each qualified governing-document
+reference to all its intersecting applicable parent branches at the named
+declaring member, then group the explicitly referenced witnesses by canonical
+document identity and apply FD-67's union-containment relation once per group.
+Reject ambiguous coverage, unknown parents and conflicting canonical
+layer/kind/status before mutation.
 An excluded row creates no placement; independently owned bindings remain
 subject to FD-88A. A shared document placed elsewhere retains its unique
 canonical binding.
@@ -2129,14 +2144,20 @@ Group document entries by canonical identity only at the existing public
 projection and binding-dependency owners, preserving matching branch facts
 internally. Compute FD-86 summaries from the complete selection. Encode route
 identity deterministically from normalized selected portions, canonical
-document/layer and declaring-member witnesses, canonicalized effective
-intersections and applicable parent-document relationships on those portions,
-plus relevant root bindings. Exclude unrelated coverage boundaries and
-instance version from that digest; keep prose/content currency in authority
-support. Changing the geometry outside the selected extent does not change
-an identical effective route. Use the existing `changed_route_identities`
-owner to compare all affected stored route dependencies, including additions
-that have no existing reverse edge. No second support/effect engine.
+document/layer and declaring-member witnesses, effective intersections and
+applicable parent-document relationships on those portions, plus relevant root
+bindings. Use §17's canonical region union for equal effective intersections
+under the same document/layer, declaring member and governing relationships;
+raw branch partitions and declaration order are not digest inputs. Exclude
+unrelated coverage boundaries and instance version from that digest; keep
+prose/content currency in authority support. Use the existing
+`changed_route_identities` owner to compare affected retained route
+dependencies under FD-79/89, including additions with no existing reverse
+edge. Establish relevant instance/declaration-change membership before
+accessing dependency owners; use the existing route dependency index (§19)
+without enumerating unrelated registered repository stores. Preserve ordinary
+source, authority and premise traversal and required retained obligations.
+No second support/effect engine.
 
 **Governing-edge admissibility.** Implement FD-67 with one pure closed relation
 owned by `src/span/core/functional_pyramid.py`. The core structural validator
@@ -2147,9 +2168,9 @@ is never derived from an integer rank, enum declaration order, presentation
 order, joint applicability, membership, document class or another inferred
 property.
 
-The same pure validator groups required parent-placement references by
-qualified governing document and tests FD-67's effective union containment
-and layer relation. Reuse §17's qualified coverage operations for every
+The same pure validator groups explicitly referenced parent placements by
+canonical governing-document identity (not declaring-member identity) and
+tests FD-67's effective union containment and layer relation. Reuse §17's qualified coverage operations for every
 member. Missing/invalid/unavailable parents remain typed findings. Runtime
 traversal follows only witnesses relevant to each selected extent; validation
 checks entire declared child coverage. Do not infer required parents from

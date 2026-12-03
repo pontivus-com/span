@@ -211,12 +211,9 @@ structural and operational defects remain typed under FD-71 and FD-91. Layer
 summaries are derived from the resolved selection under FD-86 rather than from
 directory inventory or a coverage state.
 
-For semantic scope use FD-90's exact selected extent. Resolve a file/symbol
-portion at its containing directory and a declared directory boundary as its
-subtree. Repository-wide selection uses that repository's entire subtree,
-including applicable enclosing and nested-member coverage in the same instance.
-Selection of a directory point remains distinct from subtree selection.
-FD-69 retains each portion's witnesses.
+For semantic scope use FD-90's exact selected extent and FD-69's
+per-portion witnesses. Directory-point selection remains distinct from subtree
+selection.
 
 Scope is explicit declaration input. The declaring owner supplies it in the
 approved classification ledger during initialization. Absolute paths, traversal
@@ -865,7 +862,11 @@ for Answer/Gap. A FILE or SYMBOL portion maps to the containing-directory
 point of its locator. A SERVICE or DOMAIN directory boundary maps to its
 declared subtree; a member classified by the existing containment owner as an
 exact file/symbol maps to its containing-directory point. A repository-wide
-scope is the repository's subtree. Directory selector remains a point.
+scope maps to the repository root subtree. For every semantic subtree portion,
+intersect that subtree with the semantic owner's extent under §2's
+registered-root ownership rule; independently registered descendant subtrees
+are outside that extent. This restricts the selected extent, not declared
+coverage: applicable authority may be declared or owned by another member.
 FD-62/63/69 own resolution of these extents; question text, similarity and
 document prominence never expand them. *(G4, G6, G7, F9, F11, L12, L16)*
 
@@ -1735,7 +1736,9 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
     and return each canonical document once with relevant coverage witnesses.
     Retain per-portion provenance; aggregate layer summary is not per-path
     completeness. Directory-point selection excludes descendant-only authority;
-    a subtree semantic selection includes coverage intersecting its extent.
+    a subtree semantic selection includes coverage intersecting its owned
+    extent (FD-90). A parent-wide or parent-domain obtain excludes child-only
+    authority; a nested member still obtains applicable enclosing authority.
 15. **Membership is not applicability.** Adding another repository changes no
     route merely by registration or membership; explicit applicable coverage
     determines the change.
@@ -1743,7 +1746,9 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
     explicitly applicable coverage. Parent/member aliases yield identical
     authority sets. Missing or unavailable required member/document coordinates
     are explicit. Each named governing document's parent-placement witnesses
-    jointly cover the governed branch; a gap or unrelated-root edge is invalid.
+    jointly cover the governed branch, including witnesses explicitly selected
+    from different declaring members for the same canonical document. A gap
+    for any one required document or an unrelated-root edge is invalid.
 17. **Document and placement defects.** Unknown documents, duplicate placements,
     document cycles, invalid governing edges, invalid placement scopes and
     missing required parents are explicit unresolved states. A placement entry
@@ -1770,9 +1775,11 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
 21. **Authority-content change.** Changing an applicable canonical document without
     changing route topology requires reassessment through authority support while
     route identity can remain unchanged.
-22. **Applicability change.** Changing a placement's scope, layer, document
-    identity, governing edges or material member bindings requires reassessment
-    through route support even when implementation/document content is unchanged.
+22. **Applicability change.** A material change under FD-73 requires
+    reassessment through route support even when implementation/document content
+    is unchanged. Reordering, equivalent partitioning with unchanged relevant
+    declaring-member and governing relationships, and coverage changes outside
+    the selected extent preserve route identity and do not force reassessment.
 23. **Internal reverse dependency traversal.** Reconsideration and participation
     changes use the same reverse graph to reach dependent placements and
     conclusions; ordinary directory and surface results do not expose that
@@ -1798,11 +1805,10 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
     external edit → reconsider → investigate when needed → re-establish,
     dispute → disposition, start/resume and completion. Functional Pyramid behavior is additive at those
     same moments and introduces no second ordinary-development lifecycle.
-29. **Governance-source edit lifecycle.** Before editing a canonical document,
-    the separate document-impact selection makes the current downstream document
-    relationships obtainable; after the edit, reconsider
-    reports cross-repository authority/route effects and record closes the
-    affected dispositions.
+29. **Governance-source edit lifecycle.** Ordinary governing orientation and
+    investigation precede editing a canonical document; after the edit,
+    reconsider reports cross-repository authority/route effects and record
+    closes the affected dispositions (§7 of the lifecycle contract).
 30. **Lifecycle-compliance hooks.** Session start/resume/compact exercises
     the FD-94 participation cases; a reliable host pre-investigation event, where
     supported, directs the agent to ordinary `ask`; edit/write evaluates the
@@ -2004,11 +2010,13 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
     FD-27/88B continue to govern every MCP result, including prose fields.
 76. **One effective hierarchy across nested members.** Mono and nested layouts
     with equivalent declared coverage resolve the same complete canonical
-    authority set. The nested member may inherit first principles, and
-    disjoint domains may cross physical locations. The same applicable set,
-    relevant findings and witnesses drive route identity, normative support
-    and reconsideration. Adding/removing broad authority without incoming
-    edges requalifies affected routes; unrelated coverage changes do not.
+    authority set for equivalent selected physical extents. Parent-owned broad
+    semantic scopes exclude independently owned nested portions (FA-14); nested
+    members may inherit first principles. The same applicable set, relevant
+    findings and witnesses drive route identity, normative support and
+    reconsideration. Adding/removing broad authority without incoming edges
+    requalifies affected routes; changes confined to child-only authority do
+    not requalify unrelated parent-owned understanding.
 77. **Breadth by layer.** The hierarchy is presented from first principles to
     domain-specific design; no filesystem-depth or document-count predicate
     determines semantic layer. Owner classification review is distinct from
