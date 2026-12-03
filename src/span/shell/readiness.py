@@ -598,29 +598,14 @@ def _retained_instances(
         store.close()
 
 
-def _active_instance_report(
+def _active_member_roots(
     data_dir: str | _pathlib.Path,
     roots_by_repository: dict[str, str | _pathlib.Path],
     members: tuple[_m.FunctionalPyramidMemberView, ...],
-) -> dict[str, object]:
-    from span.core import functional_pyramid as _fp
-    from span.core import model as m
-    from span.ports.functional_pyramid import (
-        FunctionalPyramidDeclarationInvalid,
-        FunctionalPyramidRepositoryUnavailable,
-    )
-    from span.service.functional_pyramid import resolve_document_authorities
-    from span.shell.filesystem_evidence import (
-        FilesystemEvidenceSource,
-        FilesystemRegisteredRoots,
-    )
-    from span.shell.functional_pyramid import FilesystemFunctionalPyramidDeclarations
-
-    declarations: list[tuple[str, _m.FunctionalPyramidDeclaration]] = []
-    findings: list[m.FunctionalPyramidFinding] = []
+) -> tuple[dict[str, str], list[dict[str, object]]]:
+    """Bind the observed ACTIVE members before reading declaration sources."""
     member_reports: list[dict[str, object]] = []
     registered = {identity: str(root) for identity, root in roots_by_repository.items()}
-    available = frozenset(member.repository_id for member in members)
     for member in members:
         repository_id = member.repository_id
         readiness = probe_store(data_dir, repository_id)
@@ -644,6 +629,33 @@ def _active_instance_report(
                 "canonical_root": canonical_root,
             }
         )
+    return registered, member_reports
+
+
+def _active_instance_report(
+    data_dir: str | _pathlib.Path,
+    roots_by_repository: dict[str, str | _pathlib.Path],
+    members: tuple[_m.FunctionalPyramidMemberView, ...],
+) -> dict[str, object]:
+    from span.core import functional_pyramid as _fp
+    from span.core import model as m
+    from span.ports.functional_pyramid import (
+        FunctionalPyramidDeclarationInvalid,
+        FunctionalPyramidRepositoryUnavailable,
+    )
+    from span.service.functional_pyramid import resolve_document_authorities
+    from span.shell.filesystem_evidence import (
+        FilesystemEvidenceSource,
+        FilesystemRegisteredRoots,
+    )
+    from span.shell.functional_pyramid import FilesystemFunctionalPyramidDeclarations
+
+    declarations: list[tuple[str, _m.FunctionalPyramidDeclaration]] = []
+    findings: list[m.FunctionalPyramidFinding] = []
+    registered, member_reports = _active_member_roots(
+        data_dir, roots_by_repository, members
+    )
+    available = frozenset(member.repository_id for member in members)
     registry = FilesystemRegisteredRoots(
         registered.__getitem__, lambda: tuple(sorted(registered))
     )
