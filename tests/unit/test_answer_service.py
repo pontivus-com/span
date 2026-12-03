@@ -1038,9 +1038,7 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertEqual(
             first,
             service.ask(
-                m.AskRequest(
-                    selector=m.PendingCurationSelector(repository_id="repo-1")
-                )
+                m.AskRequest(selector=m.PendingCurationSelector(repository_id="repo-1"))
             ),
         )
 
