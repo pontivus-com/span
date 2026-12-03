@@ -738,6 +738,7 @@ class FunctionalPyramidService:
         | m.FunctionalPyramidUnavailable
         | m.FunctionalPyramidView
         | m.ResultPage
+        | m.Unavailable
     ):
         delivery = ContinuationService(self._require_state(), self._clock)
         try:
@@ -809,7 +810,7 @@ class FunctionalPyramidService:
                 return delivery.resume(bound, resolution.view, fingerprint, limit)
             initial = delivery.initial(selector, resolution.view, fingerprint, limit)
             assert isinstance(
-                initial, (m.FunctionalPyramidView, m.FunctionalPyramidUnavailable)
+                initial, (m.FunctionalPyramidView, m.Unavailable)
             )
             return initial
         except (OSError, FunctionalPyramidRepositoryUnavailable):

@@ -134,12 +134,42 @@ def _total(selection: m.DeliverySelection) -> int:
     return sum(count for _, count in m.delivery_extents(selection.binding))
 
 
+def _parent_coordinate(position: m.DeliveryPosition) -> str:
+    parent = position.parent
+    if parent is None:
+        return ""
+    if isinstance(parent, str):
+        coordinate = parent
+    elif isinstance(parent, m.SurfaceKey):
+        coordinate = f"{parent.repository_id}/{parent.locator}"
+    elif isinstance(parent, m.ConclusionRevisionRef):
+        coordinate = parent.label
+    elif isinstance(parent, (m.ChallengeId, m.VerificationRunId)):
+        coordinate = parent.value
+    elif isinstance(parent, tuple):
+        coordinate = "/".join(
+            item.label if isinstance(item, m.ConclusionRevisionRef) else item.value
+            for item in parent
+        )
+    elif isinstance(parent, m.AcceptedChallengeDispositionRef):
+        coordinate = f"{parent.challenge_id.value}/{parent.challenge_revision.value}"
+    elif isinstance(parent, m.ReceiptRetrievalSelector):
+        coordinate = f"{parent.repository_id}/{parent.request_id}"
+    else:
+        coordinate = f"{parent.surface.repository_id}/{parent.surface.locator}"
+        if isinstance(parent, m.QuestionStatusSubject):
+            coordinate += f": {parent.question}"
+        elif isinstance(parent, m.UnderstandingStatusSubject):
+            coordinate += f"/{parent.understanding_id.value}/{parent.version.value}"
+    return f" (parent {coordinate})"
+
+
 def _omission(selection: m.DeliverySelection, delivered: int) -> tuple[str, ...]:
     position = m.delivery_position(selection, delivered)
     if position is None:
         return ()
     remaining = _total(selection) - delivered
-    owner = "" if position.parent is None else f" (parent {position.parent!r})"
+    owner = _parent_coordinate(position)
     return (
         f"{position.collection.value}{owner}: {remaining} remaining selected items",
     )
@@ -180,16 +210,17 @@ def _recovery(binding: m.SelectionBinding) -> str:
 
 def _unavailable(
     selection: m.DeliverySelection, delivered: int
-) -> m.FunctionalPyramidUnavailable:
+) -> m.Unavailable:
     position = m.delivery_position(selection, delivered)
     coordinate = (
         "initial result envelope"
         if position is None
         else f"{position.collection.value}[{position.offset}]"
     )
-    if position is not None and position.parent is not None:
-        coordinate += f" (parent {position.parent!r})"
-    return m.FunctionalPyramidUnavailable(
+    if position is not None:
+        coordinate += _parent_coordinate(position)
+    return m.Unavailable(
+        operation="ask",
         failure=f"Response budget cannot carry the required unit {coordinate}",
         recovery=(
             f"{_recovery(selection.binding)} with a narrower existing selection "
@@ -514,17 +545,17 @@ class ContinuationService:
 
         maximum = min(maximum, _total(selection) - 1)
         if maximum < minimum:
-            return self._ordinary_unavailable(selection, 0)
+            return _unavailable(selection, 0)
         offset = largest_fitting_prefix(
             maximum - minimum,
             lambda n: encoded_size(candidate(n + minimum)) <= limit,
         )
         if offset is None:
-            return self._ordinary_unavailable(selection, 0)
+            return _unavailable(selection, 0)
         count = offset + minimum
         position = m.delivery_position(selection, count)
         if position is None:
-            return self._ordinary_unavailable(selection, count)
+            return _unavailable(selection, count)
         fitted = candidate(count)
         with self._transaction() as transaction:
             transaction.write_delivery_selection(selection)
@@ -564,15 +595,8 @@ class ContinuationService:
         )
         if page is None:
             delivered, _ = m.delivery_offset(selection, position)
-            return self._ordinary_unavailable(selection, delivered)
+            return _unavailable(selection, delivered)
         return page
-
-    @staticmethod
-    def _ordinary_unavailable(
-        selection: m.DeliverySelection, delivered: int
-    ) -> m.Unavailable:
-        unavailable = _unavailable(selection, delivered)
-        return m.Unavailable("ask", unavailable.failure, unavailable.recovery)
 
     def initial_accepted(
         self, result: _ordinary.AcceptedResult, limit: int
@@ -747,7 +771,7 @@ class ContinuationService:
         result: _GovernanceResult,
         fingerprint: m.ContentDigest,
         limit: int,
-    ) -> _GovernanceResult | m.FunctionalPyramidUnavailable:
+    ) -> _GovernanceResult | m.Unavailable:
         if encoded_size(result) <= limit:
             return result
         now = self._clock()
@@ -785,7 +809,7 @@ class ContinuationService:
         result: _GovernanceResult,
         fingerprint: m.ContentDigest,
         limit: int,
-    ) -> m.ResultPage | m.FunctionalPyramidUnavailable:
+    ) -> m.ResultPage | m.Unavailable:
         selection, position = bound
         binding = selection.binding
         if not isinstance(

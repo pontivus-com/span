@@ -56,13 +56,13 @@ def gap_recovery(reason: m.GapReason) -> str:
     describes other questions.
     """
     if reason is m.GapReason.UNASSESSED:
-        return "read the cited evidence, then record the conclusion"
+        return "inspect the cited evidence; record only if a conclusion is established"
     if reason is m.GapReason.PENDING_CURATION:
         return (
             "review the captured exact revision and record actions.curate "
             "when the meaning is stable for shared reuse"
         )
-    return "re-read the cited evidence, then record against the current revision"
+    return "reassess the cited evidence; record against the current revision only if established"
 
 
 def _read_fingerprint(

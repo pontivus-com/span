@@ -949,6 +949,11 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             token = current.continuation
         self.assertEqual(tuple(collected), full.validation_findings)
         self.assertFalse(self.state.active)
+        self.admin_service._policy = dataclasses.replace(
+            DEFAULT_SERVICE_BOUNDS_POLICY, max_response_bytes=400
+        )
+        blocked = self.admin_service.obtain_candidate(selector)
+        self.assertIsInstance(blocked, m.Unavailable)
 
     def test_duplicate_unregistered_and_other_active_members_accumulate(self) -> None:
         intent = self._install_v3("repo-a")

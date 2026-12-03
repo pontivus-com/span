@@ -114,7 +114,7 @@ def required_action_for(kind: RejectionCauseKind) -> str:
     if kind is RejectionCauseKind.CONTEXT_BINDING_CONFLICT:
         return "reuse the original content for this request identity, or use a new request identity"
     if kind is RejectionCauseKind.CONTEXT_SCOPE_CONFLICT:
-        return "use evidence inside this context's scope, or omit context_id and supply direct scope/evidence so Span derives a recording context"
+        return "use evidence inside this context's scope, or omit context and supply direct scope/evidence so Span derives a recording context"
     if kind is RejectionCauseKind.CONTEXT_REQUIRED:
         return "supply the context that admitted these references, or provide explicit scope with direct source/discovery evidence"
     if kind is RejectionCauseKind.CONTINUATION_INVALID:
@@ -122,7 +122,7 @@ def required_action_for(kind: RejectionCauseKind) -> str:
     if kind is RejectionCauseKind.OBSERVATION_NOT_ADMITTED:
         return (
             "use an observation admitted to this context, or cite a direct locator "
-            "inside its scope; otherwise omit context_id and supply explicit "
+            "inside its scope; otherwise omit context and supply explicit "
             "scope/direct evidence"
         )
     if kind is RejectionCauseKind.REPLAY_CONFLICT:
