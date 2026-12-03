@@ -72,6 +72,8 @@ declared and symbol extents reach retained dependency discovery, including
 deleted source; missing required boundary returns Unavailable. Full
 cross-owner membership, retention and integrated acceptance remain OPEN.
 
+PY-03 route-impact discovery at `854f9c0c`: [focused Actions 47091426096](https://github.com/pontivus-com/span/actions/runs/47091426096) passed 226 tests, 53 subtests, Ruff/Black and the unchanged architecture budget. Instance membership scopes retained route-index reads before repository access; exact current revisions, former-member obligations, root/declaration changes, unrelated-root exclusion and explicit missing index/revision failures are covered. Integrated coverage resolution, format transition and full task gates remain OPEN.
+
 ### Working-tree HEAD repair (2026-11-30)
 
 HEAD `77250dd` made `registered_roots` a required keyword on
