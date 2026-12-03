@@ -261,17 +261,21 @@ Heading retains inbound historical links; the following is the sole current exec
 ## 4. Execution sequence and gates (IR-08–11)
 
 **Implementation readiness is task-local; release acceptance is not.** The
-governing target for the confirmed corrections is established. Do not wait
-for unrelated operational audit evidence before starting independently
-specified refactoring. Equally, do not interpret implementation readiness as
-evidence that any code, installed artifact or release has passed acceptance.
+governing target for the confirmed corrections is established. Execute
+independently specified tasks without waiting for original incident attribution.
+For unresolved historical cases, run the task-local independent failure
+controls and candidate acceptance discriminators; if they establish a new
+defect, amend only its producing task and the exclusive governing owner if
+necessary. Record unavailable original evidence separately from current
+conformance. A passing candidate control does not establish the historical
+cause. No actual conformance defect or custody gate is waived.
 
 **Owner-directed serial execution and GitHub Actions (2026-11-29).**
 Use the connected GitHub repository and its existing GitHub Actions CI
 as the execution and verification environment for this campaign. Commit
-coherent, signed-off increments directly to the canonical release branch;
-Complete the implementation and regression-test additions of each task
-in serial order before advancing to the next. Do not repeatedly trigger,
+coherent, signed-off increments directly to the canonical release branch.
+Complete task-local implementation and regression-test additions in the serial
+order below before advancing; integrate mutually dependent changes together. Do not repeatedly trigger,
 poll, wait for, or debug full CI between implementation increments.
 The existing push-triggered workflow may run automatically; do not
 disable it or weaken any gate. At PUB-10, run the full GitHub Actions
@@ -294,25 +298,22 @@ and native-host release evidence remain separately required.
 
 | Work | Authorization / prerequisite |
 | --- | --- |
-| S-DOC-01 remaining audit | Continue in parallel, read-only. Record exact missing evidence and scope; settle any newly discovered design gap at its owning layer before affected work. |
-| PUB-06 residual raw-runtime + PUB-04 orphan removal | Provider retirement is complete at `0f3096c1`; the `77250dd` registered-root test contract and the PUB-04 parent-permission matrix are repaired in the working tree. Complete any remaining reachability/removal checks and preserve actual installation, evidence and governance. Verify the already-implemented TD §17.2 retirement option; do not run it on live installations. |
-| PUB-02/03 pure canonical facts/effect/retention rules and independently specified PUB-05/06/07B pure decisions | Ready for the already confirmed governing behavior, following focused failure-before probes and applicable consumer checks. No persisted format or new public behavior assumed. |
-| PY-01/02 | Implement the coordinated coverage ingress, pure resolver and validation changes in §6.3 before dependent projection/support integration. |
-| PUB-07A persistence, historical administrative conversion and PUB-06 persisted arbitration/admission prerequisites | Prior 15/1 fixture evidence is retained; verify the amended TD §14 transition, including the prior 16/2 format. Use one coherent cutover with PY-03 and affected consumers, no temporary incompatible runtime. |
-| PUB-04 shared delivery and PUB-02/05 public integration; PY-03 | After applicable consumer checks and PY-01/02, integrate the same coverage selection into projection, route/support/effects and bounded delivery with PUB-03/05/06/07A. |
-| PUB-05/06/07B integration, PUB-08 | Integrate shared mechanisms after respective prerequisites; no duplicate writer/receipt or alternate recovery path. |
-| PY-04, PUB-09 | Reconcile existing test expectations, generated schemas, guidance, invariants and FA mappings; record actual test identities. |
-| PUB-10 / PY-05 | Single exact-candidate engineering acceptance gate. |
+| S-DOC-01 remaining audit and historical incident evidence | Independent read-only evidence collection throughout. Record exact unavailable evidence; establish candidate behavior with the existing task-specific discriminators. Resolve actual new design defects at their exclusive owner before affected work. |
+| PUB-06 residual raw-runtime + PUB-04 orphan removal | Provider retirement is historical evidence at `0f3096c1`; recheck remaining reachability and the registered-root/parent-permission controls. Verify TD §17.2 retirement in isolated fixtures, not live installations. |
+| PUB-02/03 canonical facts/effects/retention; PUB-05 exact retrieval; PUB-07B committed-state handoff | PUB-02 task-local completion retained. Implement demonstrated independent producer corrections with focused failure-before tests, including PUB-05's inventory/Gap-verification dependencies and PUB-07B's known-commit recovery. Preserve existing carriers and transaction boundaries; integrate dependent parts below. |
+| PY-01/02 | Implement and test coverage ingress, pure selection and validation under §6.3. Start PY-R1–03 owner classification and independent expected-set review alongside this work; actual owner corpus remains outside Span. |
+| PUB-07A + PY-03 integrated cutover, with PUB-06 transaction/addressing and PUB-04/05 affected consumers | Execute one compatible increment for changed representation, persistence, authority resolution, support/effects and public delivery. Prior 15/1 evidence retained; verify TD §14's amended transition from prior 16/2. Do not publish incompatible intermediate runtime. |
+| PUB-04/05/06/07B residual integration, PUB-08 | Finish existing dependent delivery, selection, admission, acceptance and challenge owners. PY-R4 external native-host correction proceeds at AWB's owner; installed result and continuation parity and model-visible cost measurements use the corrected integrated candidate, not historical placement counts. |
+| PY-04, PUB-09 | Reconcile affected tests, generated schemas, guidance, invariants and FA mappings; record actual test identities. |
+| PUB-10 / PY-05 | Single exact-candidate engineering acceptance, followed by existing release tasks 14–17. |
 
-Preserve the §3A retired-task acceptance mappings; they are acceptance evidence, not implementation prerequisites. Within the dependent
-stream, PY-01/02 and PUB-02/03 precede the integrated PUB-07A/PY-03 cutover
-with PUB-06 transaction prerequisites and affected delivery/effect consumers;
-finish PUB-04, PUB-05/06/07B, PUB-08, PY-04/PUB-09 and PUB-10/PY-05. Combine
-mutually dependent edits in one coherent increment; do not commit incompatible
-intermediate runtime. Verify the accumulated candidate at PUB-10. Existing focused/full gates remain in force until
-obsolete provider-specific assertions are replaced with their governing
-boundary tests; never lower legitimate checks. The above table interprets
-the existing task definitions, not a second execution ledger or new workstream.
+The table is the sole execution sequence; §§3B and 6.3–6.4 own task scope
+and acceptance criteria. Preserve §3A retired-task acceptance mappings
+and all existing valid focused/full gates. Do not reopen completed tasks
+without demonstrated residual defects. Record task-local completion in the
+existing task entry and executed evidence in acceptance.md, not another
+status register. Correct superseded assertions only against governing
+authority.
 
 **Non-waivable release gate:** actual installed candidate/adopter corpus,
 request and artifact custody, safe authorized retirement or verified isolated
@@ -374,10 +375,10 @@ remain unchanged.
 
 | Task | Owner and change | Gate |
 | --- | --- | --- |
-| PY-01 — REOPENED 2026-12-03 | Replace scalar classification scope with Version-2 coverage entries; extend existing declaration entries with exclusions, derive Version-4 sources and existing stable placement keys. Replace nearest substitution in core `_direct_selection` and `_resolve` with FD-62/63/90 effective coverage. Use TD §17/17.2/18 shared root/coverage operations. No second resolver, registry or DTO. | Independent set equality: disjoint multi-root domain document, broader independent authority, point/subtree, exclusion and segment boundaries, sibling/unrelated negatives, legitimate absent layer; exact same canonical document returned once. |
+| PY-01 — REOPENED 2026-12-03 | Replace scalar classification scope with Version-2 coverage entries; extend existing declaration entries with exclusions, derive Version-4 sources and existing stable placement keys. Replace nearest substitution in core `_direct_selection` and `_resolve` with FD-62/63/90 effective coverage. Use TD §17/17.2/18 shared root/coverage operations. No second resolver, registry or DTO. | Independent set equality: disjoint multi-root domain document, broader independent authority, point/subtree, exclusion and segment boundaries, sibling/unrelated negatives, legitimate absent layer; exact branch-witness and canonical-document set equality. Public grouping is PY-03. |
 | PY-02 | Correct complete-member validation/derivation, `_complete_membership_findings`, governing-witness admissibility, root-totality and ACTIVE health owners per FD-65–67/84/86. Allow empty root source for inherited coverage. Keep one binding/identity, reject conflicting layer or effective overlap, preserve independent bindings. | Valid inherited P0, explicit missing coverage including carve-out, multi-parent witness union, invalid gap/out-of-tree relationship, malformed exclusions, exact duplicate vs legitimate reuse, unavailable sources and atomic refusal. |
 | PY-03 | Correct `_relevant_findings` in shared qualified algebra; derive grouped public view, route identity and unique authority support from the same witnesses. Integrate `changed_route_identities` and shared effects with PUB-03/04/05/06. Apply TD §§14/21 explicit format transition with PUB-07A, including retained old route dependencies and stale pure-read selections. | Exact point/subtree and multi-path parity, unrelated same-name scope negative and applicable nested finding positive, branch-local coverage change vs content change across all consumers, added broad authority without incoming edge, accepted historical facts unchanged and affected normative re-establishment. Bounded selection reassembles exact unique set. |
-| PY-04 | Update affected pure resolver, service, strict decode/codec, generated schema, installer and installed-journey tests at their existing owners. Reconcile FA-02/05–17/19/21–27/29/68–72/76–77 with actual test names. | Correct tests that asserted nearest-wins or rejected legitimate same-document disjoint scope, with recorded reason; preserve all valid negative/positive checks, use independent expected set/coverage oracle and generic fixtures. |
+| PY-04 | Update affected pure resolver, service, strict decode/codec, generated schema, installer and installed-journey tests at their existing owners. Reconcile FA-02/05–17/19/21–27/29/34–36/68–72/76–77 with actual test names. | Correct tests that asserted nearest-wins or rejected legitimate same-document disjoint scope, with recorded reason; preserve all valid negative/positive checks, use independent expected set/coverage oracle and generic fixtures. |
 | PY-05 | Exact-candidate acceptance under existing PUB-10 gates. | Full CI, strict typing, architecture and measured code/test budgets, non-editable installed cross-member journey, custody and independent owner authorization; no new ratchet or waived gate. |
 
 **Historical PY-01 evidence:** on November 30 the nearest-group implementation
@@ -415,10 +416,6 @@ in §3B; this register records disposition and acceptance ownership only.
 | Gap recovery/reference and lifecycle guidance | PUB-09; no new intent flag, guessed evidence ranges, confirmation flags, context metadata or curation assignment schema. |
 | Reconsideration breadth | PY-03/PUB-03: exact relevant route effects and disputed membership witnesses; no materiality filter or removal of valid outstanding obligations. |
 
-All historical incident-specific causal and cost claims require evidence of
-the actual selected state or a controlled counterexample at the candidate
-producer. Continue independent current-candidate work where original evidence
-is unavailable. The original ToolError, exact-selector failure, measured
-overhead and disputed historical effects are not declared resolved by unrelated
-pyramid fixes. Existing PUB-10 and PY-05 gates, actual custody, independent
-review and separate release authorization remain mandatory.
+Historical attribution and current-candidate correction are distinct;
+§4 owns their execution and closure discipline. The field register is a
+traceability index, not an additional implementation sequence.
