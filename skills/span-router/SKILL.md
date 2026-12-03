@@ -31,7 +31,7 @@ explicitly EXCLUDED.
 | Shell read/search (`cat`, `rg`, `grep`, etc.) to understand source | `ask` |
 | Hit an ambiguous path or want a specific granularity | `ask` with the exact `surface` |
 | Edit a surface | `ask` first; `reconsider` after the edit |
-| Finish an investigation | `record` the supported meaning as capture |
+| Establish supported meaning | `record` the supported meaning as capture |
 | Review captured knowledge for shared reuse | `ask` with PendingCurationSelector, then `record` curation for a stable exact revision |
 | Declare or change a service/domain boundary | `record(kind="surface")` |
 | Initialize/revise/deactivate/exclude Functional Pyramid participation | Use the `span-functional-pyramid` skill; it stays inside `ask` / `record` / `reconsider` |

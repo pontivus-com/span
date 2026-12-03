@@ -80,8 +80,9 @@ lifecycle first.
 
 ## Then
 
-Finish the engineering investigation with `record`. Do not record source text
-as a conclusion; record the supported statement the agent established. A new or
+When the investigation establishes supported meaning, capture it with `record`.
+A read that establishes no new conclusion does not require a capture. Do not
+record source text as a conclusion; record the supported statement established. A new or
 semantically changed conclusion is capture, not self-publication, and may remain
 pending separate review after the engineering task is complete.
 

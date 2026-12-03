@@ -1,18 +1,16 @@
-# Functional Pyramid Version-3 worked example
+# Functional Pyramid Version-4 worked example
 
-A neutral, installation-independent example: `repo-a` and `repo-b`, areas
-`area-a` and `area-b`, and a shared-ancestor source. It uses no product,
-customer, or workspace identifier.
+A neutral, installation-independent example of one domain implemented in
+several subtrees. The owner supplies Version-2 classification under
+[technical design §17.2](technical-design.md#172-functional-pyramid-initialization-import).
+Span derives Version-4 declaration sources and the navigation bootstrap;
+these are not additional authoring inputs.
 
-The Version-3 source examples below illustrate Span's derived internal
-representation, not files that the repository user must author. The user-facing
-initialization input is the flat classification in technical design §17.2.
-The repository-kind source below is `repo-a`'s only root source; area-kind
-sources have canonical non-root scopes.
+The root source declares broad goals and foundations.
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "source_id": "repo-a:repository",
   "kind": "repository",
   "scope": ".",
@@ -22,29 +20,19 @@ sources have canonical non-root scopes.
   ],
   "placements": [
     {
-      "document": {
-        "repository_id": "repo-a",
-        "document_ref": "docs/goals.md",
-        "layer": "P0"
-      },
+      "document": {"repository_id": "repo-a", "document_ref": "docs/goals.md", "layer": "P0"},
       "scope": ".",
+      "excluded_subtrees": [],
       "governing_placements": ["ROOT"]
     },
     {
-      "document": {
-        "repository_id": "repo-a",
-        "document_ref": "docs/invariants.md",
-        "layer": "P1"
-      },
+      "document": {"repository_id": "repo-a", "document_ref": "docs/invariants.md", "layer": "P1"},
       "scope": ".",
+      "excluded_subtrees": [],
       "governing_placements": [
         {
           "declaring_repository_id": "repo-a",
-          "document": {
-            "repository_id": "repo-a",
-            "document_ref": "docs/goals.md",
-            "layer": "P0"
-          },
+          "document": {"repository_id": "repo-a", "document_ref": "docs/goals.md", "layer": "P0"},
           "scope": "."
         }
       ]
@@ -53,34 +41,29 @@ sources have canonical non-root scopes.
 }
 ```
 
-An area source owns only documents placed at its own scope. This one derives
-from the repository P1 invariant and has no own P0; that is valid.
+One functional design document governs the billing domain implemented in
+backend and frontend directories. Its owner declares two coverage entries in
+one classification row. The derived area sources both reference the same
+canonical document; the backend entry excludes an independent legacy subtree.
 
 ```json
 {
-  "version": 3,
-  "source_id": "repo-a:area-a",
+  "version": 4,
+  "source_id": "repo-a:src/billing",
   "kind": "area",
-  "scope": "area-a",
+  "scope": "src/billing",
   "documents": [
-    {"repository_id": "repo-a", "document_ref": "area-a/contract.md"}
+    {"repository_id": "repo-a", "document_ref": "docs/billing-design.md"}
   ],
   "placements": [
     {
-      "document": {
-        "repository_id": "repo-a",
-        "document_ref": "area-a/contract.md",
-        "layer": "P2S"
-      },
-      "scope": "area-a",
+      "document": {"repository_id": "repo-a", "document_ref": "docs/billing-design.md", "layer": "P3"},
+      "scope": "src/billing",
+      "excluded_subtrees": ["src/billing/legacy"],
       "governing_placements": [
         {
           "declaring_repository_id": "repo-a",
-          "document": {
-            "repository_id": "repo-a",
-            "document_ref": "docs/invariants.md",
-            "layer": "P1"
-          },
+          "document": {"repository_id": "repo-a", "document_ref": "docs/invariants.md", "layer": "P1"},
           "scope": "."
         }
       ]
@@ -89,34 +72,24 @@ from the repository P1 invariant and has no own P0; that is valid.
 }
 ```
 
-A shared-ancestor source is an ordinary area-kind source at the common ancestor.
-It may govern several descendant areas without declaring a descendant count.
-
 ```json
 {
-  "version": 3,
-  "source_id": "repo-a:areas",
+  "version": 4,
+  "source_id": "repo-a:web/billing",
   "kind": "area",
-  "scope": "areas",
+  "scope": "web/billing",
   "documents": [
-    {"repository_id": "repo-a", "document_ref": "areas/shared.md"}
+    {"repository_id": "repo-a", "document_ref": "docs/billing-design.md"}
   ],
   "placements": [
     {
-      "document": {
-        "repository_id": "repo-a",
-        "document_ref": "areas/shared.md",
-        "layer": "P2S"
-      },
-      "scope": "areas",
+      "document": {"repository_id": "repo-a", "document_ref": "docs/billing-design.md", "layer": "P3"},
+      "scope": "web/billing",
+      "excluded_subtrees": [],
       "governing_placements": [
         {
           "declaring_repository_id": "repo-a",
-          "document": {
-            "repository_id": "repo-a",
-            "document_ref": "docs/invariants.md",
-            "layer": "P1"
-          },
+          "document": {"repository_id": "repo-a", "document_ref": "docs/invariants.md", "layer": "P1"},
           "scope": "."
         }
       ]
@@ -127,7 +100,7 @@ It may govern several descendant areas without declaring a descendant count.
 
 ## Initialization ingress
 
-Supply the Version-1 Functional Pyramid classification document for each
+Supply the Version-2 Functional Pyramid classification document for each
 explicitly selected member, using the exact grammar in
 [technical design §17.2](technical-design.md#172-functional-pyramid-initialization-import).
 The examples above are produced by Span, not additional inputs. The existing
@@ -135,15 +108,25 @@ Version-2 navigation bootstrap and direct member intent name the derived
 whole-document sources; initialization constructs both automatically. See
 [Install](install.md) for the governed initialization command and its status.
 
-## Absent layer
+## Exact applicable hierarchy
 
-No P2W placement is declared. A lookup of `area-a/nested` returns the applicable
-P0, P1 and P2S placements and reports P2W as absent. Absence is not a finding and
-does not make the route unresolved.
+| Directory | Applicable documents |
+| --- | --- |
+| `.` | Goals, invariants |
+| `src/billing` or `src/billing/persistence` | Goals, invariants, billing design |
+| `src/billing/legacy` | Goals, invariants |
+| `web/billing/components` | Goals, invariants, billing design |
+| `src/search` | Goals, invariants |
+
+A semantic scope covering both billing locations returns the billing document
+once with both applicable coverage witnesses. No P2 or P4 documents were
+declared in this example; absent layers are not manufactured.
 
 ## Verify the example
 
 - The structural validator returns no finding for this source set.
-- The directory lookup returns the governing closure and the correct absent
-  layer.
-- A Version-2 declaration is rejected as `INVALID_DECLARATION_SOURCE`.
+- Exact directory and multi-path selections match the table and deduplicate
+  canonical authority without losing applicable witnesses.
+- Unsupported pre-Version-4 declarations are candidate validation failures.
+- The corrected source, installer and runtime acceptance remain open under
+  PY-01–05; this worked example is target design, not executed evidence.

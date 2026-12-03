@@ -72,20 +72,19 @@ same tool:
 
 - `FunctionalPyramidSelector` names exactly one `repository_id` or `pyramid_id`
   and returns exact UNCONFIGURED/EXCLUDED/ACTIVE status.
-- `FunctionalPyramidDirectorySelector` returns the governing document list for
-  one existing repository-relative directory, including `.` for the root: the
-  ordered placements (document reference, layer, scope), the declared/absent
-  layer summary and any unresolved public findings. It includes every declared
-  placement whose scope contains that directory, including ancestor and root
-  placements; no directory in an ACTIVE repository returns an uncovered or
-  empty governing result. An oversized list returns `next_after`; the same
-  selector accepts that token as `after` and returns the next deterministic
-  page. Internal resolution state (routes, downstream dependencies, per-path
-  provenance, authority bindings), internal FD-71 reasons and declaration
-  locators are never returned.
+- `FunctionalPyramidDirectorySelector` returns the exact governing hierarchy
+  for an existing repository-relative directory (`.` for root). Each canonical
+  document occurs once with its layer, usable source location and matching
+  qualified coverage branches. It includes all applicable broader and
+  domain-specific authority under FD-62–74, not a nearest-scope substitute.
+  It reports declared/absent layers and unresolved findings. An oversized
+  list returns `next_after`; use the same selector with that `after` token
+  to recover the complete selection. Internal graph, reverse dependencies,
+  per-path provenance, authority bindings and declaration locators are not
+  returned.
 - `FunctionalPyramidCandidateSelector` validates an ACTIVATE or REVISE proposal
   without persisting participation. Each member's `declaration_sources` name
-  whole-document Version-3 sources; the optional bootstrap remains Version-2
+  whole-document Version-4 sources; the optional bootstrap remains Version-2
   navigation only. Validation and graph findings use the public reason
   vocabulary; internal declaration-source reasons and locators are never
    returned. Governed initialization derives sources, authority and member
@@ -158,9 +157,12 @@ returned by their owning operations, not as new initial ask families.
   gaps, applicable `VerificationView` values and explicit truncation state.
   Surface document view content is grouped by recorded question. `admission`
   is absent unless explicit evidence admission ran.
-- `Gap` carries one reason (`invalidated`, `unverifiable`, or `unassessed`),
-  historical non-current content where applicable, missing items, recovery, and
-  concrete `source_pointers`. It does not imply source bytes were admitted.
+- `Gap` carries one reason (`invalidated`, `unverifiable`, `unassessed`, or
+  `pending_curation`), historical non-current content where applicable,
+  missing items, recovery and concrete `source_pointers`. It does not imply
+  source bytes were admitted. Investigate as needed and capture only supported
+  meaning actually established. A pending-curation result requires review
+  of the exact captured revision, not another speculative capture.
   When explicit evidence admission ran, the same optional `admission` field is
   present. A non-matching exact recorded-question selector is `unassessed`.
 - `AmbiguousSurface` carries exact repository-qualified `SurfaceKey` candidates.
@@ -442,9 +444,13 @@ act only on conclusions whose `support.state` is `REASSESSMENT_REQUIRED` or
 ## Egress and errors
 
 Every result is canonical JSON in both MCP text and structured content.
-Failures are typed `ToolError` envelopes: `unknown_tool`, `removed`, `ingress`,
-`unavailable`, `conflict`, `validation`, `source_drift`, `rejected`, and
-`transport`.
+Expected caller or operational failures use the declared `Rejected` and
+`Unavailable` result families where applicable. Transport/ingress failures
+use the existing tool-error envelope; unexpected internal defects retain
+private diagnostics. A known committed write whose detail fails returns
+`AcceptedDetailUnavailable` under lifecycle §4.2, not a false rejection.
+Use its exact receipt selector; if delivery itself failed, retry the identical
+request identity and content to recover the same acceptance.
 
 No operation accepts a response-size budget or a caller-supplied traversal
 bound. Layer 4 owns the default per host and applies it inside the composition

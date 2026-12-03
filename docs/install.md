@@ -241,7 +241,9 @@ explicitly selected member. Span performs all mechanical initialization and
 reports the verified outcome or exact blocker/semantic-effect handoff. Do not
 prepare or commit derived declaration, bootstrap or binding files or issue a
 separate activation command. Ordinary installation without governed input
-remains non-activating. The generated Version-3 sources and Version-2 navigation bootstrap are internal;
+remains non-activating. The Version-2 classification maps each canonical document to its explicit
+coverage branches. The generated Version-4 sources and Version-2 navigation
+bootstrap are internal;
 there is no raw bootstrap setup option or fresh MCP activation path.
 
 ## Optional ordinary project-authority configuration
@@ -445,10 +447,12 @@ receipt. It is not proof that the data is unused.
 
 ## Upgrade an existing store
 
-Beta 5 uses repository schema 16 and installation schema 2 with the
-`beta5-pub-contract-v1` format identity. Runtime open never performs an implicit
-store migration. A supported older store fails closed with an explicit
-transition action.
+The amended Beta 5 target uses repository schema 16 and installation schema 2
+with `beta5-domain-coverage-v1`. Runtime open never performs an implicit
+store migration. A supported older store, including the prior
+`beta5-pub-contract-v1` format, fails closed with an explicit transition action.
+After conversion, governed revision with approved Version-2 classification
+is required for obsolete declarations; conversion itself does not infer authority.
 
 The separate installation Functional Pyramid store is installation schema 2.
 The coordinated apply below transitions the affected repository stores and the
@@ -483,7 +487,10 @@ no installation store exists. It holds exclusive store ownership through
 activation, archives a WAL-consistent copy, writes the lossless export/report,
 stages schema 16, verifies it, and atomically activates it.
 
-Supported source repository schemas are 7 through 15.
+Supported source repository schemas are 7 through 15 and verified prior
+schema-16/2 stores carrying `beta5-pub-contract-v1` (TD §14). Obsolete pure-read
+continuations must be restarted; accepted receipts and outstanding effects are
+preserved.
 
 ### What the transition preserves
 

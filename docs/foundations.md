@@ -26,18 +26,19 @@ applicability and derivation, not from execution.
 A **surface** remains the semantic unit of retained understanding: a file, symbol,
 service or domain boundary. One conclusion belongs to exactly one surface.
 
-A **document placement** is different. It is a declared canonical document at
-one pyramid layer together with the explicit repository-relative directory scope
-where it applies. Several placements may apply to one directory, a placement
-applies to every descendant of its scope, and one document may be placed at
-several layers or scopes. Placement overlap is normal; it is not semantic-surface
-ownership.
+A **document placement** is different. A canonical authority document has one
+identity and one governing layer. Its functional responsibility may span
+disjoint implementation locations. A placement declares one coverage branch:
+a repository-qualified directory subtree, optionally excluding explicitly named
+descendant subtrees, and its governing relationships. One document can occupy
+several such branches without becoming several authorities. Several documents
+can govern the same directory. Applicability is not semantic-surface ownership.
 
-The **Functional Pyramid** is the declared graph from repository directories
-through document placements to their higher-layer dependencies. Span resolves
-that graph deterministically and keeps unresolved, unavailable or conflicted
-relationships explicit. It never infers a placement, scope, document or
-relationship from topology, names, similarity or model judgment.
+The **Functional Pyramid** is the hierarchy of applicable canonical authority
+from first principles to domain-specific design. Explicit coverage maps that
+authority to physical implementation locations; the derivation graph relates
+documents across layers. Neither a directory's name nor a document's location
+determines its authority.
 
 Span is a local MCP server. It never selects a model, calls a model provider,
 edits a target repository, runs application tests, or originates repository or
@@ -316,121 +317,67 @@ registration is not the product.
 
 ### F11 — Governing applicability is explicit and mechanically composable
 
-An ACTIVE Functional Pyramid declares applicability, canonical document
-references, their places in the pyramid and the relationships between them over
-one working repository tree. Each declared document placement carries an
-explicit scope relative to its declaring repository; that repository's root is
-the widest scope in its own declarations. A nested member repository is a
-directory scope within the working tree, not a second applicability space or a
-second root. Span composes each declared scope with its registered root before
-resolving, so a placement applies wherever its resolved working-tree scope
-contains the requested directory or effective semantic scope, whichever member
-declared it. A directory lookup includes documents that apply through their own
-declared scope or a declared ancestor scope. A placement confined to a
-descendant directory does not, by that fact alone, apply to its parent.
+For every directory in a participating working tree, there is one effective
+hierarchy of all applicable canonical documents. A domain may span multiple
+directory subtrees or repositories, and domains may overlap. The declaring
+owner maps each document's functional responsibility to its exact coverage.
+Coverage is independent of the canonical document's physical location.
 
-Applicability is a total function for the working repository. A directory is
-answered by exactly one pyramid: the pyramid declared at that directory, or,
-when none is declared there, the pyramid of its nearest declared ancestor. The
-search walks parents until the first declared pyramid is found and returns that
-one alone; it does not combine pyramids from several directories. A valid
-activation requires each member to declare at least one repository-root-scoped
-P0 placement, so the walk always terminates in a foundational pyramid. The resolved set is bounded by the
-declarations that exist; Span reports declared and absent layers but never
-invents a placement, and documentation completeness remains the declaring
-owner's responsibility.
-
-A layer expresses breadth of applicability. P0 declarations are first
-principles that apply across the working repository; each deeper layer narrows
-until P4 governs only the directory selected. This ordering is independent of
-how many repositories participate: registration changes where declarations are
-owned, not how the pyramid applies.
-
-The Functional Pyramid view is the governing projection of that semantic scope:
-it exposes canonical document locations, applicable scopes/layers and unresolved state. Declared relationships and per-path provenance determine the complete selection; their internal graph and traversal representations are not consumer outputs. The consumer can locate the canonical sources without knowing repository namespaces. A relevant document can
-participate without enumerating its statements or assigning identities to
-individual rules. When the agent needs substantive content, it follows the
-canonical reference and reads that source through the ordinary evidence
-lifecycle. The view does not ingest, summarize or copy that content.
-
-Selection is exclusive: the nearest declared pyramid is returned alone, and no
-placement from another directory's pyramid is added to it. Missing repositories, unknown
-documents, cycles, invalid declarations and unresolved governing relationships remain
-explicit. Cross-repository authority is followed only through declared stable
-identities and configured repository bindings.
+Applicable broader authority remains in force when more specific authority is
+declared. An explicit exception limits only the coverage of the document that
+declares it. Derivation establishes why lower-layer authority is governed by
+higher-layer authority; it cannot confer applicability outside declared
+coverage. Layer expresses functional breadth, from first principles to
+domain-specific solution design, not filesystem depth or document count.
 
 Span never infers applicability or precedence from file names, directory
 placement, document class, prominence, similarity, source age or structural
-adjacency.
+adjacency. It resolves the declared hierarchy and relationships deterministically,
+retaining missing, unavailable or conflicted authority explicitly.
 
-For a normative conclusion in an ACTIVE Functional Pyramid repository, Span derives the
-applicable Functional Pyramid route and authority dependencies from the
-conclusion's semantic scope. The caller cannot omit or override them.
+The governing projection exposes canonical source references, applicable coverage
+and unresolved state, not internal graph machinery or copied authority. For
+normative understanding Span derives its governing route and authority
+dependencies from the conclusion's semantic scope. The caller cannot omit or
+override them.
 
-*Demonstration:* the same directory may return several branches of relevant
-documents with shared ancestors; changing a placement or governing relationship
-makes an affected normative conclusion require reassessment even when its source
-bytes did not change.
+*Demonstration:* one domain document governs disjoint implementation subtrees;
+both receive their applicable first principles and shared domain authority
+without including unrelated siblings. A relevant coverage or derivation change
+requires dependent normative understanding to be reassessed even when its
+source bytes did not change.
 
 ### F12 — Functional Pyramid participation is explicit lifecycle state
 
 Registration makes a repository available to Span; it does not place that
-repository into a Functional Pyramid. One Functional Pyramid instance explicitly
-names the registered repositories whose declared governance may resolve together.
-A repository may belong to at most one ACTIVE Functional Pyramid instance at a
-time so repository-scoped lifecycle operations have one governing instance.
-Membership supplies resolution reachability only: it never makes a member's
-documents applicable to another member without an explicit placement or document relationship.
+repository into a Functional Pyramid. One explicitly declared instance names
+the registered repositories whose governance may resolve together. A repository
+belongs to at most one ACTIVE instance. Membership supplies reachability,
+not applicability.
 
 Durable participation state is exactly `UNCONFIGURED`, `EXCLUDED`, or
-`ACTIVE`. Only an accepted Functional Pyramid `record` changes that durable
-state. An ACTIVE pyramid also has live health, computed from present declarations
-and member availability: `VALID` or `DEGRADED`. Health is qualification of
-the active graph, not another durable participation state and never requires a
-hidden write during `ask`, `reconsider`, or hook delivery.
+`ACTIVE`. Only an accepted Functional Pyramid `record` changes it. Explicit
+governed initialization authorizes that existing participation write; ordinary
+registration, runtime and hooks do not. ACTIVE health is computed from present declarations and member availability:
+`VALID` or `DEGRADED`. Health is not a second durable participation state.
 
-Participation is whole-repository. An ACTIVE member governs every directory in
-its repository; there is no member functional boundary that can exclude a
-directory from resolution. Each member declares its canonical document
-placements and the exact directory scope of each placement. The repository root
-placement is mandatory: activation requires at least one root-scoped P0
-placement whose governing relationship is `ROOT`. That invariant is what makes
-directory resolution total.
+Participation is whole-repository. Each independent participating working tree
+must have foundational coverage throughout; a nested member can inherit
+applicable authority from its enclosing participating tree. Repository boundaries
+do not manufacture or terminate domain authority. A missing foundational
+coverage branch or invalid declaration is explicit, not an absence of
+participation. Documentation completeness and semantic quality remain the
+declaring owner's responsibility.
 
-A directory with no placement of its own resolves through every declared
-ancestor scope and therefore receives the foundational documents and any
-applicable intermediate documents. Span never returns an uncovered-path
-outcome for a participating repository: a directory either resolves to the
-declared placements that contain it or reports an explicit structural or
-operational defect. Documentation coverage and quality are the declaring
-owner's responsibility; Span reports which layers are declared for a location
-and which are absent, and it never manufactures a missing document or
-relationship.
+Participation, health and per-selection route state remain distinct. An ACTIVE
+pyramid may be DEGRADED while an unaffected route resolves. Activation and
+revision consume explicit repository-owned governance decisions; Span derives
+and manages their mechanical representation, not the decisions themselves.
+Changes to participation carry their exact dependent obligations.
 
-Participation, health and route state remain distinct: an ACTIVE pyramid may be
-DEGRADED while an unaffected route still resolves. A DEGRADED health state
-reports a structural defect in the declared graph, not a directory without
-governance.
-
-Activation or revision is based only on explicit repository-owned governance
-input. The repository supplies governance decisions; Span derives and manages
-the structural representation and performs the mechanical establishment of
-that governance. Explicit governed initialization authorizes the existing
-participation write; registration alone, ordinary runtime and hooks do not.
-Canonical governing content remains at its owner. Span retains only the
-membership, references, relationships, placement scopes and identities needed
-to resolve and maintain the graph, not a second documentation corpus.
-
-*Demonstration:* registering or adding a repository changes no applicable route
-unless a declared relationship makes it relevant. If a still-declared ACTIVE
-member or required declaration becomes operationally unavailable, participation
-remains ACTIVE, live health becomes DEGRADED and affected routes remain explicit;
-restoring that availability can return health to VALID without a participation
-write. By contrast, an accepted revision that removes a member changes that
-repository's durable participation to UNCONFIGURED and affected governed
-understanding requires reassessment; rejoining requires another accepted
-participation write.
-
+*Demonstration:* registering a repository alone changes no applicable route;
+an explicitly accepted coverage change requalifies the genuinely dependent
+understanding.
 
 ### F13 — Capture and curation are distinct, revision-bound facts
 

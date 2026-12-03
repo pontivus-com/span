@@ -174,34 +174,27 @@ ACTIVE together with current health rather than using absence or `None` to
 conflate states. *(G4, G7, G8, F11, F12, L12, L13)*
 
 **FD-62 — Directory selection is declaration-driven.**
-A declared document placement carries one canonical document reference, one
-layer, one explicit repository-relative directory `scope` in its declaring
-repository, and its declared governing placements. The repository root is the
-explicit `.` scope and the widest scope.
+A coverage branch is the declared subtree rooted at its canonical directory
+scope, less its explicitly excluded descendant subtrees. Compose those
+coordinates with the declaring member's registered root. In a participating
+working tree the same qualified coordinate identifies the same physical
+directory irrespective of the addressing member.
 
 For exact directory lookup apply the registered-root address procedure in §2,
 require an existing directory, then use the resolved owner-relative directory
 (`.` for its root). Inability to establish ownership is explicit operational
 unavailability, not parent fallback.
-Determine that repository's own participation and instance, including explicit
-UNCONFIGURED/EXCLUDED or operational unavailability; never substitute the
-addressing repository's governance. For an ACTIVE instance, resolve the owner's
-address and participation as above, then select one pyramid: the placements
-declared at the resolved directory's own working-tree scope, or, when none are
-declared there, those of its nearest declared ancestor, walking parents until
-the first declared pyramid is found. Composing each declared scope with its
-registered root gives the working-tree coordinates used for that walk; a
-nested member root is an ancestor scope rather than a second root. No placement
-from another directory's pyramid is added to the selection. The selection is a
-point selection; it never enumerates descendant files, never uses the file
-inventory to decide relevance, and never requires a semantic surface
-declaration.
+Determine the resolved owner's participation and instance, including explicit
+UNCONFIGURED/EXCLUDED or operational unavailability. Never substitute the
+addressing repository's governance. For an ACTIVE instance select under FD-63
+in its participating working-tree space. Directory lookup is a point selection;
+it never enumerates descendants or requires a semantic surface declaration.
 
 After selection, the resolver continues through FD-68 without a coverage
 classification branch. For public location projection, choose the outermost
 registered canonical ancestor of the resolved owner as the root basis.
 This basis is independent of the caller's addressing origin and participation.
-Rebase each selected directory, document locator and placement scope from its
+Rebase each selected directory, document locator, coverage scope and excluded subtree from its
 actual owning or declaring root into that basis by canonical path-segment
 containment and relative-path composition. A nested member's internal `.`
 becomes its parent-root prefix, not the parent's `.`. Apply the same procedure
@@ -218,15 +211,12 @@ structural and operational defects remain typed under FD-71 and FD-91. Layer
 summaries are derived from the resolved selection under FD-86 rather than from
 directory inventory or a coverage state.
 
-For a semantic scope, each member path is mapped deterministically to a
-directory: a FILE or SYMBOL member uses the directory containing its locator,
-and a SERVICE or DOMAIN boundary member uses the declared path as a directory
-boundary unless the existing canonical semantic-containment owner has already
-classified that member as an exact file or symbol locator, in which case its
-containing directory is used. A repository-wide semantic scope selects every
-placement in the repository. The resulting route is the union of the
-per-directory selections, and provenance retains the path or boundary that
-selected each placement.
+For semantic scope use FD-90's exact selected extent. Resolve a file/symbol
+portion at its containing directory and a declared directory boundary as its
+subtree. Repository-wide selection uses that repository's entire subtree,
+including applicable enclosing and nested-member coverage in the same instance.
+Selection of a directory point remains distinct from subtree selection.
+FD-69 retains each portion's witnesses.
 
 Scope is explicit declaration input. The declaring owner supplies it in the
 approved classification ledger during initialization. Absolute paths, traversal
@@ -234,69 +224,58 @@ outside the repository and ambiguous repository identity are rejected. Semantic
 classification, model judgment, file-name heuristics and structural proximity
 never participate. *(G1, G4, G7, F11, F12, L12–L13)*
 
-**FD-63 — Applicable-set construction selects one pyramid.**
-For one normalized directory, walk the directory's canonical scope prefixes
-from the directory itself upward through its ancestors to the working-tree
-root. A nested member root is one such prefix, not a new root. Select the
-placements declared at the first prefix that has any, and stop: that is the one
-pyramid for the directory. Do not union placements from the other prefixes. For
-a semantic selection with several directory seeds, select one pyramid per seed
-and union by placement identity while retaining seed provenance. *(G4, G7, F11)*
+**FD-63 — Applicable-set construction is cumulative.**
+For a normalized directory point, select every branch in the same working-tree
+space whose inclusion scope contains the point and whose excluded subtrees do
+not contain it. For a subtree portion, select every branch whose effective
+coverage intersects the portion. For several portions take the union of their
+selected branches, retaining their witnesses. Exclusions affect only their
+own branch. An explicitly separate disjoint branch may cover an excluded
+subtree; no implicit re-inclusion, override, nearest-scope preference or
+graph-based widening is permitted. *(G4, G7, F11)*
 
 **FD-64 — Applicability selection and governing traversal are separate.**
-Complete FD-63 placement selection before following any governing-placement
-edge. FD-67 governing traversal may add governing placements to the returned
-route closure, but that relationship never changes which declaration scopes
-matched the selected directory or makes a placement applicable to an unrelated
-directory. *(F11)*
+FD-63 determines the complete authority membership. Traverse governing
+relationships to validate derivation within that selection under FD-67/68;
+a governing edge never adds out-of-coverage authority. *(F11)*
 
 **FD-65 — Placement and document identity have one declaration owner.**
-A placement identity names one canonical declaration within the resolved
-repository set. A repeated typed placement identity is duplicate ownership
-whether its governing relationships are identical or conflicting; it is not a
-merge candidate and produces `DUPLICATE_DOCUMENT_PLACEMENT`. A canonical document
-identity is listed at most once across a declaring repository's complete source
-set, occupies exactly one layer and one scope, and has exactly one placement at
-its source scope. Repetition produces `DUPLICATE_DOCUMENT_SOURCE`,
-`DUPLICATE_DOCUMENT_LAYER` or `DUPLICATE_DOCUMENT_SCOPE` respectively. Duplicate
-validation inspects the complete decoded entry set before any deduplicated index
-is built. An unknown governing placement is unresolved. A governing-document
-cycle is unresolved, and every route that depends on the cycle carries that
-limitation. *(G1, F11)*
+The canonical document identity is its owning repository and whole-file
+locator, independent of layer or coverage. It has one authoritative layer and
+one authority kind/status across the instance. A placement identity is the
+declaring repository, canonical document/layer and inclusion scope. Exclusions
+and governing references are facts of that placement's declaration. Repeated
+placement identity is `DUPLICATE_DOCUMENT_PLACEMENT`, including differing
+declaration facts. Conflicting layers are `DUPLICATE_DOCUMENT_LAYER`.
+Distinct branches of the same canonical document must have disjoint effective
+coverage in common working-tree coordinates; redundant or conflicting overlap
+is `DUPLICATE_DOCUMENT_SCOPE`. Distinct documents may overlap.
+Inspect the complete decoded entry set before deduplication. A missing
+governing identity or cycle remains unresolved. *(G1, G6, F11)*
 
-**FD-66 — Functional Pyramid sources are Version-3 declaration documents.**
-A Functional Pyramid declaration source has one stable `source_id`, one kind
-(`repository` or `area`), one explicit directory scope, an explicit
-whole-document membership set, and placements. Each participating repository has
-exactly one `repository` source at scope `.`; further sources are `area` sources
-at canonical non-root scopes, including shared-ancestor sources. A placement has
-one declaring repository, one repository-qualified canonical document reference,
-one declared layer, one explicit directory scope equal to its containing source's
-scope, and zero or more direct governing placement references. One canonical
-document has exactly one placement in its declaring repository. Span never
-requires, stores or returns individual rule IDs, rule anchors or section-level
-rule placements. Substantive content remains at the canonical document.
-*(G6, F1, F11)*
+**FD-66 — Functional Pyramid sources are Version-4 declaration documents.**
+A source has stable `source_id`, kind, one canonical inclusion scope, a
+whole-document membership set and declaration entries (P2 §4.1). Each member
+has one repository-kind source at `.`; other sources are area-kind at distinct
+non-root scopes. The root source may have empty membership when no document is
+placed at its root. A canonical document may occur in several sources at the
+same authoritative layer; this is coverage, not duplicate authority.
+Within each source every listed document has exactly one placement
+(`MISSING_AREA_DOCUMENT` if absent, `DUPLICATE_DOCUMENT_SOURCE` for repeated
+membership), every placement's document is listed (`UNLISTED_AREA_DOCUMENT`),
+and its scope equals the source scope (`DOCUMENT_SCOPE_MISMATCH`).
+Exclusions must be canonical strictly descendant scopes of the inclusion root,
+distinct and mutually non-containing. Invalid scope or exclusion is
+`INVALID_PLACEMENT_SCOPE`. FD-65 owns cross-source coverage validation.
+No rule IDs, anchors or section-level placements participate.
 
-Membership uses the layer-independent identity `repository_id` + `document_ref`
-and is derived from each placement's document reference. A source validates that
-every listed document has a placement at the source scope
-(`MISSING_AREA_DOCUMENT`), every placement's document is listed
-(`UNLISTED_AREA_DOCUMENT`), and every placement scope equals the source scope
-(`DOCUMENT_SCOPE_MISMATCH`). The same canonical document may participate in
-different declaring repositories; uniqueness is evaluated within each declaring
-repository.
-
-`document_ref` is one normalized repository-relative whole-file locator. A
-valid placement resolves to exactly one `AuthorityBinding` whose repository and
-locator equal the document reference and whose evidence has no `section_or_span`.
-Invalid locators, no binding, multiple bindings, a mismatched or anchored
-binding, and an unreadable canonical document are respectively
-`INVALID_DOCUMENT_REFERENCE`, `MISSING_DOCUMENT_AUTHORITY`,
-`AMBIGUOUS_DOCUMENT_AUTHORITY`, `NONCANONICAL_DOCUMENT_AUTHORITY`, and
-`DOCUMENT_UNAVAILABLE`. Accepted/draft/superseded content status remains an
-authority-support question under FD-12 rather than a second placement identity.
-*(G6, F1, F11, F12)*
+`document_ref` resolves to exactly one whole-file `AuthorityBinding` for the
+same repository and locator with no `section_or_span`. Invalid locator,
+missing binding, multiple bindings, noncanonical binding and unreadable
+canonical source are respectively `INVALID_DOCUMENT_REFERENCE`,
+`MISSING_DOCUMENT_AUTHORITY`, `AMBIGUOUS_DOCUMENT_AUTHORITY`,
+`NONCANONICAL_DOCUMENT_AUTHORITY` and `DOCUMENT_UNAVAILABLE`.
+FD-12 owns authority status/content currency. *(G6, F1, F11, F12)*
 
 **FD-67 — The layer relation is fixed and validated.**
 The Functional Pyramid layers are `P0`, `P1`, `P2S`, `P2W`, `P3` and `P4`. For
@@ -319,65 +298,57 @@ precedes `P2W`.
 - Other same-layer edges and edges from a higher layer to a lower governing
   parent are invalid derivation edges.
 
-A same-repository governing edge is valid only when the governing placement's
-scope contains the governed placement's scope: a narrower document cannot govern
-a broader location. Cross-repository governing edges are derivation only; their
-scopes are not comparable. Applicability is not determined by governing edges:
-FD-62 and FD-63 select one declared pyramid for the directory in the
-working-repository space, and declaring membership is provenance rather than a
-selection boundary. Layer rank expresses breadth: P0 is broadest and each deeper layer
-narrows until P4 governs only the selected directory. The returned branch is
-ordered from broad principle to directory-specific requirement.
+For each governing document named by a coverage branch, the union of its
+explicitly referenced parent placements must contain the governed branch's
+entire effective coverage. Each parent placement must intersect that branch,
+be in the same qualified working-tree space, and satisfy the layer relation.
+A governing document can have multiple parent-placement witnesses; none can
+widen applicability or substitute for another required governing document.
+Different required parents for different portions require distinct coverage
+branches. Invalid layer or coverage is `INVALID_GOVERNING_EDGE`; a missing or
+unavailable required identity retains its specific FD-71 reason. The same
+relation governs local and cross-member edges after canonical root composition.
+Authority from a separate working tree requires explicit applicable placement
+there, rather than an out-of-tree edge. Layer breadth is an owner
+classification decision, not a filesystem-depth validation predicate.
 
 A valid edge establishes derivation only. It does not prove that the document's
 substantive content is correct. *(G7, G8, F5, F11, F12)*
 
-**FD-68 — Route resolution follows declarations to closure.**
-For each selected directory or semantic-scope portion Span:
+**FD-68 — Route resolution validates the selected authority hierarchy.**
+For each selected extent Span:
+1. selects the complete coverage witnesses under FD-63;
+2. retains placement identity and per-portion provenance under FD-69;
+3. resolves each selected canonical document's unique authority binding;
+4. validates all governing relationships under FD-67, following applicable
+   witnesses to ROOT or explicit unresolved terminals, without enlarging the
+   selected set;
+5. projects under FD-72/74 and derives the layer summary under FD-86.
 
-1. selects every placement whose scope contains it under FD-62;
-2. orders and deduplicates by placement identity while preserving every
-   provenance path;
-3. resolves each placement's canonical document and authority binding;
-4. walks every direct governing-placement edge to `ROOT` or a typed structural
-   unresolved terminal; authority status/content currency is evaluated
-   separately by FD-12 and never changes graph topology;
-5. reports the declared and absent layer summary under FD-86.
-
-No step selects a preferred route when several valid routes apply. A directory
-with no narrower placement still returns its declared ancestor placements,
-including the repository-root P0 placement. *(G1, G7, F11, L12)*
-
-A structural finding that affects this selection makes the route `UNRESOLVED`. A
-finding attached to a placement is relevant when that placement is in the
-selected closure. A finding without a placement is relevant when its
-declaring-repository source scope contains a selected directory or semantic
-portion, or when the selected closure contains a placement in the same declaring
-repository whose scope is contained by the affected source scope. A finding in an
-unrelated repository or unrelated scope does not invalidate the route, although
-global ACTIVE health may still be `DEGRADED`.
+A structural finding is relevant if its exact placement or unresolved
+required governing identity affects a selected witness. A finding without a
+placement is relevant when its qualified affected source scope intersects
+the selected extent (contains the point for directory lookup), or affects
+the declaration of a selected witness or required parent. Compose all scopes
+with the same registered roots before comparing; never compare member-relative
+strings across owners. An unavailable binding needed for that comparison is
+explicit unresolved state, not a guessed location. For FD-86 foundational
+coverage findings, test the selection against the actual uncovered extent,
+not merely the finding's working-tree root. An unrelated scope does not
+invalidate the route. *(G1, G7, F11, L12)*
 
 **FD-69 — Multi-path and broad-scope resolution preserve provenance.**
-When a semantic scope contains several explicit paths, Span resolves each path
-or path boundary under FD-62, unions identical placements for presentation, and
-preserves scope-to-placement-to-document provenance internally for each input. A
-repository-wide scope selects every placement rather than an invented list of
-files. A placement shared by several scope members appears once but remains
-traceable from every applicable member. *(G4, F11)*
+Resolve every selected portion under FD-62/63, retaining the exact intersection
+with applicable coverage and governing witnesses. Union canonical document
+identities for public presentation and authority support; keep all matching
+branch identities and per-portion provenance internally. Broad selection
+uses symbolic subtree coverage, not a directory inventory. *(G4, F11)*
 
 **FD-70 — Cross-repository references are explicit.**
-Every declaration edge to a placement carries the target registered
-`repository_id` together with the stable identity; local edges use the same
-qualified form rather than a second shorthand. Placement and governing
-references may cross repositories only between members of the same Functional
-Pyramid instance. Registration outside the instance is not sufficient.
-A placement's declared scope is relative to its declaring repository;
-applicability is evaluated after composing that scope with the registered root
-into the single working-repository tree. A document participates in a directory
-only through the one pyramid FD-62/FD-63 selects for that directory, regardless
-of which member declared that pyramid. A reference to a repository whose root is
-not structurally nested in that tree remains explicit derivation only and does
-not widen applicability by itself.
+Every governing-placement reference names the registered declaring repository
+and canonical placement identity; local references use the same form.
+Declaration and document owners must be instance members. Composition follows
+FD-62 and edge admissibility FD-67; registration alone creates no coverage.
 
 This qualified identity is what makes failure classification deterministic: if
 the named target repository is a member but unavailable, the relationship is
@@ -412,7 +383,8 @@ The unresolved-reason vocabulary is closed:
 - `MISSING_ROOT_PLACEMENT`.
 
 The document-source, document-layer, document-scope and area-document reasons
-apply to both repository-kind and area-kind sources. `INVALID_DECLARATION` is the
+apply under FD-65/66 to both repository-kind and area-kind sources. In particular,
+distinct disjoint scopes for one canonical document are not duplicates. `INVALID_DECLARATION` is the
 source-set topology reason (duplicate source identity or scope, missing or
 multiple repository-kind sources, a repository-kind source at a non-root scope, an
 area-kind source at the root scope, or an ACTIVE source that cannot be decoded).
@@ -427,33 +399,29 @@ to this functional design rather than an implementation-local string or fallback
 *(G1, A7, F11, L12)*
 
 **FD-72 — Route ordering and provenance are deterministic.**
-Paths retain request order after normalization. Placements are presented in the
-fixed layer order `P0`, `P1`, `P2S`, `P2W`, `P3`, `P4` and then by declaring
-repository, canonical document repository, document reference and scope. This presentation
-order does not classify governing edges. FD-67 alone determines edge
-admissibility. The same repository state and selection produce the same route
+Paths retain request order after normalization. Document entries are ordered
+by fixed layer order `P0`, `P1`, `P2S`, `P2W`, `P3`, `P4` then canonical
+document repository and locator. Their coverage witnesses are ordered by
+declaring repository, inclusion scope and exclusions. These are presentation
+orders, not edge admissibility. Same state and selection produce the same
 ordering. *(A2, F11)*
 
 **FD-73 — Route identity tracks applicability, not document prose.**
-A route-support identity changes when its normalized scope, applicable
-placements, canonical references, declared layers, governing-placement edges,
-placement scopes or member/repository bindings that materially determine that
-resolved route change. An unrelated pyramid-member revision that leaves the
-complete route closure identical does not invalidate the route merely because the
-instance version changed. Canonical document content and status are evaluated
-through authority support, not duplicated into route identity. This separation
-allows Span to state whether *what applies* changed independently from whether
-*an applicable authority itself* changed. *(F1, F11, F12)*
+A route-support identity tracks the exact normalized selected extent, canonical
+applicable documents, materially relevant coverage intersections and governing
+relationships, and required repository bindings. Changes outside the selected
+extent or an instance-version increment alone do not change an otherwise
+identical effective route. Document content/status are evaluated by authority
+support, not duplicated into route identity. A change in the route identity
+model requires explicit re-establishment under FD-85. *(F1, F11, F12)*
 
 **FD-74 — The projection returns applicable document references, never a copied authority.**
-The Functional Pyramid view returns repository-qualified canonical document
-references, their placements and layers, route status, the declared/absent layer
-summary and unresolved findings. It does not return governing edges, reverse
-dependencies, per-path provenance or authority-binding payloads; those are
-internal resolution state used by record-time authority support and
-reconsideration. Resolve downstream dependencies only for internal effect
-analysis; public placement and finding projection is limited to P2 §4.1.
-*(G6, F1, F11, L11, L12)*
+Project one entry per distinct applicable canonical document identity with its
+layer and matching coverage branches, using P2's existing
+`FunctionalPyramidPlacementView` family. Preserve route status, aggregate
+declared/absent layers and all relevant findings. Do not return unrelated
+coverage branches, governing edges, reverse dependencies, per-path provenance
+or authority-binding payloads. P2 §4.1 owns bounded delivery. *(G6, F1, F11, L11, L12)*
 
 **FD-75 — Normative support is server-derived from the complete route.**
 When a new or revised conclusion has `assertion_nature=NORMATIVE` and its
@@ -461,10 +429,10 @@ repository is ACTIVE, Span resolves the complete effective semantic scope under
 FD-68–FD-70 before acceptance. Span adds:
 
 - one route-support dependency for that resolved applicability graph; and
-- authority-support dependencies for every applicable canonical document.
+- one authority-support dependency per distinct applicable canonical document binding.
 
-A participating repository's semantic scope always has at least the
-repository-root P0 placement, so no empty-applicability branch is invented. The
+Foundational coverage is required under FD-86; a relevant coverage defect
+prevents current normative support. The
 caller cannot omit, replace, narrow or mark derived dependencies current. If any
 applicable functional route branch is unresolved or an applicable authority is
 not currently supportable, the normative conclusion is not currently supportable.
@@ -538,18 +506,15 @@ Functional Pyramid record actions. No source, filesystem, installer, model,
 
 For an ACTIVE instance, live health is computed from current structural state.
 A required ACTIVE declaration source that is missing or cannot be decoded into
-the current Version-3 model contributes the FD-71 graph reason
-`INVALID_DECLARATION`; in particular, an ACTIVE member that still names a
-Version-1 or Version-2 declaration remains ACTIVE but is structurally degraded
-until an accepted Version-3 revision. A Version-2 candidate source is rejected as
-`INVALID_DECLARATION_SOURCE`. This ACTIVE-state classification is distinct from
-candidate validation of a proposed source, which uses
-`MISSING_DECLARATION_SOURCE` or `INVALID_DECLARATION_SOURCE`.
+the Version-4 model contributes `INVALID_DECLARATION`. An unsupported legacy
+source remains durably ACTIVE and structurally DEGRADED until accepted current
+revision. Candidate validation uses `MISSING_DECLARATION_SOURCE` or
+`INVALID_DECLARATION_SOURCE` instead.
 
 - `VALID` iff there is no current structural finding for required member
   availability, declaration validity, placement/document identity ownership,
   document cycles, governing-edge legality including scope containment,
-  cross-member resolution, or the required repository-root P0 placement;
+  cross-member resolution, or required foundational coverage under FD-86;
 - `DEGRADED` iff at least one such structural finding exists.
 
 `FunctionalPyramidStatus.findings` is exactly the current set that causes
@@ -578,13 +543,12 @@ Candidate validation classifies declaration-source failure separately from
 placement-scope failure. Invalid JSON, an unsupported declaration version, or a
 source whose required placement structure cannot be recovered is
 `INVALID_DECLARATION_SOURCE`. Once a placement entry's non-scope coordinates are
-structurally recoverable, a scope string that fails canonical directory-scope
-normalization is instead `INVALID_PLACEMENT_SCOPE` in `graph_findings`; it is
+structurally recoverable, a malformed inclusion scope or exclusion is instead `INVALID_PLACEMENT_SCOPE` in `graph_findings`; it is
 never coerced into a canonical placement and never duplicated as a validation
 finding.
 
-Candidate validation decodes each source under the Version-3 contract. A
-Version-2 source is `INVALID_DECLARATION_SOURCE`. It validates source-set topology
+Candidate validation decodes each source under the Version-4 contract. An
+unsupported version is `INVALID_DECLARATION_SOURCE`. It validates source-set topology
 (exactly one repository-kind source at `.`, area-kind sources at canonical
 non-root scopes, unique source identities and scopes), membership/placement
 consistency, and typed placement-identity uniqueness before constructing any
@@ -592,12 +556,11 @@ deduplicated index. The complete declaring-repository validator owns cross-sourc
 duplicates; source-local validation owns within-source membership and
 placement consistency.
 
-Validation requires, for every member, at least one placement with scope `.`
-and layer `P0` governed by `ROOT` (FD-86). It validates placement identities,
-scope normalization, governing-edge legality including same-repository scope
-containment, cross-member references and whole-document declaration sources. It
-does not enumerate the repository directory inventory and does not grade
-documentation completeness. *(G1, G8, A2, A3, F11, F12, L14)*
+Validation evaluates FD-86 foundational totality across independent
+participating working trees, FD-65/66 identity and effective coverage,
+FD-67 governing relations and FD-70 repository references. It never enumerates
+directory inventory or grades semantic documentation completeness.
+*(G1, G8, A2, A3, F11, F12, L14)*
 
 **FD-85 — Activation and revision revalidate current source and commit
 atomically.**
@@ -621,21 +584,16 @@ unchanged.
 
 Before ACTIVATE/REVISE/DEACTIVATE commits, Span computes the deterministic
 participation changes and FD-79 semantic dependent effects against the same
-transaction decision. In the historical Beta-5 Version-1 → Version-2 cutover, a
-REVISE whose current ACTIVE declarations were undecodable solely because they
-were Version-1 rule declarations validated the replacement Version-2 candidate
-without translating or reconstructing the old graph. Its old-side route effect
-root is every retained current normative revision whose existing
-FunctionalRouteSupport is bound to the target pyramid identity; those revisions
-require re-establishment because a Version-1 rule-route identity cannot be proven
-equal to the Version-2 document-route identity. No other declaration defect receives
-this cutover treatment, and no Version-1 placement/document graph is fabricated.
-The Version-1 → Version-2 cutover treatment is specific to Version 1. A
-Version-2 ACTIVE source that cannot be decoded under Version 3 becomes `DEGRADED`
-through the ordinary health mechanism, and a replacement Version-3 candidate is
-accepted without translating or reconstructing the Version-2 graph. Declaration
-organisation or version change alone does not invalidate retained routes; the
-existing effective route-change and support mechanisms remain authoritative.
+transaction decision. For an explicit current-format REVISE replacing unsupported prior
+declarations, validate the entire replacement without reconstructing the old
+graph. When the old route identity model cannot establish equality with the
+current one, enumerate retained current normative revisions whose
+`FunctionalRouteSupport` references the target pyramid identity; those exact
+revisions require re-establishment. Combine with ordinary participation and
+premise effects. This cutover applies only to the known unsupported
+declaration/identity format, not other invalid or unavailable declarations.
+Never translate an old graph or fabricate old support. Ordinary current-format
+revisions use exact route change evaluation under FD-73/79.
 
 The immutable receipt retains the durable participation
 and dependent-effect coordinates; the public result projects them through the
@@ -659,15 +617,15 @@ L4, L14–L15)*
 
 **FD-86 — Root-totality validation and layer-summary derivation are
 deterministic.**
-Candidate validation and ACTIVE health evaluate one root-totality predicate per
-declaring member with declarations: the declaration graph contains at least one
-placement whose scope in that member is `.`, whose layer is `P0` and whose
-governing relationship is `ROOT`. Failure contributes exactly
-`MISSING_ROOT_PLACEMENT`. Such a member-root pyramid is the terminal fallback
-for directories inside that member; the parent's root-scoped P0 is the fallback
-for the rest of the working tree. FD-62/FD-63 stop the ancestor walk at the
-first declared pyramid. The check inspects declarations only and never
-enumerates repository directories.
+Candidate validation and ACTIVE health evaluate totality over each independent
+participating working-tree root (outermost participating member in its
+canonical tree). The union of its effective P0 branches governed by ROOT must
+cover the entire root subtree. A nested member may inherit all foundational
+coverage; no local P0 is required if that union is total. Compute uncovered
+scope regions symbolically from inclusion/exclusion boundaries. An incomplete
+union contributes `MISSING_ROOT_PLACEMENT` at the qualified working-tree root;
+FD-68 tests actual uncovered extent for route relevance. No directory inventory
+is required. A selection intersecting uncovered extent cannot be RESOLVED.
 
 Layer breadth is owner classification meaning, not a Span validation predicate.
 Span does not reject a placement because of its document class, or because of a
@@ -675,27 +633,26 @@ layer-and-scope combination; a conformance check may report such a case to the
 owner as advice. Governing-edge validity remains under FD-67.
 
 For any returned Functional Pyramid selection, first resolve the complete
-placement closure under FD-68. Let `declared_layers` be the ordered unique set
-of layers present in that complete closure, using FD-72's fixed presentation
+authority set under FD-68. Let `declared_layers` be the ordered unique set
+of layers present in that complete selection, using FD-72's fixed presentation
 order. Let `absent_layers` be the complement against
 `P0, P1, P2S, P2W, P3, P4`. For a multi-path semantic scope, both summaries are
-computed over the unioned closure after placement deduplication; they are
+computed over the unioned canonical document set; they are
 aggregate selection summaries, not a claim that every provenance path contains
 every declared layer. Per-path applicability remains represented by route
 provenance.
 
-An absent layer contributes no unresolved reason, support failure or health
-finding by itself. A malformed placement scope is classified by FD-84 before
+Absence of a non-foundational layer contributes no unresolved reason, support
+failure or health finding by itself. A malformed placement scope is classified by FD-84 before
 root-totality evaluation and is not coerced into a missing-root result.
 *(G1, G4, G7, G8, F11, F12, L13)*
 
 **FD-87 — Membership is resolution reachability, never applicability.**
-Adding a repository to an instance makes its stable declared identities
-resolvable from other members. It adds no placement or document to another
-repository's route unless a placement declared by that repository or an explicit
-governing relationship makes it applicable. Removing or losing a member
-preserves the external identity in affected routes as unresolved; it never
-silently drops the relationship. *(G1, G7, G8, F11, F12, L13)*
+Membership makes declared identities reachable. Applicability changes only
+through FD-63 coverage, not registration or derivation reachability. Removing
+or losing a member preserves required unavailable identities explicitly in
+affected routes; never silently drop a required relationship.
+*(G1, G7, G8, F11, F12, L13)*
 
 **FD-88 — Governing traversal is bidirectional over one declared graph.**
 Upward orientation follows directory or scope → placement → governing placement
@@ -712,22 +669,21 @@ L16)*
 repository-supplied input.**
 Decode the complete member set under lifecycle §7.1 through the sole governed
 initialization ingress. Rows are unique per declaring repository and canonical
-document identity (FD-66). The declaring repository is the file's selected member;
-the canonical document owner may be another selected member. Shared documents
-may have one placement per declaring repository, with one consistent authority
-kind/status for their canonical document identity. A document whose statements
-span several layers or scopes within one declaring repository is split or
-extracted by its owner before classification. Reject unknown, ambiguous,
-incomplete, conflicting or unreadable inputs; never infer missing semantic or
-authority decisions. Resolve each governing reference against exactly one
-declaring-repository/document pair across the complete selected member set.
-Every selected member must satisfy FD-66/FD-86, including a member with no place
-rows. The single JSON ingress must express existing shared placements; a raw
-declaration or manual activation path is not an alternative initializer.
+document identity. One place row declares one authoritative layer/kind/status
+and all its disjoint coverage entries, each with its own governing documents.
+Shared documents retain the same canonical layer/kind/status across members.
+Only genuinely mixed authority layers/ownership require owner split or
+extraction; disjoint implementation coverage does not. The declaring owner
+can supply no place rows when FD-86 inherited coverage suffices. Reject
+unknown, ambiguous, incomplete, conflicting or unreadable inputs; never infer
+authority decisions. Resolve each branch's qualified governing-document
+reference to all intersecting parent-placement witnesses; FD-67 requires
+their union to cover the branch. No second initializer.
 
-Derive repository-kind and area-kind sources, document membership, one
-placement per document, governing coordinates, ordering, one whole-document
-authority binding per distinct placed canonical document and exact navigation/member-intent references.
+Derive source membership, one placement per coverage entry, governing
+coordinates, ordering, one whole-document authority binding per distinct
+placed canonical document and exact navigation/member-intent references.
+Derive the required root source even for a member with no local root placement.
 For a newly derived binding use the document's repository and locator, no
 section/span, the supplied kind/status, empty applicability and no declared
 precedence. A unique existing whole-document binding that already satisfies
@@ -904,21 +860,17 @@ repositories and callers never enumerate dependent repository IDs. *(G3, F4,
 F12, L10, L14–L15)*
 
 **FD-90 — The governing projection uses the same effective semantic scope.**
-For ordinary semantic obtain, Functional Pyramid applicability is resolved from
-the exact effective semantic scope already selected for the Answer/Gap. A FILE or
-SYMBOL member maps to the directory containing its locator; a SERVICE or DOMAIN
-boundary member maps each declared path to that directory boundary unless the
-existing canonical semantic-containment owner classifies it as an exact file or
-symbol locator, in which case its containing directory is used; a
-repository-wide selection uses every placement. For a directory selector it is
-resolved from that exact directory as a point in the repository tree.
-Descendant-only placements do not apply to their parent directory. Question
-text, embeddings, similarity, document genre and source prominence never expand
-either selection. The view returns every declared document placement applicable
-through the selected scopes. *(G4, G6, G7, F9, F11, L12, L16)*
+For ordinary semantic obtain use exactly the effective semantic scope selected
+for Answer/Gap. A FILE or SYMBOL portion maps to the containing-directory
+point of its locator. A SERVICE or DOMAIN directory boundary maps to its
+declared subtree; a member classified by the existing containment owner as an
+exact file/symbol maps to its containing-directory point. A repository-wide
+scope is the repository's subtree. Directory selector remains a point.
+FD-62/63/69 own resolution of these extents; question text, similarity and
+document prominence never expand them. *(G4, G6, G7, F9, F11, L12, L16)*
 
 **FD-91 — Participation, health, route and support state remain independent.**
-An ACTIVE pyramid can return only the declared ancestor layers for a directory
+An ACTIVE pyramid can have absent non-foundational layers at a directory
 while its live health remains VALID. An ACTIVE pyramid with DEGRADED health can
 still return RESOLVED routes for unaffected scopes. A structurally RESOLVED route
 can still yield non-current normative support because an applicable authority is
@@ -1195,9 +1147,12 @@ Expected operational failures are classified at their typed owner and projected
 into the public vocabulary fixed by lifecycle §4. Raw exception messages,
 tracebacks, filesystem/store details, runtime carrier/module names, internal
 keys/digests/origins and administrative state never cross the agent boundary.
-Unexpected defects remain defects: transport containment may return a stable
-generic tool failure while retaining diagnostics internally, but it never turns
-the defect into a semantic Gap or an actionable Rejected result. *(A8, L3, L7)*
+Unexpected defects remain defects: before known durable commitment, transport
+containment may return a stable generic tool failure while retaining internal
+diagnostics. After known commitment the accepted-detail handoff is governed by
+FD-57/P2 §4.2; it reports acceptance, not defect classification or semantic
+success. Neither case converts the defect to a semantic Gap, operational
+Unavailable or actionable Rejected result. *(A8, L3, L7)*
 
 Context-issuance conflicts propagate as typed rejection; expected store/provider
 access failures propagate as Unavailable. A catch-all conversion to Gap is
@@ -1590,8 +1545,10 @@ one required unit and safe envelope, refuse with supported narrower selection
 or other real recovery; never suggest raising a hard gate. Refuse a new write before mutation unless its minimum AcceptedDetailUnavailable
 envelope (P2 §4.2) fits, using known receipt selector, proposed commit time
 and bounded delivery-recovery message. Exact final commit time must fit that
-representation. After commit, detail/cursor/encoding failure returns that
-envelope from accepted identity alone; never manufacture historical loss.
+representation. After known durable commit, any failure of required detail, cursor, fitting or
+encoding, including an unexpected defect, returns that envelope from accepted
+identity alone when transmission is possible. Retain unexpected diagnostics
+internally; never manufacture historical loss or return a false precommit failure.
 If response cannot be sent, identical retry recovers the receipt. For
 admission, refusal of new binding and blocked replay of existing binding are
 distinct per P2 §4.1/FD-2. No arbitrary new budget or change to traversal. *(A7, A8, G1, L4, L12)*
@@ -1738,15 +1695,14 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
    added members becoming ACTIVE and removed members becoming UNCONFIGURED);
    retained members preserve the pyramid identity with a new version, and a stale expected version is reported
    by candidate validation and rejected at write revalidation.
-5. **Root totality.** Activation is impossible without at least one placement
-   scope in its declaring member is `.`, whose layer is `P0` and whose governing
-   relationship is `ROOT`. That member-root pyramid ends the ancestor walk for
-   directories inside the member, so every directory returns one pyramid and
-   no directory returns an empty governing projection.
-6. **Fallback without per-directory declaration.** A directory with no pyramid
-   of its own returns the pyramid declared at its nearest ancestor, and only
-   that one. Creating that directory does not require a declaration, does not
-   change health and does not produce an uncovered or incomplete state.
+5. **Root totality.** Each independent participating working tree has complete
+   P0 effective coverage. A missing region is a qualified structural finding;
+   a nested member may inherit P0 without declaring its own. Excluding a
+   subtree from one P0 is valid only when total foundational coverage remains.
+6. **Inheritance without per-directory declaration.** A new or undeclared
+   directory receives every containing effective coverage branch, including
+   broader authority independent of explicit derivation edges. No directory
+   inventory or artificial local placement is required.
 7. **Degraded-health recovery.** Member/declaration/structural unavailability
    makes ACTIVE health DEGRADED; unaffected routes can still resolve; restoring
    current declaration and document availability returns health to VALID without a
@@ -1756,45 +1712,46 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
    semantic understanding.
 9. **Directory obtain.** `FunctionalPyramidDirectorySelector` accepts the
    repository root and every existing repository-relative directory without a
-   semantic surface declaration. It returns every placement whose declared scope
-   contains that directory.
+   semantic surface declaration. It returns exactly the canonical documents
+   whose effective coverage contains that point.
 10. **Same semantic scope.** The governing view is resolved from the exact
     semantic scope selected for Answer/Gap; natural-language question text,
     embeddings, filename similarity and document genre never expand governing
     applicability.
 11. **Additive composition.** One directory matching a repository-wide placement,
-    a project placement and a local placement returns all of them and the union
-    of their governing documents; no most-specific-wins behavior occurs.
+    a project placement and a local placement returns all of them, including
+    independent broad authority not referenced by the local document. A governing
+    edge alone cannot introduce an out-of-coverage document.
 12. **Sibling and descendant exclusion.** Directory lookup excludes
     sibling-only and descendant-only placements while retaining every containing
     ancestor scope and the repository root.
-13. **Disconnected scope and unique placement.** Distinct documents placed at
-    unrelated scopes apply only to their declared scope and its descendants.
-    Repeating a canonical document in multiple scopes/layers of one declaring
-    repository is invalid under FD-66.
-14. **Multi-path and broad semantic scope.** Resolution unions placements across
-    path-derived directories while preserving per-path provenance internally. The view's
-    `declared_layers` is the ordered union of layers in that complete route
-    closure and `absent_layers` is its fixed-layer complement; neither summary
-    is interpreted as per-path completeness. A repository-wide semantic
-    selection returns every placement rather than an invented file list. This
-    case is distinct from the exact directory selector in cases 9, 11 and 12.
-15. **Membership is not applicability.** Adding another repository to the
-    pyramid changes no route unless a placement declared by the queried
-    repository or an explicit governing relationship makes that member relevant.
-16. **Cross-repository authority.** With the referenced member available, a local
-    directory resolves external governing documents by canonical reference. With that member
-    unavailable, the same relationship is `REPOSITORY_UNAVAILABLE`, not
-    `UNKNOWN_DOCUMENT` and not silently discarded. Applicability scope remains
-    local to the declaring repository.
+13. **Disjoint and overlapping domain coverage.** One canonical document at one
+    layer governs multiple disjoint implementation subtrees without content
+    copies. A document-specific exclusion removes only its own branch; an
+    unrelated sibling or excluded subtree does not receive that document.
+    Distinct documents may overlap. Repeated placement, conflicting layer or
+    overlapping effective branches of the same document are invalid.
+14. **Multi-path and broad semantic scope.** Resolve the exact selected extents
+    and return each canonical document once with relevant coverage witnesses.
+    Retain per-portion provenance; aggregate layer summary is not per-path
+    completeness. Directory-point selection excludes descendant-only authority;
+    a subtree semantic selection includes coverage intersecting its extent.
+15. **Membership is not applicability.** Adding another repository changes no
+    route merely by registration or membership; explicit applicable coverage
+    determines the change.
+16. **Cross-repository authority.** A document in another member governs only
+    explicitly applicable coverage. Parent/member aliases yield identical
+    authority sets. Missing or unavailable required member/document coordinates
+    are explicit. Each named governing document's parent-placement witnesses
+    jointly cover the governed branch; a gap or unrelated-root edge is invalid.
 17. **Document and placement defects.** Unknown documents, duplicate placements,
     document cycles, invalid governing edges, invalid placement scopes and
     missing required parents are explicit unresolved states. A placement entry
     whose non-scope coordinates are structurally recoverable but whose scope
     fails canonical normalization appears exactly once in candidate
     `graph_findings` as `INVALID_PLACEMENT_SCOPE`, never as a validation
-    finding. A same-repository governing edge whose scope is narrower than the
-    governed placement's scope is `INVALID_GOVERNING_EDGE`. An unresolved parent
+    finding. A governing document whose referenced parent placements fail to cover the
+    governed branch is `INVALID_GOVERNING_EDGE`. An unresolved parent
     is never accepted as a valid derivation edge. The acceptance surface proves
     FD-67's permitted contract-sublayer derivation and rejects its reverse and
     same-sublayer prohibited cases as `INVALID_GOVERNING_EDGE`.
@@ -2045,19 +2002,18 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
     options before operational effects; failure, readiness and recovery
     messages contain public actionable coordinates and no private diagnostics.
     FD-27/88B continue to govern every MCP result, including prose fields.
-76. **One pyramid across nested members.** A directory inside a nested member
-    returns exactly one pyramid: its own if declared there, otherwise the
-    nearest declared ancestor, up to the working-tree root. No parent placement
-    is added to a directory's own pyramid. One member and two nested members
-    follow the same rule; the count of registered members changes declaration
-    ownership, not which single pyramid is returned. The selected pyramid and
-    its ancestor walk drive route identity, support and reconsideration.
-77. **Breadth by layer.** A directory route presents P0 first principles before
-    progressively narrower layers, ending at the placements that apply only to
-    that directory. Layer breadth is owner classification meaning; Span does
-    not reject a placement on that basis, and a conformance check reports a
-    suspicious case to the owner as advice. Governing-edge validity remains
-    under FD-67.
+76. **One effective hierarchy across nested members.** Mono and nested layouts
+    with equivalent declared coverage resolve the same complete canonical
+    authority set. The nested member may inherit first principles, and
+    disjoint domains may cross physical locations. The same applicable set,
+    relevant findings and witnesses drive route identity, normative support
+    and reconsideration. Adding/removing broad authority without incoming
+    edges requalifies affected routes; unrelated coverage changes do not.
+77. **Breadth by layer.** The hierarchy is presented from first principles to
+    domain-specific design; no filesystem-depth or document-count predicate
+    determines semantic layer. Owner classification review is distinct from
+    mechanically validated coverage, derivation and foundational totality.
+
 ### Public lifecycle boundary acceptance amendment (API-01–23)
 
 These extend the named existing FA cases; verification remains OPEN until

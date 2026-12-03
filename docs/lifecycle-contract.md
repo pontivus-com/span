@@ -41,12 +41,12 @@ derivation; this layer references rather than restates Layers 0–1.
 | **Gap** | The absence of usable understanding, with its cause and the means to resolve it. |
 | **Challenge** | An explicit dispute against a conclusion revision. |
 | **Verification** | An independent run recorded against the observations or evidence actually tested. |
-| **Functional Pyramid placement** | One canonical repository-qualified document reference declared at one pyramid layer, for one explicit directory scope in the declaring repository, with its declared governing placements. The document remains at its canonical source. |
+| **Functional Pyramid placement** | A canonical document reference at its authoritative layer, with a declaring repository, an explicit directory coverage branch and its governing placements (F11). |
 | **Functional Pyramid** | The declared relationships from repository directories through applicable document placements to their governing document branches. |
 | **Functional Pyramid instance** | One explicit, versioned set of registered repositories whose repository-owned declarations may resolve together. Membership makes cross-repository references reachable. Applicability follows from declarations. |
 | **Functional Pyramid participation state** | Durable repository participation is exactly `UNCONFIGURED`, `EXCLUDED`, or `ACTIVE`. Only an accepted Functional Pyramid `record` changes it. |
 | **Functional Pyramid health** | Live qualification of an ACTIVE pyramid: `VALID` or `DEGRADED`, computed from present declarations/member availability and never persisted by a hidden read-time transition. |
-| **Functional Pyramid totality** | Every directory in the working repository tree resolves to exactly one pyramid: its own if declared, otherwise the pyramid of its nearest declared ancestor, walking parents until one is found. A mandatory root-scoped P0 placement terminates that walk. Placements from other directories' pyramids are not added. A nested member is a directory scope in the working tree, not a second root. Span reports declared and absent layers; it never returns an uncovered-path outcome and never invents documentation. |
+| **Functional Pyramid totality** | Every directory in an ACTIVE working tree receives its complete applicable hierarchy or an explicit unresolved/unavailable result; foundational coverage is required (F11–F12). Absent layers do not manufacture documents. |
 | **Functional Pyramid view** | The governing projection for one directory or semantic scope: the applicable whole-document placements, the declared/absent layer summary and unresolved public findings. A truncated directory selection is continued through its `after` token; embedded orientation uses the enclosing result continuation. Governing edges, reverse dependencies, per-path provenance, internal findings and authority-binding payloads are internal resolution state, not part of this projection. |
 | **Route support** | Server-derived support binding a normative conclusion to the exact Functional Pyramid route that applied when the conclusion was established. |
 
@@ -188,25 +188,15 @@ member names its registered `repository_id` and its exact repository-owned
 declaration source requests. It declares no member functional boundary:
 participation is whole-repository.
 
-Each member names its exact repository-owned declaration source requests. A
-Version-3 declaration source carries its own `source_id`, kind (`repository` or
-`area`), one normalized repository-relative directory `scope` (`.` for the sole
-repository-kind source), its explicit whole-document membership set, and its
-placements. Each placement carries the same scope as its containing source, plus
-its canonical document reference, layer and governing placements. One canonical
-document has exactly one placement in its declaring repository; a second
-placement is a duplicate, not a second participation. Scope is explicit
-declaration input; Span never infers it from document location, file names or
-repository structure.
-
-Candidate validation is pure. It resolves only the submitted member/declaration
-sources and stable identities reached from them, validates the complete
-placement graph, and requires at least one repository-root-scoped P0 placement
-per member. It never enumerates the directory inventory to decide relevance,
-never activates, repairs or copies governing content, and never grades
-documentation completeness. The same candidate may be submitted later through
-`record`; recording revalidates present source state rather than trusting an
-earlier validation result.
+A Version-4 declaration source carries its own `source_id`, kind
+(`repository` or `area`), one normalized repository-relative directory
+`scope` (`.` for the sole repository-kind source), its explicit whole-document
+membership set, and its placements. Each declaration entry names a canonical
+document, layer, source scope, excluded descendant subtrees and governing
+placements. Several distinct coverage branches may reference one canonical
+document. Candidate validation is pure, validates the complete submitted graph
+and foundational coverage under FD-84/86, and never changes participation.
+A later `record` revalidates present state; validation is not acceptance.
 
 **Pure obtain.** Surface/reference obtain returns all conclusions on that
 surface that are both `CURRENT` and `CURATED`, grouped by recorded question,
@@ -471,12 +461,9 @@ not mislabeled as operational failure.
 semantic scope, all applicable whole-document placements, the declared/absent layer
 summary and the unresolved findings. It does not carry governing edges, reverse
 dependencies, per-path provenance or authority-binding payloads; those are
-internal resolution state. A canonical document can be shared by branches
-without duplicating a placement. A directory's result includes every placement
-whose declared scope contains that directory, whether the scope is the directory
-itself or an ancestor. A placement confined to another directory is included
-only if it is an applicable ancestor placement or an applicable document
-references it as governing.
+internal resolution state. Each applicable canonical document occurs once in the view with its matching
+coverage branches. Applicability follows F11 and FD-62–70, not governing-edge
+reachability.
 
 The nested carriers are exact:
 
@@ -487,13 +474,15 @@ The nested carriers are exact:
   to exactly one `AuthorityBinding` for the same repository and locator, whose
   `EvidenceRef.section_or_span` is absent.
 - `FunctionalDocumentPlacement` carries `declaring_repository_id: str`,
-  `document: FunctionalDocumentRef`, and `scope: str`. `scope` is the
-  normalized repository-relative directory in the declaring repository, with
-  `.` as the repository root. The placement identity is the declaring
-  repository, the canonical document reference, the layer and the scope. One
-  canonical document occupies exactly one layer and one scope in its declaring
-  repository; a repeated identity, a second layer or a second scope is a typed
-  duplicate finding, not a second participation.
+  `document: FunctionalDocumentRef`, and `scope: str`. The scope is normalized
+  relative to the declaring repository, with `.` permitted for the inclusion
+  root. These coordinates are the placement identity.
+- `FunctionalDocumentDeclaration` pairs a placement with
+  `excluded_subtrees: tuple[str, ...]` and
+  `governing_placements: tuple[FunctionalDocumentPlacement | ROOT, ...]`.
+  Exclusions are normalized descendant scopes in the same declaring repository;
+  they and the governing references are declaration facts, not additional
+  document identities.
 - `FunctionalDocumentRoute` is internal resolution state, not a public view
   field. It pairs one placement with its `authority`, `governing_placements` and
   `downstream_placements` for record-time authority support, directory
@@ -508,15 +497,21 @@ The nested carriers are exact:
   whole-file locators; directory paths use the same normalization with
   `.` permitted only for the basis root. It is an address, not a declaration
   or authority identity.
-- `FunctionalPyramidPlacementView` is the canonical public placement
-  projection: `declaring_repository_id: str`, `document_repository_id: str`,
-  `layer: FunctionalPyramidLayer`, `document: FunctionalPyramidPath`,
-  `scope: FunctionalPyramidPath`. The first two identify actual owners;
-  the two paths carry usable locations, not an additional copy of the
-  owner-relative placement. The internal `FunctionalDocumentPlacement`
-  remains the canonical declaration/graph identity and is not serialized
-  as this result. The public placement projection is shared by views and
-  findings, with no transport-specific shape.
+- `FunctionalPyramidPlacementView` carries
+  `document_repository_id: str`, `layer: FunctionalPyramidLayer`,
+  `document: FunctionalPyramidPath`, and
+  `coverage: tuple[FunctionalPyramidCoverageView, ...]`.
+  Each `FunctionalPyramidCoverageView` carries
+  `declaring_repository_id: str`, `scope: FunctionalPyramidPath` and
+  `excluded_subtrees: tuple[FunctionalPyramidPath, ...]`. The coverage tuple
+  is nonempty and contains only branches applicable to the selected extent.
+  It is part of the indivisible document entry; existing placement collection
+  paging and FD-57 refusal apply, not independent branch paging.
+  A finding attached to one placement uses this same document projection
+  with that branch alone when its coordinates are available; it does not
+  assert that the document is applicable or valid. Otherwise retain the
+  available finding coordinates without inventing a path. No owner-relative
+  duplicate paths or declaration graph are returned.
 - `FunctionalPyramidView` carries exactly one selection. For directory lookup,
   `resolved_repository_id: str` identifies the owner and
   `directory: FunctionalPyramidPath` identifies the selected directory in
@@ -528,27 +523,16 @@ The nested carriers are exact:
   `absent_layers` retain their meanings. Canonical semantic scope and retained
   identities are not re-keyed by presentation.
 
-An unresolved finding identifies a repository plus the applicable placement or
-whole-document coordinates. A structural finding without a placement still makes
-an affected route `UNRESOLVED`: it is relevant when its declaring-repository
-source scope contains a selected directory or semantic-scope portion, or when
-the selected governing closure contains a placement in that repository under the
-affected source scope. A route whose applicability is unrelated to the finding
-remains `RESOLVED` even while global ACTIVE health is `DEGRADED`. Rule
-identifiers and rule anchors are not part of any declaration, route, finding,
-provenance or support carrier.
+An unresolved finding identifies a repository plus available placement or
+whole-document coordinates. FD-68 determines its relevance to the selected
+extent. An unaffected route may remain RESOLVED while ACTIVE health is DEGRADED.
+No rule identifiers, anchors or downstream traversal are public.
 
-Reverse-dependency resolution is internal to change/effect analysis; a
-directory or semantic-scope view never exposes downstream placements. No
-public reverse-impact selector is authorized. Every directory in an ACTIVE member resolves to
-the declared placements whose scope contains it. A directory without a narrower
-placement still resolves to its declared ancestor placements, including the
-mandatory repository-root P0 placement; there is no empty-governance or
-uncovered-path result. `RESOLVED` requires no structural unresolved relationship
-in the returned route. `UNRESOLVED` requires at least one typed unresolved
-relationship. Absent layers are reported, not treated as unresolved. The view
-carries canonical references; governing relationships remain internal resolution
-state. Substantive content remains in the canonical documents.
+A directory or semantic-scope view is complete only when its applicable
+authority and unresolved findings have been delivered under §4.1.
+`RESOLVED` requires no relevant unresolved structural relationship;
+`UNRESOLVED` carries explicit relevant findings. Absent layers alone do not
+make a route unresolved. Substantive authority remains at its canonical source.
 
 `FunctionalPyramidUnavailable` carries exactly non-empty
 `failure: str` and `recovery: str` when the declared graph could not be
@@ -833,21 +817,16 @@ therefore invalid for Functional Pyramid declaration validation.
 Activation/revision accepts only a candidate that would return
 `activation_ready=true` under the corresponding action-aware candidate
 selector: member identity/uniqueness, declaration sources, document placement
-identity, governing edges, repository bindings and the repository-root P0
-invariant must validate. A failed candidate changes no durable state. One
+identity, governing edges, repository bindings and foundational coverage
+under FD-86 must validate. A failed candidate changes no durable state. One
 repository may not be ACTIVE in another Functional Pyramid instance.
 
-Participation is whole-repository. There is no member coverage mode and no
-member functional boundary. A member may rely on ancestor-scoped placements for
-any directory; that is normal declaration practice, not an incomplete state.
-`activation_ready` requires at least one repository-root-scoped P0 placement
-whose governing relationship is `ROOT`, which makes directory resolution total.
-Span does not enumerate directories to establish relevance. Absent layers at a
-selected directory are reported by the view; they do not change activation
-readiness, route status or health. Documentation existence and quality remain
-the declaring owner's responsibility. Authority status/content currency is
-evaluated by authority support and is not folded into graph topology.
-Recording retains references/identities/relationships and source identities, not
+Participation is whole-repository; there is no member coverage mode or member
+functional boundary. `activation_ready` requires foundational totality under
+FD-86, not a local P0 declaration per nested member. Absent layers other than
+missing required foundational coverage do not change readiness or health.
+Authority content/status currency is evaluated separately by authority support.
+Recording retains source identities, references and declaration facts, not
 canonical document content.
 
 The accepted result is `FunctionalPyramidRecorded`, carrying the receipt,
@@ -1120,7 +1099,9 @@ requires nothing the agent does not already hold.
 **The agent receives** exactly one of `UnderstandingRecorded`,
 `VerificationRecorded`, `SurfaceDeclared`, `FunctionalPyramidRecorded`,
 `AcceptedDetailUnavailable`, `Rejected` or `Unavailable`. Accepted outcomes remain accepted when live
-qualification or further delivery is unavailable. Rejection names the exact
+qualification or further delivery fails, including an unexpected defect after
+known durable commitment. The minimum accepted-detail handoff below carries
+that fact; internal diagnostics are not returned. Rejection names the exact
 offending identity, typed cause, current version/boundary version when
 applicable and public corrective action, never raw diagnostic text.
 
@@ -1461,7 +1442,7 @@ bookkeeping, which is the specific failure this layer exists to prevent.
 | **L10** | `reconsider` returns every containing surface for a changed path, reports direct and premise-dependent support loss separately, and supplies the bounded re-establishment context F4 requires. | F4, F9 |
 | **L11** | A surface's supported and curated current conclusions are readable as that surface's shared documentation; captured-only revisions remain retained pending knowledge, not a second document artifact. | G2, G6, F2, F3, F13 |
 | **L12** | For an ACTIVE repository, directory lookup and current surface obtain through `ask` return the applicable Functional Pyramid document branches or explicit operational unavailability. Normative understanding automatically depends on the route for its semantic scope and its applicable authorities. A semantically valid normative record whose derived governance support is non-current may be retained but is qualified non-current and never served as CURRENT Answer content. No separate authority operation exists. | G1, G3, G7, F2, F6, F7, F11 |
-| **L13** | Functional Pyramid participation is explicit and versioned: registration alone means UNCONFIGURED; EXCLUDED is an explicit decision; ACTIVE belongs to exactly one Functional Pyramid instance at a time and covers the whole working repository. Each member declares canonical document placements with explicit directory scopes relative to its own root; a directory resolves to one declared pyramid at its own scope or the nearest declared ancestor, and a mandatory root-scoped P0 placement ends that walk. ACTIVE health is computed as VALID or DEGRADED from present graph/member state and is not a durable participation transition. Membership never implies applicability. | G1, G4, G7, G8, F11, F12 |
+| **L13** | Functional Pyramid participation is explicit and versioned: registration alone means UNCONFIGURED; EXCLUDED is an explicit decision; ACTIVE belongs to exactly one instance at a time and covers the whole participating repository. Candidate readiness requires complete declared foundational coverage (FD-86). ACTIVE health is computed from present graph/member state and does not change durable participation. | G1, G4, G7, G8, F11, F12 |
 | **L14** | Functional Pyramid candidate validation is pure and action-aware: activation validates a proposed member set; revision additionally validates target pyramid/version and removals. Activation/revision/deactivation/exclusion are atomic installation-scoped receipted `record` writes that revalidate repository-owned declarations, never use a member repository as an artificial receipt owner, and never copy canonical document content. Accepted activation/revision/deactivation writes also return the semantic dependent effects caused by their participation/route change through the same affected-conclusion projection used by `reconsider`. | G3, G6, G8, A2, A3, F1, F4, F7, F12 |
 | **L15** | Governance change analysis crosses repository boundaries within the affected Functional Pyramid instance and returns every directly or indirectly affected retained conclusion without requiring the caller to predict dependent repositories. Every repository with actionable affected conclusions receives its own existing repository-bound re-establishment context; no cross-repository context carrier is invented. | G3, F4, F11, F12 |
 | **L16** | Governed software work uses the same effective semantic scope for retained understanding and Functional Pyramid orientation; completion of work that makes a normative claim, including a conformance judgment, requires all affected governance/support dispositions to be current or an explicit named blocker. | G1, G3, G7, F2, F4, F11 |
@@ -1488,14 +1469,16 @@ it adds neither a public MCP operation nor a participation writer.
 **Governed initialization contract.** The repository supplies one valid
 Functional Pyramid classification document per explicitly selected participating
 repository and requests governed initialization. The complete selected member
-set is explicit. The document is the Version-1 flat classification contract:
-`repository_id`, `document_ref`, `disposition` and, for a `place` row, `layer`,
-`scope`, `governing_documents`, `authority_kind`, `authority_status`; an
-`exclude` row carries `exclusion_reason` and no placement/authority fields.
-`ROOT` is the sole governing terminal for P0; other rows name qualified placed
-document identities. No derived declaration, binding, bootstrap, candidate
-payload, generated-file commit or separate activation command is required from
-the repository user. The document is not an additional MCP selector.
+set is explicit. The document is the Version-2 classification contract:
+`declaring_repository_id`, `repository_id`, `document_ref`, `disposition`
+and, for a `place` row, `layer`, `coverage`, `authority_kind`,
+`authority_status`. Each coverage entry has `scope`, `excluded_subtrees`
+and `governing_documents`. An `exclude` row carries `exclusion_reason`
+and no placement/authority fields. The exact JSON grammar is TD §17.2.
+`ROOT` is the sole P0 governing terminal; other entries name qualified
+canonical governing documents. The repository user supplies only this
+classification and explicit member intent, not derived declarations,
+bindings, bootstrap or an additional MCP selector.
 
 Span owns the complete mechanical journey, including installation, derivation,
 provisioning, participation establishment and verification. Ordinary installation
@@ -1534,7 +1517,7 @@ outside initialization remain subject to ordinary changed-scope reconsideration.
 
 A failed validation never changes participation. Post-write VERIFY is exact
 state/health verification, not sampling: candidate validation already owns graph
-correctness and the repository-root P0 invariant, so no undefined "representative
+correctness and foundational totality, so no undefined "representative
 route" set is part of the completion contract. Successful participation recording is also not by
 itself initialization completion: ACTIVATE/REVISE/DEACTIVATE may return
 actionable semantic dependent effects under F4/L14, and those returned effects
@@ -1570,20 +1553,17 @@ membership/declaration graph. ACTIVE health is evaluated from current state:
 - `DEGRADED` — an active member/declaration/relationship required for some
   graph evaluation is unavailable or structurally invalid.
 
-A Version-2 candidate declaration is rejected with public reason
-`DECLARATION_INVALID` (internal `INVALID_DECLARATION_SOURCE`). An ACTIVE source
-that still names a Version-2 declaration remains durably ACTIVE and is
-structurally `DEGRADED`, with public reason `DECLARATION_INVALID` (internal
-`INVALID_DECLARATION`), until an accepted Version-3 revision. FD-88B owns the
-projection; there is no Version-2 declaration decoder, translation path or
-hidden participation write.
+A pre-Version-4 candidate declaration is rejected with public reason
+`DECLARATION_INVALID` (internal `INVALID_DECLARATION_SOURCE`). An ACTIVE
+member naming an unsupported declaration remains durably ACTIVE and structurally
+DEGRADED until accepted current-format revision. FD-88B owns projection; no
+runtime declaration translation or hidden participation write.
 
 Health may change from VALID to DEGRADED and back as current source/member state
 changes without any participation-state write. Per-scope
 `RESOLVED | UNRESOLVED` remains separate again: an ACTIVE/DEGRADED pyramid may
-still resolve unaffected routes. A directory without a narrower placement
-resolves to its declared ancestor placements; an absent layer is reported by the
-view and is not an uncovered or empty-governance result. A structural defect may
+still resolve unaffected routes. A directory without local declarations resolves through its applicable coverage;
+an absent layer is reported by the view and does not itself make a route unresolved. A structural defect may
 leave a returned route `UNRESOLVED`, but a participating directory never
 receives an absence of governance.
 

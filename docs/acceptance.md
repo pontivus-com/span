@@ -17,7 +17,10 @@ The governing functional acceptance authority is
 The live requirement-to-test mapping is the
 [functional-acceptance matrix](functional-acceptance.md), and the
 [Invariant audit matrix](invariants.md) records architectural enforcement.
-Neither matrix is a release receipt.
+Neither matrix is a release receipt. The December 3 domain-coverage and field
+lifecycle amendments reopen PY-01 and amend existing PY/PUB tasks; prior
+nearest-group and scalar-scope runs are historical, not acceptance of the
+amended design. Implementation and exact-head verification remain OPEN.
 
 ### Working-tree HEAD repair (2026-11-30)
 
@@ -551,8 +554,10 @@ later candidate head from those gates.
 | Repository lifecycle schema (active candidate target) | **16** |
 | Installation Functional Pyramid schema (active candidate target) | **2** |
 
-The historical Version-2 verification above used schema 15/1. The active
-candidate uses Version-3 declarations and the schema-16/2 offline cutover.
+The historical Version-2 verification above used schema 15/1. The
+previous candidate used Version-3 declarations and schema 16/2. The amended
+unreleased target uses Version-4 declarations, Version-2 classification and
+TD §14's explicit schema-16/2 format transition.
 The public MCP surface remains exactly ask, record and reconsider.
 The active transition and public delivery acceptance remain open.
 

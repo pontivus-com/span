@@ -7,8 +7,8 @@
 This matrix is the executable traceability surface for
 [Functional Design §15](functional-design.md#15-version-1-beta-functional-acceptance).
 It does not redefine the acceptance cases. Each row names live boundary tests
-that support the corresponding behavior. The test suite validates that FA-01
-through FA-66 are present exactly once and that every named test still exists.
+that support the corresponding behavior. The test suite validates required FA identities and that every named test
+still exists; the amended cases 76–77 require live mappings at PY-04.
 
 FA-28 was strengthened during the reopened Beta-3 T14 lifecycle-hook review.
 The branch now carries the hook-specific executable evidence for composed
@@ -29,12 +29,16 @@ cross-repository document authority, explicit-scope selection and structural
 health. The former member-scope/coverage/context acceptance rows are retired
 rather than translated into compatibility behavior.
 
-**Version-3 source amendment (2026-11-26).** The same FA cases additionally
-prove the Version-3 source model: one repository-kind source at root scope, area
-and shared-ancestor sources, explicit membership consistency, placement-scope
-equality, typed duplicate detection before deduplication, Version-2 candidate
-rejection and ACTIVE degradation, and placement-less finding relevance to the
-affected route only.
+**Version-3 source amendment (2026-11-26; historical).** Existing mappings
+retain earlier source-model evidence. The December 3 domain-coverage amendment
+changes FD-62–75/86/88A and cases 5–17/76–77. PY-01–04 and PUB-03/04/06/07A/09
+own new exact independent expected-set, exclusions, inherited totality,
+canonical document deduplication, qualified findings, route/support/effect and
+format-transition tests. Prior nearest-wins and multi-scope rejection checks
+are defective expectations, not valid acceptance. Correct their assertions at
+the existing test owners; keep real duplicate, overlap, layer and source
+integrity negatives. All amended acceptance is OPEN; existing test names
+are traceability, not proof of the new model.
 
 **End-to-end initialization amendment.** FD-88A–C and functional acceptance
 cases 67–72 specify the single document-driven governed installation, strict
@@ -112,11 +116,11 @@ and non-waivable release gates follow the active plan §4.
 | FA-10 | Same semantic scope | `test_exact_question_selector_does_not_paraphrase_match`; `test_declared_symbol_boundary_is_exact_functional_pyramid_scope`; `test_document_locator_never_infers_applicability` |
 | FA-11 | Additive composition | `test_root_totality_and_additive_ancestor_composition`; `test_directory_without_own_placement_inherits_all_ancestors` |
 | FA-12 | Sibling and descendant exclusion | `test_descendant_placement_does_not_apply_to_ancestor`; `test_root_totality_and_additive_ancestor_composition` |
-| FA-13 | Disconnected scope and unique placement | `test_disconnected_placements_apply_only_at_their_declared_scopes`; duplicate placement evidence in FA-17 |
+| FA-13 | Disjoint and overlapping domain coverage (amended evidence OPEN) | `test_disconnected_placements_apply_only_at_their_declared_scopes`; duplicate placement evidence in FA-17 |
 | FA-14 | Multi-path and broad semantic scope | `test_multi_path_summary_is_union_not_intersection_or_last_path`; `test_repository_wide_semantic_scope_selects_all_placements` |
 | FA-15 | Membership is not applicability | `test_unrelated_member_does_not_change_route_identity`; `test_route_identity_tracks_applicability_not_pyramid_version` |
 | FA-16 | Cross-repository authority | `test_installed_cross_repository_governance_journey` |
-| FA-17 | Document and placement defects | `test_invalid_scope_is_graph_finding_not_source_failure`; `test_narrower_governing_scope_is_invalid`; `test_reverse_p2s_to_p2w_governing_edge_is_invalid`; `test_same_contract_sublayer_governing_edges_are_invalid`; `test_missing_root_is_structural_health_finding`; `test_mismatch_missing_and_unlisted_coexist`; `test_duplicate_membership_within_one_source`; `test_duplicate_membership_across_sources`; `test_duplicate_layer_and_scope`; `test_repeated_placement_identity_is_duplicate_whether_identical`; `test_duplicate_source_identity_and_scope_are_invalid`; `test_multiple_repository_kind_sources_are_invalid`; `test_repository_kind_source_must_be_root_and_area_must_not` |
+| FA-17 | Document and placement defects | `test_invalid_scope_is_graph_finding_not_source_failure`; `test_narrower_governing_scope_is_invalid`; `test_reverse_p2s_to_p2w_governing_edge_is_invalid`; `test_same_contract_sublayer_governing_edges_are_invalid`; `test_missing_root_is_structural_health_finding`; `test_mismatch_missing_and_unlisted_coexist`; `test_duplicate_membership_within_one_source`; `test_duplicate_membership_across_sources`; `test_duplicate_layer_and_scope` (both require corrected multi-coverage expectations under PY-04); `test_repeated_placement_identity_is_duplicate_whether_identical`; `test_duplicate_source_identity_and_scope_are_invalid`; `test_multiple_repository_kind_sources_are_invalid`; `test_repository_kind_source_must_be_root_and_area_must_not` |
 | FA-18 | Route versus authority currency | `test_authority_currency_does_not_change_route_identity_or_health`; `test_authority_support_status_and_presence` |
 | FA-19 | Normative create | `test_normative_create_derives_route_and_all_applicable_authorities`; `test_unresolved_governance_is_retained_but_qualified_unverifiable`; `test_mixed_answer_excludes_noncurrent_normative_conclusion` |
 | FA-20 | Descriptive create | `test_descriptive_recording_does_not_gain_route_support` |
@@ -175,5 +179,8 @@ and non-waivable release gates follow the active plan §4.
 | FA-73 | Installed runtime identity (FD-88A) | `test_checkout_sync_rejects_missing_or_stale_build_identity`; `test_sync_check_fails_on_drift_and_missing_tree`; `test_distribution_sync_requires_same_build_at_same_version`; `test_installed_document_only_governed_initialization`; full acceptance OPEN |
 | FA-74 | Current complete native host reachability (FD-49/52/53/58) | `tests/plugin/test_span_hooks_notice.mjs`; authenticated native delivery evidence OPEN |
 | FA-75 | Early invocation compatibility and user-oriented administrative outputs (FD-27/88A/88B) | `test_classification_conflicts_before_installation_state_access`; `test_verifier_does_not_expose_failed_process_diagnostics`; `test_recovery_conflicts_before_mutating_independent_or_unowned_state`; `test_changing_membership_observation_is_unavailable`; `test_functional_pyramid_probe_validates_bootstrap_and_declarations`; `test_authority_files_require_canonical_discriminators`; `test_authority_provider_failure_keeps_public_locator_not_diagnostics`; `test_incompatible_operations_refuse_before_ownership`; `test_unverified_cache_shapes_are_never_removed`; `test_unreadable_legacy_process_evidence_is_a_conflict`; full output audit OPEN |
+| FA-76 | One effective hierarchy across nested members; complete scope/support/effects parity (amended evidence OPEN) | `test_root_totality_and_additive_ancestor_composition`; `test_installed_cross_repository_governance_journey`; `test_governance_only_change_crosses_physical_repository_boundary`; additional independent coverage evidence under PY-04/05 |
+| FA-77 | Layer breadth by canonical authority, not filesystem depth or counts (amended evidence OPEN) | `test_narrower_governing_scope_is_invalid`; `test_normative_create_derives_route_and_all_applicable_authorities`; `test_strict_classification_document`; owner rubric and conformance under PY-R1–03 |
+
 The matrix names enforcement boundaries; the CI execution receipt remains the
 evidence that those tests passed for a particular candidate.

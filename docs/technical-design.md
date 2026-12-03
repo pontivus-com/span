@@ -614,8 +614,8 @@ those immutable facts. Do not derive affected refs from full snapshot or live
 challenge state. LifecycleService.qualify_understanding projects these refs,
 maturity as of accepted version and live qualification via shared evaluator;
 no surface_status traversal. Support/store operational error classification
-remains owned by LifecycleStorePort; catch declared operational errors and
-provider OSError, not arbitrary ValueError. Exact receipt audit uses a closed
+remains owned by LifecycleStorePort. Catch declared operational errors at
+that owner; do not reinterpret arbitrary programming errors as operational. Exact receipt audit uses a closed
 accepted-effect branch in RetrievedReceipt, not raw RecordReceipt. Private digests/context internals stay with replay. Schema-16 RecordReceipt
 uses RecordingKey as canonical owner, original_addressing_repository_id,
 original content_digest, committed_at, replay_expires_at, optional canonical
@@ -635,9 +635,17 @@ Use the reverse dependency index to compose FD-37 effects against the accepted
 transition. Store immutable acceptance facts in the receipt, and expose the
 affected references through the canonical recorded result. Live support and
 surface status remain freshly qualified, not cached truth inside that receipt.
-The result representation must preserve known committed acceptance even if
-post-commit qualification is unavailable. This is a schema/probe obligation in
-§9 and §15; a generic rejection cannot represent it.
+The committed-identity owner handles detail composition, fitting and encoding
+under FD-57, including unexpected exceptions after durable acceptance. Reuse
+`accepted_detail_unavailable(receipt)` from immutable accepted facts; retain
+unexpected diagnostics internally. Unify the existing ordinary addressed
+`InstallationRuntime._deliver_committed` and Functional Pyramid
+`_committed_record`/`_replay_record` delivery policy, including challenge,
+verification and surface acceptance. A committed identity is carried through
+encoding independently of detail. The writer and precommit error classification
+remain unchanged; the semantic core does not swallow programming defects.
+A transmission failure uses the existing identical-request receipt recovery.
+No second receipt or transport inference of commitment.
 
 ## 13. Operational lifetime and bounded results
 
@@ -849,10 +857,11 @@ account. Retain the existing staged archive, mapping, verification,
 activation/rollback and runtime refusal mechanisms. Verify historical
 preservation against representative supported source formats. A pushed
 schema-16/2 preview is not proof of compatibility with the completed contract.
-The target keeps the schema-16/2 numbers and distinguishes the PUB contract
-with the shared `meta.format_identity = beta5-pub-contract` marker, written
-only during new provisioning or supported offline staging and checked on open
-and attached transactions. Unidentified or incompatible previews are refused,
+The target keeps the schema-16/2 numbers and uses the shared
+`meta.format_identity = beta5-domain-coverage-v1` marker, written only during
+new provisioning or verified offline staging and checked on open and attached
+transactions. The prior `beta5-pub-contract-v1` schema-16/2 format is an
+explicit offline source, not a compatible runtime format. Unidentified or incompatible previews are refused,
 never silently relabeled,
 defaulted, reset, or converted at runtime. Actual preview/development and
 archived-store inspection, exact mapping for any incompatible existing
@@ -864,9 +873,10 @@ The owner has authorized proceeding with implementation and fixture-based
 verification without actual adopter-store evidence; this is not a release,
 custody, or destructive-maintenance authorization.
 
-**Active target (PUB remediation): repository schema 16, installation schema 2.**
+**Active target (PUB and PY remediation): repository schema 16, installation schema 2.**
 The explicit offline owner remains shell/store_transition.py, target
-SCHEMA_VERSION=16, SUPPORTED_SOURCE_SCHEMAS=7–15. Existing mappings for
+SCHEMA_VERSION=16. Support source schemas 7–15 and the verified prior
+schema-16/2 format identified above. Existing mappings for
 7–14 retain their documented preservation/classification and additionally
 produce schema-16 receipts; add store_transition_schema15.py for lossless
 15→16 mapping. No legacy decoder or migration on runtime open. Existing
@@ -899,8 +909,23 @@ shell/sqlite_store/functional_pyramid.py DDL and ports). Installation 2
 preserves every pyramid version/member/exclusion/receipt including raw
 digest and immutable dependent refs, migrates missing original cause facts
 as historical-detail unavailable (never DIRECT by default), adds §13 delivery tables and §17.1
-addressed-request binding table, initially empty. Do not change declaration
-Version 3 grammar. Stage and verify every affected registered repository
+addressed-request binding table, initially empty. The prior-format
+schema-16/2 directory read binding persists the scalar placement projection
+(`DirectoryReadBinding.placements`); it cannot decode as the grouped
+projection. On the staged copy only, validate the prior delivery binding
+classification, retire all prior-format pure-read selections and their
+cursor rows, and preserve accepted-write and completed-change bindings,
+positions and cursors. Retire pure reads because their old evaluation and
+positions cannot be guaranteed across the changed projection and route
+identity contract; an old pure-read continuation receives the existing
+invalid/stale result and the client repeats the original pure selection.
+Verify exact classification and retained identities before publication;
+refuse unknown or contradictory binding shapes rather than dropping them.
+Keep receipts, route dependency digests, outstanding effects, observations,
+curation and provenance intact. Keep old declarations explicitly degraded
+until owner-approved Version-2 classification is supplied and Version-4
+sources are generated and accepted through governed revision (§21).
+Stage and verify every affected registered repository
 and the installation DB before publication; acquire existing exclusive
 sqlite ownership for the full installation and affected stores, reject
 live runtime, reuse transition manifest and rollback protocol. Activate as
@@ -913,8 +938,10 @@ rollback of post-transition writes per existing transition contract.
 The existing schema-14→15 curation derivation (§25) is historical and is
 composed into the current offline target without intermediate runtime.
 
-Verification: all prior supported source versions plus 15/1; preserve row
-counts, identities, curation, support indexes, exact boundary history,
+Verification: all prior supported source versions plus 15/1 and the prior
+identified schema-16/2 format; reconcile retired pure-read selection/cursor
+counts separately and preserve all other applicable row counts, identities,
+curation, support indexes, exact boundary history,
 receipt digest/replay and accepted obligations; prove legacy missing
 detail stays explicitly unavailable, no fabricated historical effects.
 Failure injection at archive, stage, verify, activation and rollback
@@ -1030,7 +1057,7 @@ selector, route identity and `FunctionalRouteSupport`. Existing `EvidenceRequest
 their current owners and are reused.
 
 The public read projection uses the exact Layer-2 carriers
-`FunctionalPyramidPath`, `FunctionalPyramidPlacementView`,
+`FunctionalPyramidPath`, `FunctionalPyramidPlacementView`, `FunctionalPyramidCoverageView`,
 `FunctionalPyramidPublicFinding`, `FunctionalPyramidValidationFinding`,
 `FunctionalPyramidView` and `FunctionalPyramidUnavailable`; their field sets are not re-decided in the
 wire/shell layer. `FunctionalDocumentRoute` and `FunctionalRouteProvenance` are
@@ -1068,8 +1095,9 @@ deterministic and symbolic:
 - two scopes intersect iff either contains the other;
 - otherwise they are disjoint.
 
-There is no PATH, PREFIX, SYMBOL, REPOSITORY, glob, regex, negation, suffix
-match or free-form selector kind. The exact string `.` is the sole root
+There is no PATH, PREFIX, SYMBOL, REPOSITORY, glob, regex, suffix match or
+free-form selector kind. A declaration's finite excluded-subtree tuple is
+an explicit FD-66 coverage operation, not a selector language. The exact string `.` is the sole root
 sentinel and is valid. Every non-root value must already be canonical POSIX
 relative-directory form: non-empty, not absolute, no empty segment, no `.` or
 `..` segment, no trailing separator and no non-POSIX separator. Invalid input
@@ -1081,29 +1109,29 @@ declaring owner supplies it in the classification ledger; the accepted
 placement scope in the derived declaration source is the single runtime owner.
 Resolution never reads document metadata to discover applicability.
 
-The resolver composes each accepted placement scope with its declaring
-member's registered root into working-tree coordinates using the existing root
-mapping and public-path projection. It groups placements by that composed
-scope and selects the one group declared at the asked directory or the nearest
-declared ancestor, walking upward and stopping at the first group found (FD-62,
-FD-63). The declaring repository remains provenance, not a selection boundary,
-and a nested member root is a working-tree prefix, not a second root. No
-placement from another scope's group is added. Root totality is validated per
-declaring member as a repository-root-scoped P0; layer breadth is owner
-classification advice, not a Span validation predicate (FD-67, FD-86). No
-persisted format, second carrier or new public operation participates.
+Use the existing registered-root mapping and `public_pyramid_path` coordinate
+owner to compose inclusion roots and excluded subtrees. Extend the existing
+pure scope algebra in `src/span/core/functional_pyramid.py`, not the host or
+public projector. Compute intersection, difference and union-containment
+symbolically: the finite canonical prefix boundaries of all input subtrees
+partition the extent into root regions minus their immediate descendant
+boundary regions. Membership is constant in each region. Compare qualified
+roots first, use segment containment, and discard redundant boundaries for
+equal effective sets. Exact point selection uses direct membership.
+Do not enumerate filesystem directories, create a parallel coverage registry
+or materialize semantic scopes as file inventories. FD-62–70/86 own the
+selection and structural predicates.
 
-**Placement carriers.** A `FunctionalDocumentRef` is the canonical document
-identity: `{ "repository_id": str, "document_ref": str, "layer":
-FunctionalLayer }`. A `FunctionalDocumentPlacement` adds the declaring
-repository and the scope: `{ "declaring_repository_id": str, "document":
-FunctionalDocumentRef, "scope": str }`. Its identity is all four coordinates. A
-`FunctionalDocumentDeclaration` pairs one placement with its direct governing
-placements: `{ "placement": FunctionalDocumentPlacement,
-"governing_placements": [FunctionalDocumentPlacement | "ROOT", ...] }`. The same
-canonical document may participate in different declaring repositories, but
-within one declaring repository it has exactly one placement (one layer and one
-scope); it never creates a rule identity.
+**Placement carriers.** Keep `FunctionalDocumentIdentity` as repository plus
+canonical document locator. `FunctionalDocumentRef` adds its authoritative
+layer. `FunctionalDocumentPlacement` remains the stable declaring-repository,
+document and inclusion-scope key. Extend the existing
+`FunctionalDocumentDeclaration` with required
+`excluded_subtrees: tuple[str, ...]`; retain its typed
+`governing_placements` tuple. The declaration facts do not change the
+placement key. The classification row owns all coverage entries for one
+document; derived declarations represent those entries, not independent
+classification decisions. No new competing placement or document identity.
 
 Resolution performs one exact authority lookup by the document's repository and
 locator. Exactly one `AuthorityBinding` must match, its evidence repository and
@@ -1140,12 +1168,12 @@ source set; the public candidate/write carries explicit member intent. Absence
 of a bootstrap is not exclusion. Lower-level lifecycle operations retain their
 explicit input contract, not a second governed installation workflow.
 
-Each named declaration source uses the existing strict Version-3 grammar
-(FD-66); Version 2 above is the navigation bootstrap, not a declaration:
+Each named declaration source uses the strict Version-4 grammar (FD-66);
+Version 2 above is the navigation bootstrap, not a declaration:
 
 ```text
 {
-  "version": 3,
+  "version": 4,
   "source_id": str,
   "kind": "repository" | "area",
   "scope": "." | "relative/directory",
@@ -1160,6 +1188,7 @@ Each named declaration source uses the existing strict Version-3 grammar
         "layer": FunctionalLayer
       },
       "scope": "." | "relative/directory",
+      "excluded_subtrees": [str, ...],
       "governing_placements": [
         {
           "declaring_repository_id": str,
@@ -1172,19 +1201,14 @@ Each named declaration source uses the existing strict Version-3 grammar
 }
 ```
 
-The declaring repository of each placement is the member that owns the
-declaration source. A placement may reference a canonical document owned by any
-member of the instance. Its declared scope remains repository-relative owner
-input, but applicability is evaluated on the composed working-tree scope: a
-parent member's pyramid is the fallback for a nested directory that declares no
-pyramid of its own, not an addition to one that does. P0 placements have
-exactly `ROOT`; other layers use FD-67. Governing references
-use the fully qualified placement form even for local references, so there is
-no local shorthand or second grammar. A governing edge within one declaring
-repository is valid only when the governing placement's scope contains the
-governed placement's scope. Cross-repository governing edges are derivation
-only; their scopes are not compared unless both roots are structurally nested
-in the same working tree.
+The source-owning member supplies each placement's declaring repository.
+The document may be owned by another instance member. Compose each coverage
+entry's inclusion and exclusions in the existing root coordinate owner;
+FD-65–70 govern membership, P0 ROOT and grouped parent-witness validity.
+Governing references use the stable fully qualified placement key, including
+for local references. Exclusions remain declaration facts resolved through
+that key, not copied into each edge. The derived root source exists even
+when its membership and placements are empty.
 
 Duplicate non-identical placement identities or document relationships are
 structural findings. A reference whose repository is not an instance member is
@@ -1193,29 +1217,22 @@ structural findings. A reference whose repository is not an instance member is
 `UNKNOWN_DOCUMENT`. Declarations contain no rule IDs, rule anchors, section
 placements or copied canonical document content.
 
-Version-1 rule declarations and Version-2 document declarations proposed as
-Version-3 candidate input are rejected as `INVALID_DECLARATION_SOURCE` with
-detail identifying the unsupported declaration version. There is no grouping or
-compatibility adapter from rule owners or Version-2 placements to Version-3
-sources. Such an adapter would omit applicable documents that have no rule
-entry, translate a second placement model, or preserve the wrong identity model.
+Pre-Version-4 sources are rejected as `INVALID_DECLARATION_SOURCE` for
+candidate input; §21 owns the explicit replacement journey. No runtime
+compatibility declaration parser or graph translation.
 
-Strict declaration decoding is two-stage without introducing a second carrier.
-The Version-3 source-level decoder first establishes valid JSON, `version: 3`, a
-non-empty `source_id`, a known `kind`, a canonical source `scope`, the
-layer-independent document membership set, and structurally recoverable placement
-entries using local parsed values only. Unknown fields, an unknown version, an
-unknown kind, an empty source identity and a malformed source scope are source
-decoding failures. A source that cannot reach that point yields candidate
-`INVALID_DECLARATION_SOURCE`. For each recoverable entry, the canonical
-`FunctionalDirectoryScope` constructor then validates the raw placement scope.
-Failure emits `FunctionalPyramidFinding(reason=INVALID_PLACEMENT_SCOPE)` with the
-available repository/declaration coordinates and does not construct a
-`FunctionalDocumentPlacement`. Only successfully normalized entries become
-canonical placements. The shell does not own this classification.
+Strict declaration decoding remains two-stage without a second carrier.
+The source decoder establishes JSON, `version: 4`, source ID, kind,
+canonical source scope, membership and recoverable placement entries.
+Unknown fields/version/kind, empty source ID or invalid source scope are
+source decoding failures. For recoverable entries, validate inclusion and
+excluded subtree coordinates with the existing `FunctionalDirectoryScope`
+constructor and FD-66's pure branch predicate. A malformed branch emits
+`INVALID_PLACEMENT_SCOPE` at available coordinates without constructing
+an invalid declaration. Shell does not own classification.
 
 The `FunctionalPyramidDeclarationPort` reads only the exact bootstrap/declaration
-sources named by member intent across registered repositories. Version-3
+sources named by member intent across registered repositories. Version-4
 declaration sources are whole documents: each member
 `EvidenceRequest.ranges` must be empty. A non-empty ranges tuple is rejected as
 `INVALID_DECLARATION_SOURCE` before declaration parsing; the port never treats
@@ -1229,9 +1246,9 @@ scan, similarity search, file-name inference or model call participates.
 
 Source-set topology, membership consistency, placement-scope equality,
 placement-identity uniqueness, governing-edge legality, cycles and root totality
-are pure structural checks over decoded sources. The complete
-declaring-repository validator owns cross-source uniqueness; the source-local
-validator owns within-source membership and placement consistency. Installation
+are pure structural checks over decoded sources. The complete instance validator owns cross-source document/layer and effective
+coverage conflicts; the source-local validator owns membership and placement
+consistency. FD-65/66 distinguish legitimate disjoint placement reuse. Installation
 preflight consumes the decoder's structural findings and performs every pure
 structural check that does not require installed authority bindings; it does not
 implement a partial candidate validator.
@@ -1393,9 +1410,10 @@ to the existing `resolve_functional_pyramid_directory_route`. Keep canonical
 `FunctionalDocumentRef`/`FunctionalDocumentPlacement` and route identity
 owner-relative. At the existing public projection owner, derive the root basis
 and `FunctionalPyramidPath` values through one pure registered-root coordinate
-function (FD-62). The canonical `FunctionalPyramidPlacementView` carries only
-public owner identities, layer and usable paths; do not reuse declaration
-carriers with changed field meanings or add duplicate member-relative copies.
+function (FD-62). The canonical `FunctionalPyramidPlacementView` groups selected witnesses by
+canonical document identity and projects the P2 coverage tuple through the
+same coordinate function, including exclusions. Do not copy owner-relative
+paths or declaration carriers into the public result.
 Reuse the projection for findings, ordinary orientation and non-ACTIVE
 selection. Construct the public view before encoded-size fitting. Bind
 `_directory_page` to the original address, resolved selection and projected
@@ -1418,17 +1436,19 @@ The directory answer is exactly (complete page):
   "status": "RESOLVED",
   "placements": [
     {
-      "declaring_repository_id": "member",
       "document_repository_id": "member",
       "layer": "P0",
       "document": {
         "repository_id": "workspace",
         "path": "projects/member/AGENTS.md"
       },
-      "scope": {
-        "repository_id": "workspace",
-        "path": "projects/member"
-      }
+      "coverage": [
+        {
+          "declaring_repository_id": "member",
+          "scope": {"repository_id": "workspace", "path": "projects/member"},
+          "excluded_subtrees": []
+        }
+      ]
     }
   ],
   "declared_layers": ["P0"],
@@ -1469,7 +1489,7 @@ surface's directory; it never carries internal resolution carriers.
 
 Internal-only, never serialized:
 
-- the forward placement closure and its governing edges, used by `record` to
+- the selected coverage witnesses and applicable governing edges, used by `record` to
   derive authority-support dependencies;
 - the reverse index of dependent placements, used by `reconsider` and
   Functional Pyramid change propagation;
@@ -1496,11 +1516,12 @@ Refer to FD-88C and P2 §4.1 for guarantees, not a separate paging grammar.
 **Authority:** G7–G8, F11–F12, lifecycle §7.1, FD-66–FD-68, FD-86–FD-88A, FD-93.
 
 One classification file is supplied per participating repository. Its exact
-grammar is:
+Version-2 grammar is illustrated below; `coverage` is required and nonempty
+for each place row:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "rows": [
     {
       "declaring_repository_id": "repo-a",
@@ -1508,20 +1529,33 @@ grammar is:
       "document_ref": "docs/goals.md",
       "disposition": "place",
       "layer": "P0",
-      "scope": ".",
-      "governing_documents": ["ROOT"],
+      "coverage": [
+        {"scope": ".", "excluded_subtrees": [], "governing_documents": ["ROOT"]}
+      ],
       "authority_kind": "REPOSITORY_RULE",
       "authority_status": "ACCEPTED"
     },
     {
       "declaring_repository_id": "repo-a",
       "repository_id": "repo-a",
-      "document_ref": "docs/invariants.md",
+      "document_ref": "docs/billing-design.md",
       "disposition": "place",
-      "layer": "P1",
-      "scope": ".",
-      "governing_documents": [
-        {"declaring_repository_id": "repo-a", "repository_id": "repo-a", "document_ref": "docs/goals.md"}
+      "layer": "P3",
+      "coverage": [
+        {
+          "scope": "src/billing",
+          "excluded_subtrees": ["src/billing/legacy"],
+          "governing_documents": [
+            {"declaring_repository_id": "repo-a", "repository_id": "repo-a", "document_ref": "docs/goals.md"}
+          ]
+        },
+        {
+          "scope": "web/billing",
+          "excluded_subtrees": [],
+          "governing_documents": [
+            {"declaring_repository_id": "repo-a", "repository_id": "repo-a", "document_ref": "docs/goals.md"}
+          ]
+        }
       ],
       "authority_kind": "REPOSITORY_RULE",
       "authority_status": "ACCEPTED"
@@ -1531,42 +1565,47 @@ grammar is:
       "repository_id": "repo-a",
       "document_ref": "docs/legacy.md",
       "disposition": "exclude",
-      "exclusion_reason": "superseded by docs/goals.md"
+      "exclusion_reason": "superseded authority"
     }
   ]
 }
 ```
 
-A place row has exactly `declaring_repository_id`, `repository_id`,
-`document_ref`, `disposition`, `layer`, `scope`, `governing_documents`,
-`authority_kind` and `authority_status`. An exclude row has exactly
-`declaring_repository_id`, `repository_id`, `document_ref`, `disposition`
-and `exclusion_reason`. The top level has exactly `version` and `rows`;
-unknown fields, unsupported versions, non-canonical paths/scopes, duplicate
-declaring-repository/document pairs and mixed place/exclude fields fail.
-`declaring_repository_id` equals the classification's mapped member;
-`repository_id` is the canonical document owner, also a selected member.
-`governing_documents` contains `"ROOT"` only for a P0 row, or objects with
-exactly the declaring repository, owning repository and document locator fields.
-A non-P0 row has at least one governing reference and no `ROOT`.
+The top level has exactly `version` and `rows`. Each place row has
+exactly `declaring_repository_id`, `repository_id`, `document_ref`,
+`disposition`, `layer`, `coverage`, `authority_kind`, `authority_status`.
+Each coverage entry has exactly `scope`, `excluded_subtrees`,
+`governing_documents`; all scope strings are relative to the declaring
+member. P0 entries have exactly ["ROOT"]; other entries carry nonempty
+qualified document references with precisely the three repository/document
+fields illustrated above. Exclude rows have only the three identity fields,
+`disposition` and `exclusion_reason`. Unknown fields, unsupported versions,
+mixed dispositions or repeated declaring-member/document pairs fail.
+An empty row list is allowed for an explicitly selected member if whole-tree
+totality holds under FD-86. Source owner matches the mapped member; document
+owner is a selected member.
 
-The one import supports both shared-document placement and cross-repository
-governing edges without an alternative raw declaration input. Span loads the
-complete selected member set, indexes by declaring repository and canonical
-document identity, and resolves the exact parent placement before deriving
-its layer/scope coordinates. Repeated placements of the same document across
-declaring repositories must agree on the canonical authority kind/status.
-An exclusion is local to its declaring repository; a document placed elsewhere
-still requires its one canonical authority binding. No second grammar is
-accepted. A missing/ambiguous parent or conflicting authority decision fails
-before any write.
+Extend the canonical typed classification row in
+`core/model/classification.py` to carry one tuple of coverage entries (a
+typed coverage entry holds the inclusion scope, exclusions and existing
+qualified governing-document identities). No alternate scalar-scope grammar.
+Index the complete member set by declaring-member/document identity and
+derive stable placements per branch. For each qualified governing document
+reference, resolve all its intersecting applicable parent branches and
+validate union-containment under FD-67. Reject ambiguous coverage, unknown
+parents and conflicting canonical layer/kind/status before mutation.
+An excluded row creates no placement; independently owned bindings remain
+subject to FD-88A. A shared document placed elsewhere retains its unique
+canonical binding.
 
 Reuse `derive_functional_pyramid_declarations` in `src/span/core/functional_pyramid.py`
 and the canonical model in `src/span/core/model/classification.py`. Extend the
 existing derivation to supply the exact `AuthorityBinding`, `EvidenceRef`,
 `EvidenceRequest` and `FunctionalPyramidBootstrap` values consumed by the existing
-owners. Group sources by declaring repository and scope; source identity is a
-stable function of those coordinates, independent of its address. New whole-document
+owners. Group sources by declaring repository and inclusion scope; derive one root
+source per member even if empty. Source identity is a stable function of those
+coordinates, independent of its address. Derive exclusions and branch-specific
+parent-placement keys from the classification; do not hand-edit generated files. New whole-document
 binding evidence uses the exact repository/locator, `DOCUMENTATION` source kind,
 row kind/status and the existing stable `authority-document-` identity convention.
 Observe source content identity through existing evidence access. Reconcile binding
@@ -2072,32 +2111,35 @@ already has one owning surface under FD-6, so support re-evaluation recovers tha
 canonical owner from the retained understanding and combines it with the
 dependency's persisted semantic EvidenceScope.
 
-It returns one internal resolution — the placement closure, routes, per-path
+It returns one internal resolution — the selected coverage witnesses, routes, per-path
 provenance and route identity — from which the service composes the public
 compact view (technical design §17.1). FD-62 and
 FD-68 exclusively own the resolver decision procedure and ordering; this layer
 does not duplicate that procedure.
 
-Implement exact-directory selection with one canonical scope constructor and
-the existing containment algebra. Group the already-decoded placements by their
-composed working-tree scope, walk the selected directory's scope prefixes from
-itself upward, and return the placements of the first group found. The declaring
-repository is carried as provenance and is never a separate selection boundary;
-no repository inventory, second resolver or new index is introduced. Implement
-semantic selection by asking the existing semantic-containment owner for the
-directory seed(s) defined by FD-62/FD-90, invoking that same one-pyramid choice
-for each seed, and unioning by placement identity while retaining the
-seed-to-placement provenance. The repository-wide semantic case keeps its direct
-all-placement seed rather than materializing a file list. The same selected
-pyramid drives route identity, finding relevance and
-reconsideration so the public view and retained support cannot disagree.
+Replace the nearest-group branch of `_direct_selection` with FD-63 over the
+qualified coverage algebra in §17. Use exact semantic point/subtree portions
+from FD-90. For each selected portion retain the effective coverage
+intersection and applicable parent witnesses. `_resolve` uses this one
+selection for routes, findings, public view, authority support and route
+identity; the graph closure validates derivation and does not add authority.
+`_relevant_findings` receives the same qualified extent and roots; exact
+placement/required-parent findings stay explicit. No member-relative suffix
+or unrelated repository comparison. For missing foundational coverage,
+evaluate the FD-86 missing extent against the actual selection.
 
-After route closure and deduplication, one layer-summary helper computes
-`declared_layers` from the layers present in the complete unioned closure in
-FD-72 presentation order and computes `absent_layers` as the fixed-layer
-complement. It receives the resolved selection, not individual path summaries,
-so a multi-path semantic scope cannot accidentally use last-path or
-intersection semantics.
+Group document entries by canonical identity only at the existing public
+projection and binding-dependency owners, preserving matching branch facts
+internally. Compute FD-86 summaries from the complete selection. Encode route
+identity deterministically from normalized selected portions, canonical
+document/layer and declaring-member witnesses, canonicalized effective
+intersections and applicable parent-document relationships on those portions,
+plus relevant root bindings. Exclude unrelated coverage boundaries and
+instance version from that digest; keep prose/content currency in authority
+support. Changing the geometry outside the selected extent does not change
+an identical effective route. Use the existing `changed_route_identities`
+owner to compare all affected stored route dependencies, including additions
+that have no existing reverse edge. No second support/effect engine.
 
 **Governing-edge admissibility.** Implement FD-67 with one pure closed relation
 owned by `src/span/core/functional_pyramid.py`. The core structural validator
@@ -2108,10 +2150,13 @@ is never derived from an integer rank, enum declaration order, presentation
 order, joint applicability, membership, document class or another inferred
 property.
 
-For a same-declaring-repository edge, the relation additionally requires
-`contains(governing.scope, governed.scope)`. A narrower document cannot govern a
-broader location; that case is `INVALID_GOVERNING_EDGE`. Cross-repository edges
-are derivation only and their scopes are not compared.
+The same pure validator groups required parent-placement references by
+qualified governing document and tests FD-67's effective union containment
+and layer relation. Reuse §17's qualified coverage operations for every
+member. Missing/invalid/unavailable parents remain typed findings. Runtime
+traversal follows only witnesses relevant to each selected extent; validation
+checks entire declared child coverage. Do not infer required parents from
+coverage alone.
 
 The route-order helper (whether retained as `_layer_rank` or renamed) is a
 presentation mechanism for FD-72 only. Its fixed P0/P1/P2S/P2W/P3/P4 order must
@@ -2134,8 +2179,8 @@ a second authority-to-document registry.
 **Health.** One health evaluator consumes current ACTIVE member/declaration graph
 state and returns `VALID` when the FD-83 structural finding set is empty,
 otherwise `DEGRADED` with exactly those findings. The structural set includes a
-missing repository-root P0 placement, an illegal governing edge including scope
-containment, duplicate placement ownership, a document cycle, an unknown or
+missing foundational coverage under FD-86, an illegal governing edge including
+coverage containment, duplicate placement ownership, a document cycle, an unknown or
 unavailable required member/document, and FD-71 `INVALID_DECLARATION` when a
 required ACTIVE declaration source is missing or cannot be decoded.
 Candidate-only `MISSING_DECLARATION_SOURCE` and
@@ -2539,9 +2584,9 @@ Keep the existing create/update command owners and transaction path. After
 semantic scope and assertion nature are fixed and before a NORMATIVE revision is
 accepted in an ACTIVE repository, service composition resolves the governing
 route and adds one `FunctionalRouteSupport` plus every applicable
-`AuthoritySupportDependency` to the canonical dependency set. A participating
-semantic scope always resolves to at least the repository-root P0 placement, so
-no empty route dependency is invented. DESCRIPTIVE recording remains
+`AuthoritySupportDependency` once per distinct applicable canonical binding to
+the canonical dependency set. A missing foundational region remains explicit
+under FD-86, not current normative support. DESCRIPTIVE recording remains
 unchanged unless the caller explicitly cites authority.
 
 If derived governance is non-current, acceptance still follows the existing
@@ -2674,45 +2719,26 @@ curation approval. Repository registration and Functional Pyramid participation
 remain separate. Repository-portable backups carry repository lifecycle state,
 not installation-level participation state.
 
-The declaration cutover is explicit and version-local. Version-1 rule
-declarations are never decoded into document placements, and Version-2
-declarations are never translated into Version-3 sources. The repository
-supplies the approved current classification. Governed initialization derives,
-validates and establishes the replacement through §17.2, using the existing
-verified backup and exact ACTIVE identity/version. It does not require a
-separate user-driven materialisation or activation step.
+The declaration cutover is explicit and version-local. The owner supplies
+the approved Version-2 classification; §17.2 derives Version-4 sources and
+validates the complete replacement under the existing governed initialization
+journey. No prior declaration graph is decoded or translated into current
+authority. An unsupported ACTIVE declaration keeps its durable membership,
+with current DEGRADED health and affected routes UNRESOLVED until an accepted
+revision. Unsupported candidate sources are rejected.
 
-Opening an installation that still has an ACTIVE Version-1 or Version-2 member
-intent does not rewrite participation. The member remains ACTIVE; current health
-represents the undecodable declaration as FD-71 `INVALID_DECLARATION`, and route
-orientation that depends on it is structurally UNRESOLVED. A proposed Version-1
-or Version-2 source remains candidate `INVALID_DECLARATION_SOURCE`.
+For replacement of an older route-identity format, FD-85 determines old-side
+effects from retained canonical route dependencies bound to the target instance,
+not a reconstructed obsolete graph. Commit the new member intent and exact
+dependent effect coordinates atomically. Preserve immutable historical
+receipts, evidence, semantic revisions and curation. Re-establish old route
+support; do not relabel it CURRENT or fabricate missing scope/relationships.
 
-The Version-1 REVISE cutover does not need an old declaration adapter. After the
-replacement candidate passes ordinary current validation, service composition
-enumerates the old-side route-dependent set from retained canonical support:
-every retained current normative conclusion revision whose
-`FunctionalRouteSupport` references the target pyramid identity is an affected
-route dependency. The
-write combines that exact set with ordinary participation effects, commits the
-new member intent atomically, retains historical receipts and semantic
-conclusions, and returns those dependent effects for evidence-near
-re-establishment. Because the route identity model changes from rule routes to
-document routes, none of those old route dependencies is assumed equal to a new
-route without re-establishment. This path never parses Version-1 rule semantics
-and never fabricates an old placement graph. A Version-2 → Version-3 revision
-does not use this forced-route-reassessment treatment: declaration organisation
-and version change alone do not invalidate retained routes, and the existing
-effective route-change and support mechanisms remain authoritative.
-
-If an old stored support payload itself cannot be decoded after the carrier
-removal, the schema-15 transition preserves the owning conclusion and records
-that dependency as requiring reassessment while retaining enough canonical
-conclusion/pyramid coordinates for the cutover enumeration. Runtime open never
-silently rewrites support. No schema transition may invent placement scope,
-document placement or a governing-document relationship. Declaration defects
-other than the explicitly unsupported Version-1 format remain ordinary blockers
-and cannot use this Version-1 cutover path.
+The revised declaration and grouped public projection use the existing
+schema-16/2 stores and §14's explicit format transition. Old pure-read
+positions are retired there; accepted receipts and effect bindings remain
+recoverable. Operational conversion and actual custody remain separate owner
+gates.
 
 The former Beta-1 package/release identity and schema-13→14 transition are
 historical and are retained in the
