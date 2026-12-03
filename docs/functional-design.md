@@ -614,15 +614,18 @@ L4, L14–L15)*
 
 **FD-86 — Root-totality validation and layer-summary derivation are
 deterministic.**
-Candidate validation and ACTIVE health evaluate totality over each independent
-participating working-tree root (outermost participating member in its
-canonical tree). The union of its effective P0 branches governed by ROOT must
-cover the entire root subtree. A nested member may inherit all foundational
-coverage; no local P0 is required if that union is total. Compute uncovered
-scope regions symbolically from inclusion/exclusion boundaries. An incomplete
-union contributes `MISSING_ROOT_PLACEMENT` at the qualified working-tree root;
-FD-68 tests actual uncovered extent for route relevance. No directory inventory
-is required. A selection intersecting uncovered extent cannot be RESOLVED.
+Candidate validation and ACTIVE health evaluate one foundational coverage union
+for each Functional Pyramid instance. Within each canonical working tree,
+construct the required extent as the union of the registered-owner extents (§2)
+of its participating members, using the outermost participating root as the
+finding's coordinate basis. The union of effective P0 branches governed by ROOT
+must cover that entire extent. A nested participating member contributes its
+extent to the same totality check; it does not create a separate foundational
+requirement. Compute uncovered regions symbolically from ownership and effective
+coverage boundaries. An incomplete union contributes `MISSING_ROOT_PLACEMENT`
+at the qualified working-tree root; FD-68 tests actual uncovered extent for
+route relevance. No directory inventory is required. A selection intersecting
+uncovered extent cannot be RESOLVED.
 
 Layer breadth is owner classification meaning, not a Span validation predicate.
 Span does not reject a placement because of its document class, or because of a
@@ -1696,10 +1699,12 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
    added members becoming ACTIVE and removed members becoming UNCONFIGURED);
    retained members preserve the pyramid identity with a new version, and a stale expected version is reported
    by candidate validation and rejected at write revalidation.
-5. **Root totality.** Each independent participating working tree has complete
-   P0 effective coverage. A missing region is a qualified structural finding;
-   a nested member may inherit P0 without declaring its own. Excluding a
-   subtree from one P0 is valid only when total foundational coverage remains.
+5. **Root totality.** Equivalent single-repository and nested participating
+   layouts pass or fail the same foundational coverage test (FD-86), including
+   an inherited P0 without a nested local P0, a missing region and a
+   document-specific exclusion. Independently registered nonmembers do not
+   expand the instance's required extent, including when a participating
+   descendant lies beneath an intervening nonmember.
 6. **Inheritance without per-directory declaration.** A new or undeclared
    directory receives every containing effective coverage branch, including
    broader authority independent of explicit derivation edges. No directory

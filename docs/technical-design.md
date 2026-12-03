@@ -1591,8 +1591,8 @@ qualified document references with precisely the three repository/document
 fields illustrated above. Exclude rows have only the three identity fields,
 `disposition` and `exclusion_reason`. Unknown fields, unsupported versions,
 mixed dispositions or repeated declaring-member/document pairs fail.
-An empty row list is allowed for an explicitly selected member if whole-tree
-totality holds under FD-86. Source owner matches the mapped member; document
+An empty row list is allowed for an explicitly selected member if totality
+holds under FD-86. Source owner matches the mapped member; document
 owner is a selected member.
 
 Extend the canonical typed classification row in
