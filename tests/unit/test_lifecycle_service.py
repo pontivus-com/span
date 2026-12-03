@@ -2852,13 +2852,24 @@ class LifecycleServiceTest(unittest.TestCase):
         )
         self.assertEqual(replay.surface, result.surface)
         self.assertEqual(_receipt(self.store, replay), _receipt(self.store, result))
-        with mock.patch.object(
-            self.support,
-            "evaluate_revision",
-            side_effect=ValueError("programming defect"),
+        receipt = _receipt(self.store, result)
+        with (
+            mock.patch.object(
+                self.support,
+                "evaluate_revision",
+                side_effect=ValueError("programming defect"),
+            ),
+            self.assertLogs("span.service.continuation", level="ERROR") as logs,
         ):
             with self.assertRaisesRegex(ValueError, "programming defect"):
-                self.service.record(wire)
+                self.service.qualify_understanding(receipt)
+            replay = self.service.record(wire)
+        assert isinstance(replay, m.AcceptedDetailUnavailable)
+        self.assertEqual(replay.receipt_selector, receipt.selector)
+        self.assertEqual(replay.committed_at, receipt.committed_at)
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
+        self.assertIn("programming defect", "\n".join(logs.output))
+        self.assertNotIn("programming defect", str(replay))
 
     def test_owner_read_failure_reports_unavailable_without_rejecting_acceptance(self):
         result = self.service.record(self._scope_create(locator="src/a.py"))
@@ -3041,13 +3052,24 @@ class LifecycleServiceTest(unittest.TestCase):
                 )
                 self.assertIsInstance(replay.qualification, m.SupportUnavailable)
                 self.assertNotIn(str(error), replay.qualification.reason)
-        with mock.patch.object(
-            self.support,
-            "evaluate_verification",
-            side_effect=ValueError("contract defect"),
+        receipt = _receipt(self.store, result)
+        with (
+            mock.patch.object(
+                self.support,
+                "evaluate_verification",
+                side_effect=ValueError("contract defect"),
+            ),
+            self.assertLogs("span.service.continuation", level="ERROR") as logs,
         ):
             with self.assertRaisesRegex(ValueError, "contract defect"):
-                self.service.record(wire)
+                self.service.qualify_verification(receipt)
+            replay = self.service.record(wire)
+        assert isinstance(replay, m.AcceptedDetailUnavailable)
+        self.assertEqual(replay.receipt_selector, receipt.selector)
+        self.assertEqual(replay.committed_at, receipt.committed_at)
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
+        self.assertIn("contract defect", "\n".join(logs.output))
+        self.assertNotIn("contract defect", str(replay))
 
     def _governed_lifecycle(
         self,

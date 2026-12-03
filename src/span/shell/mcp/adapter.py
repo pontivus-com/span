@@ -50,6 +50,7 @@ from span.shell.sqlite_store.functional_pyramid import (
 )
 from span.service.addressing import AddressingService
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+from span.service.continuation import attempt_delivery
 from span.service.functional_pyramid import FunctionalPyramidService
 
 __all__ = ["McpAdapter"]
@@ -544,13 +545,12 @@ def _require_same_repository(
 def _encoded_result(
     result: object, *, limit: int = DEFAULT_SERVICE_BOUNDS_POLICY.max_response_bytes
 ) -> ToolResult:
-    payload: dict[str, object] | None = None
-    content: str | None = None
-    try:
+    def encode() -> tuple[dict[str, object], str]:
         payload = canonical_result_payload(result)
-        content = encode_result_payload(payload)
-    except Exception:  # noqa: BLE001 - transport encoding boundary
-        _LOGGER.exception("failed to encode lifecycle operation result")
+        return payload, encode_result_payload(payload)
+
+    encoded = attempt_delivery(encode)
+    payload, content = (None, None) if encoded is None else encoded
     if isinstance(
         result,
         (

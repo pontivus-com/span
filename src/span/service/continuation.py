@@ -25,10 +25,25 @@ from span.service.bounds import encoded_size
 from span.service.ids import server_cursor_id, server_selection_id
 from span.service import ordinary_delivery as _ordinary
 
-__all__ = ["ContinuationService", "deliver_committed"]
+__all__ = ["ContinuationService", "attempt_delivery", "deliver_committed"]
 
 _LOGGER = _logging.getLogger(__name__)
 _T = _typing.TypeVar("_T")
+
+
+def attempt_delivery(
+    compose: _typing.Callable[[], _T],
+    *,
+    operational_errors: tuple[type[Exception], ...] = (),
+) -> _T | None:
+    """Contain delivery defects, not semantic execution or acceptance."""
+    try:
+        return compose()
+    except (OSError,) + operational_errors:
+        return None
+    except Exception:  # noqa: BLE001 - delivery boundary
+        _LOGGER.exception("unexpected result delivery failure")
+        return None
 
 
 def deliver_committed(
@@ -39,13 +54,10 @@ def deliver_committed(
     operational_errors: tuple[type[Exception], ...] = (),
 ) -> _T | m.AcceptedDetailUnavailable:
     """P2 §4.2: once acceptance is durable, preserve its identity on failure."""
-    try:
-        return compose()
-    except (OSError,) + operational_errors:
+    detail = attempt_delivery(compose, operational_errors=operational_errors)
+    if detail is None:
         return acceptance_envelope(selector, committed_at)
-    except Exception:  # noqa: BLE001 - known durable commitment only
-        _LOGGER.exception("unexpected committed-detail delivery failure")
-        return acceptance_envelope(selector, committed_at)
+    return detail
 
 
 _GovernanceResult = (

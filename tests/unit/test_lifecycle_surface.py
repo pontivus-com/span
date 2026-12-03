@@ -105,6 +105,22 @@ class AcceptedEgressTest(unittest.TestCase):
             result = adapter_module._encoded_result(accepted)
         self._assert_handoff(result, accepted)
 
+    def test_uncommitted_encoding_defect_is_not_acceptance(self):
+        with (
+            mock.patch.object(
+                adapter_module,
+                "canonical_result_payload",
+                side_effect=RuntimeError("private failure"),
+            ),
+            self.assertLogs("span.service.continuation", level="ERROR"),
+        ):
+            result = adapter_module._encoded_result(
+                m.Unavailable("ask", "unavailable", "retry")
+            )
+        self.assertTrue(result.is_error)
+        self.assertNotIn("private failure", result.content)
+        self.assertNotIn("AcceptedDetailUnavailable", result.content)
+
     def test_accepted_detail_that_fits_is_not_replaced(self):
         accepted = self._accepted()
         result = adapter_module._encoded_result(accepted)
