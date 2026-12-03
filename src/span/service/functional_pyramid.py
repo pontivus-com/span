@@ -392,6 +392,14 @@ class FunctionalPyramidService:
                     pending_request=pending,
                 ):
                     approved.append((receipt, expiry))
+            if (
+                self._pending_participation is not None
+                and self._pending_participation() != (pending_verified, pending)
+            ):
+                # A changed administrative handoff cannot prove receipt disposal.
+                approved = [
+                    item for item in approved if isinstance(item[0], m.RecordReceipt)
+                ]
             if any(
                 isinstance(receipt, m.RecordReceipt)
                 and isinstance(receipt.accepted_effect, m.AcceptedUnderstandingEffect)

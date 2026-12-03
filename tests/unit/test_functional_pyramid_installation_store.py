@@ -423,6 +423,29 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
                 )
                 self.assertEqual(transaction.reap_approved(NOW, ()), 0)
             self.assertEqual(store.receipt(receipt.request_id), receipt)
+            from span.shell.filesystem_evidence import FilesystemRegisteredRoots
+            from span.shell.functional_pyramid import compose_functional_pyramid_service
+
+            selector = m.FunctionalPyramidReceiptSelector(receipt.request_id)
+            for before, after in (
+                ((True, None), (True, selector)),
+                ((True, selector), (True, None)),
+                ((True, None), (False, None)),
+            ):
+                with self.subTest(before=before, after=after):
+                    observations = iter((before, after))
+                    service = compose_functional_pyramid_service(
+                        state=store,
+                        repository_runtime=lambda _: self.fail("unexpected store"),
+                        registered_roots=FilesystemRegisteredRoots(
+                            {}.__getitem__, lambda: ()
+                        ),
+                        repository_paths=lambda _: (),
+                        clock=lambda: NOW,
+                        pending_participation=lambda: next(observations),
+                    )
+                    self.assertEqual(service.reap_expired(), 0)
+                    self.assertEqual(store.receipt(receipt.request_id), receipt)
             with store.transaction() as transaction:
                 self.assertTrue(
                     receipt_reap_eligible(
