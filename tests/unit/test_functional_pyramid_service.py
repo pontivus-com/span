@@ -1,4 +1,4 @@
-"""Functional Pyramid Version-3 source/service orchestration tests."""
+"""Functional Pyramid Version-4 source/service orchestration tests."""
 
 import contextlib
 import dataclasses
@@ -73,7 +73,7 @@ def _declaration(
     )
     sources = [
         m.FunctionalPyramidDeclaration(
-            version=3,
+            version=4,
             source_id=f"{repository_id}:repository",
             kind=m.FunctionalPyramidSourceKind.REPOSITORY,
             scope=".",
@@ -95,7 +95,7 @@ def _declaration(
         )
         sources.append(
             m.FunctionalPyramidDeclaration(
-                version=3,
+                version=4,
                 source_id=f"{repository_id}:{local_scope}",
                 kind=m.FunctionalPyramidSourceKind.AREA,
                 scope=local_scope,
@@ -423,7 +423,11 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
                 (),
             )
             store.current_functional_route_dependents.assert_not_called()
-            for changed in (m.EvidenceScope(), m.EvidenceScope(paths=("decl.json",))):
+            for changed in (
+                m.EvidenceScope(),
+                m.EvidenceScope(paths=(".",)),
+                m.EvidenceScope(paths=("decl.json",)),
+            ):
                 with self.subTest(changed=changed):
                     self.assertEqual(
                         self.admin_service.changed_route_identities("repo-a", changed),
@@ -680,6 +684,39 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             tuple(placement.document.path for placement in view.placements),
             ("docs/foundation.md", "docs/design.md"),
         )
+
+    def test_unavailable_document_affects_every_disjoint_coverage_branch(self) -> None:
+        intent = self._install_v3("repo-a", local_scope="src")
+        self.declarations.results[("repo-a", "ui.json")] = (
+            _ref("repo-a", "ui.json"),
+            _declaration("repo-a", local_scope="ui")[1],
+            (),
+        )
+        self.declarations.directories["repo-a"].add("ui")
+        self.admin_service.record(
+            request_id=m.RequestId("shared-document"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(
+                dataclasses.replace(
+                    intent,
+                    declaration_sources=(
+                        *intent.declaration_sources, m.EvidenceRequest("ui.json")
+                    ),
+                ),
+            ),
+        )
+        self.runtimes["repo-a"].evidence.is_servable.side_effect = (
+            lambda _, locator: locator != "docs/design.md"
+        )
+        for directory in ("src", "ui"):
+            with self.subTest(directory=directory):
+                view = self.admin_service.directory(
+                    m.FunctionalPyramidDirectorySelector("repo-a", directory)
+                )
+                assert isinstance(view, m.FunctionalPyramidView)
+                self.assertEqual(
+                    view.status, m.FunctionalPyramidRouteStatus.UNRESOLVED
+                )
 
     def test_unrelated_unresolvable_registered_root_does_not_block_route(self) -> None:
         import pathlib

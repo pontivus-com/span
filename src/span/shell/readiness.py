@@ -17,6 +17,7 @@ import sqlite3 as _sqlite3
 import typing as _typing
 
 from span.shell.sqlite_store.lifecycle import SCHEMA_VERSION
+from span.shell.sqlite_store.schema import require_format
 
 _log = _logging.getLogger(__name__)
 
@@ -107,6 +108,13 @@ def probe_store(
                     version = int(row[0])
                 except (TypeError, ValueError):
                     version = None
+        compatible = False
+        if version == SCHEMA_VERSION:
+            try:
+                require_format(connection, error_factory=ValueError)
+                compatible = True
+            except ValueError:
+                pass
         bound_root = None
         if version == SCHEMA_VERSION and "repositories" in tables:
             row = connection.execute(
@@ -127,7 +135,7 @@ def probe_store(
         )
     finally:
         connection.close()
-    if version != SCHEMA_VERSION:
+    if version != SCHEMA_VERSION or not compatible:
         return StoreReadiness(
             repository_id=repository_id,
             path=path,
@@ -192,6 +200,13 @@ def probe_functional_pyramid_installation_store(
             "SELECT value FROM meta WHERE key='schema_version'"
         ).fetchone()
         version = None if row is None else int(row[0])
+        compatible = False
+        if version == INSTALLATION_SCHEMA_VERSION:
+            try:
+                require_format(connection, error_factory=ValueError)
+                compatible = True
+            except ValueError:
+                pass
         mode = str(connection.execute("PRAGMA journal_mode").fetchone()[0])
         synchronous = int(connection.execute("PRAGMA synchronous").fetchone()[0])
     except (_sqlite3.Error, TypeError, ValueError):
@@ -205,6 +220,7 @@ def probe_functional_pyramid_installation_store(
         connection.close()
     ready = (
         version == INSTALLATION_SCHEMA_VERSION
+        and compatible
         and mode.lower() not in {"wal", "off", "memory"}
         and synchronous != 0
     )
@@ -215,7 +231,11 @@ def probe_functional_pyramid_installation_store(
         "action": (
             None
             if ready
-            else "run the installer to repair Functional Pyramid installation state"
+            else (
+                "preserve the stores and run the coordinated offline transition"
+                if not compatible
+                else "run the installer to repair Functional Pyramid installation state"
+            )
         ),
     }
 
@@ -364,7 +384,7 @@ def _functional_pyramid_declaration_report(
                 {
                     "locator": coordinate,
                     "status": "invalid",
-                    "reason": "declaration violates the Version-3 contract",
+                    "reason": "declaration violates the Version-4 contract",
                 }
             )
             valid = False
@@ -586,12 +606,19 @@ def _active_instance_report(
         FunctionalPyramidRepositoryUnavailable,
     )
     from span.service.functional_pyramid import resolve_document_authorities
-    from span.shell.filesystem_evidence import FilesystemEvidenceSource
+    from span.shell.filesystem_evidence import (
+        FilesystemEvidenceSource,
+        FilesystemRegisteredRoots,
+    )
+    from span.shell.functional_pyramid import FilesystemFunctionalPyramidDeclarations
 
     declarations: list[tuple[str, _m.FunctionalPyramidDeclaration]] = []
     findings: list[m.FunctionalPyramidFinding] = []
     member_reports: list[dict[str, object]] = []
-    roots: dict[str, str] = {}
+    registered = {
+        identity: str(root) for identity, root in roots_by_repository.items()
+    }
+    available = frozenset(member.repository_id for member in members)
     for member in members:
         repository_id = member.repository_id
         readiness = probe_store(data_dir, repository_id)
@@ -608,14 +635,22 @@ def _active_instance_report(
         ):
             raise ValueError(f"registered ACTIVE member unavailable: {repository_id}")
         canonical_root = str(_pathlib.Path(root).resolve())
-        roots[repository_id] = canonical_root
+        registered[repository_id] = canonical_root
         member_reports.append(
             {
                 "repository_id": repository_id,
                 "canonical_root": canonical_root,
             }
         )
-        store = _declaration_store(repository_id, canonical_root)
+    registry = FilesystemRegisteredRoots(
+        registered.__getitem__, lambda: tuple(sorted(registered))
+    )
+    roots = registry.coordinates(available)
+    store = FilesystemFunctionalPyramidDeclarations(
+        registry.root, registered_roots=registry
+    )
+    for member in members:
+        repository_id = member.repository_id
         for ref in member.declaration_refs:
             locator = ref.locator
             request = m.EvidenceRequest(locator)
@@ -639,7 +674,7 @@ def _active_instance_report(
                         repository_id=repository_id,
                         declaration_locator=locator,
                         detail="retained ACTIVE declaration cannot be decoded",
-                        recovery="revise the ACTIVE instance with valid Version-3 sources",
+                        recovery="revise the ACTIVE instance with valid Version-4 sources",
                     )
                 )
                 continue
@@ -667,17 +702,18 @@ def _active_instance_report(
     _, authority_findings = resolve_document_authorities(
         members,
         tuple(declarations),
-        frozenset(roots),
+        available,
         is_servable=lambda repository_id, locator: FilesystemEvidenceSource(
-            repository_id, roots[repository_id]
+            repository_id, roots[repository_id], registered_roots=registry
         ).is_servable(repository_id, locator),
         load_bindings=load_bindings,
     )
     health, structural = _fp.evaluate_functional_pyramid_health(
         members,
         tuple(declarations),
-        frozenset(roots),
+        available,
         tuple(findings) + authority_findings,
+        roots=roots,
     )
     unavailable = any(
         finding.reason is m.FunctionalPyramidFindingReason.REPOSITORY_UNAVAILABLE

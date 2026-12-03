@@ -386,13 +386,18 @@ class AnswerServiceTest(unittest.TestCase):
         (self.root / "src/c.py").write_text("c\n", encoding="utf-8")
         placements = tuple(
             m.FunctionalPyramidPlacementView(
-                declaring_repository_id="repo-1",
                 document_repository_id="repo-1",
                 layer=m.FunctionalPyramidLayer.P0,
                 document=m.FunctionalPyramidPath(
                     "repo-1", f"docs/foundation-{index}.md"
                 ),
-                scope=m.FunctionalPyramidPath("repo-1", "."),
+                coverage=(
+                    m.FunctionalPyramidCoverageView(
+                        declaring_repository_id="repo-1",
+                        scope=m.FunctionalPyramidPath("repo-1", "."),
+                        excluded_subtrees=(),
+                    ),
+                ),
             )
             for index in range(1200)
         )

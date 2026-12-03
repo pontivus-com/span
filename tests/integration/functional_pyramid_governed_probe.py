@@ -494,12 +494,13 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                         row["document_ref"] = "rules/p0-v2.md"
                     elif locator == "rules/p0-v2.md":
                         row["document_ref"] = "rules/p0-v1.md"
-                    for parent in row.get("governing_documents", []):
-                        if (
-                            isinstance(parent, dict)
-                            and parent["document_ref"] == "rules/p0-v1.md"
-                        ):
-                            parent["document_ref"] = "rules/p0-v2.md"
+                    for coverage in row.get("coverage", []):
+                        for parent in coverage["governing_documents"]:
+                            if (
+                                isinstance(parent, dict)
+                                and parent["document_ref"] == "rules/p0-v1.md"
+                            ):
+                                parent["document_ref"] = "rules/p0-v2.md"
                 classification_path.write_text(
                     json.dumps(classification, sort_keys=True) + "\n"
                 )

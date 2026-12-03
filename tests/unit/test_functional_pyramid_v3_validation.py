@@ -1,10 +1,13 @@
-"""Version-3 Functional Pyramid source, membership and route-relevance rules."""
+"""Version-4 Functional Pyramid source, membership and route-relevance rules."""
 
 import json
 import unittest
 
 from span.core import functional_pyramid as fp
 from span.core import model as m
+
+
+_ROOTS = {"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"}
 
 
 def _evidence(repository_id: str, locator: str) -> m.EvidenceRef:
@@ -73,7 +76,7 @@ def _source(
     return (
         repository_id,
         m.FunctionalPyramidDeclaration(
-            version=3,
+            version=4,
             source_id=source_id or f"{repository_id}:{scope}",
             kind=kind,
             scope=scope,
@@ -124,7 +127,9 @@ class FunctionalPyramidSourceSetTest(unittest.TestCase):
                 ),
             ),
         )
-        findings = fp.evaluate_functional_pyramid_source_structure((area,))
+        findings = fp.evaluate_functional_pyramid_source_structure(
+            (area,), roots=_ROOTS
+        )
         self.assertIn("INVALID_DECLARATION", _reasons(findings))
 
     def test_multiple_repository_kind_sources_are_invalid(self) -> None:
@@ -150,7 +155,9 @@ class FunctionalPyramidSourceSetTest(unittest.TestCase):
             (),
             source_id="repo-a:second",
         )
-        findings = fp.evaluate_functional_pyramid_source_structure((root, second))
+        findings = fp.evaluate_functional_pyramid_source_structure(
+            (root, second), roots=_ROOTS
+        )
         self.assertIn("INVALID_DECLARATION", _reasons(findings))
 
     def test_repository_kind_source_must_be_root_and_area_must_not(self) -> None:
@@ -170,7 +177,7 @@ class FunctionalPyramidSourceSetTest(unittest.TestCase):
             source_id="repo-a:area",
         )
         findings = fp.evaluate_functional_pyramid_source_structure(
-            (repository_at_area, area_at_root)
+            (repository_at_area, area_at_root), roots=_ROOTS
         )
         self.assertIn("INVALID_DECLARATION", _reasons(findings))
 
@@ -200,7 +207,7 @@ class FunctionalPyramidSourceSetTest(unittest.TestCase):
             source_id="repo-a:other",
         )
         findings = fp.evaluate_functional_pyramid_source_structure(
-            (first, second, third)
+            (first, second, third), roots=_ROOTS
         )
         self.assertIn("INVALID_DECLARATION", _reasons(findings))
 
@@ -228,7 +235,9 @@ class FunctionalPyramidMembershipTest(unittest.TestCase):
                 ),
             ),
         )
-        findings = fp.evaluate_functional_pyramid_source_structure((source,))
+        findings = fp.evaluate_functional_pyramid_source_structure(
+            (source,), roots=_ROOTS
+        )
         reasons = _reasons(findings)
         self.assertIn("DOCUMENT_SCOPE_MISMATCH", reasons)
         self.assertIn("MISSING_AREA_DOCUMENT", reasons)
@@ -250,7 +259,9 @@ class FunctionalPyramidMembershipTest(unittest.TestCase):
                 ),
             ),
         )
-        findings = fp.evaluate_functional_pyramid_source_structure((source,))
+        findings = fp.evaluate_functional_pyramid_source_structure(
+            (source,), roots=_ROOTS
+        )
         self.assertIn("DUPLICATE_DOCUMENT_SOURCE", _reasons(findings))
 
     def test_duplicate_membership_across_sources(self) -> None:
@@ -291,8 +302,11 @@ class FunctionalPyramidMembershipTest(unittest.TestCase):
                 ),
             ),
         )
-        findings = fp.evaluate_functional_pyramid_source_structure((root, area))
-        self.assertIn("DUPLICATE_DOCUMENT_SOURCE", _reasons(findings))
+        findings = fp.evaluate_functional_pyramid_source_structure(
+            (root, area), roots=_ROOTS
+        )
+        self.assertIn("DUPLICATE_DOCUMENT_LAYER", _reasons(findings))
+        self.assertIn("DUPLICATE_DOCUMENT_SCOPE", _reasons(findings))
 
     def test_duplicate_layer_and_scope(self) -> None:
         root = _source(
@@ -341,7 +355,7 @@ class FunctionalPyramidMembershipTest(unittest.TestCase):
             ),
         )
         findings = fp.evaluate_functional_pyramid_source_structure(
-            (root, layer_source, scope_source)
+            (root, layer_source, scope_source), roots=_ROOTS
         )
         reasons = _reasons(findings)
         self.assertIn("DUPLICATE_DOCUMENT_LAYER", reasons)
@@ -354,7 +368,7 @@ class FunctionalPyramidMembershipTest(unittest.TestCase):
         source = (
             "repo-a",
             m.FunctionalPyramidDeclaration(
-                version=3,
+                version=4,
                 source_id="repo-a:repository",
                 kind=m.FunctionalPyramidSourceKind.REPOSITORY,
                 scope=".",
@@ -365,7 +379,9 @@ class FunctionalPyramidMembershipTest(unittest.TestCase):
                 ),
             ),
         )
-        findings = fp.evaluate_functional_pyramid_source_structure((source,))
+        findings = fp.evaluate_functional_pyramid_source_structure(
+            (source,), roots=_ROOTS
+        )
         self.assertIn("DUPLICATE_DOCUMENT_PLACEMENT", _reasons(findings))
 
     def test_missing_root_placement(self) -> None:
@@ -383,7 +399,9 @@ class FunctionalPyramidMembershipTest(unittest.TestCase):
                 ),
             ),
         )
-        findings = fp.evaluate_functional_pyramid_source_structure((source,))
+        findings = fp.evaluate_functional_pyramid_source_structure(
+            (source,), roots=_ROOTS
+        )
         self.assertIn("MISSING_ROOT_PLACEMENT", _reasons(findings))
 
 
@@ -460,7 +478,7 @@ class FunctionalPyramidRouteRelevanceTest(unittest.TestCase):
         )
         self.assertEqual(unrelated.status, m.FunctionalPyramidRouteStatus.RESOLVED)
 
-    def test_cross_source_duplicate_reaches_every_affected_route(self) -> None:
+    def test_disjoint_cross_source_reuse_resolves_each_affected_route(self) -> None:
         src = _source(
             "repo-a",
             "src",
@@ -493,10 +511,16 @@ class FunctionalPyramidRouteRelevanceTest(unittest.TestCase):
         for directory in ("src", "ui"):
             with self.subTest(directory=directory):
                 view = self._resolve(declarations, directory)
-                self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.UNRESOLVED)
-                self.assertIn(
-                    "DOCUMENT_AMBIGUOUS",
-                    {item.reason.value for item in view.unresolved},
+                self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.RESOLVED)
+                self.assertEqual(view.unresolved, ())
+                (shared,) = (
+                    item
+                    for item in view.placements
+                    if item.document.path == "docs/shared.md"
+                )
+                self.assertEqual(
+                    tuple(witness.scope.path for witness in shared.coverage),
+                    (directory,),
                 )
 
     def test_mismatched_placement_is_reported_at_its_actual_scope(self) -> None:
@@ -587,7 +611,8 @@ class FunctionalPyramidWorkedExampleTest(unittest.TestCase):
         declarations = (repository, area, shared_source)
         roots = {"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"}
         self.assertEqual(
-            fp.evaluate_functional_pyramid_source_structure(declarations), ()
+            fp.evaluate_functional_pyramid_source_structure(declarations, roots=roots),
+            (),
         )
 
         view = fp.resolve_functional_pyramid_directory_route(
@@ -610,8 +635,14 @@ class FunctionalPyramidWorkedExampleTest(unittest.TestCase):
             },
         ).view
         self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.RESOLVED)
-        self.assertIn(m.public_pyramid_placement(contract, roots), view.placements)
-        self.assertIn(m.public_pyramid_placement(goals, roots), view.placements)
+        self.assertIn(
+            m.public_pyramid_placement((_entry(contract, invariants),), roots),
+            view.placements,
+        )
+        self.assertIn(
+            m.public_pyramid_placement((_entry(goals, "ROOT"),), roots),
+            view.placements,
+        )
         self.assertIn(m.FunctionalPyramidLayer.P2W, view.absent_layers)
 
         shared_view = fp.resolve_functional_pyramid_directory_route(
@@ -632,8 +663,14 @@ class FunctionalPyramidWorkedExampleTest(unittest.TestCase):
             },
         ).view
         self.assertEqual(shared_view.status, m.FunctionalPyramidRouteStatus.RESOLVED)
-        self.assertIn(m.public_pyramid_placement(shared, roots), shared_view.placements)
-        self.assertIn(m.public_pyramid_placement(goals, roots), shared_view.placements)
+        self.assertIn(
+            m.public_pyramid_placement((_entry(shared, invariants),), roots),
+            shared_view.placements,
+        )
+        self.assertIn(
+            m.public_pyramid_placement((_entry(goals, "ROOT"),), roots),
+            shared_view.placements,
+        )
 
         narrowless = fp.resolve_functional_pyramid_directory_route(
             roots=roots,
@@ -655,7 +692,8 @@ class FunctionalPyramidWorkedExampleTest(unittest.TestCase):
         self.assertEqual(
             narrowless.placements,
             tuple(
-                m.public_pyramid_placement(item, roots) for item in (goals, invariants)
+                m.public_pyramid_placement((entry,), roots)
+                for entry in (_entry(goals, "ROOT"), _entry(invariants, goals))
             ),
         )
 
@@ -680,14 +718,21 @@ def _classification_row(
         document_ref=document_ref,
         disposition=disposition,
         layer=layer,
-        scope=scope,
-        governing_documents=tuple(
+        coverage=(
             (
-                (parent.repository_id, parent)
-                if isinstance(parent, m.FunctionalDocumentIdentity)
-                else parent
+                m.FunctionalPyramidClassificationCoverage(
+                    scope=scope,
+                    excluded_subtrees=(),
+                    governing_documents=tuple(
+                        (parent.repository_id, parent)
+                        if isinstance(parent, m.FunctionalDocumentIdentity)
+                        else parent
+                        for parent in governing
+                    ),
+                ),
             )
-            for parent in governing
+            if scope is not None
+            else ()
         ),
         exclusion_reason=reason,
         authority_kind=(
@@ -737,7 +782,9 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
 
     def test_derives_sources_membership_placements_and_exclusions(self) -> None:
         derivation = fp.derive_functional_pyramid_declarations(
-            m.FunctionalPyramidClassification(rows=self._rows())
+            m.FunctionalPyramidClassification(rows=self._rows()),
+            member_ids=frozenset({"repo-a"}),
+            roots=_ROOTS,
         )
 
         self.assertEqual(
@@ -772,17 +819,23 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            fp.evaluate_functional_pyramid_source_structure(derivation.declarations),
+            fp.evaluate_functional_pyramid_source_structure(
+                derivation.declarations, roots=_ROOTS
+            ),
             (),
         )
 
     def test_derivation_is_deterministic_across_row_order(self) -> None:
         self.assertEqual(
             fp.derive_functional_pyramid_declarations(
-                m.FunctionalPyramidClassification(rows=self._rows())
+                m.FunctionalPyramidClassification(rows=self._rows()),
+                member_ids=frozenset({"repo-a"}),
+                roots=_ROOTS,
             ),
             fp.derive_functional_pyramid_declarations(
-                m.FunctionalPyramidClassification(rows=tuple(reversed(self._rows())))
+                m.FunctionalPyramidClassification(rows=tuple(reversed(self._rows()))),
+                member_ids=frozenset({"repo-a"}),
+                roots=_ROOTS,
             ),
         )
 
@@ -800,12 +853,14 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
                         "ROOT",
                     ),
                 )
-            )
+            ),
+            member_ids=frozenset({"repo-a"}),
+            roots=_ROOTS,
         )
         reasons = {
             finding.reason
             for finding in fp.evaluate_functional_pyramid_source_structure(
-                derivation.declarations
+                derivation.declarations, roots=_ROOTS
             )
         }
         self.assertIn(m.FunctionalPyramidFindingReason.MISSING_ROOT_PLACEMENT, reasons)
@@ -813,7 +868,7 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
     def test_invalid_rows_fail_at_ingress(self) -> None:
         goals = m.FunctionalDocumentIdentity("repo-a", "docs/goals.md")
 
-        def classification(*rows, version=1):
+        def classification(*rows, version=2):
             return m.FunctionalPyramidClassification(rows=rows, version=version)
 
         cases = [
@@ -829,7 +884,6 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
                 ),
                 "unique per document",
             ),
-            ("empty classification", classification, "at least one row"),
             (
                 "exclude without reason",
                 lambda: classification(
@@ -864,14 +918,14 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
                         "repo-a", "docs/a.md", m.FunctionalPyramidLayer.P0, None
                     )
                 ),
-                "requires layer and scope",
+                "requires layer and nonempty coverage",
             ),
             (
                 "place without layer",
                 lambda: classification(
                     _classification_row("repo-a", "docs/a.md", None, ".")
                 ),
-                "requires layer and scope",
+                "requires layer and nonempty coverage",
             ),
             (
                 "non-P0 without parent",
@@ -940,9 +994,9 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
                     _classification_row(
                         "repo-a", "docs/a.md", m.FunctionalPyramidLayer.P0, ".", "ROOT"
                     ),
-                    version=2,
+                    version=1,
                 ),
-                "version must be 1",
+                "version must be 2",
             ),
         ]
         for name, build, message in cases:
@@ -961,12 +1015,22 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
                 reason="superseded",
             ),
         )
-        with self.assertRaisesRegex(ValueError, "require placed documents: repo-b"):
-            fp.derive_functional_pyramid_declarations(
-                m.FunctionalPyramidClassification(rows=rows)
-            )
+        result = fp.derive_functional_pyramid_declarations(
+            m.FunctionalPyramidClassification(rows=rows),
+            member_ids=frozenset(_ROOTS),
+            roots=_ROOTS,
+        )
+        (member,) = (
+            source for owner, source in result.declarations if owner == "repo-b"
+        )
+        self.assertEqual(member.placements, ())
+        findings = fp.evaluate_functional_pyramid_source_structure(
+            result.declarations, roots=_ROOTS
+        )
+        self.assertIn("MISSING_ROOT_PLACEMENT", _reasons(findings))
 
     def test_cross_repository_governing_order_is_deterministic(self) -> None:
+        coordinates = {"repo-a": "/repos/repo-b/child", "repo-b": "/repos/repo-b"}
         roots = (
             _classification_row(
                 "repo-a", "docs/goals.md", m.FunctionalPyramidLayer.P0, ".", "ROOT"
@@ -995,13 +1059,17 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
                             *governing,
                         ),
                     )
-                )
+                ),
+                member_ids=frozenset(coordinates),
+                roots=coordinates,
             )
 
         first = derive(parents)
         self.assertEqual(first, derive(tuple(reversed(parents))))
         self.assertEqual(
-            fp.evaluate_functional_pyramid_source_structure(first.declarations),
+            fp.evaluate_functional_pyramid_source_structure(
+                first.declarations, roots=coordinates
+            ),
             (),
         )
 
@@ -1027,7 +1095,9 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
             declaring_repository_id="repo-a",
         )
         classification = m.FunctionalPyramidClassification(rows=(root, adopted, child))
-        result = fp.derive_functional_pyramid_declarations(classification)
+        result = fp.derive_functional_pyramid_declarations(
+            classification, member_ids=frozenset(_ROOTS), roots=_ROOTS
+        )
         first = result.declarations[0][1]
         self.assertEqual(
             first.placements[0].placement.declaring_repository_id, "repo-a"
@@ -1037,7 +1107,10 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
             first.placements[1].governing_placements, (first.placements[0].placement,)
         )
         self.assertEqual(
-            fp.evaluate_functional_pyramid_source_structure(result.declarations), ()
+            fp.evaluate_functional_pyramid_source_structure(
+                result.declarations, roots=_ROOTS
+            ),
+            ()
         )
         bindings, owned = fp.reconcile_functional_pyramid_bindings(
             classification,
@@ -1053,7 +1126,9 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
 
     def test_derived_source_bytes_round_trip_and_are_content_addressed(self) -> None:
         derivation = fp.derive_functional_pyramid_declarations(
-            m.FunctionalPyramidClassification(rows=self._rows())
+            m.FunctionalPyramidClassification(rows=self._rows()),
+            member_ids=frozenset({"repo-a"}),
+            roots=_ROOTS,
         )
         members = fp.derive_functional_pyramid_member_intents(derivation)
         self.assertEqual(len(members), 1)
@@ -1152,8 +1227,9 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
             "document_ref": "docs/goals.md",
             "disposition": "place",
             "layer": "P0",
-            "scope": ".",
-            "governing_documents": ["ROOT"],
+            "coverage": [
+                {"scope": ".", "excluded_subtrees": [], "governing_documents": ["ROOT"]}
+            ],
             "authority_kind": "DECISION_RECORD",
             "authority_status": "DRAFT",
         }
@@ -1166,7 +1242,7 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
         }
 
         def decode(
-            rows: list[dict[str, object]], version: object = 1
+            rows: list[dict[str, object]], version: object = 2
         ) -> m.FunctionalPyramidClassification:
             return fp.decode_functional_pyramid_classification(
                 json.dumps({"version": version, "rows": rows}),
@@ -1179,18 +1255,34 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
         self.assertIsNone(result.rows[1].authority_kind)
         invalid: list[tuple[list[dict[str, object]], object]] = [
             ([root], True),
-            ([root], 1.0),
-            ([root, root], 1),
-            ([{**root, "governing_documents": []}], 1),
-            ([{**root, "declaring_repository_id": "repo-b"}], 1),
-            ([{**root, "authority_kind": "unknown"}], 1),
-            ([{**root, "authority_status": None}], 1),
-            ([{**root, "extra": True}], 1),
-            ([{**root, "document_ref": "../goals.md"}], 1),
-            ([{**exclusion, "authority_kind": "DECISION_RECORD"}], 1),
-            ([{**exclusion, "exclusion_reason": " "}], 1),
-            ([{k: v for k, v in root.items() if k != "authority_kind"}], 1),
-            ([{k: v for k, v in root.items() if k != "authority_status"}], 1),
+            ([root], 2.0),
+            ([root], 1),
+            ([root, root], 2),
+            ([{**root, "coverage": []}], 2),
+            (
+                [
+                    {
+                        **root,
+                        "coverage": [
+                            {
+                                "scope": ".",
+                                "excluded_subtrees": [],
+                                "governing_documents": [],
+                            }
+                        ],
+                    }
+                ],
+                2,
+            ),
+            ([{**root, "declaring_repository_id": "repo-b"}], 2),
+            ([{**root, "authority_kind": "unknown"}], 2),
+            ([{**root, "authority_status": None}], 2),
+            ([{**root, "extra": True}], 2),
+            ([{**root, "document_ref": "../goals.md"}], 2),
+            ([{**exclusion, "authority_kind": "DECISION_RECORD"}], 2),
+            ([{**exclusion, "exclusion_reason": " "}], 2),
+            ([{k: v for k, v in root.items() if k != "authority_kind"}], 2),
+            ([{k: v for k, v in root.items() if k != "authority_status"}], 2),
         ]
         for rows, version in invalid:
             with self.subTest(rows=rows, version=version):
@@ -1198,7 +1290,7 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
                     decode(rows, version)
         with self.assertRaisesRegex(ValueError, "duplicate classification JSON field"):
             fp.decode_functional_pyramid_classification(
-                '{"version":1,"version":1,"rows":[]}', repository_id="repo-a"
+                '{"version":2,"version":2,"rows":[]}', repository_id="repo-a"
             )
 
     def test_missing_governing_document_fails_derivation(self) -> None:
@@ -1217,7 +1309,9 @@ class FunctionalPyramidClassificationDerivationTest(unittest.TestCase):
             )
         )
         with self.assertRaisesRegex(ValueError, "not a placed document"):
-            fp.derive_functional_pyramid_declarations(classification)
+            fp.derive_functional_pyramid_declarations(
+                classification, member_ids=frozenset({"repo-a"}), roots=_ROOTS
+            )
 
 
 if __name__ == "__main__":

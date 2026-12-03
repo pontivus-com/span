@@ -163,6 +163,26 @@ class FunctionalDirectoryScope:
     def __post_init__(self) -> None:
         _require_directory_scope("FunctionalDirectoryScope.value", self.value)
 
+    def contains(self, other: FunctionalDirectoryScope) -> bool:
+        return (
+            self.value == "."
+            or other.value == self.value
+            or other.value.startswith(self.value + "/")
+        )
+
+    def validate_exclusions(self, excluded_subtrees: tuple[str, ...]) -> None:
+        exclusions = tuple(FunctionalDirectoryScope(path) for path in excluded_subtrees)
+        for index, excluded in enumerate(exclusions):
+            if excluded == self or not self.contains(excluded):
+                raise ValueError("coverage exclusion must be strictly below its scope")
+            if any(
+                excluded.contains(prior) or prior.contains(excluded)
+                for prior in exclusions[:index]
+            ):
+                raise ValueError(
+                    "coverage exclusions must be distinct and non-containing"
+                )
+
 
 @_dataclass(frozen=True)
 class FunctionalDocumentIdentity:
@@ -218,8 +238,12 @@ class FunctionalDocumentPlacement:
 class FunctionalDocumentDeclaration:
     placement: FunctionalDocumentPlacement
     governing_placements: tuple[FunctionalDocumentPlacement | str, ...]
+    excluded_subtrees: tuple[str, ...]
 
     def __post_init__(self) -> None:
+        FunctionalDirectoryScope(self.placement.scope).validate_exclusions(
+            self.excluded_subtrees
+        )
         if not self.governing_placements:
             raise ValueError(
                 "FunctionalDocumentDeclaration requires a governing parent"
@@ -233,7 +257,7 @@ class FunctionalDocumentDeclaration:
 
 @_dataclass(frozen=True)
 class FunctionalPyramidDeclaration:
-    """One Version-3 canonical declaration source (FD-66, S1-S11)."""
+    """One Version-4 canonical declaration source (FD-66)."""
 
     version: int
     source_id: str
@@ -243,8 +267,8 @@ class FunctionalPyramidDeclaration:
     placements: tuple[FunctionalDocumentDeclaration, ...] = ()
 
     def __post_init__(self) -> None:
-        if self.version != 3:
-            raise ValueError("FunctionalPyramidDeclaration.version must be 3")
+        if type(self.version) is not int or self.version != 4:
+            raise ValueError("FunctionalPyramidDeclaration.version must be 4")
         _require_non_empty("FunctionalPyramidDeclaration.source_id", self.source_id)
         _require_directory_scope("FunctionalPyramidDeclaration.scope", self.scope)
         if not isinstance(self.kind, FunctionalPyramidSourceKind):
@@ -309,19 +333,39 @@ class FunctionalPyramidPath:
 
 
 @_dataclass(frozen=True)
-class FunctionalPyramidPlacementView:
-    """Public coordinates for a canonical declaration placement."""
+class FunctionalPyramidCoverageView:
+    """One declaring member's qualified inclusion and excluded subtrees."""
 
     declaring_repository_id: str
-    document_repository_id: str
-    layer: FunctionalPyramidLayer
-    document: FunctionalPyramidPath
     scope: FunctionalPyramidPath
+    excluded_subtrees: tuple[FunctionalPyramidPath, ...]
 
     def __post_init__(self) -> None:
         _require_non_empty("declaring_repository_id", self.declaring_repository_id)
+        if any(
+            hole.repository_id != self.scope.repository_id
+            for hole in self.excluded_subtrees
+        ):
+            raise ValueError("coverage exclusions must share inclusion coordinates")
+        FunctionalDirectoryScope(self.scope.path).validate_exclusions(
+            tuple(hole.path for hole in self.excluded_subtrees)
+        )
+
+
+@_dataclass(frozen=True)
+class FunctionalPyramidPlacementView:
+    """One canonical document, with every selected coverage witness."""
+
+    document_repository_id: str
+    layer: FunctionalPyramidLayer
+    document: FunctionalPyramidPath
+    coverage: tuple[FunctionalPyramidCoverageView, ...]
+
+    def __post_init__(self) -> None:
         _require_non_empty("document_repository_id", self.document_repository_id)
         _require_canonical_repository_path("placement document", self.document.path)
+        if not self.coverage or len(set(self.coverage)) != len(self.coverage):
+            raise ValueError("placement coverage must be nonempty and distinct")
 
 
 def public_pyramid_path(
@@ -344,20 +388,42 @@ def public_pyramid_path(
 
 
 def public_pyramid_placement(
-    placement: FunctionalDocumentPlacement, roots: _typing.Mapping[str, str]
+    declarations: tuple[FunctionalDocumentDeclaration, ...],
+    roots: _typing.Mapping[str, str],
 ) -> FunctionalPyramidPlacementView:
-    return FunctionalPyramidPlacementView(
-        declaring_repository_id=placement.declaring_repository_id,
-        document_repository_id=placement.document.repository_id,
-        layer=placement.document.layer,
-        document=public_pyramid_path(
-            placement.document.repository_id, placement.document.document_ref, roots
-        ),
-        scope=public_pyramid_path(
-            placement.declaring_repository_id, placement.scope, roots
-        ),
+    if not declarations:
+        raise ValueError("a public placement requires selected declarations")
+    document = declarations[0].placement.document
+    if any(entry.placement.document != document for entry in declarations):
+        raise ValueError("a public placement must identify one document and layer")
+    coverage = tuple(
+        FunctionalPyramidCoverageView(
+            declaring_repository_id=entry.placement.declaring_repository_id,
+            scope=public_pyramid_path(
+                entry.placement.declaring_repository_id, entry.placement.scope, roots
+            ),
+            excluded_subtrees=tuple(
+                public_pyramid_path(
+                    entry.placement.declaring_repository_id, hole, roots
+                )
+                for hole in sorted(entry.excluded_subtrees)
+            ),
+        )
+        for entry in sorted(
+            declarations,
+            key=lambda entry: (
+                entry.placement.declaring_repository_id,
+                entry.placement.scope,
+                tuple(sorted(entry.excluded_subtrees)),
+            ),
+        )
     )
-
+    return FunctionalPyramidPlacementView(
+        document_repository_id=document.repository_id,
+        layer=document.layer,
+        document=public_pyramid_path(document.repository_id, document.document_ref, roots),
+        coverage=coverage,
+    )
 
 @_dataclass(frozen=True)
 class FunctionalPyramidParticipation:
@@ -530,6 +596,9 @@ def public_pyramid_validation_finding(
 def public_pyramid_finding(
     finding: FunctionalPyramidFinding,
     roots: _typing.Mapping[str, str],
+    declarations: _typing.Mapping[
+        FunctionalDocumentPlacement, FunctionalDocumentDeclaration
+    ],
 ) -> FunctionalPyramidPublicFinding:
     """Project internal graph diagnostics onto the exact public vocabulary."""
     directory = _public_finding_directory(
@@ -586,8 +655,9 @@ def public_pyramid_finding(
         repository_id=finding.repository_id,
         directory=directory,
         placement=(
-            public_pyramid_placement(finding.placement, roots)
+            public_pyramid_placement((declarations[finding.placement],), roots)
             if finding.placement is not None
+            and finding.placement in declarations
             and finding.placement.declaring_repository_id in roots
             and finding.placement.document.repository_id in roots
             else None

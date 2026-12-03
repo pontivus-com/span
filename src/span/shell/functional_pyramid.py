@@ -114,7 +114,7 @@ class FilesystemFunctionalPyramidDeclarations(FunctionalPyramidDeclarationPort):
             except _json.JSONDecodeError:
                 pass
             raise FunctionalPyramidDeclarationInvalid(
-                "Functional Pyramid declaration violates the Version-3 contract",
+                "Functional Pyramid declaration violates the Version-4 contract",
                 unsupported_version=unsupported_version,
             ) from exc
         return result.evidence_ref, declaration, findings
@@ -151,14 +151,15 @@ def open_functional_pyramid_service(
         return
 
     with store_use_ownership(root):
-        from span.shell.sqlite_store.schema import SCHEMA_VERSION
-        from span.shell.store_transition import _read_schema_version_ro
+        from span.shell.sqlite_store.schema import FORMAT_IDENTITY, SCHEMA_VERSION
+        from span.shell.store_transition import _read_store_identity_ro
 
         for repository_id in registered_roots.repository_ids():
             repository = root / f"{repository_id}.db"
             if (
                 repository.is_file()
-                and _read_schema_version_ro(repository) != SCHEMA_VERSION
+                and _read_store_identity_ro(repository)
+                != (SCHEMA_VERSION, FORMAT_IDENTITY)
             ):
                 raise ValueError(
                     "registered repository requires a coordinated offline transition"

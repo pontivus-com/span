@@ -43,10 +43,12 @@ def _placement(
 def _declaration(
     placement: m.FunctionalDocumentPlacement,
     *parents: m.FunctionalDocumentPlacement | str,
+    excluded_subtrees: tuple[str, ...] = (),
 ) -> m.FunctionalDocumentDeclaration:
     return m.FunctionalDocumentDeclaration(
         placement=placement,
         governing_placements=tuple(parents),
+        excluded_subtrees=excluded_subtrees,
     )
 
 
@@ -63,7 +65,7 @@ def _declaration_sources(
     repository_id: str,
     entries: tuple[m.FunctionalDocumentDeclaration, ...],
 ) -> tuple[tuple[str, m.FunctionalPyramidDeclaration], ...]:
-    """Group test placements into one Version-3 source per declared scope."""
+    """Group test placements into one Version-4 source per declared scope."""
     grouped: dict[str, list[m.FunctionalDocumentDeclaration]] = {}
     for entry in entries:
         grouped.setdefault(entry.placement.scope, []).append(entry)
@@ -75,7 +77,7 @@ def _declaration_sources(
             (
                 repository_id,
                 m.FunctionalPyramidDeclaration(
-                    version=3,
+                    version=4,
                     source_id=f"{repository_id}:{scope}",
                     kind=(
                         m.FunctionalPyramidSourceKind.REPOSITORY
@@ -161,15 +163,71 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
         placement: m.FunctionalDocumentPlacement,
     ) -> m.FunctionalPyramidPlacementView:
         return m.FunctionalPyramidPlacementView(
-            declaring_repository_id=placement.declaring_repository_id,
             document_repository_id=placement.document.repository_id,
             layer=placement.document.layer,
             document=m.FunctionalPyramidPath(
                 placement.document.repository_id, placement.document.document_ref
             ),
-            scope=m.FunctionalPyramidPath(
-                placement.declaring_repository_id, placement.scope
+            coverage=(
+                m.FunctionalPyramidCoverageView(
+                    placement.declaring_repository_id,
+                    m.FunctionalPyramidPath(
+                        placement.declaring_repository_id, placement.scope
+                    ),
+                    (),
+                ),
             ),
+        )
+
+    def test_equivalent_branch_partitions_preserve_route_identity(self) -> None:
+        roots = {"repo-a": "/repos/repo-a"}
+        split = _placement(
+            "repo-a",
+            "repo-a",
+            "docs/foundation.md",
+            m.FunctionalPyramidLayer.P0,
+            "src/legacy",
+        )
+
+        def resolve(
+            entries: tuple[m.FunctionalDocumentDeclaration, ...],
+        ) -> m.FunctionalPyramidResolution:
+            return fp.resolve_functional_pyramid_route(
+                roots=roots,
+                pyramid_id=m.FunctionalPyramidId("pyramid"),
+                version=m.FunctionalPyramidVersion(1),
+                members=(_member("repo-a"),),
+                surface=m.SurfaceKey("repo-a", m.SurfaceKind.DOMAIN, "domain"),
+                semantic_scope=m.EvidenceScope(),
+                declarations=_declaration_sources("repo-a", entries),
+                available_repositories=frozenset({"repo-a"}),
+                authority_bindings=self.authorities,
+            )
+
+        whole = resolve((_declaration(self.p0, "ROOT"),))
+        branch = _declaration(self.p0, "ROOT", excluded_subtrees=("src/legacy",))
+        partitioned = resolve((branch, _declaration(split, "ROOT")))
+        self.assertEqual(partitioned.identity, whole.identity)
+        self.assertEqual(
+            partitioned.view.status, m.FunctionalPyramidRouteStatus.RESOLVED
+        )
+        self.assertEqual(len(partitioned.view.placements), 1)
+        self.assertEqual(
+            {w.scope.path for w in partitioned.view.placements[0].coverage},
+            {".", "src/legacy"},
+        )
+        self.assertEqual(len(partitioned.routes), 2)
+        incomplete = resolve((branch,))
+        self.assertNotEqual(incomplete.identity, whole.identity)
+        self.assertEqual(
+            incomplete.view.status, m.FunctionalPyramidRouteStatus.UNRESOLVED
+        )
+        self.declarations = _declaration_sources("repo-a", (branch,))
+        self.assertEqual(
+            self._directory("src/current").view.status, m.FunctionalPyramidRouteStatus.RESOLVED
+        )
+        self.assertEqual(
+            self._directory("src/legacy").view.status, m.FunctionalPyramidRouteStatus.UNRESOLVED
         )
 
     def test_root_totality_and_additive_ancestor_composition(self) -> None:
@@ -290,6 +348,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
             (_member("repo-a"),),
             declarations,
             frozenset({"repo-a"}),
+            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
         )
         self.assertEqual(health, m.FunctionalPyramidHealth.DEGRADED)
         self.assertIn(
@@ -303,6 +362,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
             (_member("repo-a"),),
             declarations,
             frozenset({"repo-a"}),
+            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
         )
         self.assertEqual(health, m.FunctionalPyramidHealth.DEGRADED)
         self.assertIn(
@@ -495,7 +555,8 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
             second_resolution.view.status, m.FunctionalPyramidRouteStatus.RESOLVED
         )
         health, findings = fp.evaluate_functional_pyramid_health(
-            (_member("repo-a"),), self.declarations, frozenset({"repo-a"})
+            (_member("repo-a"),), self.declarations, frozenset({"repo-a"}),
+            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
         )
         self.assertEqual(health, m.FunctionalPyramidHealth.VALID)
         self.assertEqual(findings, ())
@@ -527,6 +588,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
             (_member("repo-a"),),
             declarations,
             frozenset({"repo-a"}),
+            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
         )
         self.assertEqual(health, m.FunctionalPyramidHealth.VALID)
         self.assertEqual(findings, ())
@@ -558,6 +620,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
             (_member("repo-a"),),
             declarations,
             frozenset({"repo-a"}),
+            roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
         )
         self.assertIn(
             m.FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
@@ -593,6 +656,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
                     (_member("repo-a"),),
                     declarations,
                     frozenset({"repo-a"}),
+                    roots={"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"},
                 )
                 self.assertIn(
                     m.FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
@@ -626,7 +690,7 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
 
 
 class FunctionalPyramidSinglePyramidSelectionTest(unittest.TestCase):
-    """A directory returns exactly one pyramid: itself or nearest enclosing."""
+    """Nested members inherit all applicable authority without scope override."""
 
     @staticmethod
     def _resolve(
@@ -653,7 +717,7 @@ class FunctionalPyramidSinglePyramidSelectionTest(unittest.TestCase):
             repository_id, repository_id, locator, m.FunctionalPyramidLayer.P0, scope
         )
 
-    def test_own_pyramid_is_returned_alone(self) -> None:
+    def test_local_and_enclosing_coverage_are_both_selected(self) -> None:
         parent = self._p0("parent", "docs/principles.md", ".")
         child_area = self._p0("child", "docs/area.md", "area")
         declarations = _declaration_sources(
@@ -666,27 +730,45 @@ class FunctionalPyramidSinglePyramidSelectionTest(unittest.TestCase):
             ("child", "docs/area.md"): _authority("child", "docs/area.md", "c0"),
         }
         view = self._resolve(declarations, authorities, directory="area/sub")
-        self.assertEqual(len(view.placements), 1)
-        self.assertEqual(view.placements[0].declaring_repository_id, "child")
-        self.assertEqual(view.placements[0].scope.path, "child/area")
+        self.assertEqual(
+            {item.document.path for item in view.placements},
+            {"docs/principles.md", "child/docs/area.md"},
+        )
+        child = next(
+            item for item in view.placements if item.document_repository_id == "child"
+        )
+        self.assertEqual(child.coverage[0].declaring_repository_id, "child")
+        self.assertEqual(child.coverage[0].scope.path, "child/area")
+        self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.RESOLVED)
 
-    def test_nearest_enclosing_pyramid_wins(self) -> None:
+    def test_nearest_scope_does_not_hide_broader_coverage(self) -> None:
         broad = self._p0("child", "docs/broad.md", "area")
         narrow = self._p0("child", "docs/narrow.md", "area/nested")
+        parent = self._p0("parent", "docs/principles.md", ".")
         declarations = _declaration_sources(
-            "child", (_declaration(broad, "ROOT"),)
-        ) + _declaration_sources("child", (_declaration(narrow, "ROOT"),))
+            "parent", (_declaration(parent, "ROOT"),)
+        ) + _declaration_sources(
+            "child", (_declaration(broad, "ROOT"), _declaration(narrow, "ROOT"))
+        )
         authorities = {
+            ("parent", "docs/principles.md"): _authority(
+                "parent", "docs/principles.md", "p"
+            ),
             ("child", "docs/broad.md"): _authority("child", "docs/broad.md", "b"),
             ("child", "docs/narrow.md"): _authority("child", "docs/narrow.md", "n"),
         }
         view = self._resolve(declarations, authorities, directory="area/nested/deep")
-        self.assertEqual(len(view.placements), 1)
-        self.assertEqual(view.placements[0].document.path, "child/docs/narrow.md")
+        self.assertEqual(
+            {item.document.path for item in view.placements},
+            {"docs/principles.md", "child/docs/broad.md", "child/docs/narrow.md"},
+        )
+        self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.RESOLVED)
 
     def test_parent_pyramid_is_returned_when_member_has_none(self) -> None:
         parent = self._p0("parent", "docs/principles.md", ".")
-        declarations = _declaration_sources("parent", (_declaration(parent, "ROOT"),))
+        declarations = _declaration_sources(
+            "parent", (_declaration(parent, "ROOT"),)
+        ) + _declaration_sources("child", ())
         authorities = {
             ("parent", "docs/principles.md"): _authority(
                 "parent", "docs/principles.md", "p0"
@@ -694,8 +776,11 @@ class FunctionalPyramidSinglePyramidSelectionTest(unittest.TestCase):
         }
         view = self._resolve(declarations, authorities, directory="empty/deep")
         self.assertEqual(len(view.placements), 1)
-        self.assertEqual(view.placements[0].declaring_repository_id, "parent")
+        self.assertEqual(
+            view.placements[0].coverage[0].declaring_repository_id, "parent"
+        )
         self.assertEqual(view.placements[0].document.path, "docs/principles.md")
+        self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.RESOLVED)
 
 
 if __name__ == "__main__":

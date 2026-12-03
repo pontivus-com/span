@@ -17,9 +17,14 @@ from collections.abc import Callable as _Callable
 from pathlib import Path as _Path
 
 from span.core import model as m, support_rules as _support_rules
-from span.shell.sqlite_store.functional_pyramid import SCHEMA2_DDL
+from span.shell.sqlite_store.functional_pyramid import (
+    SCHEMA2_DDL,
+    _selection_kind,
+    _selection_owner,
+)
 from span.shell.sqlite_store.schema import FORMAT_IDENTITY, mark_format, require_format
 from span.shell.store_transition import (
+    PRIOR_FORMAT_IDENTITY,
     TransitionConfig,
     TransitionError,
     TransitionManifest,
@@ -451,6 +456,121 @@ def stage_installation_schema1(paths: TransitionPaths) -> None:
     verify_installation_schema1_staging(paths)
 
 
+def _prior_delivery_binding(value: object) -> m.DeliverySelection:
+    """Validate the old scalar directory coordinates only on the offline copy."""
+    raw = _object(value, "DeliverySelection")
+    binding = raw.get("binding")
+    if isinstance(binding, dict) and binding.get("$type") == "DirectoryReadBinding":
+        directory = _object(binding, "DirectoryReadBinding")
+        placements = []
+        for item in _sequence(directory["placements"]):
+            placement = _object(item, "FunctionalPyramidPlacementView")
+            if set(placement) != {
+                "$type",
+                "declaring_repository_id",
+                "document_repository_id",
+                "layer",
+                "document",
+                "scope",
+            }:
+                raise TransitionError("prior directory placement fields differ")
+            placements.append(
+                {
+                    "$type": "FunctionalPyramidPlacementView",
+                    "document_repository_id": placement["document_repository_id"],
+                    "layer": placement["layer"],
+                    "document": placement["document"],
+                    "coverage": [
+                        {
+                            "$type": "FunctionalPyramidCoverageView",
+                            "declaring_repository_id": placement[
+                                "declaring_repository_id"
+                            ],
+                            "scope": placement["scope"],
+                            "excluded_subtrees": [],
+                        }
+                    ],
+                }
+            )
+        raw["binding"] = {**directory, "placements": placements}
+    return m.from_canonical(m.DeliverySelection, raw)
+
+
+def _prior_delivery_retirement(
+    connection: _sqlite3.Connection,
+) -> tuple[frozenset[str], int]:
+    """Prove the closed binding classification and every issued position."""
+    selections: dict[str, m.DeliverySelection] = {}
+    retired: set[str] = set()
+    for row in connection.execute("SELECT * FROM delivery_selections"):
+        selection = _prior_delivery_binding(_json.loads(row["canonical_json"]))
+        kind = _selection_kind(selection.binding)
+        if (
+            row["kind"] != kind
+            or row["selection_id"] != selection.selection_id
+            or row["owner_repository_id"] != _selection_owner(selection.binding)
+            or row["created_at"] != selection.created_at.isoformat()
+            or row["expires_at"] != selection.expires_at.isoformat()
+        ):
+            raise TransitionError("prior delivery selection metadata differs")
+        selections[selection.selection_id] = selection
+        if kind == "pure_read":
+            retired.add(selection.selection_id)
+    retired_cursors = 0
+    for row in connection.execute("SELECT * FROM delivery_cursors"):
+        selection = selections.get(row["selection_id"])
+        if selection is None:
+            raise TransitionError("prior delivery cursor has no selection")
+        position = m.from_canonical(
+            m.DeliveryPosition, _json.loads(row["position_json"])
+        )
+        m.delivery_offset(selection, position)
+        retired_cursors += selection.selection_id in retired
+    return frozenset(retired), retired_cursors
+
+
+def stage_prior_format(paths: TransitionPaths) -> tuple[int, int]:
+    """Copy the identified 16/2 source, retiring only validated pure reads."""
+    _backup(paths.archive, paths.staging)
+    connection = _sqlite3.connect(paths.staging)
+    connection.row_factory = _sqlite3.Row
+    connection.execute("PRAGMA foreign_keys=ON")
+    try:
+        with connection:
+            marker = connection.execute(
+                "SELECT value FROM meta WHERE key='format_identity'"
+            ).fetchone()
+            if marker is None or marker[0] != PRIOR_FORMAT_IDENTITY:
+                raise TransitionError("prior persisted format is not identified")
+            retired, cursors = (
+                _prior_delivery_retirement(connection)
+                if paths.installation
+                else (frozenset(), 0)
+            )
+            for identity in sorted(retired):
+                connection.execute(
+                    "DELETE FROM delivery_selections WHERE selection_id=?",
+                    (identity,),
+                )
+            connection.execute(
+                "UPDATE meta SET value=? WHERE key='format_identity'",
+                (FORMAT_IDENTITY,),
+            )
+            require_format(connection, error_factory=TransitionError)
+    finally:
+        connection.close()
+    _verify_copy(
+        paths.archive,
+        paths.staging,
+        "2" if paths.installation else "16",
+        {},
+        (),
+        prior_format=True,
+        retired=retired,
+    )
+    return len(retired), cursors
+
+
 def _verify_table(
     source: _sqlite3.Connection,
     staged: _sqlite3.Connection,
@@ -458,6 +578,8 @@ def _verify_table(
     *,
     version: str,
     transform: tuple[str, _Callable[[object], object]] | None = None,
+    prior_format: bool = False,
+    retired: frozenset[str] = frozenset(),
 ) -> None:
     columns = _columns(source, table)
     if columns != _columns(staged, table):
@@ -469,8 +591,17 @@ def _verify_table(
     actual: _Counter[str] = _Counter()
     for row in source_rows:
         values = list(row)
-        if table == "meta" and row[columns.index("key")] == "schema_version":
-            values[columns.index("value")] = version
+        if (
+            table in {"delivery_selections", "delivery_cursors"}
+            and row[columns.index("selection_id")] in retired
+        ):
+            continue
+        if table == "meta":
+            key = row[columns.index("key")]
+            if key == "schema_version":
+                values[columns.index("value")] = version
+            elif key == "format_identity" and prior_format:
+                values[columns.index("value")] = FORMAT_IDENTITY
         if transform is not None:
             position = columns.index(transform[0])
             values[position] = _canonical_text(_json.loads(str(values[position])))
@@ -484,7 +615,9 @@ def _verify_table(
             values[columns.index("key")] = "format_identity"
             values[columns.index("value")] = FORMAT_IDENTITY
             expected[_canonical_row(values)] += 1
-        elif marker[0] != FORMAT_IDENTITY:
+        elif marker[0] != (
+            PRIOR_FORMAT_IDENTITY if prior_format else FORMAT_IDENTITY
+        ):
             raise TransitionError("unrecognized source format identity")
     for row in staged_rows:
         values = list(row)
@@ -505,6 +638,9 @@ def _verify_copy(
     version: str,
     transforms: dict[str, tuple[str, _Callable[[object], object]]],
     added_ddl: tuple[str, ...],
+    *,
+    prior_format: bool = False,
+    retired: frozenset[str] = frozenset(),
 ) -> None:
     old = _connect_read_only(source)
     new = _connect_read_only(staged)
@@ -525,13 +661,25 @@ def _verify_copy(
             raise TransitionError("migration changed retained table inventory")
         for table in sorted(original_tables):
             query = f"SELECT COUNT(*) FROM {_quoted(table)}"
+            expected_count = old.execute(query).fetchone()[0]
+            if table in {"delivery_selections", "delivery_cursors"}:
+                expected_count -= sum(
+                    row[0] in retired
+                    for row in old.execute(
+                        f"SELECT selection_id FROM {_quoted(table)}"
+                    )
+                )
             # The explicit new format marker is verified cell-for-cell below.
-            if table != "meta" and (
-                old.execute(query).fetchone()[0] != new.execute(query).fetchone()[0]
-            ):
+            if table != "meta" and expected_count != new.execute(query).fetchone()[0]:
                 raise TransitionError(f"migration changed row count: {table}")
             _verify_table(
-                old, new, table, version=version, transform=transforms.get(table)
+                old,
+                new,
+                table,
+                version=version,
+                transform=transforms.get(table),
+                prior_format=prior_format,
+                retired=retired,
             )
         for table in added_tables:
             if new.execute(f"SELECT 1 FROM {_quoted(table)} LIMIT 1").fetchone():

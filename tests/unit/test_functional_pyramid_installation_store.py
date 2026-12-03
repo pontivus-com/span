@@ -204,6 +204,168 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
             finally:
                 state.close()
 
+    def test_prior_format_retires_only_pure_reads(self) -> None:
+        from span.shell.sqlite_store.schema import FORMAT_IDENTITY
+        from span.shell.store_transition_schema15 import stage_prior_format
+        from span.shell.store_transition_types import (
+            PRIOR_FORMAT_IDENTITY,
+            TransitionPaths,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = TransitionPaths(pathlib.Path(tmp), "installation", 2, True)
+            paths.transition_dir.mkdir(parents=True)
+            state = FunctionalPyramidInstallationStore.create(
+                paths.archive, retention=DEFAULT_LIFECYCLE_RETENTION
+            )
+            digest = m.ContentDigest("prior-state")
+            expires = NOW + DEFAULT_LIFECYCLE_RETENTION.context_lifetime
+            pure = m.DeliverySelection(
+                "pure",
+                NOW,
+                expires,
+                digest,
+                m.DirectoryReadBinding(
+                    selector=m.FunctionalPyramidDirectorySelector("repo", "."),
+                    owner_repository_id="repo",
+                    placements=(
+                        m.FunctionalPyramidPlacementView(
+                            document_repository_id="repo",
+                            layer=m.FunctionalPyramidLayer.P0,
+                            document=m.FunctionalPyramidPath("repo", "docs/goals.md"),
+                            coverage=(
+                                m.FunctionalPyramidCoverageView(
+                                    "repo", m.FunctionalPyramidPath("repo", "."), ()
+                                ),
+                            ),
+                        ),
+                    ),
+                    unresolved_count=0,
+                ),
+            )
+            surface = m.SurfaceKey("repo", m.SurfaceKind.FILE, "src/a.py")
+            reasons = (m.ChangeReason.DIRECT,)
+            refs = tuple(
+                m.ConclusionRevisionRef(
+                    m.UnderstandingId("u"),
+                    m.ConclusionId(f"c-{index}"),
+                    m.ConclusionRevisionNumber(1),
+                )
+                for index in range(12)
+            )
+            result = m.Changed(
+                surfaces=(
+                    m.ChangedSurface(
+                        surface,
+                        reasons,
+                        tuple(
+                            m.EffectDisposition(
+                                ref,
+                                reasons,
+                                m.EffectDispositionState.UNAVAILABLE,
+                                "Unavailable retained evidence " + "detail " * 30,
+                                "Restore the retained evidence",
+                            )
+                            for ref in refs
+                        ),
+                    ),
+                ),
+            )
+            accepted = m.DeliverySelection(
+                "accepted",
+                NOW,
+                expires,
+                digest,
+                m.AcceptedWriteBinding(
+                    selector=m.FunctionalPyramidReceiptSelector(m.RequestId("r")),
+                    result_kind=m.ResultKind.FUNCTIONAL_PYRAMID_RECORDED,
+                    ranges=(
+                        m.DeliveryRange(
+                            m.DeliveryCollection.PARTICIPATION_EFFECTS, 0, 2
+                        ),
+                    ),
+                ),
+            )
+            with state.transaction() as transaction:
+                transaction.write_delivery_selection(pure)
+                transaction.issue_delivery_cursor(
+                    "pure",
+                    m.DeliveryPosition(m.DeliveryCollection.PLACEMENTS, 0, digest),
+                    "pure-token",
+                )
+                transaction.write_delivery_selection(accepted)
+                transaction.issue_delivery_cursor(
+                    "accepted",
+                    m.DeliveryPosition(
+                        m.DeliveryCollection.PARTICIPATION_EFFECTS, 1, digest
+                    ),
+                    "accepted-token",
+                )
+            # Use the canonical completed-change producer, not invented effect data.
+            completed = ContinuationService(state, lambda: NOW).initial_completed(
+                result, encoded_size(result) // 2
+            )
+            assert isinstance(completed, m.Changed) and completed.continuation
+            completed_token = completed.continuation
+            pinned = state.load_delivery_cursor(completed_token)
+            self.assertIsNotNone(pinned)
+            state.close()
+            with sqlite3.connect(paths.archive) as connection:
+                payload = json.loads(
+                    connection.execute(
+                        "SELECT canonical_json FROM delivery_selections"
+                        " WHERE selection_id='pure'"
+                    ).fetchone()[0]
+                )
+                placement = payload["binding"]["placements"][0]
+                witness = placement.pop("coverage")[0]
+                placement["declaring_repository_id"] = witness["declaring_repository_id"]
+                placement["scope"] = witness["scope"]
+                connection.execute(
+                    "UPDATE delivery_selections SET canonical_json=?"
+                    " WHERE selection_id='pure'",
+                    (json.dumps(payload, sort_keys=True, separators=(",", ":")),),
+                )
+                connection.execute(
+                    "UPDATE meta SET value=? WHERE key='format_identity'",
+                    (PRIOR_FORMAT_IDENTITY,),
+                )
+            before = paths.archive.read_bytes()
+            with self.assertRaisesRegex(
+                FunctionalPyramidInstallationSchemaError, "persisted format"
+            ):
+                FunctionalPyramidInstallationStore(
+                    paths.archive, retention=DEFAULT_LIFECYCLE_RETENTION
+                )
+            self.assertEqual(stage_prior_format(paths), (1, 1))
+            self.assertEqual(paths.archive.read_bytes(), before)
+            state = FunctionalPyramidInstallationStore(
+                paths.staging, retention=DEFAULT_LIFECYCLE_RETENTION
+            )
+            try:
+                self.assertIsNone(state.load_delivery_cursor("pure-token"))
+                self.assertEqual(state.load_delivery_cursor(completed_token), pinned)
+                assert pinned is not None
+                assert isinstance(pinned[0].binding, m.CompletedChangeBinding)
+                self.assertEqual(pinned[0].binding.refs, refs)
+                self.assertEqual(
+                    state.load_delivery_cursor("accepted-token"),
+                    (
+                        accepted,
+                        m.DeliveryPosition(
+                            m.DeliveryCollection.PARTICIPATION_EFFECTS, 1, digest
+                        ),
+                    ),
+                )
+                self.assertEqual(
+                    state._connection.execute(
+                        "SELECT value FROM meta WHERE key='format_identity'"
+                    ).fetchone()[0],
+                    FORMAT_IDENTITY,
+                )
+            finally:
+                state.close()
+
     def test_bound_delivery_cursor_survives_reopen_and_reuses_position(self) -> None:
         selection = m.DeliverySelection(
             selection_id="selection",

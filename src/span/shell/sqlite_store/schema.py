@@ -6,7 +6,7 @@ import sqlite3 as _sqlite3
 import typing as _typing
 
 SCHEMA_VERSION = 16
-FORMAT_IDENTITY = "beta5-pub-contract-v1"
+FORMAT_IDENTITY = "beta5-domain-coverage-v1"
 
 
 def mark_format(connection: _sqlite3.Connection) -> None:

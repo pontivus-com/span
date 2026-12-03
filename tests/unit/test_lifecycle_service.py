@@ -3158,7 +3158,16 @@ class LifecycleServiceTest(unittest.TestCase):
                 status=status,
                 semantic_scope=scope,
                 placements=tuple(
-                    m.public_pyramid_placement(item, roots) for item in placements
+                    m.public_pyramid_placement(
+                        (
+                            m.FunctionalDocumentDeclaration(
+                                placement=route.placement,
+                                governing_placements=route.governing_placements,
+                            ),
+                        ),
+                        roots,
+                    )
+                    for route in routes
                 ),
                 unresolved=tuple(
                     m.public_pyramid_finding(item, roots) for item in unresolved

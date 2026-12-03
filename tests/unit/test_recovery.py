@@ -294,7 +294,7 @@ class GovernedRecoveryTests(unittest.TestCase):
         classification.write_text(
             json.dumps(
                 {
-                    "version": 1,
+                    "version": 2,
                     "rows": [
                         {
                             "declaring_repository_id": repo.name,
@@ -302,8 +302,13 @@ class GovernedRecoveryTests(unittest.TestCase):
                             "document_ref": "docs/foundation.md",
                             "disposition": "place",
                             "layer": "P0",
-                            "scope": ".",
-                            "governing_documents": ["ROOT"],
+                            "coverage": [
+                                {
+                                    "scope": ".",
+                                    "excluded_subtrees": [],
+                                    "governing_documents": ["ROOT"],
+                                }
+                            ],
                             "authority_kind": "REPOSITORY_RULE",
                             "authority_status": "ACCEPTED",
                         }

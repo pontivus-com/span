@@ -60,13 +60,14 @@ class _ActiveContext:
 
 
 def _active_health(
-    context: _ActiveContext,
+    context: _ActiveContext, roots: dict[str, str]
 ) -> tuple[m.FunctionalPyramidHealth, tuple[m.FunctionalPyramidFinding, ...]]:
     return _fp.evaluate_functional_pyramid_health(
         context.current_members,
         context.declarations,
         context.available,
         context.findings,
+        roots=roots,
     )
 
 
@@ -215,8 +216,6 @@ def resolve_document_authorities(
             )
             continue
 
-        if key in bindings:
-            continue
         if key not in evaluated_documents:
             if not is_servable(document.repository_id, document.document_ref):
                 unavailable_documents.add(key)
@@ -231,6 +230,8 @@ def resolve_document_authorities(
                     placement=placement,
                 )
             )
+        if key in bindings:
+            continue
 
         candidates = repository_bindings.get(document.repository_id)
         if candidates is None:
@@ -566,14 +567,16 @@ class FunctionalPyramidService:
         assert pyramid_id is not None
         assert version is not None
         context = self._load_active_context(members)
-        health, findings = _active_health(context)
+        health, findings = _active_health(context, roots)
         result = m.FunctionalPyramidStatus(
             state=m.FunctionalPyramidParticipationState.ACTIVE,
             health=health,
             pyramid_id=pyramid_id,
             version=version,
             member_repository_ids=tuple(sorted(item.repository_id for item in members)),
-            findings=tuple(m.public_pyramid_finding(item, roots) for item in findings),
+            findings=_fp.project_functional_pyramid_findings(
+                findings, context.declarations, roots
+            ),
         )
         return result, _read_fingerprint(
             result, roots, context.current_members, context.authority_bindings
@@ -938,7 +941,11 @@ class FunctionalPyramidService:
         )
         if changed_member is None:
             raise OSError("active Functional Pyramid member is unavailable")
-        if not any(
+        whole_member = (
+            not (changed_scope.paths or changed_scope.evidence_refs)
+            or "." in changed_scope.paths
+        )
+        if not whole_member and not any(
             containment.scope_intersects(
                 changed_scope, m.EvidenceScope(evidence_refs=(ref,))
             )
@@ -1021,6 +1028,7 @@ class FunctionalPyramidService:
             declarations,
             available,
             source_graph + authority_findings,
+            roots=roots,
         )
         ordered_validation = _ordered_validation_findings(validation)
         result = m.FunctionalPyramidCandidate(
@@ -1032,8 +1040,8 @@ class FunctionalPyramidService:
                 m.public_pyramid_validation_finding(item, roots)
                 for item in ordered_validation
             ),
-            graph_findings=tuple(
-                m.public_pyramid_finding(item, roots) for item in structural
+            graph_findings=_fp.project_functional_pyramid_findings(
+                structural, declarations, roots
             ),
         )
         return result, members, _read_fingerprint(result, roots, members, authorities)
@@ -1774,38 +1782,6 @@ class FunctionalPyramidService:
         )
         return self._recorded(receipt, surfaces, contexts)
 
-    def _active_uses_version1(
-        self, members: tuple[m.FunctionalPyramidMemberView, ...]
-    ) -> bool:
-        for member in members:
-            for ref in member.declaration_refs:
-                try:
-                    self._declarations.read_declaration(
-                        member.repository_id,
-                        m.EvidenceRequest(ref.locator),
-                    )
-                except FunctionalPyramidDeclarationInvalid as exc:
-                    if exc.unsupported_version == 1:
-                        return True
-                except FunctionalPyramidRepositoryUnavailable:
-                    continue
-        return False
-
-    def _current_normative_route_refs(
-        self,
-        pyramid_id: m.FunctionalPyramidId,
-        repository_ids: tuple[str, ...],
-    ) -> tuple[m.ConclusionRevisionRef, ...]:
-        """Enumerate retained current route dependents without decoding V1 support."""
-        refs: set[m.ConclusionRevisionRef] = set()
-        for repository_id in sorted(set(repository_ids)):
-            refs.update(
-                self._runtime(repository_id).store.current_functional_route_dependents(
-                    pyramid_id.value
-                )
-            )
-        return tuple(sorted(refs, key=lambda item: item.sort_key))
-
     def _proposed_changed_route_identities(
         self,
         *,
@@ -1852,7 +1828,6 @@ class FunctionalPyramidService:
         old = {member.repository_id for member in old_members}
         new = {member.repository_id for member in new_members}
         route_ids: tuple[m.FunctionalRouteIdentity, ...] = ()
-        forced_refs: tuple[m.ConclusionRevisionRef, ...] = ()
         if action is m.FunctionalPyramidAction.REVISE:
             current = transaction.pyramid_version(pyramid_id)
             if current is None:
@@ -1865,15 +1840,9 @@ class FunctionalPyramidService:
                 old_members=old_members,
                 new_members=new_members,
             )
-            if self._active_uses_version1(old_members):
-                forced_refs = self._current_normative_route_refs(
-                    pyramid_id,
-                    tuple(member.repository_id for member in old_members),
-                )
         return self.transaction_effects(transaction).functional_pyramid_change(
             changed_route_identities=route_ids,
             changed_authority_refs=changed_authority_refs,
-            forced_reassessment_refs=forced_refs,
             newly_active_repositories=tuple(sorted(new - old)),
             deliberately_inactive_repositories=tuple(sorted(old - new)),
         )
@@ -1998,8 +1967,8 @@ class FunctionalPyramidService:
                         _validation_finding(
                             m.FunctionalPyramidValidationReason.INVALID_DECLARATION_SOURCE,
                             repository_id,
-                            "Functional Pyramid declaration violates the Version-3 contract",
-                            "replace the named source with a valid Version-3 declaration",
+                            "Functional Pyramid declaration violates the Version-4 contract",
+                            "replace the named source with a valid Version-4 declaration",
                             declaration_locator=request.locator,
                         )
                     )
@@ -2007,7 +1976,7 @@ class FunctionalPyramidService:
                     detail = (
                         "ACTIVE Functional Pyramid declaration uses unsupported "
                         f"Version {exc.unsupported_version}"
-                        if exc.unsupported_version in (1, 2)
+                        if exc.unsupported_version in (1, 2, 3)
                         else "ACTIVE Functional Pyramid declaration cannot be decoded"
                     )
                     graph.append(
@@ -2015,7 +1984,7 @@ class FunctionalPyramidService:
                             m.FunctionalPyramidFindingReason.INVALID_DECLARATION,
                             repository_id,
                             detail,
-                            "revise the ACTIVE instance with valid Version-3 declarations",
+                            "revise the ACTIVE instance with valid Version-4 declarations",
                             declaration_locator=request.locator,
                         )
                     )
@@ -2207,10 +2176,20 @@ class FunctionalPyramidService:
             authority_bindings=context.authority_bindings,
             roots=self._root_coordinates(members),
             declaration_findings=context.findings,
+            exact_files=frozenset(
+                path
+                for path in semantic_scope.paths
+                if surface.kind.is_declared
+                and self._runtime(surface.repository_id).evidence.is_servable(
+                    surface.repository_id, path
+                )
+            ),
         )
 
     def health(
         self, members: tuple[m.FunctionalPyramidMemberView, ...]
     ) -> tuple[m.FunctionalPyramidHealth, tuple[m.FunctionalPyramidFinding, ...]]:
         """Evaluate live structural health from current declarations."""
-        return _active_health(self._load_active_context(members))
+        return _active_health(
+            self._load_active_context(members), self._root_coordinates(members)
+        )

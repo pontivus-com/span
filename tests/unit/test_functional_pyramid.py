@@ -267,7 +267,7 @@ class FunctionalPyramidCarrierTest(unittest.TestCase):
             )
 
 
-class FunctionalPyramidVersion3DecodeTest(unittest.TestCase):
+class FunctionalPyramidVersion4DecodeTest(unittest.TestCase):
     def test_bootstrap_is_version2_only(self) -> None:
         bootstrap = fp.decode_functional_pyramid_bootstrap(
             json.dumps(
@@ -291,7 +291,7 @@ class FunctionalPyramidVersion3DecodeTest(unittest.TestCase):
     @staticmethod
     def _baseline() -> dict[str, object]:
         return {
-            "version": 3,
+            "version": 4,
             "source_id": "repo-a:repository",
             "kind": "repository",
             "scope": ".",
@@ -304,6 +304,7 @@ class FunctionalPyramidVersion3DecodeTest(unittest.TestCase):
                         "repo-a", "docs/foundation.md", m.FunctionalPyramidLayer.P0
                     ),
                     "scope": ".",
+                    "excluded_subtrees": [],
                     "governing_placements": ["ROOT"],
                 }
             ],
@@ -318,6 +319,7 @@ class FunctionalPyramidVersion3DecodeTest(unittest.TestCase):
                     "repo-a", "docs/design.md", m.FunctionalPyramidLayer.P3
                 ),
                 "scope": ".",
+                "excluded_subtrees": [],
                 "governing_placements": [
                     {
                         "document": _doc(
@@ -349,6 +351,7 @@ class FunctionalPyramidVersion3DecodeTest(unittest.TestCase):
                     "repo-a", "docs/foundation.md", m.FunctionalPyramidLayer.P0
                 ),
                 "scope": "../outside",
+                "excluded_subtrees": [],
                 "governing_placements": ["ROOT"],
             }
         ]
@@ -357,7 +360,7 @@ class FunctionalPyramidVersion3DecodeTest(unittest.TestCase):
             repository_id="repo-a",
             declaration_locator=".span/pyramid.json",
         )
-        self.assertEqual(declaration.version, 3)
+        self.assertEqual(declaration.version, 4)
         self.assertEqual(declaration.placements, ())
         self.assertEqual(
             declaration.documents,
@@ -372,7 +375,7 @@ class FunctionalPyramidVersion3DecodeTest(unittest.TestCase):
 
     def test_invalid_json_and_unsupported_versions_are_source_failures(self) -> None:
         payloads: list[str] = ["{"]
-        for version in (1, 2):
+        for version in (1, 2, 3):
             payload = self._baseline()
             payload["version"] = version
             payloads.append(json.dumps(payload))
@@ -417,6 +420,7 @@ class FunctionalPyramidVersion3DecodeTest(unittest.TestCase):
                     "repo-a", "docs/foundation.md", m.FunctionalPyramidLayer.P0
                 ),
                 "scope": ".",
+                "excluded_subtrees": [],
                 "governing_placements": ["ROOT"],
             },
             {
@@ -424,6 +428,7 @@ class FunctionalPyramidVersion3DecodeTest(unittest.TestCase):
                     "repo-a", "docs/design.md", m.FunctionalPyramidLayer.P3
                 ),
                 "scope": "src/service",
+                "excluded_subtrees": ["src/service/internal"],
                 "governing_placements": [
                     {
                         "declaring_repository_id": "repo-a",
@@ -451,6 +456,9 @@ class FunctionalPyramidVersion3DecodeTest(unittest.TestCase):
         self.assertEqual(declaration.scope, ".")
         self.assertEqual(len(declaration.documents), 2)
         self.assertEqual(len(declaration.placements), 2)
+        self.assertEqual(
+            declaration.placements[1].excluded_subtrees, ("src/service/internal",)
+        )
         restored = m.from_canonical(
             m.FunctionalPyramidDeclaration,
             m.to_canonical(declaration),

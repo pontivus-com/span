@@ -144,6 +144,28 @@ class StoreProbeTest(unittest.TestCase):
             self.assertEqual(readiness.expected_version, 16)
             self.assertEqual(readiness.bound_root, str(root.resolve()))
 
+    def test_prior_same_schema_format_is_not_ready(self):
+        from span.shell.readiness import probe_functional_pyramid_installation_store
+        from span.shell.store_transition_types import PRIOR_FORMAT_IDENTITY
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "repo"
+            root.mkdir()
+            data = pathlib.Path(tmp) / "data"
+            _ready(data, "repo", root)
+            installation = data / "installation" / "functional-pyramid.db"
+            FunctionalPyramidInstallationStore.create(
+                installation, retention=DEFAULT_LIFECYCLE_RETENTION
+            ).close()
+            for path in (data / "repo.db", installation):
+                with sqlite3.connect(path) as connection:
+                    connection.execute(
+                        "UPDATE meta SET value=? WHERE key='format_identity'",
+                        (PRIOR_FORMAT_IDENTITY,),
+                    )
+            self.assertFalse(probe_store(data, "repo").ready)
+            self.assertFalse(probe_functional_pyramid_installation_store(data)["ready"])
+
     def test_functional_pyramid_probe_treats_bootstrap_as_optional(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = pathlib.Path(tmp) / "data"
@@ -183,7 +205,7 @@ class StoreProbeTest(unittest.TestCase):
             (root / "docs" / "functional-pyramid.json").write_text(
                 json.dumps(
                     {
-                        "version": 3,
+                        "version": 4,
                         "source_id": "repo:repository",
                         "kind": "repository",
                         "scope": ".",
@@ -201,6 +223,7 @@ class StoreProbeTest(unittest.TestCase):
                                     "layer": "P0",
                                 },
                                 "scope": ".",
+                                "excluded_subtrees": [],
                                 "governing_placements": ["ROOT"],
                             }
                         ],
@@ -218,7 +241,7 @@ class StoreProbeTest(unittest.TestCase):
             (root / "docs" / "functional-pyramid.json").write_text(
                 json.dumps(
                     {
-                        "version": 3,
+                        "version": 4,
                         "source_id": "repo:repository",
                         "kind": "repository",
                         "scope": ".",
@@ -279,7 +302,7 @@ class ActivationGuidanceTest(unittest.TestCase):
         source.write_text(
             json.dumps(
                 {
-                    "version": 3,
+                    "version": 4,
                     "source_id": f"{root.name}:repository",
                     "kind": "repository",
                     "scope": ".",
@@ -290,6 +313,7 @@ class ActivationGuidanceTest(unittest.TestCase):
                         {
                             "document": document,
                             "scope": ".",
+                            "excluded_subtrees": [],
                             "governing_placements": ["ROOT"],
                         }
                     ],
@@ -557,7 +581,7 @@ class FunctionalPyramidProvenanceTest(unittest.TestCase):
         declaration.write_text(
             json.dumps(
                 {
-                    "version": 3,
+                    "version": 4,
                     "source_id": "repo:repository",
                     "kind": "repository",
                     "scope": ".",

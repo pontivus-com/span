@@ -26,6 +26,7 @@ from span.core.model.primitives import (
 __all__ = [
     "FunctionalPyramidClassification",
     "FunctionalPyramidClassificationDisposition",
+    "FunctionalPyramidClassificationCoverage",
     "FunctionalPyramidClassificationExclusion",
     "FunctionalPyramidClassificationRow",
     "FunctionalPyramidDerivation",
@@ -38,6 +39,18 @@ class FunctionalPyramidClassificationDisposition(_enum.Enum):
 
 
 @_dataclasses.dataclass(frozen=True)
+class FunctionalPyramidClassificationCoverage:
+    """One owner-classified coverage entry of a canonical document."""
+
+    scope: str
+    excluded_subtrees: tuple[str, ...]
+    governing_documents: tuple[tuple[str, FunctionalDocumentIdentity] | str, ...]
+
+    def __post_init__(self) -> None:
+        FunctionalDirectoryScope(self.scope).validate_exclusions(self.excluded_subtrees)
+
+
+@_dataclasses.dataclass(frozen=True)
 class FunctionalPyramidClassificationRow:
     """One document's owner-decided placement."""
 
@@ -46,8 +59,7 @@ class FunctionalPyramidClassificationRow:
     document_ref: str
     disposition: FunctionalPyramidClassificationDisposition
     layer: FunctionalPyramidLayer | None = None
-    scope: str | None = None
-    governing_documents: tuple[tuple[str, FunctionalDocumentIdentity] | str, ...] = ()
+    coverage: tuple[FunctionalPyramidClassificationCoverage, ...] = ()
     exclusion_reason: str | None = None
     authority_kind: AuthorityKind | None = None
     authority_status: AuthorityStatus | None = None
@@ -60,8 +72,7 @@ class FunctionalPyramidClassificationRow:
         if self.disposition is FunctionalPyramidClassificationDisposition.EXCLUDE:
             if (
                 self.layer is not None
-                or self.scope is not None
-                or self.governing_documents
+                or self.coverage
                 or self.authority_kind is not None
                 or self.authority_status is not None
             ):
@@ -77,17 +88,25 @@ class FunctionalPyramidClassificationRow:
             return
         if self.exclusion_reason is not None:
             raise ValueError("a place row carries no exclusion reason")
-        if self.layer is None or self.scope is None:
-            raise ValueError("a place row requires layer and scope")
+        if self.layer is None or not self.coverage:
+            raise ValueError("a place row requires layer and nonempty coverage")
         if not isinstance(self.layer, FunctionalPyramidLayer):
             raise ValueError("row.layer is not a Functional Pyramid layer")
-        FunctionalDirectoryScope(self.scope)
+        if len({entry.scope for entry in self.coverage}) != len(self.coverage):
+            raise ValueError("coverage inclusion scopes must be distinct")
         if not isinstance(self.authority_kind, AuthorityKind):
             raise ValueError("a place row requires an authority kind")
         if not isinstance(self.authority_status, AuthorityStatus):
             raise ValueError("a place row requires an authority status")
 
-        governing = self.governing_documents
+        for entry in self.coverage:
+            self._validate_governing(entry.governing_documents, identity)
+
+    def _validate_governing(
+        self,
+        governing: tuple[tuple[str, FunctionalDocumentIdentity] | str, ...],
+        identity: FunctionalDocumentIdentity,
+    ) -> None:
         for parent in governing:
             if isinstance(parent, str):
                 if parent != "ROOT":
@@ -132,7 +151,7 @@ class FunctionalPyramidClassificationExclusion:
 
 @_dataclasses.dataclass(frozen=True)
 class FunctionalPyramidDerivation:
-    """The canonical Version-3 source set derived from one classification."""
+    """The canonical Version-4 source set derived from one classification."""
 
     declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...]
     exclusions: tuple[FunctionalPyramidClassificationExclusion, ...] = ()
@@ -147,13 +166,11 @@ class FunctionalPyramidClassification:
     """One approved flat classification."""
 
     rows: tuple[FunctionalPyramidClassificationRow, ...]
-    version: int = 1
+    version: int = 2
 
     def __post_init__(self) -> None:
-        if type(self.version) is not int or self.version != 1:
-            raise ValueError("classification.version must be 1")
-        if not self.rows:
-            raise ValueError("classification requires at least one row")
+        if type(self.version) is not int or self.version != 2:
+            raise ValueError("classification.version must be 2")
         identities = [
             (row.declaring_repository_id, row.repository_id, row.document_ref)
             for row in self.rows
@@ -163,13 +180,15 @@ class FunctionalPyramidClassification:
                 "classification rows must be unique per document in the declaring repository"
             )
         decisions: dict[
-            FunctionalDocumentIdentity, tuple[AuthorityKind, AuthorityStatus]
+            FunctionalDocumentIdentity,
+            tuple[FunctionalPyramidLayer, AuthorityKind, AuthorityStatus],
         ] = {}
         for row in self.rows:
             if row.disposition is FunctionalPyramidClassificationDisposition.EXCLUDE:
                 continue
             assert row.authority_kind is not None and row.authority_status is not None
             document = FunctionalDocumentIdentity(row.repository_id, row.document_ref)
-            decision = (row.authority_kind, row.authority_status)
+            assert row.layer is not None
+            decision = (row.layer, row.authority_kind, row.authority_status)
             if decisions.setdefault(document, decision) != decision:
-                raise ValueError("shared document has conflicting authority decisions")
+                raise ValueError("shared document has conflicting layer or authority decisions")

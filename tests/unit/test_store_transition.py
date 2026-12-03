@@ -262,6 +262,7 @@ def _legacy_installation(path):
         for table in ("delivery_cursors", "delivery_selections", "addressed_requests"):
             connection.execute(f"DROP TABLE {table}")
         connection.execute("UPDATE meta SET value='1' WHERE key='schema_version'")
+        connection.execute("DELETE FROM meta WHERE key='format_identity'")
 
 
 def _schema11_store(path: pathlib.Path, root: pathlib.Path) -> pathlib.Path:
@@ -302,6 +303,7 @@ def _schema11_store(path: pathlib.Path, root: pathlib.Path) -> pathlib.Path:
         )
         _legacy_record_facts(connection)
         connection.execute("UPDATE meta SET value='11' WHERE key='schema_version'")
+        connection.execute("DELETE FROM meta WHERE key='format_identity'")
         connection.commit()
     finally:
         connection.close()
@@ -488,6 +490,7 @@ def _schema10_store(
         )
         _legacy_record_facts(connection)
         connection.execute("UPDATE meta SET value='10' WHERE key='schema_version'")
+        connection.execute("DELETE FROM meta WHERE key='format_identity'")
         connection.execute("DROP TABLE surfaces")
         connection.execute("DROP TABLE surface_boundary_versions")
         connection.execute(
@@ -659,6 +662,7 @@ def _schema12_store(
             )
         _legacy_record_facts(connection)
         connection.execute("UPDATE meta SET value='12' WHERE key='schema_version'")
+        connection.execute("DELETE FROM meta WHERE key='format_identity'")
         connection.commit()
     finally:
         connection.close()
@@ -755,6 +759,7 @@ def _schema13_store(path: pathlib.Path, root: pathlib.Path) -> pathlib.Path:
         connection.execute("DROP TABLE functional_route_dependency_index")
         _legacy_record_facts(connection)
         connection.execute("UPDATE meta SET value='13' WHERE key='schema_version'")
+        connection.execute("DELETE FROM meta WHERE key='format_identity'")
         connection.commit()
     finally:
         connection.close()
@@ -857,6 +862,7 @@ def _schema14_store(path: pathlib.Path, root: pathlib.Path) -> pathlib.Path:
         connection.execute("DROP TABLE conclusion_curations")
         _legacy_record_facts(connection)
         connection.execute("UPDATE meta SET value='14' WHERE key='schema_version'")
+        connection.execute("DELETE FROM meta WHERE key='format_identity'")
         connection.commit()
     finally:
         connection.close()
@@ -2438,6 +2444,7 @@ class PubSchemaTransitionTest(unittest.TestCase):
                     connection.execute(
                         "UPDATE meta SET value='15' WHERE key='schema_version'"
                     )
+                    connection.execute("DELETE FROM meta WHERE key='format_identity'")
             installation = functional_pyramid_installation_path(data)
             store = FunctionalPyramidInstallationStore.create(
                 installation, retention=DEFAULT_LIFECYCLE_RETENTION
@@ -2469,94 +2476,127 @@ class PubSchemaTransitionTest(unittest.TestCase):
         )
         from span.shell.sqlite_store.lifecycle import LifecycleStore
 
-        with tempfile.TemporaryDirectory() as tmp:
-            base = pathlib.Path(tmp)
-            data = base / "data"
-            data.mkdir()
-            roots = tuple(base / name for name in ("one", "two"))
-            for root in roots:
-                root.mkdir()
-                store = LifecycleStore(
-                    data / f"{root.name}.db", retention=DEFAULT_LIFECYCLE_RETENTION
-                )
-                store.register_repository(root.name, str(root))
-                store.close()
-                with sqlite3.connect(data / f"{root.name}.db") as connection:
-                    connection.execute(
-                        "UPDATE meta SET value='15' WHERE key='schema_version'"
-                    )
-            store = FunctionalPyramidInstallationStore.create(
-                functional_pyramid_installation_path(data),
-                retention=DEFAULT_LIFECYCLE_RETENTION,
-            )
-            store.close()
-            _legacy_installation(functional_pyramid_installation_path(data))
-            members = st._cutover_members(data, roots)
-            before = {paths.active: paths.active.read_bytes() for _, paths in members}
-            activate = st._activate
+        from span.shell.sqlite_store.schema import FORMAT_IDENTITY
+        from span.shell.store_transition_types import PRIOR_FORMAT_IDENTITY
 
-            def interrupt(paths, manifest, *, clock):
-                if paths.repository_id == "two":
-                    raise st.TransitionError("interrupted between publications")
-                return activate(paths, manifest, clock=clock)
-
-            with mock.patch.object(st, "_activate", side_effect=interrupt):
-                with self.assertRaisesRegex(st.TransitionError, "interrupted"):
-                    st._apply_installation_cutover(data, roots)
-            self.assertEqual(st._read_schema_version_ro(data / "one.db"), 16)
-            self.assertEqual(st._read_schema_version_ro(data / "two.db"), 15)
-            from span.shell.sqlite_ownership import (
-                StoreHeldError,
-                store_use_ownership,
-            )
-
-            with self.assertRaisesRegex(StoreHeldError, "publication is incomplete"):
-                with store_use_ownership(data):
-                    self.fail("mixed store set admitted")
-            self.assertEqual(
-                st._read_schema_version_ro(functional_pyramid_installation_path(data)),
-                1,
-            )
-            with self.assertRaisesRegex(st.TransitionError, "membership"):
-                st._apply_installation_cutover(data, (roots[1],))
-            manifests = st._apply_installation_cutover(data, roots)
-            for (_, paths), manifest in zip(members, manifests, strict=True):
-                self.assertEqual(manifest.state, st.TransitionState.VERIFIED)
-                self.assertEqual(
-                    st._read_schema_version_ro(paths.active), paths.target_schema
-                )
-                with sqlite3.connect(paths.active) as connection:
-                    connection.execute("INSERT INTO meta VALUES('new-write', 'kept')")
-            with store_use_ownership(data):
-                pass
-            restore = st._restore_archived_store
-
-            def interrupt_rollback(config, paths, manifest, source):
-                if paths.repository_id == "two":
-                    raise st.TransitionError("interrupted rollback")
-                return restore(config, paths, manifest, source)
-
-            with mock.patch.object(
-                st, "_restore_archived_store", side_effect=interrupt_rollback
+        for prior_format in (False, True):
+            with (
+                self.subTest(prior_format=prior_format),
+                tempfile.TemporaryDirectory() as tmp,
             ):
-                with self.assertRaisesRegex(st.TransitionError, "interrupted rollback"):
-                    st._rollback_installation_cutover(data, roots)
-            with self.assertRaisesRegex(StoreHeldError, "rollback is incomplete"):
-                with store_use_ownership(data):
-                    self.fail("mixed rollback set admitted")
-            restored = st._rollback_installation_cutover(data, roots)
-            with store_use_ownership(data):
-                pass
-            for (_, paths), manifest in zip(members, restored, strict=True):
-                self.assertEqual(manifest.state, st.TransitionState.ROLLED_BACK)
-                self.assertEqual(paths.active.read_bytes(), before[paths.active])
-                with sqlite3.connect(st._rollback_snapshot(paths, manifest)) as conn:
-                    self.assertEqual(
-                        conn.execute(
-                            "SELECT value FROM meta WHERE key='new-write'"
-                        ).fetchone()[0],
-                        "kept",
+                base = pathlib.Path(tmp)
+                data = base / "data"
+                data.mkdir()
+                roots = tuple(base / name for name in ("one", "two"))
+                for root in roots:
+                    root.mkdir()
+                    store = LifecycleStore(
+                        data / f"{root.name}.db", retention=DEFAULT_LIFECYCLE_RETENTION
                     )
+                    store.register_repository(root.name, str(root))
+                    store.close()
+                    with sqlite3.connect(data / f"{root.name}.db") as connection:
+                        if prior_format:
+                            connection.execute(
+                                "UPDATE meta SET value=? WHERE key='format_identity'",
+                                (PRIOR_FORMAT_IDENTITY,),
+                            )
+                        else:
+                            connection.execute(
+                                "UPDATE meta SET value='15' WHERE key='schema_version'"
+                            )
+                            connection.execute(
+                                "DELETE FROM meta WHERE key='format_identity'"
+                            )
+                store = FunctionalPyramidInstallationStore.create(
+                    functional_pyramid_installation_path(data),
+                    retention=DEFAULT_LIFECYCLE_RETENTION,
+                )
+                store.close()
+                if prior_format:
+                    with sqlite3.connect(
+                        functional_pyramid_installation_path(data)
+                    ) as connection:
+                        connection.execute(
+                            "UPDATE meta SET value=? WHERE key='format_identity'",
+                            (PRIOR_FORMAT_IDENTITY,),
+                        )
+                else:
+                    _legacy_installation(functional_pyramid_installation_path(data))
+                members = st._cutover_members(data, roots)
+                before = {paths.active: paths.active.read_bytes() for _, paths in members}
+                activate = st._activate
+
+                def interrupt(paths, manifest, *, clock):
+                    if paths.repository_id == "two":
+                        raise st.TransitionError("interrupted between publications")
+                    return activate(paths, manifest, clock=clock)
+
+                with mock.patch.object(st, "_activate", side_effect=interrupt):
+                    with self.assertRaisesRegex(st.TransitionError, "interrupted"):
+                        st._apply_installation_cutover(data, roots)
+                self.assertEqual(
+                    st._read_store_identity_ro(data / "one.db"), (16, FORMAT_IDENTITY)
+                )
+                self.assertEqual(
+                    st._read_store_identity_ro(data / "two.db"),
+                    (16, PRIOR_FORMAT_IDENTITY) if prior_format else (15, None),
+                )
+                from span.shell.sqlite_ownership import (
+                    StoreHeldError,
+                    store_use_ownership,
+                )
+
+                with self.assertRaisesRegex(StoreHeldError, "publication is incomplete"):
+                    with store_use_ownership(data):
+                        self.fail("mixed store set admitted")
+                self.assertEqual(
+                    st._read_store_identity_ro(
+                        functional_pyramid_installation_path(data)
+                    ),
+                    (2, PRIOR_FORMAT_IDENTITY) if prior_format else (1, None),
+                )
+                with self.assertRaisesRegex(st.TransitionError, "membership"):
+                    st._apply_installation_cutover(data, (roots[1],))
+                manifests = st._apply_installation_cutover(data, roots)
+                for (_, paths), manifest in zip(members, manifests, strict=True):
+                    self.assertEqual(manifest.state, st.TransitionState.VERIFIED)
+                    self.assertEqual(
+                        st._read_store_identity_ro(paths.active),
+                        (paths.target_schema, FORMAT_IDENTITY),
+                    )
+                    with sqlite3.connect(paths.active) as connection:
+                        connection.execute("INSERT INTO meta VALUES('new-write', 'kept')")
+                with store_use_ownership(data):
+                    pass
+                restore = st._restore_archived_store
+
+                def interrupt_rollback(config, paths, manifest, source):
+                    if paths.repository_id == "two":
+                        raise st.TransitionError("interrupted rollback")
+                    return restore(config, paths, manifest, source)
+
+                with mock.patch.object(
+                    st, "_restore_archived_store", side_effect=interrupt_rollback
+                ):
+                    with self.assertRaisesRegex(st.TransitionError, "interrupted rollback"):
+                        st._rollback_installation_cutover(data, roots)
+                with self.assertRaisesRegex(StoreHeldError, "rollback is incomplete"):
+                    with store_use_ownership(data):
+                        self.fail("mixed rollback set admitted")
+                restored = st._rollback_installation_cutover(data, roots)
+                with store_use_ownership(data):
+                    pass
+                for (_, paths), manifest in zip(members, restored, strict=True):
+                    self.assertEqual(manifest.state, st.TransitionState.ROLLED_BACK)
+                    self.assertEqual(paths.active.read_bytes(), before[paths.active])
+                    with sqlite3.connect(st._rollback_snapshot(paths, manifest)) as conn:
+                        self.assertEqual(
+                            conn.execute(
+                                "SELECT value FROM meta WHERE key='new-write'"
+                            ).fetchone()[0],
+                            "kept",
+                        )
 
     def test_coordinated_staging_composes_earlier_repository_mapping(self):
         from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION

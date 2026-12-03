@@ -139,6 +139,7 @@ from span.core.model.functional_pyramid import (  # noqa: F401
     FunctionalPyramidFinding,
     FunctionalPyramidFindingReason,
     FunctionalPyramidPath,
+    FunctionalPyramidCoverageView,
     FunctionalPyramidPlacementView,
     FunctionalPyramidPublicFinding,
     FunctionalPyramidPublicReason,
@@ -175,6 +176,7 @@ from span.core.model.functional_pyramid import (  # noqa: F401
 )
 from span.core.model.classification import (  # noqa: F401
     FunctionalPyramidClassification,
+    FunctionalPyramidClassificationCoverage,
     FunctionalPyramidClassificationDisposition,
     FunctionalPyramidClassificationExclusion,
     FunctionalPyramidClassificationRow,
@@ -824,6 +826,7 @@ __all__ = [
     "FunctionalPyramidAction",
     "FunctionalPyramidFindingReason",
     "FunctionalPyramidPath",
+    "FunctionalPyramidCoverageView",
     "FunctionalPyramidPlacementView",
     "FunctionalPyramidPublicFinding",
     "FunctionalPyramidPublicReason",
@@ -867,6 +870,7 @@ __all__ = [
     "FunctionalRouteSupport",
     "FunctionalPyramidRecorded",
     "FunctionalPyramidClassification",
+    "FunctionalPyramidClassificationCoverage",
     "FunctionalPyramidClassificationDisposition",
     "FunctionalPyramidClassificationExclusion",
     "FunctionalPyramidClassificationRow",

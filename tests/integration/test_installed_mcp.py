@@ -29,7 +29,7 @@ _REPO_FILES = {
     "docs/foundation.md": "# Foundation\n",
     "docs/functional-pyramid.json": _json.dumps(
         {
-            "version": 3,
+            "version": 4,
             "source_id": "__REPOSITORY_ID__:repository",
             "kind": "repository",
             "scope": ".",
@@ -47,6 +47,7 @@ _REPO_FILES = {
                         "layer": "P0",
                     },
                     "scope": ".",
+                    "excluded_subtrees": [],
                     "governing_placements": ["ROOT"],
                 }
             ],
@@ -77,10 +78,15 @@ def _classification_file(declaring, area):
                 **identity(locator),
                 "disposition": "place",
                 "layer": layer,
-                "scope": scope,
-                "governing_documents": (
-                    ["ROOT"] if parent is None else [identity(parent)]
-                ),
+                "coverage": [
+                    {
+                        "scope": scope,
+                        "excluded_subtrees": [],
+                        "governing_documents": (
+                            ["ROOT"] if parent is None else [identity(parent)]
+                        ),
+                    }
+                ],
                 "authority_kind": (
                     "CONTRACT_SPECIFICATION" if layer == "P2S" else "REPOSITORY_RULE"
                 ),
@@ -94,7 +100,7 @@ def _classification_file(declaring, area):
             "exclusion_reason": "not yet adopted",
         }
     )
-    return _json.dumps({"version": 1, "rows": rows}, sort_keys=True) + "\n"
+    return _json.dumps({"version": 2, "rows": rows}, sort_keys=True) + "\n"
 
 
 _GOVERNED_A_FILES = {
@@ -856,15 +862,20 @@ dispose();
                     "document_ref": locator,
                     "disposition": "place",
                     "layer": "P1",
-                    "scope": ".",
-                    "governing_documents": [
+                    "coverage": [
                         {
-                            key: parent[key]
-                            for key in (
-                                "declaring_repository_id",
-                                "repository_id",
-                                "document_ref",
-                            )
+                            "scope": ".",
+                            "excluded_subtrees": [],
+                            "governing_documents": [
+                                {
+                                    key: parent[key]
+                                    for key in (
+                                        "declaring_repository_id",
+                                        "repository_id",
+                                        "document_ref",
+                                    )
+                                }
+                            ],
                         }
                     ],
                     "authority_kind": "REPOSITORY_RULE",
@@ -886,7 +897,7 @@ dispose();
         placed = set()
         for locator in entry["artifacts"]:
             generated = _json.loads((repo_b / locator).read_text())
-            if generated.get("version") == 3:
+            if generated.get("version") == 4:
                 placed.update(
                     placement["document"]["document_ref"]
                     for placement in generated["placements"]

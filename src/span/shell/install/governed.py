@@ -365,28 +365,34 @@ def _classify(roots: dict[str, Path], mapped: dict[str, str]) -> tuple[
                     public_cause="The classified document is unavailable; restore it or correct its reference and retry.",
                 )
             fingerprints[identity] = result.content_fingerprint
-        if row.scope is not None:
-            scope = (roots[row.declaring_repository_id] / row.scope).resolve()
-            if (
-                not scope.is_relative_to(roots[row.declaring_repository_id])
-                or not scope.is_dir()
-            ):
-                raise Rejection(
-                    f"declared directory unavailable: {scope}",
-                    public_identity=f"{row.declaring_repository_id}/{row.scope}",
-                    public_cause="The classified directory is unavailable; correct the scope and retry.",
-                )
+        for coverage in row.coverage:
+            for coordinate in (coverage.scope, *coverage.excluded_subtrees):
+                scope = (roots[row.declaring_repository_id] / coordinate).resolve()
+                if (
+                    not scope.is_relative_to(roots[row.declaring_repository_id])
+                    or not scope.is_dir()
+                ):
+                    raise Rejection(
+                        f"declared directory unavailable: {scope}",
+                        public_identity=f"{row.declaring_repository_id}/{coordinate}",
+                        public_cause="The classified directory is unavailable; correct the scope and retry.",
+                    )
     return combined, entries, fingerprints
 
 
 def _artifacts(
     classification: m.FunctionalPyramidClassification,
+    *,
+    member_ids: frozenset[str],
+    roots: dict[str, str],
 ) -> tuple[tuple[m.FunctionalPyramidMemberIntent, ...], dict[tuple[str, str], bytes]]:
     from span.core import functional_pyramid as fp
     from span.core import model as m
 
-    derived = fp.derive_functional_pyramid_declarations(classification)
-    members = fp.derive_functional_pyramid_member_intents(derived)
+    derived = fp.derive_functional_pyramid_declarations(
+        classification, member_ids=member_ids, roots=roots
+    )
+    members = fp.derive_functional_pyramid_member_intents(derived, roots=roots)
     artifacts = {
         (
             repository_id,
@@ -565,7 +571,9 @@ def prepare(
     classification, entries, fingerprints = _classify(
         {owner: Path(root) for owner, root in registered.items()}, mapped
     )
-    members, artifacts = _artifacts(classification)
+    members, artifacts = _artifacts(
+        classification, member_ids=frozenset(mapped), roots=registered
+    )
     _configuration(data_dir, entries, classification, fingerprints, accepted, pending)
     for repository_id, entry in entries.items():
         known = _object(
