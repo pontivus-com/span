@@ -1003,7 +1003,9 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         request = m.RequestId("activation-detail-failure")
         member = self._install_v3("repo-a")
         with mock.patch.object(
-            self.admin_service, "_recorded", side_effect=RuntimeError("projection failed")
+            self.admin_service,
+            "_recorded",
+            side_effect=RuntimeError("projection failed"),
         ):
             result = self.admin_service.record(
                 request_id=request,
@@ -1025,7 +1027,9 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             self.assertEqual(replay, result)
         with (
             mock.patch.object(
-                self.admin_service, "fit_accepted", side_effect=RuntimeError("fit failed")
+                self.admin_service,
+                "fit_accepted",
+                side_effect=RuntimeError("fit failed"),
             ),
             self.assertLogs("span.service.continuation", level="ERROR") as logs,
         ):
