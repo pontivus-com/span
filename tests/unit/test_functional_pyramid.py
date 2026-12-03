@@ -45,6 +45,67 @@ class FunctionalDirectoryScopeTest(unittest.TestCase):
         self.assertFalse(fp.directory_scope_intersects("src", "docs"))
 
 
+class QualifiedCoverageTest(unittest.TestCase):
+    def test_coverage_union_difference_and_intersection(self) -> None:
+        roots = {
+            "parent": "/work/main",
+            "child": "/work/main/src/child",
+            "unrelated": "/other",
+        }
+        parent = fp.coverage_region("parent", "src", ("src/child",), roots)
+        child = fp.coverage_region("child", ".", ("legacy",), roots)
+        legacy = fp.coverage_region("child", "legacy", (), roots)
+        whole = fp.coverage_region("parent", "src", (), roots)
+        unrelated = fp.coverage_region("unrelated", "src", (), roots)
+        self.assertEqual(fp.coverage_union((child, parent, legacy, child)), (whole,))
+        self.assertEqual(fp.coverage_difference((whole,), (child,)), (parent, legacy))
+        self.assertEqual(fp.coverage_intersection((parent,), (child,)), ())
+        self.assertEqual(fp.coverage_intersection((whole,), (child,)), (child,))
+        self.assertEqual(fp.coverage_intersection((whole,), (unrelated,)), ())
+        self.assertTrue(fp.coverage_contains((parent, child, legacy), (whole,)))
+        self.assertFalse(fp.coverage_contains((parent, child), (whole,)))
+        self.assertEqual(fp.coverage_difference((whole,), (parent, child)), (legacy,))
+
+    def test_point_membership_is_not_subtree_membership(self) -> None:
+        roots = {"r": "/work"}
+        coverage = (
+            fp.coverage_region("r", "src", ("src/legacy",), roots),
+            fp.coverage_region("r", "src/legacy/new", (), roots),
+        )
+        expected = {
+            ".": False,
+            "src": True,
+            "src2": False,
+            "src/current": True,
+            "src/legacy": False,
+            "src/legacy/old": False,
+            "src/legacy/new": True,
+            "src/legacy/new/sub": True,
+        }
+        for path, included in expected.items():
+            with self.subTest(path=path):
+                self.assertEqual(
+                    fp.coverage_point(coverage, m.FunctionalPyramidPath("r", path)),
+                    included,
+                )
+        self.assertEqual(fp.coverage_union(coverage), coverage)
+        self.assertFalse(
+            fp.coverage_point(coverage, m.FunctionalPyramidPath("other", "src"))
+        )
+
+    def test_invalid_exclusions_are_not_normalized_away(self) -> None:
+        for exclusions in (
+            ("src",),
+            (".",),
+            ("src-other",),
+            ("src/a", "src/a"),
+            ("src/a/b", "src/a"),
+            ("src/../other",),
+        ):
+            with self.subTest(exclusions=exclusions), self.assertRaises(ValueError):
+                fp.coverage_region("r", "src", exclusions, {"r": "/work"})
+
+
 class FunctionalPyramidCarrierTest(unittest.TestCase):
     def test_retired_model_is_absent_from_public_carriers(self) -> None:
         retired = {

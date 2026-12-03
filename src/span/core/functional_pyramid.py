@@ -32,6 +32,7 @@ from span.core.model.functional_pyramid import (
     FunctionalPyramidLayer,
     FunctionalPyramidMemberIntent,
     FunctionalPyramidMemberView,
+    FunctionalPyramidPath,
     FunctionalPyramidResolution,
     FunctionalPyramidRouteStatus,
     FunctionalPyramidSourceKind,
@@ -85,6 +86,122 @@ def directory_scope_intersects(left: str, right: str) -> bool:
     return directory_scope_contains(left, right) or directory_scope_contains(
         right, left
     )
+
+
+# Pure set expressions: an inclusion coordinate minus a finite set of
+# descendant coordinates. No persisted or public carrier is introduced.
+CoverageRegion = tuple[FunctionalPyramidPath, tuple[FunctionalPyramidPath, ...]]
+
+
+def coverage_region(
+    repository_id: str,
+    scope: str,
+    excluded_subtrees: tuple[str, ...],
+    roots: _collections_abc.Mapping[str, str],
+) -> CoverageRegion:
+    """Qualify one FD-66 coverage branch through the existing root owner."""
+    inclusion = public_pyramid_path(repository_id, scope, roots)
+    for index, excluded in enumerate(excluded_subtrees):
+        if excluded == scope or not directory_scope_contains(scope, excluded):
+            raise ValueError("coverage exclusion must be strictly below its scope")
+        if any(
+            directory_scope_intersects(excluded, prior)
+            for prior in excluded_subtrees[:index]
+        ):
+            raise ValueError("coverage exclusions must be distinct and non-containing")
+    return inclusion, tuple(
+        public_pyramid_path(repository_id, excluded, roots)
+        for excluded in sorted(excluded_subtrees)
+    )
+
+
+def _qualified_contains(
+    outer: FunctionalPyramidPath, inner: FunctionalPyramidPath
+) -> bool:
+    return outer.repository_id == inner.repository_id and directory_scope_contains(
+        outer.path, inner.path
+    )
+
+
+def coverage_point(
+    regions: tuple[CoverageRegion, ...], point: FunctionalPyramidPath
+) -> bool:
+    """Exact point membership, not subtree intersection (FD-63)."""
+    return any(
+        _qualified_contains(root, point)
+        and not any(_qualified_contains(excluded, point) for excluded in holes)
+        for root, holes in regions
+    )
+
+
+def _boundary_parent(
+    point: FunctionalPyramidPath,
+    boundaries: _collections_abc.Collection[FunctionalPyramidPath],
+) -> FunctionalPyramidPath | None:
+    path = point.path
+    while path != ".":
+        path = _posixpath.dirname(path) or "."
+        parent = FunctionalPyramidPath(point.repository_id, path)
+        if parent in boundaries:
+            return parent
+    return None
+
+
+def _region_partition(
+    left: tuple[CoverageRegion, ...],
+    right: tuple[CoverageRegion, ...],
+    select: _collections_abc.Callable[[bool, bool], bool],
+) -> tuple[CoverageRegion, ...]:
+    """Partition on finite prefix boundaries, then remove redundant transitions."""
+    boundaries = {point for root, holes in (*left, *right) for point in (root, *holes)}
+    membership = {
+        point: select(coverage_point(left, point), coverage_point(right, point))
+        for point in boundaries
+    }
+    transitions: dict[FunctionalPyramidPath, bool] = {}
+    for point, selected in membership.items():
+        parent = _boundary_parent(point, boundaries)
+        if selected != (membership[parent] if parent is not None else False):
+            transitions[point] = selected
+    regions: dict[FunctionalPyramidPath, list[FunctionalPyramidPath]] = {
+        point: [] for point, selected in transitions.items() if selected
+    }
+    for point, selected in transitions.items():
+        if not selected:
+            parent = _boundary_parent(point, transitions.keys())
+            assert parent is not None and parent in regions
+            regions[parent].append(point)
+    def key(point: FunctionalPyramidPath) -> tuple[str, str]:
+        return point.repository_id, point.path
+
+    return tuple(
+        (root, tuple(sorted(regions[root], key=key)))
+        for root in sorted(regions, key=key)
+    )
+
+
+def coverage_union(regions: tuple[CoverageRegion, ...]) -> tuple[CoverageRegion, ...]:
+    """Canonical union; equal effective regions have identical expressions."""
+    return _region_partition(regions, (), lambda left, _right: left)
+
+
+def coverage_intersection(
+    left: tuple[CoverageRegion, ...], right: tuple[CoverageRegion, ...]
+) -> tuple[CoverageRegion, ...]:
+    return _region_partition(left, right, lambda a, b: a and b)
+
+
+def coverage_difference(
+    left: tuple[CoverageRegion, ...], right: tuple[CoverageRegion, ...]
+) -> tuple[CoverageRegion, ...]:
+    return _region_partition(left, right, lambda a, b: a and not b)
+
+
+def coverage_contains(
+    outer: tuple[CoverageRegion, ...], inner: tuple[CoverageRegion, ...]
+) -> bool:
+    """Union-containment across one or several explicitly declared branches."""
+    return not coverage_difference(inner, outer)
 
 
 def _placement_sort_key(

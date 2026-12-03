@@ -46,6 +46,17 @@ admission scope. Focused Actions run
 evidence service, result carriers and three MCP consumer journeys.
 Remaining task gates and integrated verification remain OPEN.
 
+PUB-07B committed-delivery boundary at `61fe443d`:
+[focused Actions 47087421599](https://github.com/pontivus-com/span/actions/runs/47087421599)
+passed 224 tests, 51 subtests and changed-file Ruff/Black. Unexpected
+semantic evaluator errors still propagate when called directly; after
+durable acceptance the same defects retain internal diagnostics and return
+the exact committed receipt handoff. One exception owner serves detail and
+encoding; an uncommitted encoding defect is not acceptance. The previous
+two replay expectations incorrectly classified postcommit delivery as
+semantic evaluation (TD §12, FD-57); the evaluator assertions remain and
+the receipt/diagnostic controls are strengthened. Full task gates OPEN.
+
 PUB-03 changed-extent controls executed at `82b2c120`: focused Actions
 [47077912392](https://github.com/pontivus-com/span/actions/runs/47077912392)
 passed 83 tests, 24 subtests and changed-file Ruff/Black. Root/directory,
