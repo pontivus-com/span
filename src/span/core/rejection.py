@@ -120,8 +120,8 @@ def required_action_for(kind: RejectionCauseKind) -> str:
     if kind is RejectionCauseKind.CONTINUATION_INVALID:
         return (
             "use a previously issued continuation for the same selection; "
-            "repeat the original pure obtain or retrieve the accepted receipt "
-            "as appropriate; report an unavailable completed-effect selection"
+            "repeat the original obtain for a pure read, retrieve the accepted "
+            "receipt for an accepted write, or report an unavailable completed-effect selection"
         )
     if kind is RejectionCauseKind.OBSERVATION_NOT_ADMITTED:
         return (
