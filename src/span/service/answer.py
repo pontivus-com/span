@@ -253,11 +253,14 @@ class AnswerService:
                     return resolved, ()
                 surface = resolved
         self._store.require_repository(repository_id)
-        all_understandings = tuple(self._store.list_understandings(repository_id))
         understandings = (
             (selected_understanding,)
             if selected_understanding is not None
-            else tuple(item for item in all_understandings if item.surface == surface)
+            else tuple(
+                item
+                for item in self._store.list_understandings(repository_id)
+                if item.surface == surface
+            )
         )
         if selected_question is not None:
             understandings = tuple(
@@ -367,8 +370,8 @@ class AnswerService:
                     historical.extend(
                         self._historical(item, revisions, understanding.current_version)
                     )
-        selected, history = self._verification(surface, semantic_scope)
         if current:
+            selected, history = self._verification(surface, semantic_scope)
             answer = m.Answer(
                 surface=surface,
                 status=status,

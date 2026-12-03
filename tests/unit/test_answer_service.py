@@ -825,6 +825,8 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertEqual(result.status.current, 1)
 
     def test_current_capture_is_pending_until_curated(self) -> None:
+        from unittest import mock
+
         path = self.root / "src/pending.py"
         path.write_text("pending\n", encoding="utf-8")
         self._observation("obs-pending", "src/pending.py")
@@ -835,12 +837,11 @@ class AnswerServiceTest(unittest.TestCase):
             curate=False,
             observation_id="obs-pending",
         )
-        selector = m.CurrentUnderstandingSelector(
-            repository_id="repo-1",
-            understanding_id="u-pending",
+        request = m.AskRequest(
+            selector=m.CurrentUnderstandingSelector("repo-1", "u-pending")
         )
-
-        captured = self.service.ask(m.AskRequest(selector=selector))
+        with mock.patch.object(self.store, "list_understandings", side_effect=OSError):
+            captured = self.service.ask(request)
         self.assertIsInstance(captured, m.Gap)
         assert isinstance(captured, m.Gap)
         self.assertIs(captured.reason, m.GapReason.PENDING_CURATION)
@@ -851,13 +852,29 @@ class AnswerServiceTest(unittest.TestCase):
             "u-pending",
         )
 
+        with mock.patch.object(
+            self.store, "list_verification_runs", side_effect=OSError
+        ):
+            self.assertEqual(self.service.ask(request), captured)
+            surface_gap = self._ask("src/pending.py", None)
+            assert isinstance(surface_gap, m.Gap)
+            self.assertIs(surface_gap.reason, m.GapReason.PENDING_CURATION)
+
         self._curate("u-pending")
-        curated = self.service.ask(m.AskRequest(selector=selector))
+        with mock.patch.object(self.store, "list_understandings", side_effect=OSError):
+            curated = self.service.ask(request)
         self.assertIsInstance(curated, m.Answer)
         assert isinstance(curated, m.Answer)
         self.assertEqual(curated.status.current, 1)
         self.assertEqual(curated.status.pending, 0)
         self.assertEqual(len(curated.conclusions), 1)
+        with (
+            mock.patch.object(
+                self.store, "list_verification_runs", side_effect=OSError
+            ),
+            self.assertRaises(OSError),
+        ):
+            self.service.ask(request)
 
     def test_mixed_curated_and_captured_surface_exposes_only_curated_answer(
         self,

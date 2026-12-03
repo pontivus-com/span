@@ -33,6 +33,14 @@ identity regression and amended decoder test are authored, not executed.
 This is source reachability evidence only, not wire, corpus, custody or CI
 acceptance.
 
+PUB-05: exact current-understanding selection no longer enumerates unrelated
+understandings; question Gap no longer computes discarded verification history.
+The amended pending-to-curated regression injects inventory failure for exact
+Gap and Answer, verification inventory failure for exact and surface Gap, and
+requires Answer verification failure to remain explicit. These controls are
+authored, not executed; source pointers, remaining task gates and integrated
+verification remain OPEN.
+
 ### Working-tree HEAD repair (2026-11-30)
 
 HEAD `77250dd` made `registered_roots` a required keyword on
