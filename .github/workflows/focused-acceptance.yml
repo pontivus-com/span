@@ -1,0 +1,47 @@
+name: Focused committed acceptance verification
+
+on:
+  push:
+    branches:
+      - release/1.0.0-beta5
+    paths:
+      - 'src/span/service/continuation.py'
+      - 'src/span/service/lifecycle.py'
+      - 'src/span/service/reconsider.py'
+      - 'src/span/service/functional_pyramid.py'
+      - 'src/span/shell/installation_runtime.py'
+      - 'src/span/shell/mcp/adapter.py'
+      - 'tests/unit/test_lifecycle_service.py'
+      - 'tests/unit/test_functional_pyramid_service.py'
+      - 'tests/unit/test_lifecycle_surface.py'
+      - 'tests/unit/test_answer_service.py'
+      - 'tests/unit/test_reconsider.py'
+      - '.github/workflows/focused-acceptance.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e '.[test,dev]'
+      - name: Focused lint and format
+        run: |
+          ruff check src/span/service/continuation.py src/span/service/lifecycle.py src/span/service/reconsider.py src/span/service/functional_pyramid.py src/span/shell/installation_runtime.py src/span/shell/mcp/adapter.py tests/unit/test_lifecycle_service.py tests/unit/test_functional_pyramid_service.py tests/unit/test_lifecycle_surface.py tests/unit/test_answer_service.py tests/unit/test_reconsider.py
+          black --check --diff src/span/service/continuation.py src/span/service/lifecycle.py src/span/service/reconsider.py src/span/service/functional_pyramid.py src/span/shell/installation_runtime.py src/span/shell/mcp/adapter.py tests/unit/test_lifecycle_service.py tests/unit/test_functional_pyramid_service.py tests/unit/test_lifecycle_surface.py tests/unit/test_answer_service.py tests/unit/test_reconsider.py
+      - name: Committed receipt producers and consumers
+        run: |
+          python -m pytest -q \
+            tests/unit/test_lifecycle_service.py \
+            tests/unit/test_functional_pyramid_service.py \
+            tests/unit/test_lifecycle_surface.py \
+            tests/unit/test_answer_service.py::AnswerServiceTest::test_accepted_encoding_failure_preserves_receipt_identity \
+            tests/unit/test_retention_decisions.py \
+            tests/unit/test_reconsider.py \
+            tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_three_tool_journey_and_restart

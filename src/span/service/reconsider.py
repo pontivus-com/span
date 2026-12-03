@@ -28,7 +28,7 @@ from span.service.bounds import (
 )
 from span.service.contexts import context_binding, issue_context
 from span.service.evidence import EvidenceService
-from span.service.continuation import ContinuationService
+from span.service.continuation import ContinuationService, deliver_committed
 from span.service.ids import server_context_id
 from span.service.effects import DependencyEffectService
 from span.service.understand import UnderstandService
@@ -87,7 +87,13 @@ class ReconsiderService:
         self, request: m.ReconsiderRequest
     ) -> m.Changed | m.Challenged | m.AcceptedDetailUnavailable | m.Unavailable:
         if request.challenge is not None:
-            return self._understand.challenge_opening(self.accept_challenge(request))
+            receipt = self.accept_challenge(request)
+            return deliver_committed(
+                receipt.selector,
+                receipt.committed_at,
+                lambda: self._understand.challenge_opening(receipt),
+                operational_errors=self._store.operational_errors,
+            )
         try:
             roots = self._changed_roots(request)
             if self._semantic_transaction is not None:

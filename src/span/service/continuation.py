@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses as _dataclasses
 import datetime as _datetime
+import logging as _logging
 import typing as _typing
 
 from span.core import model as m
@@ -24,7 +25,28 @@ from span.service.bounds import encoded_size
 from span.service.ids import server_cursor_id, server_selection_id
 from span.service import ordinary_delivery as _ordinary
 
-__all__ = ["ContinuationService"]
+__all__ = ["ContinuationService", "deliver_committed"]
+
+_LOGGER = _logging.getLogger(__name__)
+_T = _typing.TypeVar("_T")
+
+
+def deliver_committed(
+    selector: m.ReceiptRetrievalSelector | m.FunctionalPyramidReceiptSelector,
+    committed_at: _datetime.datetime,
+    compose: _typing.Callable[[], _T],
+    *,
+    operational_errors: tuple[type[Exception], ...] = (),
+) -> _T | m.AcceptedDetailUnavailable:
+    """P2 §4.2: once acceptance is durable, preserve its identity on failure."""
+    try:
+        return compose()
+    except (OSError,) + operational_errors:
+        return acceptance_envelope(selector, committed_at)
+    except Exception:  # noqa: BLE001 - known durable commitment only
+        _LOGGER.exception("unexpected committed-detail delivery failure")
+        return acceptance_envelope(selector, committed_at)
+
 
 _GovernanceResult = (
     m.FunctionalPyramidView
@@ -543,7 +565,7 @@ class ContinuationService:
     def initial_accepted(
         self, result: _ordinary.AcceptedResult, limit: int
     ) -> _ordinary.AcceptedResult | m.AcceptedDetailUnavailable:
-        try:
+        def compose() -> _ordinary.AcceptedResult | m.AcceptedDetailUnavailable:
             if encoded_size(result) <= limit:
                 return result
             parts = _ordinary.effect_collections(result)
@@ -563,9 +585,14 @@ class ContinuationService:
                 (m.UnderstandingRecorded, m.FunctionalPyramidRecorded, m.Challenged),
             ):
                 return fitted
-        except (OSError, ValueError, TypeError, LookupError):
-            pass
-        return acceptance_envelope(result.receipt_selector, result.committed_at)
+            return acceptance_envelope(result.receipt_selector, result.committed_at)
+
+        return deliver_committed(
+            result.receipt_selector,
+            result.committed_at,
+            compose,
+            operational_errors=self._state.operational_errors,
+        )
 
     def initial_completed(
         self, result: m.Changed, limit: int

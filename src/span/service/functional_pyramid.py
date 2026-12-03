@@ -20,7 +20,6 @@ from span.core.recording import (
     RecordingValidationError,
     receipt_content_decision,
     accepted_detail_unavailable,
-    acceptance_envelope,
 )
 from span.core.rejection import RejectionCauseKind
 from span.ports.evidence import RegisteredRepositoryRoots
@@ -37,7 +36,7 @@ from span.service.bounds import (
     DEFAULT_SERVICE_BOUNDS_POLICY,
     require_acceptance_capacity,
 )
-from span.service.continuation import ContinuationService
+from span.service.continuation import ContinuationService, deliver_committed
 from span.service.ordinary_delivery import AcceptedResult
 from span.service.contexts import ContextBinding, build_context
 from span.service.effects import DependencyEffectService
@@ -434,12 +433,9 @@ class FunctionalPyramidService:
         self, result: AcceptedResult
     ) -> AcceptedResult | m.AcceptedDetailUnavailable:
         """An already accepted receipt survives unavailable delivery composition."""
-        try:
-            return self.continuation_service().initial_accepted(
-                result, self._policy.max_response_bytes
-            )
-        except (OSError, ValueError, TypeError, LookupError):
-            return acceptance_envelope(result.receipt_selector, result.committed_at)
+        return self.continuation_service().initial_accepted(
+            result, self._policy.max_response_bytes
+        )
 
     def _roots(self) -> RegisteredRepositoryRoots:
         if self._registered_roots is None:
@@ -1529,8 +1525,8 @@ class FunctionalPyramidService:
         self, receipt: m.FunctionalPyramidReceipt
     ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
         state = self._require_state()
-        operational_errors = (OSError,) + state.operational_errors
-        try:
+
+        def compose() -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
             repository_ids = tuple(
                 sorted(
                     {member.repository_id for member in receipt.members}
@@ -1551,8 +1547,13 @@ class FunctionalPyramidService:
                 )
                 return fitted
             return result
-        except operational_errors:
-            return accepted_detail_unavailable(receipt)
+
+        return deliver_committed(
+            m.FunctionalPyramidReceiptSelector(receipt.request_id),
+            receipt.committed_at,
+            compose,
+            operational_errors=state.operational_errors,
+        )
 
     def _committed_record(
         self,
@@ -1561,25 +1562,21 @@ class FunctionalPyramidService:
         contexts: tuple[m.InvestigationContextRef, ...],
     ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
         """Render only after durable acceptance; failure cannot undo it."""
-        result = self._accepted_projection(receipt, dependent, contexts)
-        if isinstance(result, m.AcceptedDetailUnavailable):
-            return result
-        fitted = self.fit_accepted(result)
-        assert isinstance(
-            fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable)
-        )
-        return fitted
 
-    def _accepted_projection(
-        self,
-        receipt: m.FunctionalPyramidReceipt,
-        dependent: tuple[m.ChangedSurface, ...],
-        contexts: tuple[m.InvestigationContextRef, ...],
-    ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
-        try:
-            return self._recorded(receipt, dependent, contexts)
-        except (OSError, ValueError, TypeError, LookupError):
-            return accepted_detail_unavailable(receipt)
+        def compose() -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
+            result = self._recorded(receipt, dependent, contexts)
+            fitted = self.fit_accepted(result)
+            assert isinstance(
+                fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable)
+            )
+            return fitted
+
+        return deliver_committed(
+            m.FunctionalPyramidReceiptSelector(receipt.request_id),
+            receipt.committed_at,
+            compose,
+            operational_errors=self._require_state().operational_errors,
+        )
 
     @_contextlib.contextmanager
     def addressed_transaction(
@@ -1709,7 +1706,7 @@ class FunctionalPyramidService:
         ):
             return accepted_detail_unavailable(receipt)
         if not receipt.dependency_effects.effects:
-            return self._accepted_projection(receipt, (), ())
+            return self._recorded(receipt, (), ())
         surfaces, contexts = self.transaction_effects(transaction).retained_effects(
             receipt.dependency_effects,
             retained_contexts=retained_contexts,
@@ -1720,7 +1717,7 @@ class FunctionalPyramidService:
                 is not None
             ),
         )
-        return self._accepted_projection(receipt, surfaces, contexts)
+        return self._recorded(receipt, surfaces, contexts)
 
     def _active_uses_version1(
         self, members: tuple[m.FunctionalPyramidMemberView, ...]

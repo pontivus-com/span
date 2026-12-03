@@ -1683,6 +1683,40 @@ class ReconsiderServiceTest(unittest.TestCase):
         assert isinstance(content, m.SupportedAuditContent)
         self.assertEqual(content.statement, "It does something.")
 
+    def test_committed_challenge_detail_failure_retains_opening(self) -> None:
+        request = m.ReconsiderRequest(
+            challenge=m.ChallengeRaise(
+                request_id="challenge-detail-failure",
+                context=m.InvestigationContextRef("repo-1", CONTEXT_ID),
+                understanding_id="u-a",
+                target_version=1,
+                target_conclusions=(m.ChallengeConclusionRef("u-a", "c-1", 1),),
+                reason="Check this.",
+            )
+        )
+        with (
+            mock.patch.object(
+                self.service._understand,
+                "challenge_opening",
+                side_effect=RuntimeError("private challenge failure"),
+            ),
+            self.assertLogs("span.service.continuation", level="ERROR") as logs,
+        ):
+            outcome = self.service.reconsider(request)
+        assert isinstance(outcome, m.AcceptedDetailUnavailable)
+        receipt = self.store.get_receipt(
+            m.RecordingKey("repo-1", m.RequestId("challenge-detail-failure"))
+        )
+        assert receipt is not None
+        self.assertEqual(outcome.receipt_selector, receipt.selector)
+        self.assertEqual(outcome.committed_at, receipt.committed_at)
+        self.assertIn("private challenge failure", "\n".join(logs.output))
+        self.assertNotIn("private challenge failure", str(outcome))
+        replay = self.service.reconsider(request)
+        assert isinstance(replay, m.Challenged)
+        self.assertEqual(replay.receipt_selector, receipt.selector)
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
+
     def test_challenge_rejects_unadmitted_evidence(self) -> None:
         with self.assertRaisesRegex(RecordingValidationError, "not admitted"):
             self.service.reconsider(

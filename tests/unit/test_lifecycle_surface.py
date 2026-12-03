@@ -96,7 +96,7 @@ class AcceptedEgressTest(unittest.TestCase):
 
         def encode(payload):
             if payload["$type"] == "VerificationRecorded":
-                raise TypeError("private failure")
+                raise RuntimeError("private failure")
             return original(payload)
 
         with mock.patch.object(

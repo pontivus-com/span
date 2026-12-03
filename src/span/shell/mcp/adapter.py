@@ -549,7 +549,7 @@ def _encoded_result(
     try:
         payload = canonical_result_payload(result)
         content = encode_result_payload(payload)
-    except (TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - transport encoding boundary
         _LOGGER.exception("failed to encode lifecycle operation result")
     if isinstance(
         result,

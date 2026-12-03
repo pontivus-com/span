@@ -76,10 +76,15 @@ class AnswerServiceTest(unittest.TestCase):
             dependent_effects=(),
             reestablishment_contexts=(),
         )
-        with patch(
-            "span.service.continuation.encoded_size", side_effect=TypeError("encoding")
+        with (
+            patch(
+                "span.service.continuation.encoded_size",
+                side_effect=RuntimeError("encoding"),
+            ),
+            self.assertLogs("span.service.continuation", level="ERROR") as logs,
         ):
             outcome = service.initial_accepted(result, PAGED_RESPONSE_BUDGET)
+        self.assertIn("encoding", "\n".join(logs.output))
         assert isinstance(outcome, m.AcceptedDetailUnavailable)
         self.assertEqual(outcome.receipt_selector, selector)
         self.assertEqual(outcome.committed_at, NOW)

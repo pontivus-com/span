@@ -46,6 +46,13 @@ admission scope. Focused Actions run
 evidence service, result carriers and three MCP consumer journeys.
 Remaining task gates and integrated verification remain OPEN.
 
+PUB-03 changed-extent controls executed at `82b2c120`: focused Actions
+[47077912392](https://github.com/pontivus-com/span/actions/runs/47077912392)
+passed 83 tests, 24 subtests and changed-file Ruff/Black. Root/directory,
+declared and symbol extents reach retained dependency discovery, including
+deleted source; missing required boundary returns Unavailable. Full
+cross-owner membership, retention and integrated acceptance remain OPEN.
+
 ### Working-tree HEAD repair (2026-11-30)
 
 HEAD `77250dd` made `registered_roots` a required keyword on

@@ -7,7 +7,6 @@ import pathlib as _pathlib
 import typing as _typing
 
 from span.core import model as m
-from span.core.recording import accepted_detail_unavailable
 from span.core.schema import record_wire as _rw
 from span.shell.context import (
     RepositoryRuntime,
@@ -37,6 +36,7 @@ from span.service.addressing import (
     recording_request_binding,
 )
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+from span.service.continuation import deliver_committed
 from span.service.functional_pyramid import FunctionalPyramidService
 from span.service.reconsider import ReconsiderService
 
@@ -219,7 +219,8 @@ class InstallationRuntime:
         receipt: m.RecordReceipt,
     ) -> _IdentityResult:
         """Project after the receipt and addressed index have durably committed."""
-        try:
+
+        def compose() -> _IdentityResult:
             context = self.context_for_locator(
                 self._repository_locator(owner), observational=True
             )
@@ -231,14 +232,18 @@ class InstallationRuntime:
             if isinstance(result, (m.UnderstandingRecorded, m.Challenged)):
                 return service.fit_accepted(result)
             return result
-        except (
-            OSError,
-            LifecycleRecordNotFound,
-            LifecycleStoreConfigurationError,
-            LifecycleStoreOperationalError,
-            FunctionalPyramidInstallationStoreError,
-        ):
-            return accepted_detail_unavailable(receipt)
+
+        return deliver_committed(
+            receipt.selector,
+            receipt.committed_at,
+            compose,
+            operational_errors=(
+                LifecycleRecordNotFound,
+                LifecycleStoreConfigurationError,
+                LifecycleStoreOperationalError,
+                FunctionalPyramidInstallationStoreError,
+            ),
+        )
 
     def resume_accepted(
         self, bound: tuple[m.DeliverySelection, m.DeliveryPosition]

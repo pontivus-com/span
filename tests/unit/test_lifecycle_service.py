@@ -3554,21 +3554,55 @@ class LifecycleServiceTest(unittest.TestCase):
             repository_locator=lambda _: str(root),
             registered_repository_ids=lambda: ("repo-1",),
         ) as runtime:
-            with mock.patch.object(
-                LifecycleService,
-                "qualify_understanding",
-                side_effect=ValueError("evaluator programming defect"),
+            with (
+                mock.patch.object(
+                    LifecycleService,
+                    "qualify_understanding",
+                    side_effect=RuntimeError("evaluator programming defect"),
+                ),
+                self.assertLogs("span.service.continuation", level="ERROR") as logs,
             ):
-                with self.assertRaisesRegex(ValueError, "evaluator programming defect"):
-                    runtime.addressed_operation(wire)
+                outcome = runtime.addressed_operation(wire)
             store = runtime.repository_runtime("repo-1").store
             receipt = store.get_receipt(key)
             assert receipt is not None
+            assert isinstance(outcome, m.AcceptedDetailUnavailable)
+            self.assertEqual(outcome.receipt_selector, receipt.selector)
+            self.assertEqual(outcome.committed_at, receipt.committed_at)
+            self.assertIn("evaluator programming defect", "\n".join(logs.output))
+            self.assertNotIn("evaluator programming defect", str(outcome))
             replay = runtime.addressed_operation(wire)
             assert isinstance(replay, m.UnderstandingRecorded)
             self.assertEqual(replay.receipt_selector, receipt.selector)
             self.assertEqual(replay.committed_at, receipt.committed_at)
             self.assertEqual(store.get_receipt(key), receipt)
+
+    def test_direct_record_preserves_commit_but_not_precommit_defect(self):
+        wire = self._scope_create(request="direct-commit", locator="src/a.py")
+        key = m.RecordingKey("repo-1", m.RequestId("direct-commit"))
+        with mock.patch.object(
+            self.service, "accept_record", side_effect=RuntimeError("precommit")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "precommit"):
+                self.service.record(wire)
+        self.assertIsNone(self.store.get_receipt(key))
+        with (
+            mock.patch.object(
+                self.service, "replay", side_effect=RuntimeError("postcommit")
+            ),
+            self.assertLogs("span.service.continuation", level="ERROR") as logs,
+        ):
+            result = self.service.record(wire)
+        receipt = self.store.get_receipt(key)
+        assert receipt is not None
+        assert isinstance(result, m.AcceptedDetailUnavailable)
+        self.assertEqual(result.receipt_selector, receipt.selector)
+        self.assertEqual(result.committed_at, receipt.committed_at)
+        self.assertIn("postcommit", "\n".join(logs.output))
+        replay = self.service.record(wire)
+        assert isinstance(replay, m.UnderstandingRecorded)
+        self.assertEqual(self.store.get_receipt(key), receipt)
+        self.assertEqual(replay.receipt_selector, receipt.selector)
 
     def test_postcommit_programming_defect_does_not_erase_accepted_receipt(self):
         result = self.service.record(self._scope_create(locator="src/a.py"))

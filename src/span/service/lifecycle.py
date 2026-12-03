@@ -39,6 +39,7 @@ from span.service.bounds import (
     require_acceptance_capacity,
 )
 from span.service.contexts import context_binding, issue_context
+from span.service.continuation import deliver_committed
 from span.service.evidence import EvidenceService
 from span.service.support import SupportService
 from span.service.ids import server_context_id
@@ -226,7 +227,12 @@ class LifecycleService:
         accepted = self.accept_record(wire)
         if isinstance(accepted, m.Unavailable):
             return accepted
-        return self.replay(accepted)
+        return deliver_committed(
+            accepted.selector,
+            accepted.committed_at,
+            lambda: self.replay(accepted),
+            operational_errors=self._store.operational_errors,
+        )
 
     def accept_record(
         self, wire: _rw.RecordRequestWire
