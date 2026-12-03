@@ -185,7 +185,7 @@ class ReconsiderServiceTest(unittest.TestCase):
             support_for_repository=support_for_repository,
             functional_route_impacts=(
                 functional_route_impacts
-                or (lambda _repository_id, _paths, _surfaces: ())
+                or (lambda _repository_id, _scope: ())
             ),
             clock=selected_clock,
             new_context_id=new_context_id,
@@ -674,6 +674,101 @@ class ReconsiderServiceTest(unittest.TestCase):
             ),
         )
 
+    def test_root_and_declared_extents_find_retained_support(self) -> None:
+        outside = self.store.get_source_observation("obs-a")
+        self.store.put_source_observation(
+            dataclasses.replace(
+                outside,
+                observation_id=m.SourceObservationId("obs-outside"),
+                evidence=dataclasses.replace(
+                    outside.evidence,
+                    evidence_id=m.EvidenceId("ev-outside"),
+                    locator="src-other/a.py",
+                ),
+            )
+        )
+        self._create(
+            "u-outside",
+            "src-other/a.py",
+            "src-other/a.py",
+            m.SourceSupport(m.SourceObservationId("obs-outside")),
+        )
+        self._create(
+            "u-b-source",
+            "src/b.py",
+            "src/b.py",
+            m.SourceSupport(m.SourceObservationId("obs-b")),
+        )
+        symbol_service = m.SurfaceKey("repo-1", m.SurfaceKind.SERVICE, "symbol-svc")
+        self.store.put_surface(
+            m.Surface(
+                key=symbol_service,
+                boundary=m.SurfaceBoundary(symbols=("src/a.py::A",)),
+            )
+        )
+        (self.root / "src/a.py").unlink()
+        for paths, surfaces, expected, scope in (
+            (
+                (".",),
+                (),
+                {"u-a", "u-b-source", "u-outside"},
+                m.EvidenceScope(),
+            ),
+            (
+                ("src",),
+                (),
+                {"u-a", "u-b-source"},
+                m.EvidenceScope(paths=("src",)),
+            ),
+            (
+                (),
+                (m.SurfaceKey("repo-1", m.SurfaceKind.SERVICE, "svc"),),
+                {"u-a", "u-b-source"},
+                m.EvidenceScope(paths=("src",)),
+            ),
+            (
+                (),
+                (symbol_service,),
+                {"u-a"},
+                m.EvidenceScope(paths=("src/a.py",)),
+            ),
+        ):
+            with self.subTest(paths=paths, surfaces=surfaces):
+                route_impacts = mock.Mock(return_value=())
+                effects = self._effects(functional_route_impacts=route_impacts)
+                result = effects.repository_change(
+                    (
+                        m.ReconsiderRequest(
+                            repository_id="repo-1",
+                            changed_paths=paths,
+                            changed_surfaces=surfaces,
+                        ),
+                    ),
+                    issue_contexts=False,
+                )
+                direct = {
+                    item.ref.understanding_id.value
+                    for surface in result.surfaces
+                    for item in surface.conclusions
+                    if m.ChangeReason.DIRECT in item.reasons
+                }
+                self.assertEqual(direct, expected)
+                route_impacts.assert_called_once_with("repo-1", scope)
+                self.assertFalse(result.reestablishment_contexts)
+
+    def test_unknown_declared_boundary_cannot_complete_change_analysis(self) -> None:
+        with mock.patch.object(self.store, "resolve_context") as write_context:
+            result = self.service.reconsider(
+                m.ReconsiderRequest(
+                    repository_id="repo-1",
+                    changed_surfaces=(
+                        m.SurfaceKey("repo-1", m.SurfaceKind.SERVICE, "unknown"),
+                    ),
+                )
+            )
+        self.assertIsInstance(result, m.Unavailable)
+        write_context.assert_not_called()
+
     def test_interrupted_discovery_returns_no_partial_effect_or_context(self) -> None:
         request = m.ReconsiderRequest(
             repository_id="repo-1",
@@ -687,7 +782,7 @@ class ReconsiderServiceTest(unittest.TestCase):
             return reverse_lookup(kind, ref)
 
         for lookup, fault in (
-            ("source_observation_ids_for_locator", OSError("source index unavailable")),
+            ("source_observation_ids_for_extent", OSError("source index unavailable")),
             ("support_dependents", interrupted),
         ):
             with (
@@ -1078,7 +1173,7 @@ class ReconsiderServiceTest(unittest.TestCase):
                 if repository_id == "repo-1"
                 else self.fail(f"unexpected repository: {repository_id}")
             ),
-            functional_route_impacts=lambda _repository_id, _paths, _surfaces: (),
+            functional_route_impacts=lambda _repository_id, _scope: (),
             clock=lambda: NOW,
             new_context_id=lambda: "ctx-fp-installation-engine",
         )
@@ -1301,7 +1396,7 @@ class ReconsiderServiceTest(unittest.TestCase):
                 if repository_id == "repo-auth"
                 else self.fail(f"unexpected repository: {repository_id}")
             ),
-            functional_route_impacts=lambda _repository_id, _paths, _surfaces: (),
+            functional_route_impacts=lambda _repository_id, _scope: (),
             clock=lambda: NOW,
         )
         service = ReconsiderService(
@@ -1420,11 +1515,12 @@ class ReconsiderServiceTest(unittest.TestCase):
             repository_runtime=lambda repository_id: runtimes[repository_id],
             registered_repository_ids=lambda: ("repo-1", "repo-2"),
             support_for_repository=lambda repository_id: support,
-            functional_route_impacts=lambda repository_id, paths, surfaces: (
+            functional_route_impacts=lambda repository_id, scope: (
                 (route_id,)
                 if repository_id == "repo-1"
-                and "docs/functional-pyramid.json" in paths
-                and not surfaces
+                and m.evidence_scope_contains(
+                    scope, m.EvidenceScope(paths=("docs/functional-pyramid.json",))
+                )
                 else ()
             ),
             new_context_id=lambda: "ctx-cross-repo",
@@ -1725,7 +1821,12 @@ class ReconsiderServiceTest(unittest.TestCase):
             "src/discovery.py",
             m.DiscoverySupport(observation_id=observation.observation_id),
         )
-        for path, expected in (("src/b.py", False), ("src/a.py", True)):
+        for path, expected in (
+            ("src/b.py", False),
+            ("src/a.py", True),
+            ("src", True),
+            (".", True),
+        ):
             with self.subTest(path=path):
                 result = self.service.reconsider(
                     m.ReconsiderRequest(repository_id="repo-1", changed_paths=(path,))

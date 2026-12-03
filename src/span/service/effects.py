@@ -22,7 +22,7 @@ from span.service.ids import server_context_id
 from span.service.support import SupportService, revision_owner
 
 _FunctionalRouteImpactLookup = _typing.Callable[
-    [str, tuple[str, ...], tuple[m.SurfaceKey, ...]],
+    [str, m.EvidenceScope],
     tuple[m.FunctionalRouteIdentity, ...],
 ]
 
@@ -100,11 +100,12 @@ class DependencyEffectService:
         root_scopes: dict[str, tuple[m.EvidenceScope, ...]] = {}
         for request in requests:
             repository_id = request.bound_repository_id
+            scopes = self._repository_root_scopes(request)
             root_scopes[repository_id] = (
                 *root_scopes.get(repository_id, ()),
-                *self._repository_root_scopes(request),
+                *scopes,
             )
-            direct.extend(self._change_roots(request, reasons))
+            direct.extend(self._change_roots(request, scopes, reasons))
 
         surfaces, contexts, _ = self._project(
             reasons=reasons,
@@ -118,6 +119,7 @@ class DependencyEffectService:
     def _change_roots(
         self,
         request: m.ReconsiderRequest,
+        scopes: tuple[m.EvidenceScope, ...],
         reasons: dict[m.SurfaceKey, set[m.ChangeReason]],
     ) -> tuple[m.ConclusionRevisionRef, ...]:
         if request.challenge is not None:
@@ -133,16 +135,14 @@ class DependencyEffectService:
         for surface in request.changed_surfaces:
             reasons.setdefault(surface, set()).add(m.ChangeReason.CONTAINMENT)
         direct: list[m.ConclusionRevisionRef] = []
-        for path in self._changed_paths(request):
-            direct.extend(self._source_and_discovery_dependents(repository_id, path))
-            direct.extend(self._authority_dependents(repository_id, path))
-        direct.extend(
-            self._route_dependents(
-                self._functional_route_impacts(
-                    repository_id, request.changed_paths, request.changed_surfaces
+        for scope in scopes:
+            direct.extend(self._source_and_discovery_dependents(repository_id, scope))
+            direct.extend(self._authority_dependents(repository_id, scope))
+            direct.extend(
+                self._route_dependents(
+                    self._functional_route_impacts(repository_id, scope)
                 )
             )
-        )
         return tuple(direct)
 
     def completed_effects(
@@ -633,21 +633,18 @@ class DependencyEffectService:
     def _source_and_discovery_dependents(
         self,
         repository_id: str,
-        path: str,
+        scope: m.EvidenceScope,
     ) -> tuple[m.ConclusionRevisionRef, ...]:
         store = self._store_for_repository(repository_id)
         refs = [
             ref
-            for observation in store.source_observation_ids_for_locator(
-                repository_id, path
+            for observation in store.source_observation_ids_for_extent(
+                repository_id, scope
             )
             for ref in store.support_dependents("SOURCE", observation)
         ]
         for discovery in store.list_discovery_observations(repository_id):
-            if m.evidence_scope_contains(
-                discovery.scope,
-                m.EvidenceScope(paths=(path,)),
-            ):
+            if containment.scope_intersects(discovery.scope, scope):
                 refs.extend(
                     store.support_dependents(
                         "DISCOVERY", discovery.observation_id.value
@@ -658,13 +655,14 @@ class DependencyEffectService:
     def _authority_dependents(
         self,
         repository_id: str,
-        path: str,
+        changed: m.EvidenceScope,
     ) -> tuple[m.ConclusionRevisionRef, ...]:
-        changed = m.EvidenceScope(paths=(path,))
         refs: list[m.ConclusionRevisionRef] = []
         store = self._store_for_repository(repository_id)
         for binding in store.load_authority_bindings(repository_id):
-            if not m.evidence_scope_allows(binding.evidence_ref.locator, changed):
+            if not m.evidence_scope_contains(
+                changed, m.EvidenceScope(evidence_refs=(binding.evidence_ref,))
+            ):
                 continue
             refs.extend(
                 self._authority_identity_dependents(
@@ -699,47 +697,40 @@ class DependencyEffectService:
             refs.extend(self._support_dependents("FUNCTIONAL_ROUTE", route_id.value))
         return tuple(dict.fromkeys(refs))
 
-    def _changed_paths(self, request: m.ReconsiderRequest) -> tuple[str, ...]:
-        paths = list(request.changed_paths)
-        for surface in request.changed_surfaces:
-            if surface.kind is m.SurfaceKind.FILE:
-                paths.append(surface.locator)
-            elif surface.kind is m.SurfaceKind.SYMBOL:
-                owner = containment.surface_file_locator(surface.locator)
-                if owner is not None:
-                    paths.append(owner)
-        return tuple(dict.fromkeys(paths))
-
     def _repository_root_scopes(
         self,
         request: m.ReconsiderRequest,
     ) -> tuple[m.EvidenceScope, ...]:
-        scopes: list[m.EvidenceScope] = []
-        if request.changed_paths:
-            scopes.append(m.EvidenceScope(paths=tuple(request.changed_paths)))
+        """Normalize the actual changed extent once, before dependency discovery."""
+        paths = set(request.changed_paths)
         for surface in request.changed_surfaces:
             if surface.kind is m.SurfaceKind.FILE:
-                scopes.append(m.EvidenceScope(paths=(surface.locator,)))
+                paths.add(surface.locator)
                 continue
             if surface.kind is m.SurfaceKind.SYMBOL:
                 owner = containment.surface_file_locator(surface.locator)
                 if owner is not None:
-                    scopes.append(m.EvidenceScope(paths=(owner,)))
+                    paths.add(owner)
                 continue
             declared = self._store_for_repository(
                 request.bound_repository_id
             ).find_surface(surface)
             if declared is None:
-                continue
-            paths = list(declared.boundary.paths)
-            paths.extend(
+                raise OSError("changed declared surface boundary is unavailable")
+            paths.update(declared.boundary.paths)
+            paths.update(
                 owner
                 for symbol in declared.boundary.symbols
                 if (owner := containment.surface_file_locator(symbol)) is not None
             )
-            if paths:
-                scopes.append(m.EvidenceScope(paths=tuple(paths)))
-        return tuple(scopes)
+        if not paths:
+            return ()
+        scope = (
+            m.EvidenceScope()
+            if "." in paths
+            else m.EvidenceScope(paths=tuple(sorted(paths)))
+        )
+        return (scope,)
 
     def _reestablishment_contexts(
         self,

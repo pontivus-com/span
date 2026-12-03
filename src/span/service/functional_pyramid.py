@@ -7,7 +7,6 @@ import dataclasses as _dataclasses
 import datetime as _datetime
 import typing as _typing
 
-from span.core import containment
 from span.core import functional_pyramid as _fp
 from span.core import model as m
 from span.core import support_rules as _support_rules
@@ -865,22 +864,9 @@ class FunctionalPyramidService:
     def changed_route_identities(
         self,
         repository_id: str,
-        changed_paths: tuple[str, ...],
-        changed_surfaces: tuple[m.SurfaceKey, ...],
+        changed_scope: m.EvidenceScope,
     ) -> tuple[m.FunctionalRouteIdentity, ...]:
         """Return recorded routes whose governing declaration change is now non-current."""
-        changed = list(changed_paths)
-        for surface in changed_surfaces:
-            if surface.kind is m.SurfaceKind.FILE:
-                changed.append(surface.locator)
-            elif surface.kind is m.SurfaceKind.SYMBOL:
-                owner = containment.surface_file_locator(surface.locator)
-                if owner is not None:
-                    changed.append(owner)
-        changed_scope = m.EvidenceScope(paths=tuple(dict.fromkeys(changed)))
-        if not changed_scope.paths:
-            return ()
-
         impacted: set[m.FunctionalRouteIdentity] = set()
         for owner_repository_id in sorted(self._registered()):
             store = self._runtime(owner_repository_id).store
@@ -916,7 +902,9 @@ class FunctionalPyramidService:
                             None,
                         )
                         if changed_member is None or not any(
-                            m.evidence_scope_allows(ref.locator, changed_scope)
+                            m.evidence_scope_contains(
+                                changed_scope, m.EvidenceScope(evidence_refs=(ref,))
+                            )
                             for ref in changed_member.declaration_refs
                         ):
                             continue

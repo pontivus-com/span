@@ -38,11 +38,13 @@ understandings; question Gap no longer computes discarded verification history.
 The amended pending-to-curated regression injects inventory failure for exact
 Gap and Answer, verification inventory failure for exact and surface Gap, and
 requires Answer verification failure to remain explicit. These controls are
-authored, not executed. Source-pointer production now filters concrete files
-and symbol owners through the existing source-membership capability without
-expanding directories or altering admission scope. FILE/SYMBOL, missing and
-declared-boundary controls are authored, not executed; remaining task gates
-and integrated verification remain OPEN.
+authored and executed at `bb880035`. Source-pointer production filters
+concrete files and symbol owners without expanding directories or altering
+admission scope. Focused Actions run
+[47076214257](https://github.com/pontivus-com/span/actions/runs/47076214257):
+93 passed, 4 subtests; includes residual codec controls, retrieval and
+evidence service, result carriers and three MCP consumer journeys.
+Remaining task gates and integrated verification remain OPEN.
 
 ### Working-tree HEAD repair (2026-11-30)
 

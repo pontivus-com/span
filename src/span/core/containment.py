@@ -10,7 +10,7 @@ from __future__ import annotations
 import pathlib as _pathlib
 import typing as _typing
 
-from span.core.model.primitives import EvidenceScope
+from span.core.model.primitives import EvidenceScope, evidence_scope_allows
 from span.core.model.surfaces import (
     Surface,
     SurfaceBoundary,
@@ -86,6 +86,21 @@ def surface_contains(surface: Surface, member: SurfaceKey) -> bool:
     if member.kind is SurfaceKind.FILE:
         return boundary_contains_path(surface.boundary, member.locator)
     return False
+
+
+def scope_intersects(left: EvidenceScope, right: EvidenceScope) -> bool:
+    """Whether two scopes in the same repository intersect, including exact refs."""
+    if not (left.paths or left.evidence_refs) or "." in left.paths:
+        return True
+    if not (right.paths or right.evidence_refs) or "." in right.paths:
+        return True
+    return any(
+        evidence_scope_allows(locator, right)
+        for locator in (*left.paths, *(ref.locator for ref in left.evidence_refs))
+    ) or any(
+        evidence_scope_allows(locator, left)
+        for locator in (*right.paths, *(ref.locator for ref in right.evidence_refs))
+    )
 
 
 def scope_surfaces(repository_id: str, scope: EvidenceScope) -> tuple[SurfaceKey, ...]:

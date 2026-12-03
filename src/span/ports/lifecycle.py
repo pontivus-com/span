@@ -194,10 +194,10 @@ class LifecycleStorePort(_typing.Protocol):
         """Return one stored source observation."""
         ...
 
-    def source_observation_ids_for_locator(
-        self, repository_id: str, locator: str
+    def source_observation_ids_for_extent(
+        self, repository_id: str, scope: m.EvidenceScope
     ) -> tuple[str, ...]:
-        """Return observations captured from one repository locator."""
+        """Return retained observations in the exact owner-relative source extent."""
         ...
 
     def find_curation(

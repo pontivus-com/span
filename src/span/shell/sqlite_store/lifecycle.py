@@ -774,16 +774,34 @@ class LifecycleStore:
         ).fetchone()
         return row is not None
 
-    def source_observation_ids_for_locator(
-        self, repository_id: str, locator: str
+    def source_observation_ids_for_extent(
+        self, repository_id: str, scope: m.EvidenceScope
     ) -> tuple[str, ...]:
-        """Return observations captured from one repository locator."""
-        rows = self._connection.execute(
+        """Read retained source identities through the owner/locator index."""
+        query = (
             f"SELECT observation_id FROM {self._schema}.source_observations"
-            " WHERE repository_id=? AND locator=? ORDER BY observation_id",
-            (repository_id, locator),
-        ).fetchall()
-        return tuple(str(row["observation_id"]) for row in rows)
+            " WHERE repository_id=?"
+        )
+        if not (scope.paths or scope.evidence_refs) or "." in scope.paths:
+            rows = self._connection.execute(query, (repository_id,))
+            return tuple(sorted(str(row["observation_id"]) for row in rows))
+        identities: set[str] = set()
+        for path in scope.paths:
+            # A slash-delimited subtree is an exact lexical interval. Unlike
+            # LIKE/GLOB, file names containing pattern characters stay literal.
+            rows = self._connection.execute(
+                query + " AND (locator=? OR (locator>=? AND locator<?))",
+                (repository_id, path, path + "/", path + "0"),
+            )
+            identities.update(str(row["observation_id"]) for row in rows)
+        for ref in scope.evidence_refs:
+            if ref.repository_id != repository_id:
+                continue
+            rows = self._connection.execute(
+                query + " AND locator=?", (repository_id, ref.locator)
+            )
+            identities.update(str(row["observation_id"]) for row in rows)
+        return tuple(sorted(identities))
 
     def find_source_observation(
         self, observation_id: str
