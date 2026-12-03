@@ -104,7 +104,6 @@ from span.core.model.claims import (  # noqa: F401
     VerificationValue,
 )
 from span.core.model.repository import (  # noqa: F401
-    EvidenceLineRange,
     EvidenceUnit,
     RepositoryIdentity,
     RepositoryIdentityConflict,
@@ -538,7 +537,6 @@ __all__ = [
     "CandidateAuthority",
     "SemanticIntent",
     "RepositoryState",
-    "EvidenceLineRange",
     "EvidenceUnit",
     "BoundInfo",
     "EvidenceScope",

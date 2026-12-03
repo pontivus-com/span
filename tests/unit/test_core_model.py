@@ -11,6 +11,7 @@ import datetime
 import unittest
 
 from span.core import model as m, selection
+from span.core.schema.wire import public_schema_name, public_type_tag
 
 
 def _subject_id(kind=m.SubjectKind.COMPONENT, locator="src/example.py"):
@@ -538,22 +539,17 @@ class IngressFaultAggregationTest(unittest.TestCase):
         self.assertIn("missing field 'subject_kind'", text)
 
     def test_single_fault_text_is_unchanged(self):
-        try:
-            m.from_canonical(
-                m.EvidenceLineRange,
-                {
-                    "$type": "EvidenceLineRange",
-                    "start_line": 1,
-                    "end_line": 2,
-                },
-            )
-        except m.CanonicalDecodeError as exc:
-            self.assertEqual(
-                str(exc),
-                "missing field 'total_lines' for EvidenceLineRange",
-            )
-        else:
-            self.fail("expected CanonicalDecodeError")
+        with self.assertRaises(m.CanonicalDecodeError) as raised:
+            m.from_canonical(m.SourceRange, {"$type": "SourceRange", "start_line": 1})
+        self.assertEqual(
+            str(raised.exception), "missing field 'end_line' for SourceRange"
+        )
+
+    def test_transient_evidence_has_no_public_schema_identity(self) -> None:
+        with self.assertRaises(TypeError):
+            public_schema_name(m.EvidenceUnit)
+        with self.assertRaises(TypeError):
+            public_type_tag(m.EvidenceUnit)
 
 
 class VerificationSelectionTest(unittest.TestCase):

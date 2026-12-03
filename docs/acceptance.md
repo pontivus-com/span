@@ -22,6 +22,17 @@ lifecycle amendments reopen PY-01 and amend existing PY/PUB tasks; prior
 nearest-group and scalar-scope runs are historical, not acceptance of the
 amended design. Implementation and exact-head verification remain OPEN.
 
+December 3 residual audit at `b015ea5f`: all 112 production and 73 other
+Python files inspected for exact evidence-carrier/delivery references. No
+`_read_units_within_bytes`, `read_evidence` or `EvidenceInventoryPage` caller
+or definition remains. `EvidenceLineRange`/`content_range` had no production
+consumer; the former carrier-only decoder test is retained using `SourceRange`.
+The transient `EvidenceUnit` remains necessary for support, admission and
+declaration validation; its public codec names are removed. The new codec
+identity regression and amended decoder test are authored, not executed.
+This is source reachability evidence only, not wire, corpus, custody or CI
+acceptance.
+
 ### Working-tree HEAD repair (2026-11-30)
 
 HEAD `77250dd` made `registered_roots` a required keyword on

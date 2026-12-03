@@ -12,7 +12,6 @@ from dataclasses import dataclass as _dataclass
 from span.core.model.primitives import (
     EvidenceRef,
     _require_non_empty,
-    _require_positive_int,
 )
 
 
@@ -71,30 +70,9 @@ class RepositoryState:
 
 
 @_dataclass(frozen=True)
-class EvidenceLineRange:
-    """Canonical excerpt range ([design note I](docs/design-references.md#i) S7 §5.7).
-
-    One-based positive integers with start_line <= end_line <=
-    total_lines. None on the unit means complete provider text.
-    """
-
-    start_line: int
-    end_line: int
-    total_lines: int
-
-    def __post_init__(self) -> None:
-        _require_positive_int("start_line", self.start_line)
-        _require_positive_int("end_line", self.end_line)
-        _require_positive_int("total_lines", self.total_lines)
-        if not (self.start_line <= self.end_line <= self.total_lines):
-            raise ValueError(
-                "EvidenceLineRange requires start_line <= end_line <= " "total_lines"
-            )
-
-
-@_dataclass(frozen=True)
 class EvidenceUnit:
+    """Transient exact observation; not a public delivery carrier."""
+
     evidence_ref: EvidenceRef
     content: str
     content_fingerprint: str
-    content_range: EvidenceLineRange | None = None
