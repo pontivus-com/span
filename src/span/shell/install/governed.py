@@ -245,7 +245,9 @@ def guidance_protected_paths(
     if not targets:
         return frozenset()
     roots = setup_roots(data_dir, targets, pending)
-    registry = FilesystemRegisteredRoots(roots.__getitem__, lambda: tuple(sorted(roots)))
+    registry = FilesystemRegisteredRoots(
+        roots.__getitem__, lambda: tuple(sorted(roots))
+    )
     refs: list[m.EvidenceRef] = []
     for repository_id in roots:
         refs.extend(
@@ -265,7 +267,9 @@ def guidance_protected_paths(
             refs.extend(m.from_canonical(m.EvidenceRef, item) for item in raw)
     for request in requests:
         refs.extend(request.authority_seeds or ())
-        refs.extend(binding.evidence_ref for binding in request.authority_bindings or ())
+        refs.extend(
+            binding.evidence_ref for binding in request.authority_bindings or ()
+        )
 
     paths: set[Path] = set()
 
@@ -286,11 +290,11 @@ def guidance_protected_paths(
             for locator in _object(entry["documents"]):
                 protect(repository_id, locator)
     for target in targets:
-        repository_id = next(
+        target_owner = next(
             (owner for owner, root in roots.items() if Path(root) == target), None
         )
-        if repository_id is None or registry.resolve(repository_id, "AGENTS.md") != (
-            repository_id,
+        if target_owner is None or registry.resolve(target_owner, "AGENTS.md") != (
+            target_owner,
             "AGENTS.md",
         ):
             raise ValueError(f"guidance target ownership is unavailable: {target}")

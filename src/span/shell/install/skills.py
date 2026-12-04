@@ -100,10 +100,8 @@ def prepare_agents_rules(
             ):
                 raise SystemExit(f"guidance recovery conflict: {path}")
             if entry["owned"]:
-                if (
-                    entry["before"] is not None
-                    and entry["before"] != _owned_guidance_digest(prior, path)
-                ):
+                before = entry["before"]
+                if before is not None and before != _owned_guidance_digest(prior, path):
                     raise SystemExit(f"guidance recovery ownership conflict: {path}")
                 if entry["digest"] != _guidance_digest(block + b"\n"):
                     raise SystemExit(f"guidance recovery build changed: {path}")
@@ -155,7 +153,7 @@ def deploy_agents_rules(
     if plan is None:
         raise SystemExit("guidance ownership preflight required")
     desired = _guidance_block(span_repo) + b"\n"
-    results = {}
+    results: dict[str, object] = {}
     for target in targets:
         entry = plan[str(target)]
         path = Path(target) / "AGENTS.md"
@@ -176,11 +174,12 @@ def deploy_agents_rules(
                 raise SystemExit(f"guidance changed after preflight: {path}")
             publish_install_bytes(path, desired, replace=existing is not None)
             status = "wired"
-        elif (
-            entry["owned"] and _guidance_digest(desired) != expected
-        ) or (
+        elif (entry["owned"] and _guidance_digest(desired) != expected) or (
             not entry["owned"]
-            and (existing is None or not _guidance_matches(existing, desired.rstrip(b"\n")))
+            and (
+                existing is None
+                or not _guidance_matches(existing, desired.rstrip(b"\n"))
+            )
         ):
             raise SystemExit(f"guidance changed after preflight: {path}")
         result: dict[str, object] = {"status": status, "path": str(path)}
