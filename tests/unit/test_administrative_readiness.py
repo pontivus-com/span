@@ -268,13 +268,8 @@ class StoreProbeTest(unittest.TestCase):
             report = probe_functional_pyramid_repository(data, "repo", root)
             self.assertEqual(report["declarations"]["status"], "ready")
             self.assertTrue(report["declarations"]["valid"])
-            self.assertEqual(
-                report["declarations"]["sources"],
-                [
-                    {"locator": coordinate, "status": "valid", "findings": []}
-                    for coordinate in (paths[0], "repo")
-                ],
-            )
+            self.assertEqual(report["declarations"]["sources"], [])
+            self.assertEqual(report["declarations"]["checked_sources"], len(paths))
 
             (root / paths[0]).write_text(
                 json.dumps(
@@ -299,7 +294,7 @@ class StoreProbeTest(unittest.TestCase):
                     (item["locator"], item["status"])
                     for item in invalid["declarations"]["sources"]
                 ],
-                [(paths[0], "invalid"), ("repo", "valid"), ("repo", "invalid")],
+                [(paths[0], "invalid"), ("repo", "invalid")],
             )
 
     def test_functional_pyramid_probe_reads_participation_without_activation(self):

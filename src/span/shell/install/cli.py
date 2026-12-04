@@ -1435,7 +1435,9 @@ def _execute(env: _Environment) -> None:
     host_registration["agents"] = {
         **{
             path: {**entry, "required": False}
-            for path, entry in (prior_agents.items() if isinstance(prior_agents, dict) else ())
+            for path, entry in (
+                prior_agents.items() if isinstance(prior_agents, dict) else ()
+            )
             if isinstance(entry, dict)
         },
         **{

@@ -433,7 +433,7 @@ def _declaration_report(
         coordinate = _public_declaration_coordinate(repository_id, request.locator)
         if request.ranges:
             status, reason = "invalid", "declaration source must be a whole document"
-            findings: tuple[str, ...] = ()
+            findings: tuple[_m.FunctionalPyramidPublicFinding, ...] = ()
         else:
             try:
                 result = store.read_declaration(repository_id, request)
@@ -456,26 +456,27 @@ def _declaration_report(
                     status, reason = ("invalid" if graph_findings else "valid"), ""
                     index = {entry.placement: entry for entry in declaration.placements}
                     findings = tuple(
-                        sorted(
-                            {
-                                m.public_pyramid_finding(
-                                    finding, {repository_id: canonical_root}, index
-                                ).reason.value
-                                for finding in graph_findings
-                            }
+                        dict.fromkeys(
+                            m.public_pyramid_finding(
+                                finding, {repository_id: canonical_root}, index
+                            )
+                            for finding in graph_findings
                         )
                     )
+        if status == "valid":
+            continue
         item: dict[str, object] = {"locator": coordinate, "status": status}
         if reason:
             item["reason"] = reason
         else:
-            item["findings"] = list(findings)
+            item["findings"] = [m.to_canonical(finding) for finding in findings]
         sources.setdefault(_json.dumps(item, sort_keys=True), item)
-        valid = valid and status == "valid"
+        valid = False
     return {
         "status": "ready" if valid else "invalid",
         "configured": True,
         "valid": valid,
+        "checked_sources": len(requests),
         "sources": list(sources.values()),
         "action": (
             None

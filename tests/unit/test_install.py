@@ -401,17 +401,8 @@ class OpencodePluginTest(unittest.TestCase):
             foreign_dir.mkdir()
             (foreign_dir / "index.js").write_text('export default { id: "other" }\n')
             config = root / "opencode.json"
-            config.write_text(
-                json.dumps(
-                    {
-                        "plugins": [
-                            str(stale_dir),
-                            str(foreign_dir),
-                            str(plugin_dir),
-                        ]
-                    }
-                )
-            )
+            plugins = [str(stale_dir), str(foreign_dir), str(plugin_dir)]
+            config.write_text(json.dumps({"plugins": plugins}))
             before = config.read_bytes()
             with self.assertRaisesRegex(SystemExit, "ownership conflict"):
                 install.deploy_opencode_plugin(
@@ -467,25 +458,9 @@ class OpencodeScopeTest(unittest.TestCase):
             target.mkdir()
             config_path = config_home / "opencode" / "opencode.json"
             config_path.parent.mkdir(parents=True)
-            config_path.write_text(
-                json.dumps(
-                    {
-                        "mcp": {
-                            "servers": {
-                                "span": {
-                                    "type": "local",
-                                    "command": [
-                                        "/old/span-mcp",
-                                        "--data-dir",
-                                        str(root / "data"),
-                                    ],
-                                    "codemode": False,
-                                }
-                            }
-                        }
-                    }
-                )
-            )
+            old_command = ["/old/span-mcp", "--data-dir", str(root / "data")]
+            span = {"type": "local", "command": old_command, "codemode": False}
+            config_path.write_text(json.dumps({"mcp": {"servers": {"span": span}}}))
             env = self._environment(root, targets=(target,), hosts=True, hooks=True)
             args = env.args
             foreign = root / "foreign-bin" / "span-mcp"
@@ -538,11 +513,7 @@ class OpencodeScopeTest(unittest.TestCase):
                         "host_registration": {
                             "opencode": {
                                 "config": str(config_path),
-                                "owned_command": [
-                                    "/old/span-mcp",
-                                    "--data-dir",
-                                    str(root / "data"),
-                                ],
+                                "owned_command": old_command,
                             }
                         }
                     }
@@ -2066,19 +2037,14 @@ class HookWiringTest(unittest.TestCase):
                                     'args = ["--data-dir", "/d"]\n'
                                 )
                             else:
+                                span = {
+                                    "type": "stdio",
+                                    "command": command[0],
+                                    "args": command[1:],
+                                    "env": {},
+                                }
                                 path.write_text(
-                                    json.dumps(
-                                        {
-                                            "mcpServers": {
-                                                "span": {
-                                                    "type": "stdio",
-                                                    "command": command[0],
-                                                    "args": command[1:],
-                                                    "env": {},
-                                                }
-                                            }
-                                        }
-                                    )
+                                    json.dumps({"mcpServers": {"span": span}})
                                 )
 
                     with mock.patch.object(hosts, "_run", side_effect=native) as run:
@@ -2901,13 +2867,7 @@ class UninstallLifecycleTest(unittest.TestCase):
             plugin_dir = root / "opencode-plugin"
             source = root / "source.js"
             source.write_text('export default { id: "span-hooks" }\n')
-            plugin_config.write_text(
-                json.dumps(
-                    {
-                        "plugins": ["/foreign/plugin"],
-                    }
-                )
-            )
+            plugin_config.write_text(json.dumps({"plugins": ["/foreign/plugin"]}))
             effect = install.deploy_opencode_plugin(
                 source, plugin_dir, plugin_config, "/bin/span-hooks", data_dir
             )
@@ -2928,35 +2888,17 @@ class UninstallLifecycleTest(unittest.TestCase):
             )
             other_cwd = root / "other-cwd"
             other_cwd.mkdir()
-            with contextlib.chdir(other_cwd):
-                with (
-                    mock.patch.object(
-                        uninstall_module,
-                        "remove_codex_registration",
-                        return_value={"status": "absent"},
-                    ),
-                    mock.patch.object(
-                        uninstall_module,
-                        "remove_codex_hooks",
-                        return_value={"status": "absent"},
-                    ),
-                    mock.patch.object(
-                        uninstall_module,
-                        "remove_claude_registration",
-                        return_value={"status": "removed"},
-                    ),
-                    mock.patch.object(
-                        uninstall_module,
-                        "remove_claude_hooks",
-                        return_value={"status": "removed"},
-                    ),
-                    mock.patch.object(
-                        uninstall_module,
-                        "remove_deployed_skills",
-                        return_value=[],
-                    ),
-                ):
-                    report = install.uninstall(str(data_dir), [], None)
+            with contextlib.chdir(other_cwd), mock.patch.multiple(
+                uninstall_module,
+                remove_codex_registration=mock.Mock(return_value={"status": "absent"}),
+                remove_codex_hooks=mock.Mock(return_value={"status": "absent"}),
+                remove_claude_registration=mock.Mock(
+                    return_value={"status": "removed"}
+                ),
+                remove_claude_hooks=mock.Mock(return_value={"status": "removed"}),
+                remove_deployed_skills=mock.Mock(return_value=[]),
+            ):
+                report = install.uninstall(str(data_dir), [], None)
 
             mcp = json.loads(mcp_config.read_text())
             plugins = json.loads(plugin_config.read_text())["plugins"]

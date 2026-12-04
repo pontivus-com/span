@@ -112,18 +112,21 @@ def verify_integration_effects(
     issues: list[str] = []
     span_mcp = exposed_console_script(bin_dir, "span-mcp")
     hook_bin = str(exposed_console_script(bin_dir, "span-hooks"))
-    if not span_mcp.is_file() or span_mcp.resolve() != (
-        venv_python.parent / "span-mcp"
-    ).resolve():
+    if (
+        not span_mcp.is_file()
+        or span_mcp.resolve() != (venv_python.parent / "span-mcp").resolve()
+    ):
         issues.append("Span MCP executable: configured runtime not verified")
     hooks = registration.get("hooks")
     if isinstance(hooks, dict) and any(
-        _requested_effect(hooks.get(host)) for host in ("codex", "claude", "opencode_plugin")
+        _requested_effect(hooks.get(host))
+        for host in ("codex", "claude", "opencode_plugin")
     ):
         hook_path = Path(hook_bin)
-        if not hook_path.is_file() or hook_path.resolve() != (
-            venv_python.parent / "span-hooks"
-        ).resolve():
+        if (
+            not hook_path.is_file()
+            or hook_path.resolve() != (venv_python.parent / "span-hooks").resolve()
+        ):
             issues.append("Span hooks executable: configured runtime not verified")
     for host, inspect in (
         ("codex", inspect_codex_registration),
@@ -158,6 +161,31 @@ def verify_integration_effects(
             or observed.get("status") != "matched"
         ):
             issues.append("OpenCode registration: configured command not verified")
+    issues.extend(_verify_hook_effects(hooks, data_dir, hook_bin, repos))
+    for family, inspector in (
+        ("agents", lambda _path, entry: inspect_guidance_identity(entry)),
+        ("skills", inspect_skill_identity),
+    ):
+        entries = registration.get(family)
+        if not isinstance(entries, dict):
+            issues.append(f"{family}: requested artifact decisions unavailable")
+            continue
+        for path, entry in entries.items():
+            if _requested_effect(entry) and (
+                not isinstance(entry, dict) or not inspector(path, entry)
+            ):
+                issues.append(f"{family}: required artifact not verified at {path}")
+    return {
+        "acceptance_ok": not issues,
+        "issues": issues,
+        "native_connection": "not_observed",
+    }
+
+
+def _verify_hook_effects(
+    hooks: object, data_dir: Path, hook_bin: str, repos: tuple[Path, ...]
+) -> list[str]:
+    issues: list[str] = []
     if isinstance(hooks, dict):
         for host in ("codex", "claude"):
             effect = hooks.get(host)
@@ -202,24 +230,7 @@ def verify_integration_effects(
                     issues.append("OpenCode plugin: selected scope not verified")
     else:
         issues.append("Lifecycle hooks: requested decisions unavailable")
-    for family, inspector in (
-        ("agents", lambda _path, entry: inspect_guidance_identity(entry)),
-        ("skills", inspect_skill_identity),
-    ):
-        entries = registration.get(family)
-        if not isinstance(entries, dict):
-            issues.append(f"{family}: requested artifact decisions unavailable")
-            continue
-        for path, entry in entries.items():
-            if _requested_effect(entry) and (
-                not isinstance(entry, dict) or not inspector(path, entry)
-            ):
-                issues.append(f"{family}: required artifact not verified at {path}")
-    return {
-        "acceptance_ok": not issues,
-        "issues": issues,
-        "native_connection": "not_observed",
-    }
+    return issues
 
 
 def _opencode_plugin_report(scope, state, canonical_dir) -> dict[str, object]:

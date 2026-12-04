@@ -164,27 +164,34 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
             )
             for target in effective_targets
         },
-        "receipt": {"status": "absent"},
     }
-    receipt_path = Path(data_dir) / "install.json"
-    if receipt_path.is_file():
-        if governed.ACCEPTED in receipt or "structural_indexer" in receipt:
-            report["receipt"] = {
-                "status": "preserved",
-                "path": str(receipt_path),
-                "reason": "participation or provider-retirement custody",
-            }
-            print(f"preserve required custody: {receipt_path}")
-        else:
-            print(f"+ remove receipt: {receipt_path}")
-            if not dry_run:
-                durable_unlink(receipt_path)
-            report["receipt"] = {
-                "status": "planned" if dry_run else "removed",
-                "path": str(receipt_path),
-            }
+    report["receipt"] = _finish_uninstall_receipt(Path(data_dir), receipt, dry_run)
     print("uninstall plan only." if dry_run else "uninstall complete.")
     return report
+
+
+def _finish_uninstall_receipt(
+    data_dir: Path, receipt: dict[str, object], dry_run: bool
+) -> dict[str, object]:
+    from span.shell.install import governed
+
+    receipt_path = data_dir / "install.json"
+    if not receipt_path.is_file():
+        return {"status": "absent"}
+    if governed.ACCEPTED in receipt or "structural_indexer" in receipt:
+        print(f"preserve required custody: {receipt_path}")
+        return {
+            "status": "preserved",
+            "path": str(receipt_path),
+            "reason": "participation or provider-retirement custody",
+        }
+    print(f"+ remove receipt: {receipt_path}")
+    if not dry_run:
+        durable_unlink(receipt_path)
+    return {
+        "status": "planned" if dry_run else "removed",
+        "path": str(receipt_path),
+    }
 
 
 def _valid_repository_id(repository_id):
