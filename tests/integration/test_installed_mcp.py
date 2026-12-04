@@ -529,9 +529,13 @@ dispose();
             self.assertEqual(facts["participation"]["state"], "ACTIVE")
             self.assertEqual(facts["provenance"]["state"], "PROVENANCE_MATCH")
             self.assertEqual(
-                facts["activation_readiness"], {"status": "not_required", "action": None}
+                facts["activation_readiness"],
+                {"status": "not_required", "action": None},
             )
-        verify = [*self._verification_command(runtime_exe, data_dir, repo_a), "--strict"]
+        verify = [
+            *self._verification_command(runtime_exe, data_dir, repo_a),
+            "--strict",
+        ]
         observed = _json.loads(self._execute_installer(verify, env).stdout)
         self.assertTrue(observed["acceptance_ok"])
         self.assertEqual(

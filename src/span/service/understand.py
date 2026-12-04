@@ -84,7 +84,13 @@ class UnderstandService:
         receipt = self._store.get_receipt(key)
         if receipt is None:
             raise RecordingValidationError(
-                f"no receipt for request {request.request_id!r}"
+                f"no receipt for request {request.request_id!r}",
+                public_identity=f"{request.repository_id}/{request.request_id}",
+                public_cause="request_id does not identify a retained receipt",
+                required_action=(
+                    "use the exact receipt selector returned by the accepted operation; "
+                    "a missing receipt does not establish that the write was rejected"
+                ),
             )
         effect = receipt.accepted_effect
         accepted_effect: (

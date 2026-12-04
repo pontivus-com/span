@@ -70,8 +70,9 @@ handles and never inspect internal context state.
   `observation_id`, or non-empty `support`; a locator may accompany support
   solely as carried semantic scope while observation remains exclusive. Scope
   is supplied or derived independently. A reviewer discovers CURRENT captures
-  with PendingCurationSelector, follows `next_after` while the bounded result
-  is truncated, repairs semantic defects through the ordinary lifecycle when
+  with PendingCurationSelector, passes its returned `next_after` object unchanged
+  as `selector.after` while the bounded result is truncated, repairs semantic
+  defects through the ordinary lifecycle when
   needed, and uses the same `record` tool to curate only a stable exact
   revision. `actions` is for updates and `action` only for a
   surface declaration or Functional Pyramid lifecycle write.

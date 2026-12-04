@@ -785,6 +785,8 @@ class LifecycleService:
                     "curation target is not in the expected understanding version: "
                     f"{action.conclusion_id.value}",
                     public_identity=action.conclusion_id.value,
+                    public_cause="curation target is absent from the expected version",
+                    required_action="ask for the current understanding and select an eligible conclusion",
                 )
             if (
                 self._store.find_curation(
@@ -796,7 +798,9 @@ class LifecycleService:
                 raise RecordingValidationError(
                     "curation target is already curated: "
                     f"{action.conclusion_id.value}@{ref.revision.value}",
-                    public_identity=action.conclusion_id.value,
+                    public_identity=f"{action.conclusion_id.value}@{ref.revision.value}",
+                    public_cause="the exact curation target is already curated",
+                    required_action="retain the existing curation or select a pending revision",
                 )
             evaluation = self._support.evaluate_revision(ref)
             if evaluation.state is not m.SupportState.CURRENT:
@@ -1119,7 +1123,10 @@ class LifecycleService:
             if resolved is None:
                 raise RecordingValidationError(
                     f"evidence reference {value!r} is not admitted in "
-                    f"context {context_id}"
+                    f"context {context_id}",
+                    public_identity=value,
+                    public_cause="evidence reference is not admitted in this context",
+                    required_action="use an evidence reference returned for this context",
                 )
             if resolved.repository_id != repository_id:
                 raise RecordingValidationError(
@@ -1188,7 +1195,10 @@ class LifecycleService:
         if isinstance(outcome, (m.AdmittedEvidence, m.AlreadyAdmittedEvidence)):
             return outcome.observation_id
         raise RecordingValidationError(
-            f"source evidence {locator!r} could not be admitted: {outcome.reason}"
+            f"source evidence {locator!r} could not be admitted: {outcome.reason}",
+            public_identity=f"{repository_id}/{locator}",
+            public_cause="source locator could not be admitted",
+            required_action="check the exact locator and requested ranges, then retry",
         )
 
     def _admit_discovery(
@@ -1244,6 +1254,7 @@ class LifecycleService:
                         f"in context {context_id}; ask returned the admitted "
                         "observations for this context",
                         cause_kind=RejectionCauseKind.OBSERVATION_NOT_ADMITTED,
+                        public_identity=dependency.observation_id.value,
                     )
             elif isinstance(dependency, m.PremiseSupport):
                 premise = dependency.premise
@@ -1252,7 +1263,13 @@ class LifecycleService:
                         "premise revision "
                         f"{premise.understanding_id.value}/"
                         f"{premise.conclusion_id.value}@"
-                        f"{premise.revision.value} does not exist"
+                        f"{premise.revision.value} does not exist",
+                        public_identity=(
+                            f"{premise.understanding_id.value}/"
+                            f"{premise.conclusion_id.value}@{premise.revision.value}"
+                        ),
+                        public_cause="the selected premise revision does not exist",
+                        required_action="select an exact premise revision returned by ask",
                     )
             elif isinstance(dependency, m.DiscoverySupport):
                 if not self._store.has_admitted_discovery(
@@ -1264,6 +1281,7 @@ class LifecycleService:
                         f"in context {context_id}; ask returned the admitted "
                         "observations for this context",
                         cause_kind=RejectionCauseKind.OBSERVATION_NOT_ADMITTED,
+                        public_identity=dependency.observation_id.value,
                     )
 
     def _require_admitted_verification(
@@ -1281,4 +1299,6 @@ class LifecycleService:
                     f"admitted in context {context_id}; use the observation id "
                     "ask returned, or cite the locator in run.evidence",
                     cause_kind=RejectionCauseKind.OBSERVATION_NOT_ADMITTED,
+                    public_identity=observation.value,
+                    required_action="use an admitted observation or cite the locator in run.evidence",
                 )

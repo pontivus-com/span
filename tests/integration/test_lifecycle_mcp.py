@@ -556,6 +556,12 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                 "repository_id": REPOSITORY_ID,
                 "request_id": "verify-1",
             }
+            missing = await self._call(
+                session, "ask", {"selector": {**selector, "request_id": "unknown"}}
+            )
+            self.assertEqual(missing["$type"], "Rejected")
+            self.assertIn("request_id", missing["cause"])
+            self.assertIn("receipt selector", missing["required_action"])
             receipt = await self._call(session, "ask", {"selector": selector})
             answer = await self._call(
                 session,

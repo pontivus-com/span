@@ -482,7 +482,9 @@ class ActivationGuidanceTest(unittest.TestCase):
                     if "restore_intent" in pending:
                         self.assertIn("--restore-backup", guidance["action"])
                     if key == "pending_installation_effects":
-                        self.assertIn("original installation inputs", guidance["action"])
+                        self.assertIn(
+                            "original installation inputs", guidance["action"]
+                        )
                     self.assertEqual((data / "install.json").read_bytes(), before)
                     self.assertFalse((data / "repo.db").exists())
 
