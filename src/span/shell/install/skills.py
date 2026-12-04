@@ -270,9 +270,9 @@ def _skill_origin(span_repo: Path, data_dir: Path, name: str) -> bytes:
                 "skill": name,
                 "install_mode": mode,
                 "span_repo": str(span_repo) if mode == "checkout" else None,
-                "distribution_version": distribution_version()
-                if mode == "distribution"
-                else None,
+                "distribution_version": (
+                    distribution_version() if mode == "distribution" else None
+                ),
                 "span_rev": revision,
                 "data_dir": str(data_dir),
             },
@@ -328,9 +328,7 @@ def prepare_skills(
     if not source.is_dir():
         raise SystemExit(f"canonical skill directory unavailable: {source}")
     names = sorted(p.name for p in source.iterdir() if p.is_dir())
-    digests = {
-        name: _skill_desired(span_repo, data_dir, name)[0] for name in names
-    }
+    digests = {name: _skill_desired(span_repo, data_dir, name)[0] for name in names}
     desired = {
         str(root / name): digest
         for root in roots
@@ -451,9 +449,7 @@ def check_skills(dry_run=False):
             print(f"skills: {skill_dir} from {source} rev {record.get('span_rev')}")
 
 
-def prepare_skill_removal(
-    data_dir: Path, prior: dict[str, object]
-) -> dict[str, str]:
+def prepare_skill_removal(data_dir: Path, prior: dict[str, object]) -> dict[str, str]:
     """Prove the complete removal set before any host-side mutation."""
     data_dir = data_dir.resolve()
     plan: dict[str, str] = {}

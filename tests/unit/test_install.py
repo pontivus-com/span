@@ -2070,6 +2070,20 @@ class HookWiringTest(unittest.TestCase):
 
 
 class SkillDeployTest(unittest.TestCase):
+    @contextlib.contextmanager
+    def _home(self, home):
+        with (
+            mock.patch.object(os.path, "expanduser", _expanduser(home)),
+            mock.patch.dict(
+                os.environ,
+                {
+                    "XDG_CONFIG_HOME": str(home / ".config"),
+                    "CODEX_HOME": str(home / ".codex"),
+                },
+            ),
+        ):
+            yield
+
     def _deploy(self, span_repo, *, prior=None, codex=True, claude=True, dry_run=False):
         skills = importlib.import_module("span.shell.install.skills")
         data = span_repo.parent / "data"
@@ -2092,7 +2106,7 @@ class SkillDeployTest(unittest.TestCase):
             (span_repo / "skills" / "span").mkdir(parents=True)
             (span_repo / "skills" / "span" / "SKILL.md").write_text("# Span\n")
             (span_repo / "skills" / "empty").mkdir(parents=True)
-            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
+            with self._home(home):
                 (home / ".config" / "opencode" / "skills").mkdir(parents=True)
                 (home / ".codex" / "skills").mkdir(parents=True)
                 (home / ".claude").mkdir(parents=True)
@@ -2111,7 +2125,9 @@ class SkillDeployTest(unittest.TestCase):
                 self.assertEqual(origin["skill"], "span")
                 before = (opencode_span / ".span-origin.json").read_bytes()
                 self._deploy(span_repo, prior=prior, codex=False)
-                self.assertEqual((opencode_span / ".span-origin.json").read_bytes(), before)
+                self.assertEqual(
+                    (opencode_span / ".span-origin.json").read_bytes(), before
+                )
 
     def test_skills_deploy_reconciles_only_owned_stale_directories(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2121,7 +2137,7 @@ class SkillDeployTest(unittest.TestCase):
             source = span_repo / "skills" / "old"
             source.mkdir(parents=True)
             (source / "SKILL.md").write_text("# Old\n")
-            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
+            with self._home(home):
                 for host in (".config/opencode", ".codex", ".claude"):
                     (home / host).mkdir(parents=True)
                 deployed = self._deploy(span_repo)
@@ -2132,7 +2148,8 @@ class SkillDeployTest(unittest.TestCase):
                     foreign = root / "foreign"
                     foreign.mkdir()
                     shutil.copyfile(
-                        root / "old" / ".span-origin.json", foreign / ".span-origin.json"
+                        root / "old" / ".span-origin.json",
+                        foreign / ".span-origin.json",
                     )
                     (root / "malformed").mkdir()
                     (root / "malformed" / ".span-origin.json").write_text("[]")
@@ -2154,7 +2171,7 @@ class SkillDeployTest(unittest.TestCase):
             source.mkdir(parents=True)
             (source / "SKILL.md").write_text("# Owned\n")
             skills = importlib.import_module("span.shell.install.skills")
-            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
+            with self._home(home):
                 for host in (".config/opencode", ".codex", ".claude"):
                     (home / host).mkdir(parents=True)
                 deployed = self._deploy(span_repo)
@@ -2188,7 +2205,7 @@ class SkillDeployTest(unittest.TestCase):
             source = span_repo / "skills" / "span"
             source.mkdir(parents=True)
             (source / "SKILL.md").write_text("canonical")
-            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
+            with self._home(home):
                 (home / ".config" / "opencode").mkdir(parents=True)
                 foreign = home / ".codex" / "skills" / "span"
                 foreign.mkdir(parents=True)
@@ -2205,7 +2222,7 @@ class SkillDeployTest(unittest.TestCase):
             (span_repo / "src" / "span").mkdir(parents=True)
             (span_repo / "skills" / "span").mkdir(parents=True)
             (span_repo / "skills" / "span" / "SKILL.md").write_text("x")
-            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
+            with self._home(home):
                 (home / ".config" / "opencode" / "skills").mkdir(parents=True)
                 self._deploy(span_repo, dry_run=True)
                 self.assertFalse(
@@ -2219,7 +2236,7 @@ class SkillDeployTest(unittest.TestCase):
             sync_assets(assets)
             not_a_checkout = pathlib.Path(tmp) / "cwd"
             not_a_checkout.mkdir()
-            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
+            with self._home(home):
                 (home / ".config" / "opencode" / "skills").mkdir(parents=True)
                 install_paths = importlib.import_module("span.shell.install.paths")
                 with mock.patch.object(

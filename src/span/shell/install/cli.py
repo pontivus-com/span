@@ -138,6 +138,7 @@ class _RuntimeState:
     post_install_verified: str | None
     expected_identity: dict[str, str] | None
     agents: dict[str, object]
+    skill_plan: dict[str, dict[str, object]]
 
 
 def _environment(args: argparse.Namespace) -> _Environment:
@@ -530,6 +531,9 @@ def _provision_runtime(
         )
         if pending is not None:
             pending["agents"] = guidance_plan
+    skill_plan = _prepare_host_skills(env, prior)
+    if pending is not None:
+        pending["skills"] = skill_plan
     preflight = preflight_facts(
         env.targets,
         binding_files=args.authority_bindings_file,
@@ -587,6 +591,7 @@ def _provision_runtime(
         post_install_verified=post_install_verified,
         expected_identity=expected_identity,
         agents=agents,
+        skill_plan=skill_plan,
     )
 
 
@@ -1261,7 +1266,6 @@ def _execute(env: _Environment) -> None:
     opencode_plan = _prepare_opencode_install_registration(env, selection, prior)
     hook_plans = _prepare_host_hooks(env, prior)
     native_plans = _prepare_native_registrations(env, prior)
-    skill_plan = _prepare_host_skills(env, prior)
     pending = None
     artifacts: dict[tuple[str, str], bytes] = {}
     if mappings:
@@ -1276,7 +1280,6 @@ def _execute(env: _Environment) -> None:
             pending["opencode_registration"] = opencode_plan
             pending["host_hooks"] = hook_plans
             pending["native_registrations"] = native_plans
-            pending["skills"] = skill_plan
         except (OSError, ValueError, KeyError) as exc:
             raise administrative_failure(
                 exc,
@@ -1299,7 +1302,7 @@ def _execute(env: _Environment) -> None:
         opencode_plan,
         hook_plans,
         native_plans,
-        skill_plan,
+        state.skill_plan,
     )
     prior_hosts = prior.get("host_registration", {})
     prior_agents = (
