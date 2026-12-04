@@ -398,7 +398,9 @@ class FunctionalPyramidRouteRelevanceTest(unittest.TestCase):
             repository_id=repository_id,
             directory=directory,
             declarations=declarations,
-            available_repositories=frozenset(member.repository_id for member in members),
+            available_repositories=frozenset(
+                member.repository_id for member in members
+            ),
             authority_bindings={
                 (repository_id, path): _authority(repository_id, path) for path in paths
             },
