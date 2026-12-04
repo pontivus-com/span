@@ -2940,7 +2940,10 @@ class UninstallLifecycleTest(unittest.TestCase):
                 "host_registration": {},
             }
             for key in (
-                governed.PENDING, PENDING_EFFECTS, governed.ACCEPTED, "structural_indexer"
+                governed.PENDING,
+                PENDING_EFFECTS,
+                governed.ACCEPTED,
+                "structural_indexer",
             ):
                 with self.subTest(key=key):
                     receipt.write_text(json.dumps({**base, key: {"retained": True}}))

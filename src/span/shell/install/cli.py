@@ -747,7 +747,7 @@ def _prepare_opencode_install_registration(
         validate_opencode_registration_removal(prior_path, owned_command=owned)
     pending = pending_effects(prior)
     saved = pending.get("opencode_registration") if isinstance(pending, dict) else None
-    if pending is not None and not isinstance(saved, dict):
+    if not isinstance(saved, dict) and (pending is not None or saved is not None):
         raise SystemExit("OpenCode recovery conflict: missing registration decision")
     return prepare_opencode_registration(
         path,
@@ -852,7 +852,7 @@ def _prepare_opencode_plugin_effect(
         if saved is not None:
             raise SystemExit("plugin recovery conflict: requested effects changed")
         return None
-    if pending is not None and not isinstance(saved, dict):
+    if not isinstance(saved, dict) and (pending is not None or saved is not None):
         raise SystemExit("plugin recovery conflict: requested effects changed")
     if scope == "global":
         repos = prior.get("repos", [])
@@ -888,7 +888,7 @@ def _prepare_host_skills(
         return {}
     pending = pending_effects(prior)
     saved = pending.get("skills") if isinstance(pending, dict) else None
-    if pending is not None and not isinstance(saved, dict):
+    if not isinstance(saved, dict) and (pending is not None or saved is not None):
         raise SystemExit("skill recovery conflict: missing effect decision")
     if env.args.no_skills:
         if saved:
@@ -1584,9 +1584,7 @@ def _complete_installation(
         from span.shell.install_verify import project_final_receipt
 
         project_final_receipt(env.data_dir, report, receipt, strict=pending is not None)
-        report["acceptance_ok"] = (
-            report.get("acceptance_ok") is True and integration_ok
-        )
+        report["acceptance_ok"] = report.get("acceptance_ok") is True and integration_ok
         if report["acceptance_ok"] is not True:
             raise SystemExit(
                 "Installation incomplete; verify the runtime and repository state, "

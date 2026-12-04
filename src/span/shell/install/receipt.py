@@ -11,7 +11,6 @@ from typing import Iterator, NoReturn
 from span.shell.install.constants import INSTALL_VERSION
 from span.shell.install.hosts import OPENCODE_PLUGIN_SCOPES
 
-
 PENDING_EFFECTS = "pending_installation_effects"
 
 

@@ -113,9 +113,7 @@ def _acceptance(
         for repo, fact in zip(repos, facts)
     )
     pending = receipt.get(PENDING)
-    pending_ok = pending is None and (
-        PENDING_EFFECTS not in receipt or pending_setup
-    )
+    pending_ok = pending is None and (PENDING_EFFECTS not in receipt or pending_setup)
     if pending_setup and isinstance(pending, dict) and PENDING_EFFECTS not in receipt:
         entries = pending.get("repositories")
         pending_ok = (

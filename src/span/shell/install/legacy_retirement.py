@@ -432,7 +432,9 @@ def _plan(
     except SystemExit as exc:
         raise ValueError("invalid installation receipt") from exc
     if pending_effects(receipt) is not None:
-        raise ValueError("resolve the pending installation setup before retirement")
+        raise ValueError(
+            "resolve the pending governed setup or ordinary installation setup before retirement"
+        )
     if not cache_paths and all(
         _entry(path) is None for path in (package, binary, pointer)
     ):
