@@ -672,8 +672,13 @@ class FunctionalPyramidSinglePyramidSelectionTest(unittest.TestCase):
                     for item in view.placements
                     if item.document.path == "child/docs/broad.md"
                 )
+                self.assertEqual(child.document_repository_id, "child")
+                self.assertEqual(child.document.repository_id, "parent")
                 self.assertEqual(child.coverage[0].declaring_repository_id, "child")
-                self.assertEqual(child.coverage[0].scope.path, "child/area")
+                self.assertEqual(
+                    child.coverage[0].scope,
+                    m.FunctionalPyramidPath("parent", "child/area"),
+                )
 
     def test_qualified_parent_witness_union_and_owner_extent(self) -> None:
         parent = self._p0("parent", "docs/principles.md", ".")
@@ -738,6 +743,27 @@ class FunctionalPyramidSinglePyramidSelectionTest(unittest.TestCase):
                     )
                     self.assertEqual(
                         {item.document.path for item in view.placements}, expected
+                    )
+                    shared = next(
+                        item
+                        for item in view.placements
+                        if item.document.path == "docs/principles.md"
+                    )
+                    self.assertEqual(shared.document_repository_id, "parent")
+                    self.assertEqual(shared.document.repository_id, "parent")
+                    self.assertEqual(
+                        {
+                            (
+                                witness.declaring_repository_id,
+                                witness.scope.repository_id,
+                                witness.scope.path,
+                                tuple(hole.path for hole in witness.excluded_subtrees),
+                            )
+                            for witness in shared.coverage
+                        },
+                        {("child", "parent", "child", ())}
+                        if owner == "child"
+                        else {("parent", "parent", ".", ("child",))},
                     )
 
     def test_parent_pyramid_is_returned_when_member_has_none(self) -> None:

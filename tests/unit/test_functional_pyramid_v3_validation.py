@@ -286,6 +286,62 @@ class FunctionalPyramidMembershipTest(unittest.TestCase):
         self.assertIn("DUPLICATE_DOCUMENT_LAYER", reasons)
         self.assertIn("DUPLICATE_DOCUMENT_SCOPE", reasons)
 
+    def test_public_graph_diagnostics_distinguish_isolated_defects(self) -> None:
+        layer = m.FunctionalPyramidLayer
+        for second_scope, second_layer, parent, expected in (
+            ("ui", layer.P0, "ROOT", "DUPLICATE_DOCUMENT_LAYER"),
+            ("src/deep", layer.P1, _root_placement(), "DUPLICATE_DOCUMENT_SCOPE"),
+            ("ui", layer.P1, "ROOT", "INVALID_GOVERNING_EDGE"),
+        ):
+            with self.subTest(defect=expected):
+                first = _placement("repo-a", "docs/shared.md", layer.P1, "src")
+                second = _placement(
+                    "repo-a", "docs/shared.md", second_layer, second_scope
+                )
+                sources = (
+                    _root_source(),
+                    _source(
+                        "repo-a",
+                        "src",
+                        m.FunctionalPyramidSourceKind.AREA,
+                        (first.document.identity,),
+                        (_entry(first, _root_placement()),),
+                    ),
+                    _source(
+                        "repo-a",
+                        second_scope,
+                        m.FunctionalPyramidSourceKind.AREA,
+                        (second.document.identity,),
+                        (_entry(second, parent),),
+                    ),
+                )
+                findings = fp.evaluate_functional_pyramid_source_structure(
+                    sources, roots=_ROOTS
+                )
+                self.assertEqual(_reasons(findings), {expected})
+                public = fp.project_functional_pyramid_findings(
+                    findings, sources, _ROOTS
+                )
+                self.assertEqual(
+                    {item.reason.value for item in public},
+                    {
+                        "DECLARATION_INVALID"
+                        if expected == "INVALID_GOVERNING_EDGE"
+                        else "DOCUMENT_AMBIGUOUS"
+                    },
+                )
+                for finding, item in zip(findings, public, strict=True):
+                    assert finding.placement is not None
+                    self.assertEqual(item.detail, finding.detail)
+                    self.assertEqual(item.recovery, finding.recovery)
+                    self.assertEqual(
+                        item.directory,
+                        m.FunctionalPyramidPath("repo-a", finding.placement.scope),
+                    )
+                    assert item.placement is not None
+                    self.assertEqual(item.placement.document_repository_id, "repo-a")
+                    self.assertEqual(item.placement.document.path, "docs/shared.md")
+
     def test_repeated_placement_identity_is_duplicate_whether_identical(self) -> None:
         placement = _placement(
             "repo-a", "docs/goals.md", m.FunctionalPyramidLayer.P0, "."

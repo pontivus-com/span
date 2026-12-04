@@ -747,6 +747,7 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                     placement.get("document", {}).get("path")
                     for placement in directory_src_fp.get("placements", [])
                 ],
+                "directory_src_placements": directory_src_fp.get("placements", []),
                 "directory_root_error": directory_root_error,
                 "directory_root_documents": [
                     placement.get("document", {}).get("path")

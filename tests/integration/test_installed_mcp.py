@@ -1054,6 +1054,23 @@ dispose();
             observed["directory_root_documents"],
             ["rules/p0-v1.md", "rules/p1.md"],
         )
+        for placement in observed["directory_src_placements"]:
+            self.assertEqual(placement["document_repository_id"], "repo-b")
+            self.assertEqual(placement["document"]["repository_id"], "repo-b")
+            path = placement["document"]["path"]
+            scope = "." if path in {"rules/p0-v1.md", "rules/p1.md"} else "src"
+            self.assertEqual(
+                [
+                    (
+                        witness["declaring_repository_id"],
+                        witness["scope"]["repository_id"],
+                        witness["scope"]["path"],
+                        witness["excluded_subtrees"],
+                    )
+                    for witness in placement["coverage"]
+                ],
+                [("repo-a", "repo-a", scope, [])],
+            )
         self.assertFalse(observed["owner_ask_error"])
         self.assertEqual(observed["owner_route_status"], "RESOLVED")
         self.assertEqual(

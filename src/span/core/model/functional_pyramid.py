@@ -651,6 +651,25 @@ def public_pyramid_finding(
             "Restore the participating repository and authority binding",
         ),
     }[reason]
+    # These graph producers supply actionable, locator-free diagnostics.
+    # The public reason remains the FD-88B category, not the internal code.
+    if finding.reason in (
+        FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_LAYER,
+        FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_SCOPE,
+        FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
+    ):
+        detail, recovery = finding.detail, finding.recovery
+    if finding.reason is FunctionalPyramidFindingReason.DOCUMENT_SCOPE_MISMATCH:
+        detail = "Document placement scope differs from its declaration scope"
+        recovery = "Correct the placement scope or the declaration scope"
+    if (
+        directory is None
+        and finding.placement is not None
+        and finding.repository_id == finding.placement.declaring_repository_id
+    ):
+        directory = _public_finding_directory(
+            finding.repository_id, finding.placement.scope, roots
+        )
     return FunctionalPyramidPublicFinding(
         reason=reason,
         detail=detail,
