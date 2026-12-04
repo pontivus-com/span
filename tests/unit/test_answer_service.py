@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from span.core import model as m
-from span.core.recording import RecordingValidationError
+from span.core.recording import RecordingValidationError, create_challenge
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
 from span.service.answer import AnswerService
 from span.service.understand import UnderstandService
@@ -943,6 +943,92 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertEqual(
             tuple(group.question for group in result.groups),
             ("What is stable?",),
+        )
+
+    def test_independent_challenges_across_selectors(self) -> None:
+        locator = "src/disputed.py"
+        question, owner = "What remains reusable?", "u-mixed"
+        (self.root / locator).write_text("review\n", encoding="utf-8")
+        self._observation("obs-review", locator)
+        self._create(
+            owner, locator, question, conclusions=3, observation_id="obs-review"
+        )
+        target, sibling, eligible = self.store.get_version(owner, 2).conclusions
+        for identity, version, refs in (
+            ("first", 1, (target, sibling)),
+            ("second", 2, (target,)),
+            ("third", 2, (target,)),
+        ):
+            self.store.create_challenge(
+                create_challenge(
+                    challenge_id=m.ChallengeId(identity),
+                    understanding_id=target.understanding_id,
+                    target_version=m.UnderstandingVersionNumber(version),
+                    target_conclusions=refs,
+                    reason="reviewed disagreement",
+                    evidence=(),
+                    provenance="reviewer",
+                    now=NOW,
+                )
+            )
+
+        def read() -> tuple[m.Answer, ...]:
+            results = (
+                self._ask(locator, None),
+                self._ask_exact_question(
+                    question, m.SurfaceReference(m.SurfaceKind.FILE, locator)
+                ),
+                self.service.ask(
+                    m.AskRequest(
+                        selector=m.CurrentUnderstandingSelector("repo-1", owner)
+                    )
+                ),
+            )
+            for result in results:
+                assert isinstance(result, m.Answer)
+            return tuple(result for result in results if isinstance(result, m.Answer))
+
+        coordinates = tuple(
+            m.ChallengeTargetRef(
+                m.ChallengeId(identity), m.UnderstandingVersionNumber(v)
+            )
+            for identity, v in (("first", 1), ("second", 2), ("third", 2))
+        )
+        for answer in read():
+            self.assertEqual((answer.status.current, answer.status.disputed), (1, 2))
+            self.assertEqual(
+                {item.ref: set(item.challenges) for item in answer.status.pending_refs},
+                {target: set(coordinates), sibling: {coordinates[0]}},
+            )
+            refs = {item.ref for item in answer.conclusions}
+            refs.update(item.ref for group in answer.groups for item in group.conclusions)
+            self.assertEqual(refs, {eligible})
+        self.store.record_understanding(
+            m.UpdateUnderstandingCommand(
+                identity=m.RecordingIdentity(
+                    repository_id="repo-1",
+                    context_id=CONTEXT_ID,
+                    request_id=m.RequestId("settle-first"),
+                ),
+                understanding_id=target.understanding_id,
+                expected_version=m.UnderstandingVersionNumber(2),
+                challenge_dispositions=(
+                    m.ResolvedChallengeDisposition(
+                        m.ChallengeId("first"),
+                        m.ChallengeRevision(1),
+                        "review complete",
+                    ),
+                ),
+            )
+        )
+        for answer in read():
+            self.assertEqual((answer.status.current, answer.status.disputed), (2, 1))
+            (pending,) = answer.status.pending_refs
+            self.assertEqual(pending.ref, target)
+            self.assertTrue(pending.curated)
+            self.assertEqual(set(pending.challenges), set(coordinates[1:]))
+        self.assertEqual(
+            self.store.get_version(owner, 3).conclusions, (target, sibling, eligible)
         )
 
     def test_noncurrent_capture_is_stale_not_pending(self) -> None:

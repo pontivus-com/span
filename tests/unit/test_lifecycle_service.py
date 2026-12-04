@@ -2822,6 +2822,9 @@ class LifecycleServiceTest(unittest.TestCase):
             membership[0],
         )
         self.assertIsNone(support_rules.retained_successor(original, membership, ()))
+        self.assertIsNone(
+            support_rules.retained_successor(original, (original,), accepted)
+        )
         surfaces, _ = self.service._effects.retained_effects(
             m.AcceptedDependencyEffects(
                 (

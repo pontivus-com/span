@@ -435,21 +435,18 @@ def retained_successor(
     selected = ref
     while selected.conclusion_id not in visited:
         visited.add(selected.conclusion_id)
-        current = next(
-            (
-                item
-                for item in membership
-                if item.understanding_id == selected.understanding_id
-                and item.conclusion_id == selected.conclusion_id
-                and item.revision.value >= selected.revision.value
-            ),
-            None,
+        current = tuple(
+            item
+            for item in membership
+            if item.understanding_id == selected.understanding_id
+            and item.conclusion_id == selected.conclusion_id
+            and item.revision.value >= selected.revision.value
         )
-        if current is not None:
-            return current
         replacements = {
             effect.ref for effect in _replacement_edges(selected, accepted, proposed)
         }
+        if current:
+            return current[0] if len(current) == 1 and not replacements else None
         if len(replacements) != 1:
             return None
         selected = next(iter(replacements))
