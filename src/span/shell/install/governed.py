@@ -229,6 +229,74 @@ def _bindings(
     return _canonical_bindings(raw)
 
 
+def guidance_protected_paths(
+    data_dir: Path,
+    targets: tuple[Path, ...],
+    prior: dict[str, object],
+    pending: dict[str, object] | None = None,
+    requests: tuple[m.InitializeRepositoryRequest, ...] = (),
+) -> frozenset[Path]:
+    """Resolve canonical input identities using the existing registered-root owner."""
+    from span.core import model as m
+    from span.shell.filesystem_evidence import FilesystemRegisteredRoots
+    from span.shell.install.governed_recovery import owned_empty_repository_store
+    from span.shell.readiness import installed_authority_seeds
+
+    if not targets:
+        return frozenset()
+    roots = setup_roots(data_dir, targets, pending)
+    registry = FilesystemRegisteredRoots(roots.__getitem__, lambda: tuple(sorted(roots)))
+    refs: list[m.EvidenceRef] = []
+    for repository_id in roots:
+        refs.extend(
+            binding.evidence_ref
+            for binding in _bindings(data_dir, repository_id, pending)
+        )
+        if (data_dir / f"{repository_id}.db").exists():
+            raw = installed_authority_seeds(data_dir, repository_id)
+            if raw is None:
+                if pending is not None and owned_empty_repository_store(
+                    data_dir, pending, repository_id
+                ):
+                    continue
+                raise ValueError(
+                    f"registered authority seeds unavailable: {repository_id}"
+                )
+            refs.extend(m.from_canonical(m.EvidenceRef, item) for item in raw)
+    for request in requests:
+        refs.extend(request.authority_seeds or ())
+        refs.extend(binding.evidence_ref for binding in request.authority_bindings or ())
+
+    paths: set[Path] = set()
+
+    def protect(repository_id: str, locator: str) -> None:
+        owner, relative = registry.resolve(repository_id, locator)
+        paths.add(Path(roots[owner]) / relative)
+
+    for ref in refs:
+        protect(ref.repository_id, ref.locator)
+    entries = [_object(prior.get(ACCEPTED, {}))]
+    if pending is not None:
+        entries.append(_object(pending["repositories"]))
+    for group in entries:
+        for repository_id, raw_entry in group.items():
+            entry = _object(raw_entry)
+            classification = Path(_string(entry["classification"]))
+            paths.add(classification.resolve())
+            for locator in _object(entry["documents"]):
+                protect(repository_id, locator)
+    for target in targets:
+        repository_id = next(
+            (owner for owner, root in roots.items() if Path(root) == target), None
+        )
+        if repository_id is None or registry.resolve(repository_id, "AGENTS.md") != (
+            repository_id,
+            "AGENTS.md",
+        ):
+            raise ValueError(f"guidance target ownership is unavailable: {target}")
+    return frozenset(paths)
+
+
 @contextlib.contextmanager
 def _state(
     data_dir: Path,

@@ -42,6 +42,46 @@ def _ready(data: pathlib.Path, repository_id: str, root: pathlib.Path) -> None:
 
 
 class StoreProbeTest(unittest.TestCase):
+    def test_guidance_protects_retained_and_proposed_authority(self):
+        from span.shell.install.governed import guidance_protected_paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            root = base / "repo"
+            root.mkdir()
+            data = base / "data"
+            data.mkdir()
+            path = root / "AGENTS.md"
+            path.write_text("# Authority\n")
+            ref = m.EvidenceRef(
+                m.EvidenceId("authority"),
+                "repo",
+                m.EvidenceSourceKind.DOCUMENTATION,
+                "AGENTS.md",
+            )
+            binding = m.AuthorityBinding(
+                ref, m.AuthorityKind.REPOSITORY_RULE, m.AuthorityStatus.ACCEPTED
+            )
+            request = m.InitializeRepositoryRequest(
+                repository_locator=str(root), authority_bindings=(binding,)
+            )
+            self.assertEqual(
+                guidance_protected_paths(data, (root,), {}, requests=(request,)),
+                frozenset({path}),
+            )
+            store = LifecycleStore(
+                data / "repo.db", retention=DEFAULT_LIFECYCLE_RETENTION
+            )
+            try:
+                store.register_repository(
+                    "repo", str(root), authority_bindings=(binding,)
+                )
+            finally:
+                store.close()
+            self.assertEqual(
+                guidance_protected_paths(data, (root,), {}), frozenset({path})
+            )
+
     def test_setup_authority_respects_registered_and_selected_descendants(self):
         from span.shell.context import (
             close_repository_runtime,

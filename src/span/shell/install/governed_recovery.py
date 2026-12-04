@@ -119,6 +119,20 @@ def _generated_files(pending: dict[str, object]) -> dict[str, Path]:
                 _conflict(f"unexpected governance content for {repository_id}", locator)
             key = f"governed-targets/{repository_id}/{locator}"
             result[key] = _safe_file(root, locator)
+    agents = governed._object(pending.get("agents", {}))
+    for repository_id, request in requests.items():
+        raw = agents.get(request.repository_locator)
+        if raw is None:
+            continue
+        entry = governed._object(raw)
+        if not entry["owned"] or entry["before"] == entry["digest"]:
+            continue
+        root = Path(request.repository_locator)
+        if entry["path"] != str(root / "AGENTS.md"):
+            _conflict("guidance target differs from selected root", root)
+        result[f"governed-targets/{repository_id}/AGENTS.md"] = _safe_file(
+            root, "AGENTS.md"
+        )
     return result
 
 
@@ -131,6 +145,13 @@ def _planned_files(pending: dict[str, object]) -> dict[str, object]:
             governed._object(raw)["artifacts"]
         ).items():
             result[f"governed-targets/{repository_id}/{locator}"] = digest
+    agents = governed._object(pending.get("agents", {}))
+    for repository_id, request in _requests(pending).items():
+        raw = agents.get(request.repository_locator)
+        if raw is not None:
+            entry = governed._object(raw)
+            if entry["owned"] and entry["before"] != entry["digest"]:
+                result[f"governed-targets/{repository_id}/AGENTS.md"] = entry["digest"]
     return result
 
 

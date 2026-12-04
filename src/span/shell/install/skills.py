@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
 import shutil
@@ -21,105 +22,202 @@ from span.shell.install.paths import (
 )
 
 
-def ensure_agents_rule(span_repo, target, dry_run=False):
-    """Deploy the canonical lifecycle block into a target AGENTS.md.
+def _guidance_digest(content: bytes | None) -> str | None:
+    return None if content is None else hashlib.sha256(content).hexdigest()
 
-    The block is copied verbatim from ``docs/agents-snippet.md`` between
-    Span-owned markers. The installer never parses it for decisions and
-    preserves all content outside the managed block. No other target
-    artifact is created or modified.
-    """
-    dst = Path(target) / "AGENTS.md"
-    print(f"+ ensure agents rule: {dst}")
-    if dry_run:
-        return {
-            "status": "skipped",
-            "reason": "dry-run",
-            "path": str(dst),
-        }
+
+def _guidance_bytes(path: Path) -> bytes | None:
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise SystemExit(f"guidance ownership conflict: {path} is not a regular file")
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _guidance_block(span_repo) -> bytes:
     src = agents_snippet_path(span_repo)
-    if not src.is_file():
-        raise SystemExit(f"agents snippet source missing: {src}")
-    snippet = src.read_text().rstrip("\n") + "\n"
-    if "## Span lifecycle" not in snippet:
+    snippet = src.read_bytes().rstrip(b"\n") + b"\n"
+    if b"## Span lifecycle" not in snippet:
         raise SystemExit(f"agents snippet source malformed: {src}")
-    block = f"{AGENTS_START}\n{snippet}{AGENTS_END}"
-    if not dst.is_file():
-        dst.write_text(block + "\n")
-        print(f"agents rule created: {dst}")
-        return {"status": "wired", "path": str(dst)}
-    existing = dst.read_text()
-    if existing.count(AGENTS_START) > 1 or existing.count(AGENTS_END) > 1:
+    return AGENTS_START.encode() + b"\n" + snippet + AGENTS_END.encode()
+
+
+def _guidance_matches(existing: bytes, block: bytes) -> bool:
+    return (
+        existing.count(AGENTS_START.encode()) == 1
+        and existing.count(AGENTS_END.encode()) == 1
+        and block in existing
+    )
+
+
+def _owned_guidance_digest(receipt: dict[str, object], path: Path) -> object:
+    registration = receipt.get("host_registration")
+    agents = registration.get("agents") if isinstance(registration, dict) else None
+    entry = agents.get(str(path.parent)) if isinstance(agents, dict) else None
+    if isinstance(entry, dict) and entry.get("path") == str(path):
+        return entry.get("owned_digest")
+    return None
+
+
+def prepare_agents_rules(
+    span_repo,
+    targets,
+    protected: frozenset[Path],
+    prior: dict[str, object],
+    pending: dict[str, object] | None = None,
+) -> dict[str, dict[str, object]]:
+    """Preflight guidance bytes and selected-installation ownership (FD-88A)."""
+    from span.shell.install import governed
+
+    block = _guidance_block(span_repo)
+    plan: dict[str, dict[str, object]] = {}
+    saved = None if pending is None else pending.get("agents")
+    if governed.PENDING in prior and not isinstance(saved, dict):
         raise SystemExit(
-            f"agents block markers duplicated in {dst}; "
-            "inspect the file before rerunning."
+            "guidance recovery conflict: missing original ownership decision"
         )
-    start = existing.find(AGENTS_START)
-    end = existing.find(AGENTS_END)
-    if (start != -1) != (end != -1) or (start != -1 and end != -1 and end < start):
-        raise SystemExit(
-            f"agents block markers malformed in {dst}; "
-            "inspect the file before rerunning."
+    for target in targets:
+        path = Path(target) / "AGENTS.md"
+        existing = _guidance_bytes(path)
+        actual = _guidance_digest(existing)
+        canonical = path in protected
+        owned = (
+            actual is not None
+            and actual == _owned_guidance_digest(prior, path)
+            and not canonical
         )
-    if start != -1:
-        new_text = existing[:start] + block + existing[end + len(AGENTS_END) :]
-    elif existing.strip():
-        new_text = existing.rstrip("\n") + "\n\n" + block + "\n"
-    else:
-        new_text = block + "\n"
-    if new_text == existing:
-        return {"status": "converged", "path": str(dst)}
-    dst.write_text(new_text)
-    print(f"agents rule deployed: {dst}")
-    return {"status": "wired", "path": str(dst)}
+        if isinstance(saved, dict):
+            entry = saved.get(str(target))
+            if (
+                not isinstance(entry, dict)
+                or set(entry) != {"path", "before", "digest", "owned"}
+                or entry["path"] != str(path)
+                or type(entry["owned"]) is not bool
+                or not isinstance(entry["digest"], str)
+                or actual not in (entry["before"], entry["digest"])
+                or (canonical and entry["owned"])
+            ):
+                raise SystemExit(f"guidance recovery conflict: {path}")
+            if entry["owned"]:
+                if (
+                    entry["before"] is not None
+                    and entry["before"] != _owned_guidance_digest(prior, path)
+                ):
+                    raise SystemExit(f"guidance recovery ownership conflict: {path}")
+                if entry["digest"] != _guidance_digest(block + b"\n"):
+                    raise SystemExit(f"guidance recovery build changed: {path}")
+            elif (
+                actual != entry["digest"]
+                or existing is None
+                or not _guidance_matches(existing, block)
+            ):
+                raise SystemExit(f"owner preparation required: {path}")
+            plan[str(target)] = entry
+            continue
+        if existing is not None and _guidance_matches(existing, block):
+            desired = existing
+        elif canonical or (existing is not None and not owned):
+            raise SystemExit(
+                f"owner preparation required: {path}; "
+                "prepare the published Span lifecycle snippet before retrying"
+            )
+        else:
+            desired = block + b"\n"
+            owned = True
+        plan[str(target)] = {
+            "path": str(path),
+            "before": actual,
+            "digest": _guidance_digest(desired),
+            "owned": owned,
+        }
+    if saved is not None and saved != plan:
+        raise SystemExit("guidance recovery conflict: selected targets changed")
+    return plan
 
 
-def remove_agents_block(target, dry_run=False):
-    """Remove the managed Span block from a target ``AGENTS.md``.
+def deploy_agents_rules(
+    span_repo,
+    targets,
+    dry_run=False,
+    *,
+    plan: dict[str, dict[str, object]] | None = None,
+    recovering: bool = False,
+) -> dict[str, object]:
+    """Apply only the preflighted guidance effects; preserve owner-authored bytes."""
+    from span.shell.install.receipt import publish_install_bytes
 
-    Only the block between Span's own markers is removed; surrounding
-    content is preserved byte for byte apart from trailing newlines. A
-    file that contained nothing else is deleted, restoring the pre-install
-    state. Malformed or duplicated markers are left untouched for review —
-    never guessed at.
-    """
-    dst = Path(target) / "AGENTS.md"
-    print(f"+ remove agents rule: {dst}")
     if dry_run:
-        return {"status": "skipped", "reason": "dry-run", "path": str(dst)}
-    if not dst.is_file():
-        return {"status": "absent", "path": str(dst)}
-    existing = dst.read_text()
-    if existing.count(AGENTS_START) != 1 or existing.count(AGENTS_END) != 1:
         return {
-            "status": "absent",
-            "path": str(dst),
-            "reason": "markers absent or ambiguous; left untouched",
+            str(target): {"status": "skipped", "reason": "dry-run"}
+            for target in targets
         }
-    start = existing.find(AGENTS_START)
-    end = existing.find(AGENTS_END)
-    if end < start:
-        return {
-            "status": "absent",
-            "path": str(dst),
-            "reason": "markers out of order; left untouched",
-        }
-    remaining = (existing[:start] + existing[end + len(AGENTS_END) :]).rstrip("\n")
-    if not remaining.strip():
-        dst.unlink()
-        print(f"agents rule removed; empty file deleted: {dst}")
-        return {"status": "removed", "path": str(dst), "deleted": True}
-    dst.write_text(remaining + "\n")
-    print(f"agents rule removed: {dst}")
-    return {"status": "removed", "path": str(dst), "deleted": False}
+    if plan is None:
+        raise SystemExit("guidance ownership preflight required")
+    desired = _guidance_block(span_repo) + b"\n"
+    results = {}
+    for target in targets:
+        entry = plan[str(target)]
+        path = Path(target) / "AGENTS.md"
+        if path.parent.resolve() != path.parent or entry["path"] != str(path):
+            raise SystemExit(f"guidance target changed after preflight: {path}")
+        existing = _guidance_bytes(path)
+        actual = _guidance_digest(existing)
+        expected = entry["digest"]
+        if actual != entry["before"] and not (recovering and actual == expected):
+            raise SystemExit(f"guidance changed after preflight: {path}")
+        status = "converged"
+        if actual != expected:
+            if (
+                actual != entry["before"]
+                or not entry["owned"]
+                or _guidance_digest(desired) != expected
+            ):
+                raise SystemExit(f"guidance changed after preflight: {path}")
+            publish_install_bytes(path, desired, replace=existing is not None)
+            status = "wired"
+        elif (
+            entry["owned"] and _guidance_digest(desired) != expected
+        ) or (
+            not entry["owned"]
+            and (existing is None or not _guidance_matches(existing, desired.rstrip(b"\n")))
+        ):
+            raise SystemExit(f"guidance changed after preflight: {path}")
+        result: dict[str, object] = {"status": status, "path": str(path)}
+        if entry["owned"]:
+            result["owned_digest"] = expected
+        results[str(target)] = result
+    return results
 
 
-def deploy_agents_rules(span_repo, targets, dry_run=False):
-    """Synchronize the managed lifecycle block for every target."""
-    return {
-        str(target): ensure_agents_rule(span_repo, target, dry_run=dry_run)
-        for target in targets
-    }
+def ensure_agents_rule(span_repo, target, dry_run=False, *, plan=None):
+    """Deploy one preflighted target through the shared guidance owner."""
+    return deploy_agents_rules(span_repo, (target,), dry_run, plan=plan)[str(target)]
+
+
+def remove_agents_block(
+    target, dry_run=False, *, protected: frozenset[Path] = frozenset(), prior=None
+):
+    """Remove only a proven, unchanged artifact created by this installation."""
+    from span.shell.install.receipt import durable_unlink
+
+    path = Path(target) / "AGENTS.md"
+    if path.parent.resolve() != path.parent:
+        raise SystemExit(f"guidance target changed before removal: {path}")
+    existing = _guidance_bytes(path)
+    status = {"path": str(path), "status": "absent"}
+    if existing is None:
+        return status
+    if path in protected:
+        return {**status, "status": "preserved", "reason": "canonical guidance"}
+    owned = _owned_guidance_digest(prior or {}, path)
+    if owned is None:
+        return {**status, "status": "preserved", "reason": "unowned guidance"}
+    if _guidance_digest(existing) != owned:
+        return {**status, "status": "preserved", "reason": "owner-modified guidance"}
+    if not dry_run:
+        durable_unlink(path)
+    return {**status, "status": "removed", "deleted": True}
 
 
 def _span_owned_skill(path: Path) -> bool:

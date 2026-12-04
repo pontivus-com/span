@@ -84,7 +84,11 @@ from span.shell.install.repository_backup import (
     reap_repository_backups,
     verify_repository_backup,
 )
-from span.shell.install.skills import deploy_agents_rules, deploy_skills
+from span.shell.install.skills import (
+    deploy_agents_rules,
+    deploy_skills,
+    prepare_agents_rules,
+)
 from span.shell.install.uninstall import list_orphans, purge_repository, uninstall
 from span.shell.install.venv import (
     distribution_venv_in_sync,
@@ -125,6 +129,7 @@ class _RuntimeState:
     data_backup: str | None
     post_install_verified: str | None
     expected_identity: dict[str, str] | None
+    agents: dict[str, object]
 
 
 def _environment(args: argparse.Namespace) -> _Environment:
@@ -494,6 +499,7 @@ def _provision_runtime(
         authority_bindings.update(governed.bindings_for(pending))
     registry = None
     requests: tuple[m.InitializeRepositoryRequest, ...] = ()
+    guidance_plan: dict[str, dict[str, object]] = {}
     if not env.dry:
         from span.shell.filesystem_evidence import FilesystemRegisteredRoots
 
@@ -504,6 +510,18 @@ def _provision_runtime(
         requests = validate_authority_files(
             env.targets, authority_seeds, authority_bindings, registered_roots=registry
         )
+        protected = governed.guidance_protected_paths(
+            env.data_dir, env.targets, prior, pending, requests
+        )
+        protected |= frozenset(
+            Path(path).resolve()
+            for _, path in (*args.authority_seeds_file, *args.authority_bindings_file)
+        )
+        guidance_plan = prepare_agents_rules(
+            env.span_repo, env.targets, protected, prior, pending
+        )
+        if pending is not None:
+            pending["agents"] = guidance_plan
     preflight = preflight_facts(
         env.targets,
         binding_files=args.authority_bindings_file,
@@ -544,6 +562,13 @@ def _provision_runtime(
     if pending is not None and not env.dry:
         governed.establish(env.data_dir, pending)
         governed.publish(pending, artifacts, bootstrap=True)
+    agents = deploy_agents_rules(
+        env.span_repo,
+        env.targets,
+        dry_run=env.dry,
+        plan=guidance_plan,
+        recovering=governed.PENDING in prior,
+    )
     return _RuntimeState(
         target_census=target_census,
         initializations=initializations,
@@ -553,6 +578,7 @@ def _provision_runtime(
         data_backup=data_backup,
         post_install_verified=post_install_verified,
         expected_identity=expected_identity,
+        agents=agents,
     )
 
 
@@ -720,9 +746,6 @@ def _register_hosts(
     else:
         print("skipping skill deployment (--no-skills).")
         host_registration["skills"] = []
-    host_registration["agents"] = deploy_agents_rules(
-        env.span_repo, env.targets, dry_run=env.dry
-    )
     return host_registration
 
 
@@ -1074,6 +1097,14 @@ def _execute(env: _Environment) -> None:
             action="Installation could not complete; verify the current installation and follow the reported recovery action.",
         ) from None
     host_registration = _register_hosts(env, scope, selection)
+    prior_hosts = prior.get("host_registration", {})
+    prior_agents = (
+        prior_hosts.get("agents", {}) if isinstance(prior_hosts, dict) else {}
+    )
+    host_registration["agents"] = {
+        **(prior_agents if isinstance(prior_agents, dict) else {}),
+        **state.agents,
+    }
     report = verify_installation(
         state.venv_python,
         env.data_dir,

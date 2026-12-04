@@ -770,18 +770,21 @@ def probe_active_functional_pyramid(
     }
 
 
-def installed_authority_bindings(
+def _installed_authority_configuration(
     data_dir: str | _pathlib.Path,
     repository_id: str,
+    *,
+    seeds: bool,
 ) -> list[object] | None:
-    """Read the installed whole-document binding set, read-only."""
+    """Observe one installed authority configuration family without mutation."""
     path = _pathlib.Path(data_dir) / f"{repository_id}.db"
     if not path.is_file():
         return None
     connection = _sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
     try:
+        column = "authority_seeds_json" if seeds else "authority_bindings_json"
         row = connection.execute(
-            "SELECT authority_bindings_json FROM repositories WHERE repository_id=?",
+            f"SELECT {column} FROM repositories WHERE repository_id=?",
             (repository_id,),
         ).fetchone()
     except (_sqlite3.Error, TypeError, ValueError):
@@ -795,6 +798,18 @@ def installed_authority_bindings(
     except (TypeError, ValueError):
         return None
     return payload if isinstance(payload, list) else None
+
+
+def installed_authority_bindings(
+    data_dir: str | _pathlib.Path, repository_id: str
+) -> list[object] | None:
+    return _installed_authority_configuration(data_dir, repository_id, seeds=False)
+
+
+def installed_authority_seeds(
+    data_dir: str | _pathlib.Path, repository_id: str
+) -> list[object] | None:
+    return _installed_authority_configuration(data_dir, repository_id, seeds=True)
 
 
 def _initialization_provenance(

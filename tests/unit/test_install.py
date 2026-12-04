@@ -783,11 +783,7 @@ class OpencodeScopeTest(unittest.TestCase):
                     cli_module._select_opencode_install_config(
                         args,
                         "global",
-                        {
-                            "host_registration": {
-                                "opencode": {"config": str(recorded)}
-                            }
-                        },
+                        {"host_registration": {"opencode": {"config": str(recorded)}}},
                     ),
                 )
             finally:
@@ -1345,34 +1341,51 @@ class DoctorPluginReportTest(unittest.TestCase):
 
 
 class AgentsRuleIsolationTest(unittest.TestCase):
-    def test_deploy_changes_only_the_managed_agents_block(self):
-        import tempfile
+    def test_guidance_preflight_preserves_owner_authority_and_owned_artifacts(self):
+        from span.shell.install import skills
 
         root = pathlib.Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as tmp:
-            target = pathlib.Path(tmp) / "proj"
-            target.mkdir()
-            (target / "AGENTS.md").write_text("# Existing\n", encoding="utf-8")
-            (target / "keep.txt").write_text("unchanged\n", encoding="utf-8")
-            before = {
-                path.relative_to(target): path.read_bytes()
-                for path in target.rglob("*")
-                if path.is_file()
-            }
-            result = install.deploy_agents_rules(root, [target])
-            after = {
-                path.relative_to(target): path.read_bytes()
-                for path in target.rglob("*")
-                if path.is_file()
-            }
-            self.assertEqual(set(after), set(before))
+            target = pathlib.Path(tmp)
+            path = target / "AGENTS.md"
+            unrelated = target / "keep.txt"
+            unrelated.write_bytes(b"unchanged\r\n")
+            path.write_bytes(b"# Existing\r\n")
+            for protected in (frozenset(), frozenset({path})):
+                with self.assertRaisesRegex(SystemExit, "owner preparation"):
+                    skills.prepare_agents_rules(root, (target,), protected, {})
+                self.assertEqual(path.read_bytes(), b"# Existing\r\n")
+            block = skills._guidance_block(root) + b"\n"
+            owner_bytes = b"# Existing\r\n" + block
+            path.write_bytes(owner_bytes)
+            plan = skills.prepare_agents_rules(root, (target,), frozenset({path}), {})
+            result = skills.deploy_agents_rules(root, (target,), plan=plan)
+            self.assertEqual(result[str(target)]["status"], "converged")
+            self.assertEqual(path.read_bytes(), owner_bytes)
+            self.assertNotIn("owned_digest", result[str(target)])
             self.assertEqual(
-                after[pathlib.Path("keep.txt")],
-                before[pathlib.Path("keep.txt")],
+                skills.remove_agents_block(target, protected=frozenset({path}))[
+                    "status"
+                ],
+                "preserved",
             )
-            self.assertIn(b"## Span lifecycle", after[pathlib.Path("AGENTS.md")])
-            self.assertFalse((target / "AGENTS.md.bak-span").exists())
-            self.assertEqual(result[str(target)]["status"], "wired")
+            path.unlink()
+            plan = skills.prepare_agents_rules(root, (target,), frozenset(), {})
+            result = skills.deploy_agents_rules(root, (target,), plan=plan)
+            self.assertEqual(path.read_bytes(), block)
+            receipt = {"host_registration": {"agents": result}}
+            path.write_bytes(block + b"# Owner addition\n")
+            self.assertEqual(
+                skills.remove_agents_block(target, prior=receipt)["status"], "preserved"
+            )
+            self.assertEqual(path.read_bytes(), block + b"# Owner addition\n")
+            path.write_bytes(block)
+            self.assertEqual(
+                skills.remove_agents_block(target, prior=receipt)["status"], "removed"
+            )
+            self.assertFalse(path.exists())
+            self.assertEqual(unrelated.read_bytes(), b"unchanged\r\n")
+            self.assertEqual(set(target.iterdir()), {unrelated})
 
 
 class ReceiptScopeTest(unittest.TestCase):

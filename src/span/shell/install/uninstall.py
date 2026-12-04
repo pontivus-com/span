@@ -36,7 +36,32 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
     """
     receipt = read_receipt(data_dir) or {}
     registered = [Path(repo) for repo in receipt.get("repos", [])]
-    effective_targets = list(dict.fromkeys([*targets, *registered]))
+    from span.shell.install import governed
+
+    registration = receipt.get("host_registration", {})
+    agents = registration.get("agents", {}) if isinstance(registration, dict) else {}
+    retained = (
+        [
+            Path(target)
+            for target, entry in agents.items()
+            if isinstance(entry, dict) and entry.get("owned_digest")
+        ]
+        if isinstance(agents, dict)
+        else []
+    )
+    effective_targets = tuple(
+        dict.fromkeys(
+            Path(target).resolve() for target in (*targets, *registered, *retained)
+        )
+    )
+    try:
+        protected = governed.guidance_protected_paths(
+            Path(data_dir), effective_targets, receipt
+        )
+    except (OSError, ValueError, KeyError) as exc:
+        raise SystemExit(
+            "guidance ownership unavailable; verify installation first"
+        ) from exc
     mcp_config = opencode_config or receipt_opencode_mcp_config(receipt)
     plugin_config = receipt_opencode_plugin_config(receipt)
     report = {
@@ -63,7 +88,9 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
         },
         "skills": remove_deployed_skills(dry_run=dry_run),
         "agents": {
-            str(target): remove_agents_block(target, dry_run=dry_run)
+            str(target): remove_agents_block(
+                target, dry_run=dry_run, protected=protected, prior=receipt
+            )
             for target in effective_targets
         },
         "receipt": {"status": "absent"},

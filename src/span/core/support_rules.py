@@ -407,9 +407,12 @@ def _replacement_edges(
     accepted: tuple[_m.AcceptedUnderstandingEffect, ...],
     proposed: tuple[_m.AcceptedRevisionEffect, ...] = (),
 ) -> tuple[_m.AcceptedRevisionEffect, ...]:
-    effects = tuple(
-        effect for transition in accepted for effect in transition.revision_effects
-    ) + proposed
+    effects = (
+        tuple(
+            effect for transition in accepted for effect in transition.revision_effects
+        )
+        + proposed
+    )
     return tuple(
         effect
         for effect in effects
