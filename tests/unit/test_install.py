@@ -1304,26 +1304,20 @@ class ReceiptScopeTest(unittest.TestCase):
             data_dir = pathlib.Path(tmp) / "data"
             data_dir.mkdir()
             receipt = data_dir / "install.json"
+            base = {
+                "install_version": install.INSTALL_VERSION,
+                "repos": [],
+                "host_registration": {},
+            }
             for content in (
                 "not-json",
-                json.dumps(
-                    {"install_version": 1, "repos": [], "host_registration": {}}
-                ),
-                json.dumps(
-                    {
-                        "install_version": install.INSTALL_VERSION,
-                        "repos": [],
-                        "host_registration": {"opencode": {"config": "relative.json"}},
-                    }
-                ),
-                json.dumps(
-                    {
-                        "install_version": install.INSTALL_VERSION,
-                        "repos": [],
-                        "host_registration": {
-                            "hooks": {"opencode_plugin": {"scope": "old"}}
-                        },
-                    }
+                json.dumps({**base, "install_version": 1}),
+                *(
+                    json.dumps({**base, "host_registration": hosts})
+                    for hosts in (
+                        {"opencode": {"config": "relative.json"}},
+                        {"hooks": {"opencode_plugin": {"scope": "old"}}},
+                    )
                 ),
             ):
                 receipt.write_text(content)
@@ -2316,13 +2310,7 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         if not enabled:
             entry["disabled"] = True
         path = pathlib.Path(tmp) / "opencode.json"
-        path.write_text(
-            json.dumps(
-                {
-                    "mcp": {"servers": {"span": entry}},
-                }
-            )
-        )
+        path.write_text(json.dumps({"mcp": {"servers": {"span": entry}}}))
         return path
 
     def test_required_effect_acceptance_observes_configuration(self):
@@ -2343,13 +2331,29 @@ class HostRegistrationInspectionTest(unittest.TestCase):
             "skills": {},
         }
 
-        def observe():
+        def observe(repos=()):
             return verify_integration_effects(
-                registration, data, self.bin_dir, (), venv_python=self.venv_python
+                registration, data, self.bin_dir, repos, venv_python=self.venv_python
             )
 
-        self.assertTrue(observe()["acceptance_ok"])
-        self.assertEqual(observe()["native_connection"], "not_observed")
+        observed = observe()
+        self.assertTrue(observed["acceptance_ok"])
+        self.assertEqual(observed["native_connection"], "not_observed")
+        from span.shell.install import skills
+
+        root = pathlib.Path(__file__).resolve().parents[2]
+        target = self.bin_dir.parent
+        self.assertFalse(observe((target,))["acceptance_ok"])
+        plan = skills.prepare_agents_rules(root, (target,), frozenset(), {})
+        effect = skills.deploy_agents_rules(root, (target,), plan=plan)[str(target)]
+        entry = {**effect, "required": True}
+        registration["agents"] = {str(target): entry}
+        self.assertTrue(observe((target,))["acceptance_ok"])
+        entry["path"] = str(root / "AGENTS.md")
+        self.assertFalse(observe((target,))["acceptance_ok"])
+        entry["path"] = effect["path"]
+        entry["required"] = False
+        self.assertFalse(observe((target,))["acceptance_ok"])
         from span.shell.install.paths import expected_span_command
 
         config = self._config(

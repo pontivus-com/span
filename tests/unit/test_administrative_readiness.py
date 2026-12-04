@@ -30,13 +30,21 @@ from span.shell.sqlite_store.functional_pyramid import (
 from span.shell.sqlite_store.lifecycle import LifecycleStore
 
 
-def _ready(data: pathlib.Path, repository_id: str, root: pathlib.Path) -> None:
+def _ready(
+    data: pathlib.Path,
+    repository_id: str,
+    root: pathlib.Path,
+    *,
+    bindings: tuple[m.AuthorityBinding, ...] | None = None,
+) -> None:
     data.mkdir(parents=True, exist_ok=True)
     store = LifecycleStore(
         data / f"{repository_id}.db", retention=DEFAULT_LIFECYCLE_RETENTION
     )
     try:
-        store.register_repository(repository_id, str(root.resolve()))
+        store.register_repository(
+            repository_id, str(root.resolve()), authority_bindings=bindings
+        )
     finally:
         store.close()
 
@@ -69,15 +77,7 @@ class StoreProbeTest(unittest.TestCase):
                 guidance_protected_paths(data, (root,), {}, requests=(request,)),
                 frozenset({path}),
             )
-            store = LifecycleStore(
-                data / "repo.db", retention=DEFAULT_LIFECYCLE_RETENTION
-            )
-            try:
-                store.register_repository(
-                    "repo", str(root), authority_bindings=(binding,)
-                )
-            finally:
-                store.close()
+            _ready(data, "repo", root, bindings=(binding,))
             self.assertEqual(
                 guidance_protected_paths(data, (root,), {}), frozenset({path})
             )
@@ -368,15 +368,7 @@ class ActivationGuidanceTest(unittest.TestCase):
             authority_kind=m.AuthorityKind.REPOSITORY_RULE,
             status=m.AuthorityStatus.ACCEPTED,
         )
-        store = LifecycleStore(
-            data / f"{root.name}.db", retention=DEFAULT_LIFECYCLE_RETENTION
-        )
-        try:
-            store.register_repository(
-                root.name, str(root.resolve()), authority_bindings=(binding,)
-            )
-        finally:
-            store.close()
+        _ready(data, root.name, root, bindings=(binding,))
         return m.FunctionalPyramidMemberView(
             repository_id=root.name,
             declaration_refs=(
@@ -662,15 +654,7 @@ class FunctionalPyramidProvenanceTest(unittest.TestCase):
         bindings.write_text(json.dumps([m.to_canonical(binding)]), encoding="utf-8")
         data = pathlib.Path(tmp) / "data"
         data.mkdir()
-        store = LifecycleStore(data / "repo.db", retention=DEFAULT_LIFECYCLE_RETENTION)
-        try:
-            store.register_repository(
-                "repo",
-                str(root.resolve()),
-                authority_bindings=(binding,),
-            )
-        finally:
-            store.close()
+        _ready(data, "repo", root, bindings=(binding,))
         inputs = [
             {
                 "role": role,
@@ -753,17 +737,7 @@ class FunctionalPyramidProvenanceTest(unittest.TestCase):
     def test_installed_binding_difference_reports_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, data, _, _ = self._fixture(tmp)
-            store = LifecycleStore(
-                data / "repo.db", retention=DEFAULT_LIFECYCLE_RETENTION
-            )
-            try:
-                store.register_repository(
-                    "repo",
-                    str(root.resolve()),
-                    authority_bindings=(self._binding("docs/other.md"),),
-                )
-            finally:
-                store.close()
+            _ready(data, "repo", root, bindings=(self._binding("docs/other.md"),))
             result = probe_governed_provenance(data, "repo", root)
             self.assertEqual(result["state"], "PROVENANCE_MISMATCH")
             self.assertIn(

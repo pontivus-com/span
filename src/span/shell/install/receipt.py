@@ -38,6 +38,7 @@ def retained_input_facts(value: object) -> dict[str, dict[str, object]]:
         raise ValueError("invalid retained input provenance")
     facts: dict[str, dict[str, object]] = {}
     owners: set[str] = set()
+    roles = ("bootstrap", "declaration_source", "authority_binding")
     for root, entry in value.items():
         if not isinstance(entry, dict):
             raise ValueError("invalid retained input provenance entry")
@@ -58,14 +59,11 @@ def retained_input_facts(value: object) -> dict[str, dict[str, object]]:
         for item in inputs:
             if (
                 not isinstance(item, dict)
-                or item.get("role")
-                not in ("bootstrap", "declaration_source", "authority_binding")
+                or item.get("role") not in roles
                 or not isinstance(item.get("locator"), str)
                 or not item["locator"]
                 or "digest" not in item
-                or (
-                    item["digest"] is not None and not isinstance(item["digest"], str)
-                )
+                or (item["digest"] is not None and not isinstance(item["digest"], str))
             ):
                 raise ValueError(f"invalid retained input provenance for {owner}")
         owners.add(owner)

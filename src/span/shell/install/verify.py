@@ -163,17 +163,23 @@ def verify_integration_effects(
             issues.append("OpenCode registration: configured command not verified")
     issues.extend(_verify_hook_effects(hooks, data_dir, hook_bin, repos))
     for family, inspector in (
-        ("agents", lambda _path, entry: inspect_guidance_identity(entry)),
+        ("agents", inspect_guidance_identity),
         ("skills", inspect_skill_identity),
     ):
         entries = registration.get(family)
         if not isinstance(entries, dict):
             issues.append(f"{family}: requested artifact decisions unavailable")
             continue
+        if family == "agents":
+            for repo in repos:
+                if not _requested_effect(entries.get(str(repo))):
+                    issues.append(
+                        f"agents: required guidance decision unavailable at {repo}"
+                    )
         for path, entry in entries.items():
-            if _requested_effect(entry) and (
-                not isinstance(entry, dict) or not inspector(path, entry)
-            ):
+            if not isinstance(entry, dict) or type(entry.get("required")) is not bool:
+                issues.append(f"{family}: artifact decision unavailable at {path}")
+            elif entry["required"] and not inspector(path, entry):
                 issues.append(f"{family}: required artifact not verified at {path}")
     return {
         "acceptance_ok": not issues,

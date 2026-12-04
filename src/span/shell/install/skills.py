@@ -436,13 +436,13 @@ def deploy_skills(
     return results
 
 
-def inspect_guidance_identity(effect: dict[str, object]) -> bool:
+def inspect_guidance_identity(root: str, effect: dict[str, object]) -> bool:
     path = effect.get("path")
     expected = effect.get("guidance_digest")
-    if not isinstance(path, str) or not isinstance(expected, str):
+    if path != str(Path(root) / "AGENTS.md") or not isinstance(expected, str):
         return False
     try:
-        content = _guidance_bytes(Path(path))
+        content = _guidance_bytes(Path(root) / "AGENTS.md")
     except (OSError, SystemExit):
         return False
     if content is None:
