@@ -284,13 +284,18 @@ def _save_pending(data_dir: Path, pending: dict[str, object]) -> None:
     write_receipt(data_dir, {**receipt, keys[0]: pending})
 
 
-def _empty_store_digest(create: Callable[[Path], None]) -> str:
+def _empty_store_digest(
+    create: Callable[[Path], None], *, destination: Path | None = None
+) -> str:
     from tempfile import TemporaryDirectory
 
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "expected.db"
         create(path)
-        return _database_digest(path)
+        digest = _database_digest(path)
+        if destination is not None:
+            publish_install_bytes(destination, path.read_bytes(), replace=False)
+        return digest
 
 
 def prepare_store(
@@ -326,21 +331,21 @@ def prepare_store(
                 )
             pending["staging_started"] = [*started, name]
             _save_pending(data_dir, pending)
-        stage.parent.mkdir(parents=True, exist_ok=True)
-        if not stage.exists():
-            stage.touch(exist_ok=False)
-        if stage.stat().st_size == 0:
-            create(stage)
-        if _database_digest(stage) != _empty_store_digest(create):
+        expected = _empty_store_digest(
+            create, destination=None if stage.exists() else stage
+        )
+        if _database_digest(stage) != expected:
             _conflict("new installation state contains unexpected data", stage)
-        with stage.open("rb") as handle:
-            os.fsync(handle.fileno())
         fsync_directory(stage.parent)
         created[name] = _identity(stage)
         pending["created_stores"] = created
         _save_pending(data_dir, pending)
+    else:
+        expected = _empty_store_digest(create)
     if not stage.is_file() or _identity(stage) != created[name]:
         _conflict("installation state created during setup is unavailable", stage)
+    if _database_digest(stage) != expected:
+        _conflict("reserved installation state contains unexpected data", stage)
     destination.parent.mkdir(parents=True, exist_ok=True)
     os.link(stage, destination)
     fsync_directory(destination.parent)

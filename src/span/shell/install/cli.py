@@ -1539,7 +1539,6 @@ def _complete_installation(
             env.targets,
             venv_python=state.venv_python,
         )
-        report["integration_verification"] = integration
         integration_ok = integration["acceptance_ok"] is True
         if not integration_ok:
             for issue in _typing.cast(list[str], integration["issues"]):
@@ -1564,6 +1563,10 @@ def _complete_installation(
                 "Installation incomplete; verify the runtime and repository state, "
                 "then resume the original installation."
             )
+    # Retain the accepted build and completion fact, not a stale readiness census.
+    receipt["verify"] = {
+        key: report[key] for key in ("build_identity", "acceptance_ok") if key in report
+    }
     write_receipt(env.data_dir, receipt, dry_run=env.dry)
     print("install plan only." if env.dry else "install complete.")
 

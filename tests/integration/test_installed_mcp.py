@@ -524,7 +524,19 @@ dispose();
         self.assertEqual(
             receipt["verify"]["build_identity"]["revision_origin"], "packaged"
         )
-        for repo in receipt["verify"]["repos"]:
+        self.assertEqual(set(receipt["verify"]), {"build_identity", "acceptance_ok"})
+        verify = [
+            *self._verification_command(runtime_exe, data_dir, repo_a),
+            "--strict",
+        ]
+        observed = _json.loads(self._execute_installer(verify, env).stdout)
+        self.assertTrue(observed["acceptance_ok"])
+        self.assertEqual(len(observed["repos"]), 2)
+        self.assertEqual(
+            {repo["functional_pyramid"]["repository_id"] for repo in observed["repos"]},
+            set(entries),
+        )
+        for repo in observed["repos"]:
             facts = repo["functional_pyramid"]
             self.assertEqual(facts["participation"]["state"], "ACTIVE")
             self.assertEqual(facts["provenance"]["state"], "PROVENANCE_MATCH")
@@ -532,27 +544,6 @@ dispose();
                 facts["activation_readiness"],
                 {"status": "not_required", "action": None},
             )
-        verify = [
-            *self._verification_command(runtime_exe, data_dir, repo_a),
-            "--strict",
-        ]
-        observed = _json.loads(self._execute_installer(verify, env).stdout)
-        self.assertTrue(observed["acceptance_ok"])
-        self.assertEqual(
-            {
-                repo["functional_pyramid"]["repository_id"]: repo["functional_pyramid"][
-                    "activation_readiness"
-                ]
-                for repo in observed["repos"]
-            },
-            {
-                repo["functional_pyramid"]["repository_id"]: repo["functional_pyramid"][
-                    "activation_readiness"
-                ]
-                for repo in receipt["verify"]["repos"]
-            },
-        )
-        self.assertEqual(len(observed["repos"]), 2)
         before = entries["repo-a"]["participation_receipts"]
         # The sole input may be reformatted without creating another version.
         path = repo_a / "docs/classification.json"

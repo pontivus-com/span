@@ -35,8 +35,14 @@ pending-store provenance and named the offending challenge evidence. Full
 passed 1,114 tests, 1,160 subtests, 85% coverage and both jobs; focused
 [47318865544](https://github.com/pontivus-com/span/actions/runs/47318865544)
 and [47318865221](https://github.com/pontivus-com/span/actions/runs/47318865221)
-also passed. Complete recovery, field-scale measurements, lifecycle usability
-and amended acceptance remain open.
+also passed. Full [CI 47322810553](https://github.com/pontivus-com/span/actions/runs/47322810553)
+and [focused acceptance 47322810532](https://github.com/pontivus-com/span/actions/runs/47322810532)
+passed at `7fc2ba2`. The ordinary-input custody change at `cf3e14f`
+passed 1,113 tests and 1,161 subtests but failed the unchanged test-line
+budget in [CI 47325732112](https://github.com/pontivus-com/span/actions/runs/47325732112).
+The next increment consolidates test setup and adds store-creation interruption
+coverage without increasing that budget. Exact verification, field-scale
+measurements, lifecycle usability and amended acceptance remain open.
 
 **Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
@@ -722,7 +728,7 @@ explicit unresolved custody. These are design decisions, not executed proof.
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
 - PUB-02–10/PY-01–05: last fully green repository engineering CI passed at
-  `b226818`. Verify subsequent increments and complete remaining task-specific
+  `7fc2ba2`. Verify subsequent increments and complete remaining task-specific
   acceptance discriminators,
   actual consumer measurements and independent conformance under the plan;
 

@@ -301,6 +301,24 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
         )
         return runtime, result
 
+    @staticmethod
+    def _ordinary_command(root, repo, span_repo):
+        return [
+            "--repo",
+            str(repo),
+            "--data-dir",
+            str(root / "data"),
+            "--venv-dir",
+            str(root / "venv"),
+            "--bin-dir",
+            str(root / "bin"),
+            "--span-repo",
+            str(span_repo),
+            "--no-codex",
+            "--no-hooks",
+            "--no-skills",
+        ]
+
     def test_full_install_dispatches_canonical_repository_provisioning(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -308,8 +326,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             repo.mkdir()
             data_dir = root / "data"
             venv_dir = root / "venv"
-            bin_dir = root / "bin"
-
             from span.shell import context
 
             with (
@@ -331,25 +347,29 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                     wraps=context.initialize_repository,
                 ) as init,
             ):
-                command = [
-                    "--repo",
-                    str(repo),
-                    "--data-dir",
-                    str(data_dir),
-                    "--venv-dir",
-                    str(venv_dir),
-                    "--bin-dir",
-                    str(bin_dir),
-                    "--span-repo",
-                    str(pathlib.Path(__file__).resolve().parents[2]),
-                    "--no-codex",
-                    "--no-hooks",
-                    "--no-skills",
-                ]
+                command = self._ordinary_command(
+                    root, repo, pathlib.Path(__file__).resolve().parents[2]
+                )
+
+                def interrupt_create(path):
+                    path.write_bytes(b"partial database")
+                    raise SystemExit("creation interrupted")
+
+                store = data_dir / "repo-a.db"
+                with (
+                    mock.patch.object(
+                        context, "create_empty_repository_store", interrupt_create
+                    ),
+                    self.assertRaisesRegex(SystemExit, "creation interrupted"),
+                ):
+                    cli.main(command)
+                self.assertFalse(store.exists())
+                self.assertFalse(
+                    list(data_dir.glob(".governed-store-staging/*/repo-a.db"))
+                )
                 init.side_effect = SystemExit("store interrupted")
                 with self.assertRaisesRegex(SystemExit, "store interrupted"):
                     cli.main(command)
-                store = data_dir / "repo-a.db"
                 identity = store.stat().st_ino
                 init.side_effect = None
                 with self.assertRaisesRegex(SystemExit, "interrupted"):
@@ -362,7 +382,7 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 self.assertNotIn(cli.PENDING_EFFECTS, install.read_receipt(data_dir))
                 self.assertEqual((repo / "AGENTS.md").read_bytes(), guidance)
 
-            self.assertEqual(provision_repository.call_count, 3)
+            self.assertEqual(provision_repository.call_count, 4)
             request = provision_repository.call_args.args[1]
             self.assertIsInstance(request, m.InitializeRepositoryRequest)
             self.assertEqual(
@@ -644,21 +664,9 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             ):
                 with self.assertRaises(SystemExit) as raised:
                     cli.main(
-                        [
-                            "--repo",
-                            str(repo),
-                            "--data-dir",
-                            str(root / "data"),
-                            "--venv-dir",
-                            str(venv_dir),
-                            "--bin-dir",
-                            str(root / "bin"),
-                            "--span-repo",
-                            str(pathlib.Path(__file__).resolve().parents[2]),
-                            "--no-codex",
-                            "--no-hooks",
-                            "--no-skills",
-                        ]
+                        self._ordinary_command(
+                            root, repo, pathlib.Path(__file__).resolve().parents[2]
+                        )
                     )
             self.assertIn("repo-a", str(raised.exception))
             register_hosts.assert_not_called()
@@ -681,24 +689,7 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                     "span.shell.context.provision_repository_runtime"
                 ) as provision_repository,
             ):
-                cli.main(
-                    [
-                        "--dry-run",
-                        "--repo",
-                        str(repo),
-                        "--data-dir",
-                        str(root / "data"),
-                        "--venv-dir",
-                        str(root / "venv"),
-                        "--bin-dir",
-                        str(root / "bin"),
-                        "--span-repo",
-                        str(root),
-                        "--no-codex",
-                        "--no-hooks",
-                        "--no-skills",
-                    ]
-                )
+                cli.main(["--dry-run", *self._ordinary_command(root, repo, root)])
             provision_repository.assert_not_called()
 
     def test_verify_only_remains_observational(self):
