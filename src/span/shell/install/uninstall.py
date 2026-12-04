@@ -183,11 +183,9 @@ def _finish_uninstall_receipt(
     receipt_path = data_dir / "install.json"
     if not receipt_path.is_file():
         return {"status": "absent"}
-    facts = receipt.get("preflight_facts")
-    ordinary_provenance = isinstance(facts, dict) and any(
-        isinstance(entry, dict) and entry.get("governed_inputs")
-        for entry in facts.values()
-    )
+    from span.shell.install.receipt import retained_input_facts
+
+    ordinary_provenance = bool(retained_input_facts(receipt.get("preflight_facts")))
     if (
         governed.ACCEPTED in receipt
         or "structural_indexer" in receipt

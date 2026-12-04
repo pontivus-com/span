@@ -376,21 +376,24 @@ def preflight_facts(
         else {}
     )
 
-    facts: dict[str, object] = {}
-    if isinstance(prior_facts, dict):
-        for target, raw in prior_facts.items():
-            if (
-                isinstance(raw, dict)
-                and isinstance(raw.get("repository_id"), str)
-                and isinstance(raw.get("governed_inputs"), list)
-                and raw["governed_inputs"]
-            ):
-                facts[target] = {
-                    "repository_id": raw["repository_id"],
-                    "governed_inputs": raw["governed_inputs"],
-                }
+    from span.shell.install.receipt import retained_input_facts
+
+    facts: dict[str, object] = {
+        target: {
+            "repository_id": raw["repository_id"],
+            "governed_inputs": raw["governed_inputs"],
+        }
+        for target, raw in retained_input_facts(prior_facts).items()
+    }
     for target, root in target_paths.items():
         repository_id = identities.get(target, "")
+        for retained_root, raw in facts.items():
+            if isinstance(raw, dict) and (
+                (raw["repository_id"] == repository_id) != (retained_root == target)
+            ):
+                raise ValueError(
+                    f"retained input provenance location conflicts for {repository_id}"
+                )
         observed = _governed_inputs(
             root,
             repository_id,

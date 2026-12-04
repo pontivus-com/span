@@ -1032,25 +1032,32 @@ def _recorded_input_provenance(
     receipt: dict[str, object],
 ) -> dict[str, object]:
     """Verify the existing ordinary-input record without exposing private sources."""
-    facts = receipt.get("preflight_facts")
-    entry: dict[str, object] | None = None
-    if isinstance(facts, dict):
-        for value in facts.values():
-            if isinstance(value, dict) and value.get("repository_id") == repository_id:
-                entry = value
-                break
+    from span.shell.install.receipt import retained_input_facts
+
+    canonical_root = _pathlib.Path(root).resolve()
+    facts = retained_input_facts(receipt.get("preflight_facts"))
+    entry = facts.get(str(canonical_root))
+    if any(
+        (value["repository_id"] == repository_id) != (path == str(canonical_root))
+        for path, value in facts.items()
+    ):
+        return {
+            "state": "PROVENANCE_MISMATCH",
+            "inputs": [],
+            "mismatches": [
+                {
+                    "locator": repository_id,
+                    "reason": "registered repository location differs",
+                }
+            ],
+        }
     if entry is None:
         return {"state": "PROVENANCE_NOT_RECORDED", "inputs": [], "mismatches": []}
-    inputs = entry.get("governed_inputs")
-    if not isinstance(inputs, list) or not inputs:
-        return {"state": "PROVENANCE_NOT_RECORDED", "inputs": [], "mismatches": []}
-    canonical_root = _pathlib.Path(root)
+    inputs = _typing.cast(list[dict[str, object]], entry["governed_inputs"])
     mismatches: list[dict[str, object]] = []
     recorded_declarations: set[str] = set()
     binding_inputs: list[_pathlib.Path] = []
     for item in inputs:
-        if not isinstance(item, dict):
-            continue
         locator = item.get("locator")
         role = item.get("role")
         expected = item.get("digest")

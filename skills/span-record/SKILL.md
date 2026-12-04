@@ -18,7 +18,9 @@ same boundary. Reviewers must not curate copied material even with CURRENT
 support; correct, replace, challenge or withdraw through the existing lifecycle.
 Semantic create/add/correct/replace records evidence-near CAPTURED meaning. That
 is not shared publication: a separate reviewer/curator act must accept the exact
-stable CURRENT revision before it becomes shared reusable knowledge.
+stable CURRENT, undisputed revision before it becomes shared reusable knowledge.
+An applicable unresolved direct challenge withholds reuse even after curation;
+premise disputes qualify reuse independently of support currency.
 
 A conformance judgment is a NORMATIVE conclusion. For an ACTIVE Functional
 Pyramid repository Span derives its governing route/authority support. An

@@ -30,6 +30,49 @@ def _invalid(path: Path, reason: str) -> NoReturn:
     raise SystemExit(f"unsupported install receipt {path}: {reason}")
 
 
+def retained_input_facts(value: object) -> dict[str, dict[str, object]]:
+    """Validate the retained ordinary-input coordinates before using their custody."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("invalid retained input provenance")
+    facts: dict[str, dict[str, object]] = {}
+    owners: set[str] = set()
+    for root, entry in value.items():
+        if not isinstance(entry, dict):
+            raise ValueError("invalid retained input provenance entry")
+        if "repository_id" not in entry and "governed_inputs" not in entry:
+            continue
+        owner, inputs = entry.get("repository_id"), entry.get("governed_inputs")
+        if (
+            not isinstance(root, str)
+            or not os.path.isabs(root)
+            or not isinstance(owner, str)
+            or not isinstance(inputs, list)
+        ):
+            raise ValueError("invalid retained input provenance coordinate")
+        if not inputs:
+            continue
+        if not owner or owner in owners:
+            raise ValueError("ambiguous retained repository input provenance")
+        for item in inputs:
+            if (
+                not isinstance(item, dict)
+                or item.get("role")
+                not in ("bootstrap", "declaration_source", "authority_binding")
+                or not isinstance(item.get("locator"), str)
+                or not item["locator"]
+                or "digest" not in item
+                or (
+                    item["digest"] is not None and not isinstance(item["digest"], str)
+                )
+            ):
+                raise ValueError(f"invalid retained input provenance for {owner}")
+        owners.add(owner)
+        facts[root] = entry
+    return facts
+
+
 def _validate_current_receipt(path: Path, receipt: object) -> dict[str, object]:
     if not isinstance(receipt, dict):
         _invalid(path, "top level must be an object")
@@ -40,6 +83,10 @@ def _validate_current_receipt(path: Path, receipt: object) -> dict[str, object]:
         isinstance(repo, str) and repo for repo in repos
     ):
         _invalid(path, "repos must be a list of non-empty strings")
+    try:
+        retained_input_facts(receipt.get("preflight_facts"))
+    except ValueError as exc:
+        _invalid(path, str(exc))
     host_registration = receipt.get("host_registration")
     if not isinstance(host_registration, dict):
         _invalid(path, "host_registration must be an object")

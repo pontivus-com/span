@@ -673,20 +673,15 @@ class FunctionalPyramidProvenanceTest(unittest.TestCase):
             store.close()
         inputs = [
             {
-                "role": "bootstrap",
-                "locator": ".span/functional-pyramid.json",
-                "digest": hashlib.sha256(bootstrap.read_bytes()).hexdigest(),
-            },
-            {
-                "role": "declaration_source",
-                "locator": "docs/decl.json",
-                "digest": hashlib.sha256(declaration.read_bytes()).hexdigest(),
-            },
-            {
-                "role": "authority_binding",
-                "locator": "docs/authority-bindings.json",
-                "digest": hashlib.sha256(bindings.read_bytes()).hexdigest(),
-            },
+                "role": role,
+                "locator": path.relative_to(root).as_posix(),
+                "digest": hashlib.sha256(path.read_bytes()).hexdigest(),
+            }
+            for role, path in (
+                ("bootstrap", bootstrap),
+                ("declaration_source", declaration),
+                ("authority_binding", bindings),
+            )
         ]
         write_receipt(
             data,
@@ -710,6 +705,26 @@ class FunctionalPyramidProvenanceTest(unittest.TestCase):
             result = probe_governed_provenance(data, "repo", root)
             self.assertEqual(result["state"], "PROVENANCE_MATCH")
             self.assertEqual(result["mismatches"], [])
+            from span.shell.install.preflight import preflight_facts
+            from span.shell.install.receipt import read_receipt
+
+            receipt = read_receipt(data)
+            entry = receipt["preflight_facts"][str(root)]
+            wrong = {str(root.parent / "other"): entry}
+            write_receipt(data, {**receipt, "preflight_facts": wrong})
+            self.assertEqual(
+                probe_governed_provenance(data, "repo", root)["state"],
+                "PROVENANCE_MISMATCH",
+            )
+            with self.assertRaisesRegex(ValueError, "location conflicts"):
+                preflight_facts((root,), prior_facts=wrong)
+            for invalid in (
+                {**wrong, str(root): entry},
+                {str(root): {**entry, "governed_inputs": [None]}},
+            ):
+                write_receipt(data, {**receipt, "preflight_facts": invalid})
+                with self.assertRaisesRegex(SystemExit, "input provenance"):
+                    read_receipt(data)
 
     def test_changed_declaration_reports_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp:

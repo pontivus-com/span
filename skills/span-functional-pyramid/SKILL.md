@@ -91,7 +91,8 @@ dispositions are CURRENT or report the named operational blocker.
 
 Semantic curation is independent of Functional Pyramid authority. Curating a
 CURRENT NORMATIVE revision does not change participation, health, applicability,
-route identity, or authority support; later governance/support loss still makes
-that curated revision non-servable until support is re-established.
+route identity, or authority support; governance/support loss or an applicable
+unresolved direct challenge withholds reuse. Premise disputes qualify reuse
+independently of support currency.
 
 Detail: [lifecycle](https://github.com/pontivus-com/span/blob/master/docs/lifecycle.md), [MCP reference](https://github.com/pontivus-com/span/blob/master/docs/mcp.md).
