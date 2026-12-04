@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 from span.shell.install.venv import (
@@ -531,57 +532,223 @@ def remove_opencode_registration(
     return {"status": "removed", "config": str(path)}
 
 
-def register_codex(span_cmd, dry_run=False):
-    if shutil.which("codex") is None:
-        print("codex CLI absent; skipping codex registration.")
-        return {"status": "skipped", "reason": "codex CLI absent"}
-    if dry_run:
-        print("+ register codex (dry-run, skipped)")
-        return {"status": "skipped", "reason": "dry-run"}
-    try:
-        _run(["codex", "mcp", "add", "span", "--"] + span_cmd, dry_run=dry_run)
-    except SystemExit as exc:
-        # The local Codex config itself can be broken (e.g. an
-        # invalid service_tier); that error is outside Span. Warn
-        # and continue instead of aborting the install.
-        print(f"codex registration failed, continuing: {exc}")
-        return {"status": "failed", "error": str(exc)}
-    return {"status": "registered"}
+def _codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME", os.path.expanduser("~/.codex"))).absolute()
 
 
-def register_claude(span_cmd, dry_run=False) -> dict[str, object]:
-    """Register Span with Claude Code at user scope through its CLI."""
-    if shutil.which("claude") is None:
-        print("claude CLI absent; skipping claude registration.")
-        return {"status": "skipped", "reason": "claude CLI absent"}
-    if dry_run:
-        print("+ register claude (dry-run, skipped)")
-        return {"status": "skipped", "reason": "dry-run"}
-    subprocess.run(
-        ["claude", "mcp", "remove", "span", "--scope", "user"],
-        capture_output=True,
-        text=True,
-    )
-    try:
-        _run(
-            [
-                "claude",
-                "mcp",
-                "add",
-                "--scope",
-                "user",
-                "--transport",
-                "stdio",
-                "span",
-                "--",
-            ]
-            + span_cmd,
-            dry_run=dry_run,
+def _native_config(host: str) -> Path:
+    if host == "codex":
+        return _codex_home() / "config.toml"
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        raise SystemExit(
+            "Claude user configuration scope is not verifiable; use its default user scope"
         )
-    except SystemExit as exc:
-        print(f"claude registration failed, continuing: {exc}")
-        return {"status": "failed", "error": str(exc)}
-    return {"status": "registered", "scope": "user"}
+    return Path(os.path.expanduser("~")).absolute() / ".claude.json"
+
+
+def read_native_registration(
+    host: str,
+) -> tuple[Path, dict[str, object] | None]:
+    """Inspect only the native user/global entry that the installer can mutate."""
+    path = _native_config(host)
+    if path.is_symlink() or path.parent.resolve() != path.parent:
+        raise SystemExit(f"{host} registration ownership conflict: {path}")
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return path, None
+    except OSError as exc:
+        raise SystemExit(f"cannot read {host} registration: {path}") from exc
+    try:
+        config = tomllib.loads(raw.decode()) if host == "codex" else json.loads(raw)
+    except (UnicodeError, ValueError) as exc:
+        raise SystemExit(f"cannot parse {host} registration: {path}") from exc
+    key = "mcp_servers" if host == "codex" else "mcpServers"
+    if not isinstance(config, dict) or not isinstance(config.get(key, {}), dict):
+        raise SystemExit(f"cannot parse {host} registration: {path}")
+    servers = config.get(key, {})
+    if "span" not in servers:
+        return path, None
+    entry = servers["span"]
+    if not isinstance(entry, dict):
+        raise SystemExit(f"cannot parse {host} registration: {path}")
+    return path, entry
+
+
+def native_registration_command(
+    entry: dict[str, object] | None,
+) -> list[str] | None:
+    """Only a plain enabled stdio binding satisfies the installed command."""
+    if entry is None:
+        return None
+    command, args = entry.get("command"), entry.get("args", [])
+    if (
+        not isinstance(command, str)
+        or not isinstance(args, list)
+        or not all(isinstance(part, str) for part in args)
+        or entry.get("type", "stdio") != "stdio"
+        or entry.get("enabled", True) is not True
+        or entry.get("env") not in (None, {})
+        or entry.get("env_vars") not in (None, [])
+        or entry.get("cwd") is not None
+        or set(entry) - {"type", "command", "args", "enabled", "env", "env_vars", "cwd"}
+    ):
+        return None
+    return [command, *args]
+
+
+def _native_digest(entry: dict[str, object] | None) -> str | None:
+    if entry is None:
+        return None
+    try:
+        return hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
+    except (TypeError, ValueError) as exc:
+        raise SystemExit("native registration identity unavailable") from exc
+
+
+def receipt_native_effect(receipt: dict[str, object], host: str) -> dict[str, object]:
+    registration = receipt.get("host_registration")
+    effect = registration.get(host) if isinstance(registration, dict) else None
+    return effect if isinstance(effect, dict) else {}
+
+
+def _native_owned_digest(
+    host: str, path: Path, data_dir: Path, prior: dict[str, object]
+) -> str | None:
+    effect = receipt_native_effect(prior, host)
+    digest = effect.get("owned_digest")
+    command = effect.get("owned_command")
+    if digest is None:
+        return None
+    if (
+        not isinstance(digest, str)
+        or effect.get("config") != str(path)
+        or not isinstance(command, list)
+        or len(command) < 3
+        or not all(isinstance(part, str) for part in command)
+        or not Path(command[0]).is_absolute()
+        or command[1:3] != ["--data-dir", str(data_dir.resolve())]
+    ):
+        raise SystemExit(f"retained {host} registration ownership unavailable: {path}")
+    return digest
+
+
+def prepare_native_registration(
+    host: str,
+    command: list[str],
+    data_dir: Path,
+    prior: dict[str, object],
+    saved: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Preflight global/user registration using exact retained artifact identity."""
+    if (
+        len(command) < 3
+        or not Path(command[0]).is_absolute()
+        or command[1:3] != ["--data-dir", str(data_dir.resolve())]
+    ):
+        raise SystemExit(f"{host} registration requires the configured runtime and data root")
+    if shutil.which(host) is None:
+        raise SystemExit(
+            f"{host} CLI unavailable; install it or explicitly exclude that integration"
+        )
+    path, entry = read_native_registration(host)
+    actual = _native_digest(entry)
+    owned = _native_owned_digest(host, path, data_dir, prior)
+    matched = native_registration_command(entry) == command
+    if saved is not None:
+        if (
+            saved.get("config") != str(path)
+            or saved.get("command") != command
+            or type(saved.get("owned")) is not bool
+            or (saved["owned"] and saved.get("before") not in (None, owned))
+            or (
+                actual != saved.get("before")
+                and not (saved["owned"] and (matched or entry is None))
+            )
+            or (not saved["owned"] and not matched)
+        ):
+            raise SystemExit(f"{host} registration recovery conflict: {path}")
+        return saved
+    if entry is not None and not matched and (owned is None or actual != owned):
+        raise SystemExit(f"{host} registration ownership conflict: {path}")
+    return {
+        "config": str(path),
+        "command": command,
+        "before": actual,
+        "owned": entry is None or (owned is not None and actual == owned),
+    }
+
+
+def _native_cli(host: str, operation: str, command: list[str]) -> None:
+    args = [host, "mcp", operation]
+    if host == "claude" and operation == "add":
+        args += ["--scope", "user", "--transport", "stdio"]
+    args += ["span"]
+    if operation == "add":
+        args += ["--", *command]
+    elif host == "claude":
+        args += ["--scope", "user"]
+    _run(args)
+
+
+def _register_native(
+    host: str,
+    command: list[str],
+    dry_run: bool,
+    prior: dict[str, object],
+    plan: dict[str, object] | None,
+    recovering: bool,
+) -> dict[str, object]:
+    if dry_run:
+        return {"status": "skipped", "reason": "dry-run"}
+    data_dir = Path(command[2])
+    if plan is None:
+        plan = prepare_native_registration(host, command, data_dir, prior)
+    path, entry = read_native_registration(host)
+    actual = _native_digest(entry)
+    matched = native_registration_command(entry) == command
+    if (
+        plan["config"] != str(path)
+        or plan["command"] != command
+        or (
+            actual != plan["before"]
+            and not (recovering and plan["owned"] and (matched or entry is None))
+        )
+    ):
+        raise SystemExit(f"{host} registration changed after preflight: {path}")
+    status = "converged"
+    if not matched:
+        if not plan["owned"]:
+            raise SystemExit(f"{host} registration ownership conflict: {path}")
+        if entry is not None and host == "claude":
+            _native_cli(host, "remove", [])
+            if read_native_registration(host) != (path, None):
+                raise SystemExit(
+                    f"{host} registration removal could not be verified: {path}"
+                )
+        _native_cli(host, "add", command)
+        status = "registered"
+    observed_path, observed = read_native_registration(host)
+    if observed_path != path or native_registration_command(observed) != command:
+        raise SystemExit(f"{host} registration could not be verified: {path}")
+    result: dict[str, object] = {"status": status, "config": str(path)}
+    if plan["owned"]:
+        result.update(owned_command=command, owned_digest=_native_digest(observed))
+    if host == "claude":
+        result["scope"] = "user"
+    return result
+
+
+def register_codex(
+    span_cmd, dry_run=False, *, prior=None, plan=None, recovering=False
+) -> dict[str, object]:
+    return _register_native("codex", span_cmd, dry_run, prior or {}, plan, recovering)
+
+
+def register_claude(
+    span_cmd, dry_run=False, *, prior=None, plan=None, recovering=False
+) -> dict[str, object]:
+    return _register_native("claude", span_cmd, dry_run, prior or {}, plan, recovering)
 
 
 def _hook_bin(venv_dir, bin_dir):
@@ -595,7 +762,7 @@ def _hook_bin(venv_dir, bin_dir):
 def _hook_path(host: str) -> Path:
     home = Path(os.path.expanduser("~")).absolute()
     return (
-        home / ".codex" / "hooks.json"
+        _codex_home() / "hooks.json"
         if host == "codex"
         else home / ".claude" / "settings.json"
     )
@@ -725,12 +892,9 @@ def _reconcile_hook_blocks(
             elif wanted is not None and block == wanted:
                 kept.append(block)
             else:
-                if (
-                    _hook_commands(block) & _hook_commands(previous)
-                    or (
-                        wanted is not None
-                        and any(_span_hook_command(c) for c in _hook_commands(block))
-                    )
+                if _hook_commands(block) & _hook_commands(previous) or (
+                    wanted is not None
+                    and any(_span_hook_command(c) for c in _hook_commands(block))
                 ):
                     raise SystemExit(f"hook ownership conflict: {path} ({event})")
                 kept.append(block)
@@ -901,35 +1065,64 @@ def wire_claude_hooks(
     )
 
 
-def remove_codex_registration(dry_run=False):
-    """Remove the Span entry through the Codex CLI when it is present."""
-    if shutil.which("codex") is None:
-        return {"status": "absent", "reason": "codex CLI absent"}
-    if dry_run:
-        return {"status": "skipped", "reason": "dry-run"}
-    proc = subprocess.run(
-        ["codex", "mcp", "remove", "span"], capture_output=True, text=True
-    )
-    if proc.returncode != 0:
-        # An absent entry is the normal already-uninstalled case.
-        return {"status": "absent"}
-    return {"status": "removed"}
+def prepare_native_removal(
+    host: str, data_dir: Path, prior: dict[str, object]
+) -> dict[str, object]:
+    effect = receipt_native_effect(prior, host)
+    if effect.get("owned_digest") is None:
+        return {"status": "preserved", "reason": "no retained registration ownership"}
+    path, entry = read_native_registration(host)
+    owned = _native_owned_digest(host, path, data_dir, prior)
+    actual = _native_digest(entry)
+    if entry is not None and actual != owned:
+        raise SystemExit(f"{host} registration ownership conflict: {path}")
+    if entry is not None and shutil.which(host) is None:
+        raise SystemExit(
+            f"{host} CLI unavailable; cannot remove verified registration: {path}"
+        )
+    return {
+        "status": "absent" if entry is None else "ready",
+        "config": str(path),
+        "before": actual,
+    }
 
 
-def remove_claude_registration(dry_run=False) -> dict[str, object]:
-    """Remove only Span's user-scope Claude MCP registration."""
-    if shutil.which("claude") is None:
-        return {"status": "absent", "reason": "claude CLI absent"}
+def _remove_native(
+    host: str,
+    data_dir: Path,
+    prior: dict[str, object],
+    dry_run: bool,
+    plan: dict[str, object] | None,
+) -> dict[str, object]:
     if dry_run:
         return {"status": "skipped", "reason": "dry-run"}
-    proc = subprocess.run(
-        ["claude", "mcp", "remove", "span", "--scope", "user"],
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        return {"status": "absent"}
-    return {"status": "removed"}
+    if plan is None:
+        plan = prepare_native_removal(host, data_dir, prior)
+    if plan != prepare_native_removal(host, data_dir, prior):
+        raise SystemExit(f"{host} registration changed after removal preflight")
+    if plan["status"] != "ready":
+        return plan
+    _native_cli(host, "remove", [])
+    path, observed = read_native_registration(host)
+    if str(path) != plan["config"] or observed is not None:
+        raise SystemExit(f"{host} registration removal could not be verified: {path}")
+    return {"status": "removed", "config": str(path)}
+
+
+def remove_codex_registration(
+    dry_run=False, *, data_dir=None, prior=None, plan=None
+) -> dict[str, object]:
+    if data_dir is None or prior is None:
+        return {"status": "preserved", "reason": "no retained registration ownership"}
+    return _remove_native("codex", Path(data_dir), prior, dry_run, plan)
+
+
+def remove_claude_registration(
+    dry_run=False, *, data_dir=None, prior=None, plan=None
+) -> dict[str, object]:
+    if data_dir is None or prior is None:
+        return {"status": "preserved", "reason": "no retained registration ownership"}
+    return _remove_native("claude", Path(data_dir), prior, dry_run, plan)
 
 
 def _span_hook_command(command: object) -> bool:

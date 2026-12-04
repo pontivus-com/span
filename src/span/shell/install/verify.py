@@ -202,7 +202,9 @@ def doctor(venv_python, data_dir, repos, opencode_config, dry_run=False, *, bin_
             host="opencode",
         ),
     )
-    codex_state = inspect_codex_registration()
+    codex_state = inspect_codex_registration(
+        expected_span_command(resolved, data_dir, effective_repos, host="codex")
+    )
     claude_state = inspect_claude_registration(
         expected_span_command(
             resolved,

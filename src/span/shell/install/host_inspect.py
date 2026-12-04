@@ -8,9 +8,12 @@ import shutil
 from pathlib import Path
 
 from span.shell.install.hosts import (
+    _codex_home,
     _is_span_managed_entry,
     _span_plugin_file,
     inspect_target_opencode_plugins,
+    native_registration_command,
+    read_native_registration,
 )
 
 
@@ -18,7 +21,7 @@ def detect_hosts():
     """Detect supported agent hosts without changing anything."""
     hosts = {"opencode": True}  # MCP config merge is file-local.
     home = Path(os.path.expanduser("~"))
-    hosts["codex"] = shutil.which("codex") is not None or (home / ".codex").exists()
+    hosts["codex"] = shutil.which("codex") is not None or _codex_home().exists()
     hosts["claude"] = (
         shutil.which("claude") is not None
         or (home / ".claude").exists()
@@ -151,71 +154,38 @@ def inspect_opencode_plugin_state(
     }
 
 
-def inspect_codex_registration():
-    """Report Codex registration observability honestly.
-
-    The repository establishes no stable Codex MCP configuration-file
-    contract, so this read-only check never inspects or executes the
-    Codex CLI: detection reports ``manual``, absence reports
-    ``skipped``.
-    """
-    if detect_hosts()["codex"]:
+def _inspect_native_registration(
+    host: str, span_cmd: list[str]
+) -> dict[str, object]:
+    """Observe native configured identity without contacting the connected process."""
+    try:
+        path, entry = read_native_registration(host)
+    except SystemExit:
         return {
-            "status": "manual",
-            "reason": (
-                "installer receipt may record prior registration, but "
-                "current Codex MCP registration is not deterministically "
-                "inspectable by Span's read-only contract"
-            ),
+            "status": "unreadable",
+            "reason": f"cannot verify {host} user registration",
         }
-    return {"status": "skipped", "reason": "codex CLI not detected"}
+    result: dict[str, object] = {"config": str(path), "expected_command": span_cmd}
+    if entry is None:
+        result.update(status="missing", reason=f"no {host} user-scope Span entry")
+        return result
+    actual = native_registration_command(entry)
+    result.update(
+        status="matched" if actual == span_cmd else "mismatched",
+        actual_command=actual,
+    )
+    if actual != span_cmd:
+        result["reason"] = (
+            f"{host} configured Span command or native shape does not match"
+        )
+    return result
+
+
+def inspect_codex_registration(span_cmd) -> dict[str, object]:
+    if not detect_hosts()["codex"]:
+        return {"status": "skipped", "reason": "codex host not detected"}
+    return _inspect_native_registration("codex", list(span_cmd))
 
 
 def inspect_claude_registration(span_cmd) -> dict[str, object]:
-    """Read-only inspection of Claude Code's user-scope MCP entry."""
-    config_path = Path(os.path.expanduser("~")) / ".claude.json"
-    expected = [str(part) for part in span_cmd]
-    result: dict[str, object] = {
-        "status": "missing",
-        "config": str(config_path),
-        "expected_command": expected,
-    }
-    try:
-        raw = config_path.read_text(encoding="utf-8")
-    except OSError:
-        return result
-    try:
-        config = json.loads(raw)
-    except ValueError:
-        result["status"] = "unreadable"
-        result["reason"] = "cannot parse Claude user-scope MCP configuration"
-        return result
-    if not isinstance(config, dict):
-        result["status"] = "unreadable"
-        result["reason"] = "Claude user-scope MCP configuration is not an object"
-        return result
-    servers = config.get("mcpServers")
-    if servers is not None and not isinstance(servers, dict):
-        result["status"] = "unreadable"
-        result["reason"] = "Claude mcpServers is not an object"
-        return result
-    entry = servers.get("span") if isinstance(servers, dict) else None
-    if entry is None:
-        result["reason"] = "no user-scope mcpServers.span entry"
-        return result
-    if not isinstance(entry, dict):
-        result["status"] = "unreadable"
-        result["reason"] = "Claude mcpServers.span is not an object"
-        return result
-    command = entry.get("command")
-    args = entry.get("args", [])
-    if not isinstance(command, str) or not isinstance(args, list):
-        result["status"] = "unreadable"
-        result["reason"] = "Claude mcpServers.span has an invalid command shape"
-        return result
-    actual = [command] + [str(arg) for arg in args]
-    result["actual_command"] = actual
-    result["status"] = "matched" if actual == expected else "mismatched"
-    if result["status"] == "mismatched":
-        result["reason"] = "Claude user-scope Span command does not match"
-    return result
+    return _inspect_native_registration("claude", list(span_cmd))

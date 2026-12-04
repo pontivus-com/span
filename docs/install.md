@@ -156,6 +156,12 @@ codex mcp list
 ```
 
 Use the absolute path to `span-mcp` if it is not on Codex's `PATH`.
+The installer and doctor inspect the documented user-level
+`mcp_servers.span` entry in `$CODEX_HOME/config.toml` (default
+`~/.codex/config.toml`) without invoking a connected agent. An exact matching
+owner-managed entry is read-only; replacement and removal require the
+selected installation's retained command and artifact identity. This
+observation does not prove project-level overrides or native connection.
 
 ### Claude Code
 

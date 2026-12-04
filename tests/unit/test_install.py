@@ -434,7 +434,8 @@ class OpencodeScopeTest(unittest.TestCase):
         prior = prior or {}
         plan = cli._prepare_opencode_install_registration(env, selection, prior)
         hooks = cli._prepare_host_hooks(env, prior)
-        return cli._register_hosts(env, scope, selection, prior, plan, hooks)
+        native = cli._prepare_native_registrations(env, prior)
+        return cli._register_hosts(env, scope, selection, prior, plan, hooks, native)
 
     def test_upgrade_rewrites_stale_global_command_with_repository_bindings(self):
         cli_module = importlib.import_module("span.shell.install.cli")
@@ -485,6 +486,11 @@ class OpencodeScopeTest(unittest.TestCase):
                     mock.patch.object(cli_module, "wire_claude_hooks", return_value={}),
                     mock.patch.object(cli_module, "register_codex") as codex,
                     mock.patch.object(cli_module, "register_claude") as claude,
+                    mock.patch.object(
+                        cli_module,
+                        "_prepare_native_registrations",
+                        return_value={"codex": {}, "claude": {}},
+                    ),
                     mock.patch.object(
                         cli_module, "_hook_bin", return_value="/bin/hooks"
                     ),
@@ -1996,25 +2002,66 @@ class HookWiringTest(unittest.TestCase):
                     self.assertEqual(path.read_bytes(), after)
                     self.assertEqual(backup.read_bytes(), b"foreign backup")
 
-    def test_claude_registration_removal_is_scoped_and_idempotent(self):
-        hosts_module = importlib.import_module("span.shell.install.hosts")
-        with (
-            mock.patch.object(hosts_module.shutil, "which", return_value="/bin/claude"),
-            mock.patch.object(
-                hosts_module.subprocess,
-                "run",
-                side_effect=[mock.Mock(returncode=0), mock.Mock(returncode=1)],
-            ) as run,
+    def test_native_registration_removal_is_scoped_attributable_and_idempotent(self):
+        hosts = importlib.import_module("span.shell.install.hosts")
+        command = ["/bin/span-mcp", "--data-dir", "/d"]
+        for host, register, remove in (
+            ("codex", install.register_codex, install.remove_codex_registration),
+            ("claude", install.register_claude, install.remove_claude_registration),
         ):
-            first = install.remove_claude_registration(dry_run=False)
-            second = install.remove_claude_registration(dry_run=False)
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as tmp:
+                home = pathlib.Path(tmp)
+                with (
+                    mock.patch.object(os.path, "expanduser", _expanduser(home)),
+                    mock.patch.dict(os.environ, {"CODEX_HOME": str(home / ".codex")}),
+                    mock.patch.object(
+                        hosts.shutil, "which", return_value=f"/bin/{host}"
+                    ),
+                ):
+                    path = hosts._native_config(host)
 
-        self.assertEqual(first["status"], "removed")
-        self.assertEqual(second["status"], "absent")
-        self.assertEqual(
-            run.call_args_list[0].args[0],
-            ["claude", "mcp", "remove", "span", "--scope", "user"],
-        )
+                    def native(args, dry_run=False):
+                        if args[2] == "remove":
+                            path.unlink()
+                        else:
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            if host == "codex":
+                                path.write_text(
+                                    '[mcp_servers.span]\ncommand = "/bin/span-mcp"\n'
+                                    'args = ["--data-dir", "/d"]\n'
+                                )
+                            else:
+                                path.write_text(
+                                    json.dumps(
+                                        {
+                                            "mcpServers": {
+                                                "span": {
+                                                    "type": "stdio",
+                                                    "command": command[0],
+                                                    "args": command[1:],
+                                                    "env": {},
+                                                }
+                                            }
+                                        }
+                                    )
+                                )
+
+                    with mock.patch.object(hosts, "_run", side_effect=native) as run:
+                        result = register(command)
+                        self.assertEqual(result["status"], "registered")
+                        before = path.read_bytes()
+                        self.assertEqual(remove()["status"], "preserved")
+                        self.assertEqual(path.read_bytes(), before)
+                        prior = {"host_registration": {host: result}}
+                        first = remove(data_dir="/d", prior=prior)
+                        second = remove(data_dir="/d", prior=prior)
+                        self.assertEqual(first["status"], "removed")
+                        self.assertEqual(second["status"], "absent")
+                        self.assertEqual(run.call_count, 2)
+                        expected = [host, "mcp", "remove", "span"]
+                        if host == "claude":
+                            expected += ["--scope", "user"]
+                        self.assertEqual(run.call_args.args[0], expected)
 
 
 class SkillDeployTest(unittest.TestCase):
@@ -2286,47 +2333,62 @@ class HostRegistrationInspectionTest(unittest.TestCase):
                 self.assertNotEqual(before, config_path.read_bytes())
 
     def test_claude_registration_uses_user_scope_stdio_command(self):
-        hosts_module = importlib.import_module("span.shell.install.hosts")
-        calls = []
-        with (
-            mock.patch.object(hosts_module.shutil, "which", return_value="/bin/claude"),
-            mock.patch.object(
-                hosts_module.subprocess,
-                "run",
-                return_value=subprocess.CompletedProcess([], 1),
-            ) as remove,
-            mock.patch.object(
-                hosts_module,
-                "_run",
-                side_effect=lambda command, dry_run=False: calls.append(command),
-            ),
-        ):
-            result = install.register_claude(["/bin/span-mcp", "--data-dir", "/d"])
-        remove.assert_called_once_with(
-            ["claude", "mcp", "remove", "span", "--scope", "user"],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(result["status"], "registered")
-        self.assertEqual(
-            calls,
-            [
-                [
-                    "claude",
-                    "mcp",
-                    "add",
-                    "--scope",
-                    "user",
-                    "--transport",
-                    "stdio",
-                    "span",
-                    "--",
-                    "/bin/span-mcp",
-                    "--data-dir",
-                    "/d",
-                ]
-            ],
-        )
+        hosts = importlib.import_module("span.shell.install.hosts")
+        command = ["/bin/span-mcp", "--data-dir", "/d"]
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp)
+            path = home / ".claude.json"
+
+            def native(args, dry_run=False):
+                path.write_text(
+                    json.dumps(
+                        {
+                            "mcpServers": {
+                                "span": {
+                                    "type": "stdio",
+                                    "command": command[0],
+                                    "args": command[1:],
+                                    "env": {},
+                                }
+                            }
+                        }
+                    )
+                )
+
+            with (
+                mock.patch.object(os.path, "expanduser", _expanduser(home)),
+                mock.patch.object(hosts.shutil, "which", return_value="/bin/claude"),
+                mock.patch.object(hosts, "_run", side_effect=native) as run,
+            ):
+                result = install.register_claude(command)
+                before = path.read_bytes()
+                self.assertEqual(result["status"], "registered")
+                run.assert_called_once_with(
+                    [
+                        "claude",
+                        "mcp",
+                        "add",
+                        "--scope",
+                        "user",
+                        "--transport",
+                        "stdio",
+                        "span",
+                        "--",
+                        *command,
+                    ]
+                )
+                prior = {"host_registration": {"claude": result}}
+                again = install.register_claude(command, prior=prior)
+                self.assertEqual(again["status"], "converged")
+                self.assertEqual(again["owned_digest"], result["owned_digest"])
+                self.assertEqual(path.read_bytes(), before)
+                unowned = install.register_claude(command)
+                self.assertNotIn("owned_digest", unowned)
+                with self.assertRaisesRegex(SystemExit, "ownership conflict"):
+                    install.register_claude(["/other/span-mcp", "--data-dir", "/other"])
+                self.assertEqual(path.read_bytes(), before)
+                self.assertEqual(run.call_count, 1)
+
 
     def test_wrong_data_dir_is_mismatched(self):
         expected = ["/bin/span-mcp", "--data-dir", "/d", "--repo", "/r"]
@@ -2601,35 +2663,49 @@ class HostRegistrationInspectionTest(unittest.TestCase):
                     bin_dir=self.bin_dir,
                 )
 
-    def test_codex_present_reports_manual_without_registry_query(self):
-        with (
-            patch(
-                "span.shell.install.verify.verify_installation",
-                return_value={"repos": []},
-            ),
-            patch("span.shell.install.verify.check_skills"),
-            patch(
-                "span.shell.install.host_inspect.detect_hosts",
-                return_value={"opencode": True, "codex": True},
-            ),
-            patch.object(
-                subprocess,
-                "run",
-                side_effect=AssertionError("doctor must not query a registry"),
-            ),
-        ):
-            report = install.doctor(
-                str(self.venv_python),
-                "/d",
-                [],
-                None,
-                bin_dir=self.bin_dir,
-            )
-        self.assertEqual(report["codex_registration"]["status"], "manual")
-        self.assertIn(
-            "not deterministically inspectable",
-            report["codex_registration"]["reason"],
+    def test_codex_configuration_inspection_does_not_query_connected_registry(self):
+        expected = install.expected_span_command(
+            str(self.span_mcp), "/d", [], host="codex"
         )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "config.toml"
+            with (
+                patch(
+                    "span.shell.install.verify.verify_installation",
+                    return_value={"repos": []},
+                ),
+                patch("span.shell.install.verify.check_skills"),
+                patch(
+                    "span.shell.install.host_inspect.detect_hosts",
+                    return_value={"codex": True},
+                ),
+                patch.dict(os.environ, {"CODEX_HOME": tmp}),
+                patch.object(
+                    subprocess, "run", side_effect=AssertionError("registry query")
+                ),
+            ):
+                self.assertEqual(
+                    install.inspect_codex_registration(expected)["status"], "missing"
+                )
+                path.write_text(
+                    "[mcp_servers.span]\ncommand = "
+                    + json.dumps(expected[0])
+                    + "\nargs = "
+                    + json.dumps(expected[1:])
+                    + "\n"
+                )
+                before = path.read_bytes()
+                report = install.doctor(
+                    str(self.venv_python), "/d", [], None, bin_dir=self.bin_dir
+                )
+                self.assertEqual(report["codex_registration"]["status"], "matched")
+                self.assertEqual(path.read_bytes(), before)
+                path.write_text("[mcp_servers.span]\ncommand = ")
+                self.assertEqual(
+                    install.inspect_codex_registration(expected)["status"],
+                    "unreadable",
+                )
+
 
     def test_codex_absent_reports_skipped(self):
         with (

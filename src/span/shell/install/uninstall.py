@@ -8,6 +8,7 @@ from pathlib import Path
 
 from span.shell.install.hosts import (
     prepare_hook_removal,
+    prepare_native_removal,
     receipt_opencode_mcp_config,
     receipt_opencode_owned_command,
     receipt_opencode_plugin_config,
@@ -82,6 +83,14 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
         if not dry_run
         else {}
     )
+    native_plans = (
+        {
+            host: prepare_native_removal(host, Path(data_dir), receipt)
+            for host in ("codex", "claude")
+        }
+        if not dry_run
+        else {}
+    )
     report = {
         "opencode": (
             remove_opencode_registration(
@@ -100,8 +109,18 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
             if plugin_config is not None
             else {"status": "absent", "reason": "no opencode config known"}
         ),
-        "codex": remove_codex_registration(dry_run=dry_run),
-        "claude": remove_claude_registration(dry_run=dry_run),
+        "codex": remove_codex_registration(
+            dry_run=dry_run,
+            data_dir=data_dir,
+            prior=receipt,
+            plan=native_plans.get("codex"),
+        ),
+        "claude": remove_claude_registration(
+            dry_run=dry_run,
+            data_dir=data_dir,
+            prior=receipt,
+            plan=native_plans.get("claude"),
+        ),
         "hooks": {
             "codex": remove_codex_hooks(
                 dry_run=dry_run,

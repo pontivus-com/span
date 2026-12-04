@@ -41,7 +41,9 @@ from span.shell.install.hosts import (
     opencode_global_config_path,
     prepare_opencode_registration,
     prepare_hook_wiring,
+    prepare_native_registration,
     receipt_hook_effect,
+    receipt_native_effect,
     receipt_opencode_owned_command,
     register_claude,
     register_codex,
@@ -728,6 +730,34 @@ def _prepare_host_hooks(
     return plans
 
 
+def _prepare_native_registrations(
+    env: _Environment, prior: dict[str, object]
+) -> dict[str, dict[str, object]]:
+    plans: dict[str, dict[str, object]] = {}
+    if env.dry:
+        return plans
+    pending = prior.get(governed.PENDING)
+    saved = pending.get("native_registrations") if isinstance(pending, dict) else None
+    if governed.PENDING in prior and not isinstance(saved, dict):
+        raise SystemExit("native registration recovery conflict: missing effect decision")
+    command = _span_command(env)
+    for host, enabled, host_command in (
+        ("codex", env.args.with_codex, _host_command(command, "codex")),
+        ("claude", env.args.with_claude, command),
+    ):
+        if not enabled:
+            continue
+        retained = saved.get(host) if isinstance(saved, dict) else None
+        if saved is not None and not isinstance(retained, dict):
+            raise SystemExit("native registration recovery conflict: selection changed")
+        plans[host] = prepare_native_registration(
+            host, host_command, env.data_dir, prior, retained
+        )
+    if saved is not None and saved != plans:
+        raise SystemExit("native registration recovery conflict: selection changed")
+    return plans
+
+
 def _register_hosts(
     env: _Environment,
     scope: str,
@@ -735,6 +765,7 @@ def _register_hosts(
     prior: dict[str, object],
     opencode_plan: dict[str, object] | None,
     hook_plans: dict[str, dict[str, object]],
+    native_plans: dict[str, dict[str, object]],
 ) -> dict[str, object]:
     """Register hosts and deploy skills; each host's refusal stays typed."""
     args = env.args
@@ -784,18 +815,35 @@ def _register_hosts(
             ),
         }
     if args.with_codex:
-        host_registration["codex"] = register_codex(codex_cmd, dry_run=env.dry)
+        if not env.dry and "codex" not in native_plans:
+            raise SystemExit("required Codex ownership preflight missing")
+        host_registration["codex"] = register_codex(
+            codex_cmd,
+            env.dry,
+            prior=prior,
+            plan=native_plans.get("codex"),
+            recovering=governed.PENDING in prior,
+        )
     else:
         _codex_reason = (
             "codex disabled (--no-codex)" if args.no_codex else "codex CLI not detected"
         )
         print(f"skipping codex registration ({_codex_reason}).")
         host_registration["codex"] = {
+            **receipt_native_effect(prior, "codex"),
             "status": "skipped",
             "reason": _codex_reason,
         }
     if args.with_claude:
-        host_registration["claude"] = register_claude(span_cmd, dry_run=env.dry)
+        if not env.dry and "claude" not in native_plans:
+            raise SystemExit("required Claude ownership preflight missing")
+        host_registration["claude"] = register_claude(
+            span_cmd,
+            env.dry,
+            prior=prior,
+            plan=native_plans.get("claude"),
+            recovering=governed.PENDING in prior,
+        )
     else:
         _claude_reason = (
             "claude disabled (--no-claude)"
@@ -804,6 +852,7 @@ def _register_hosts(
         )
         print(f"skipping claude registration ({_claude_reason}).")
         host_registration["claude"] = {
+            **receipt_native_effect(prior, "claude"),
             "status": "skipped",
             "reason": _claude_reason,
         }
@@ -861,7 +910,7 @@ def _wire_hooks(
             env.dry,
             prior=prior,
             plan=plans.get("codex"),
-            recovering=recovering
+            recovering=recovering,
         )
         if args.with_codex
         else excluded("codex", "codex integration not enabled")
@@ -873,7 +922,7 @@ def _wire_hooks(
             env.dry,
             prior=prior,
             plan=plans.get("claude"),
-            recovering=recovering
+            recovering=recovering,
         )
         if args.with_claude
         else excluded("claude", "claude integration not enabled")
@@ -1178,6 +1227,7 @@ def _execute(env: _Environment) -> None:
     scope, selection = _resolve_opencode_install_selection(args, prior_receipt)
     opencode_plan = _prepare_opencode_install_registration(env, selection, prior)
     hook_plans = _prepare_host_hooks(env, prior)
+    native_plans = _prepare_native_registrations(env, prior)
     pending = None
     artifacts: dict[tuple[str, str], bytes] = {}
     if mappings:
@@ -1191,6 +1241,7 @@ def _execute(env: _Environment) -> None:
             }
             pending["opencode_registration"] = opencode_plan
             pending["host_hooks"] = hook_plans
+            pending["native_registrations"] = native_plans
         except (OSError, ValueError, KeyError) as exc:
             raise administrative_failure(
                 exc,
@@ -1206,7 +1257,7 @@ def _execute(env: _Environment) -> None:
             action="Installation could not complete; verify the current installation and follow the reported recovery action.",
         ) from None
     host_registration = _register_hosts(
-        env, scope, selection, prior, opencode_plan, hook_plans
+        env, scope, selection, prior, opencode_plan, hook_plans, native_plans
     )
     prior_hosts = prior.get("host_registration", {})
     prior_agents = (
