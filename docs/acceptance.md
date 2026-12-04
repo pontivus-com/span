@@ -57,7 +57,12 @@ declared boundaries formerly produced an empty (repository-wide) context,
 allowing unrelated evidence. The existing immutable replay control now
 requires exact persisted file scope, explicit outside-scope omission and
 unchanged outcomes and membership after source drift for each surface kind.
-These increments require accumulated-candidate CI.
+The nested totality and addressing controls additionally exercise inherited
+and missing foundation across an intermediate registered nonmember,
+unaffected parent-owned extent, and exact UNCONFIGURED/EXCLUDED/distinct
+ACTIVE directory outcomes; retired declaration versions 1–3 remain refused
+or DEGRADED at their respective owners. These controls are implemented, not
+yet executed. These increments require accumulated-candidate CI.
 
 The accumulated candidate demonstrates:
 

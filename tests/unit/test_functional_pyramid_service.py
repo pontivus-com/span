@@ -446,6 +446,16 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         with self.assertRaisesRegex(OSError, "index"):
             self.admin_service.changed_route_identities("repo-a", m.EvidenceScope())
 
+    def _candidate_for_decl(self) -> m.FunctionalPyramidCandidate:
+        intent = m.FunctionalPyramidMemberIntent(
+            "repo-a", (m.EvidenceRequest("decl.json"),)
+        )
+        return self.admin_service.candidate(
+            m.FunctionalPyramidCandidateSelector(
+                action=m.FunctionalPyramidAction.ACTIVATE, members=(intent,)
+            )
+        )
+
     def test_optional_bootstrap_absence_does_not_imply_exclusion(self) -> None:
         self.assertIsNone(self.service.discover_bootstrap("repo-a"))
 
@@ -472,27 +482,21 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         )
         self.assertEqual(graph, ())
 
-    def test_candidate_v1_source_is_validation_error_only(self) -> None:
-        self.declarations.results[("repo-a", "decl.json")] = (
-            FunctionalPyramidDeclarationInvalid("unsupported", unsupported_version=1)
-        )
-        candidate = self.admin_service.candidate(
-            m.FunctionalPyramidCandidateSelector(
-                action=m.FunctionalPyramidAction.ACTIVATE,
-                members=(
-                    m.FunctionalPyramidMemberIntent(
-                        repository_id="repo-a",
-                        declaration_sources=(m.EvidenceRequest("decl.json"),),
-                    ),
-                ),
-            )
-        )
-        self.assertFalse(candidate.activation_ready)
-        self.assertEqual(
-            {item.reason for item in candidate.validation_findings},
-            {m.FunctionalPyramidPublicReason.DECLARATION_INVALID},
-        )
-        self.assertEqual(candidate.graph_findings, ())
+    def test_candidate_retired_source_is_validation_error_only(self) -> None:
+        for version in (1, 2, 3):
+            with self.subTest(version=version):
+                self.declarations.results[("repo-a", "decl.json")] = (
+                    FunctionalPyramidDeclarationInvalid(
+                        "unsupported", unsupported_version=version
+                    )
+                )
+                candidate = self._candidate_for_decl()
+                self.assertFalse(candidate.activation_ready)
+                self.assertEqual(
+                    {item.reason for item in candidate.validation_findings},
+                    {m.FunctionalPyramidPublicReason.DECLARATION_INVALID},
+                )
+                self.assertEqual(candidate.graph_findings, ())
 
     def test_recoverable_bad_scope_is_graph_only(self) -> None:
         finding = m.FunctionalPyramidFinding(
@@ -510,17 +514,7 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         self.runtime_stores["repo-a"].load_authority_bindings.return_value = (
             _binding("repo-a", "docs/foundation.md"),
         )
-        candidate = self.admin_service.candidate(
-            m.FunctionalPyramidCandidateSelector(
-                action=m.FunctionalPyramidAction.ACTIVATE,
-                members=(
-                    m.FunctionalPyramidMemberIntent(
-                        repository_id="repo-a",
-                        declaration_sources=(m.EvidenceRequest("decl.json"),),
-                    ),
-                ),
-            )
-        )
+        candidate = self._candidate_for_decl()
         self.assertFalse(candidate.activation_ready)
         self.assertEqual(candidate.validation_findings, ())
         self.assertEqual(
@@ -532,17 +526,7 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         self.declarations.results[("repo-a", "decl.json")] = (
             FunctionalPyramidRepositoryUnavailable("offline")
         )
-        candidate = self.admin_service.candidate(
-            m.FunctionalPyramidCandidateSelector(
-                action=m.FunctionalPyramidAction.ACTIVATE,
-                members=(
-                    m.FunctionalPyramidMemberIntent(
-                        repository_id="repo-a",
-                        declaration_sources=(m.EvidenceRequest("decl.json"),),
-                    ),
-                ),
-            )
-        )
+        candidate = self._candidate_for_decl()
         self.assertEqual(candidate.validation_findings, ())
         self.assertIn(
             m.FunctionalPyramidPublicReason.GOVERNANCE_UNAVAILABLE,
@@ -564,71 +548,29 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         self.assertEqual(self.state.versions, {})
         self.assertEqual(self.state.receipts, {})
 
-    def test_status_keeps_active_v1_instance_active_but_degraded(self) -> None:
-        pyramid_id = m.FunctionalPyramidId("fp-v1")
+    def test_status_keeps_active_retired_instance_active_but_degraded(self) -> None:
+        pyramid_id = m.FunctionalPyramidId("fp-retired")
         version = m.FunctionalPyramidVersion(1)
-        member = self._active_member("repo-a")
         self.state.active["repo-a"] = pyramid_id
         self.state.versions[pyramid_id] = version
-        self.state.members[(pyramid_id, version)] = (member,)
-        self.declarations.results[("repo-a", "decl.json")] = (
-            FunctionalPyramidDeclarationInvalid("unsupported", unsupported_version=1)
-        )
-
-        status = self.admin_service.status(
-            m.FunctionalPyramidSelector(repository_id="repo-a")
-        )
-
-        self.assertEqual(status.state, m.FunctionalPyramidParticipationState.ACTIVE)
-        self.assertEqual(status.health, m.FunctionalPyramidHealth.DEGRADED)
-        self.assertIn(
-            m.FunctionalPyramidPublicReason.DECLARATION_INVALID,
-            {finding.reason for finding in status.findings},
-        )
-
-    def test_candidate_v2_source_is_validation_error_only(self) -> None:
-        self.declarations.results[("repo-a", "decl.json")] = (
-            FunctionalPyramidDeclarationInvalid("unsupported", unsupported_version=2)
-        )
-        candidate = self.admin_service.candidate(
-            m.FunctionalPyramidCandidateSelector(
-                action=m.FunctionalPyramidAction.ACTIVATE,
-                members=(
-                    m.FunctionalPyramidMemberIntent(
-                        repository_id="repo-a",
-                        declaration_sources=(m.EvidenceRequest("decl.json"),),
-                    ),
-                ),
-            )
-        )
-        self.assertFalse(candidate.activation_ready)
-        self.assertEqual(
-            {item.reason for item in candidate.validation_findings},
-            {m.FunctionalPyramidPublicReason.DECLARATION_INVALID},
-        )
-        self.assertEqual(candidate.graph_findings, ())
-
-    def test_status_keeps_active_v2_instance_active_but_degraded(self) -> None:
-        pyramid_id = m.FunctionalPyramidId("fp-v2")
-        version = m.FunctionalPyramidVersion(1)
-        member = self._active_member("repo-a")
-        self.state.active["repo-a"] = pyramid_id
-        self.state.versions[pyramid_id] = version
-        self.state.members[(pyramid_id, version)] = (member,)
-        self.declarations.results[("repo-a", "decl.json")] = (
-            FunctionalPyramidDeclarationInvalid("unsupported", unsupported_version=2)
-        )
-
-        status = self.admin_service.status(
-            m.FunctionalPyramidSelector(repository_id="repo-a")
-        )
-
-        self.assertEqual(status.state, m.FunctionalPyramidParticipationState.ACTIVE)
-        self.assertEqual(status.health, m.FunctionalPyramidHealth.DEGRADED)
-        self.assertIn(
-            m.FunctionalPyramidPublicReason.DECLARATION_INVALID,
-            {finding.reason for finding in status.findings},
-        )
+        self.state.members[(pyramid_id, version)] = (self._active_member("repo-a"),)
+        selector = m.FunctionalPyramidSelector(repository_id="repo-a")
+        for retired in (1, 2, 3):
+            with self.subTest(retired=retired):
+                self.declarations.results[("repo-a", "decl.json")] = (
+                    FunctionalPyramidDeclarationInvalid(
+                        "unsupported", unsupported_version=retired
+                    )
+                )
+                status = self.admin_service.status(selector)
+                self.assertEqual(
+                    status.state, m.FunctionalPyramidParticipationState.ACTIVE
+                )
+                self.assertEqual(status.health, m.FunctionalPyramidHealth.DEGRADED)
+                self.assertIn(
+                    m.FunctionalPyramidPublicReason.DECLARATION_INVALID,
+                    {finding.reason for finding in status.findings},
+                )
 
     def test_status_projects_unconfigured_excluded_and_rejects_unknown(self) -> None:
         self.assertEqual(
@@ -744,17 +686,42 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
 
     def test_nested_directory_uses_child_participation(self) -> None:
         self.declarations.roots["repo-b"] = "/repos/repo-a/nested"
-        self.admin_service.record(
+        enclosing = self.admin_service.record(
+            request_id=m.RequestId("activate-parent"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(self._install_v3("repo-a"),),
+        )
+        alias = m.FunctionalPyramidDirectorySelector("repo-a", "nested/src")
+        direct = m.FunctionalPyramidDirectorySelector("repo-b", "src")
+        for state in (
+            m.FunctionalPyramidParticipationState.UNCONFIGURED,
+            m.FunctionalPyramidParticipationState.EXCLUDED,
+        ):
+            if state is m.FunctionalPyramidParticipationState.EXCLUDED:
+                self.admin_service.record(
+                    request_id=m.RequestId("exclude-child"),
+                    action=m.FunctionalPyramidAction.EXCLUDE,
+                    repository_id="repo-b",
+                )
+            with self.subTest(state=state):
+                result = self.admin_service.directory(alias)
+                self.assertEqual(result, self.admin_service.directory(direct))
+                self.assertEqual(
+                    result,
+                    m.FunctionalPyramidParticipation(
+                        state,
+                        resolved_repository_id="repo-b",
+                        directory=m.FunctionalPyramidPath("repo-a", "nested/src"),
+                    ),
+                )
+        separate = self.admin_service.record(
             request_id=m.RequestId("activate-child"),
             action=m.FunctionalPyramidAction.ACTIVATE,
             members=(self._install_v3("repo-b", local_scope="src"),),
         )
-        parent = self.admin_service.directory(
-            m.FunctionalPyramidDirectorySelector("repo-a", "nested/src")
-        )
-        child = self.admin_service.directory(
-            m.FunctionalPyramidDirectorySelector("repo-b", "src")
-        )
+        self.assertNotEqual(enclosing.pyramid_id, separate.pyramid_id)
+        parent = self.admin_service.directory(alias)
+        child = self.admin_service.directory(direct)
         self.assertIsInstance(child, m.FunctionalPyramidView)
         self.assertEqual(parent, child)
         assert isinstance(child, m.FunctionalPyramidView)
