@@ -52,7 +52,8 @@ def status_distribution(
         unexamined=None if coverage is None else coverage[0],
         unexamined_limited=None if coverage is None else coverage[1],
         descendants=descendants,
-        disputed=sum(bool(item.challenge_ids) for item in (*pending, *stale)),
+        disputed=sum(bool(item.challenge_ids) for item in pending)
+        + sum(bool(item.challenge_ids) for item in stale),
     )
 
 

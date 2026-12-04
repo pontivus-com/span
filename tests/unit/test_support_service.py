@@ -673,10 +673,15 @@ class SupportServiceTest(unittest.TestCase):
                 understanding_id=premise.understanding_id,
                 target_version=m.UnderstandingVersionNumber(1),
                 target_conclusions=(premise,),
-                reason="disputed premise", evidence=(), provenance="review", now=NOW,
+                reason="disputed premise",
+                evidence=(),
+                provenance="review",
+                now=NOW,
             )
         )
-        self.assertIs(self.service.evaluate_revision(premise).state, m.SupportState.CURRENT)
+        self.assertIs(
+            self.service.evaluate_revision(premise).state, m.SupportState.CURRENT
+        )
         dependent = self.service.evaluate_version("u-b").conclusions[0].evaluation
         self.assertIs(dependent.state, m.SupportState.CURRENT)
         self.assertIn("ch-premise", " ".join(dependent.limitations))

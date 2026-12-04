@@ -309,11 +309,11 @@ def _functional_pyramid_declaration_report(
     repository_id: str,
     canonical_root: str,
 ) -> dict[str, object]:
-    from span.core import model as m
     from span.ports.functional_pyramid import (
         FunctionalPyramidDeclarationInvalid,
         FunctionalPyramidRepositoryUnavailable,
     )
+
     declarations = _declaration_store(repository_id, canonical_root)
     try:
         bootstrap_result = declarations.read_bootstrap(repository_id)
@@ -454,9 +454,7 @@ def _declaration_report(
                 else:
                     _, declaration, graph_findings = result
                     status, reason = ("invalid" if graph_findings else "valid"), ""
-                    index = {
-                        entry.placement: entry for entry in declaration.placements
-                    }
+                    index = {entry.placement: entry for entry in declaration.placements}
                     findings = tuple(
                         sorted(
                             {

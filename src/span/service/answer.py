@@ -623,6 +623,7 @@ class AnswerService:
         """Project physical paths without interpreting typed paths as symbols."""
         if surface.kind is m.SurfaceKind.FILE:
             return (surface.locator,)
+        symbols: tuple[str, ...]
         if surface.kind is m.SurfaceKind.SYMBOL:
             paths: set[str] = set()
             symbols = (surface.locator,)

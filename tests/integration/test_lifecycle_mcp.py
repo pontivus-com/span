@@ -1146,22 +1146,32 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def _snapshot(self, session: ClientSession, uid: str, version: int) -> dict:
-        selector = dict(repository_id=REPOSITORY_ID, understanding_id=uid, version=version)
+        selector = dict(
+            repository_id=REPOSITORY_ID, understanding_id=uid, version=version
+        )
         selector["$type"] = "UnderstandingSnapshotSelector"
         return await self._call(session, "ask", dict(selector=selector))
 
     def _challenge_request(self, created: dict, request_id: str, reason: str) -> dict:
         uid = created["understanding_id"]["value"]
         target = dict(
-            understanding_id=uid, conclusion_id=self._created_conclusion_id(created), revision=1
+            understanding_id=uid,
+            conclusion_id=self._created_conclusion_id(created),
+            revision=1,
         )
         challenge = dict(
-            request_id=request_id, understanding_id=uid, target_version=1,
-            target_conclusions=[target], reason=reason, evidence=[],
+            request_id=request_id,
+            understanding_id=uid,
+            target_version=1,
+            target_conclusions=[target],
+            reason=reason,
+            evidence=[],
         )
         return dict(repository_id=REPOSITORY_ID, challenge=challenge)
 
-    async def _assert_disputed(self, session: ClientSession, uid: str, cid: str) -> None:
+    async def _assert_disputed(
+        self, session: ClientSession, uid: str, cid: str
+    ) -> None:
         exact = dict(repository_id=REPOSITORY_ID, understanding_id=uid)
         exact["$type"] = "CurrentUnderstandingSelector"
         surface = dict(repository_id=REPOSITORY_ID, reference="src/app.py")
@@ -1281,7 +1291,9 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             understanding_id = created["understanding_id"]["value"]
             target_id = self._created_conclusion_id(created)
             request = self._challenge_request(
-                created, "ch-resolved", "The current support does not settle the dispute."
+                created,
+                "ch-resolved",
+                "The current support does not settle the dispute.",
             )
             challenged = await self._call(session, "reconsider", request)
             self.assertEqual(challenged["$type"], "Challenged")
@@ -1333,7 +1345,9 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             curated = await self._curate_recorded(session, resolved, "curate-resolved")
             self.assertEqual(curated["$type"], "UnderstandingRecorded")
             answer = await self._call(
-                session, "ask", dict(repository_id=REPOSITORY_ID, reference="src/app.py")
+                session,
+                "ask",
+                dict(repository_id=REPOSITORY_ID, reference="src/app.py"),
             )
             self.assertEqual(answer["$type"], "Answer")
             self.assertEqual(answer["status"]["disputed"], 0)

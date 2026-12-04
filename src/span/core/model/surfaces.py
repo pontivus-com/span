@@ -203,7 +203,9 @@ class PendingConclusionRef:
 
     def __post_init__(self) -> None:
         if self.curated and not self.challenge_ids:
-            raise ValueError("curated pending knowledge must have an unsettled challenge")
+            raise ValueError(
+                "curated pending knowledge must have an unsettled challenge"
+            )
         if bool(self.challenge_ids) != bool(self.challenge_target_versions):
             raise ValueError("challenge identity and target coordinates must agree")
 

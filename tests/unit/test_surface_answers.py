@@ -204,7 +204,13 @@ class AnswerCarrierTest(unittest.TestCase):
     def test_gap_reasons_are_exhaustive(self) -> None:
         self.assertEqual(
             {reason.value for reason in m.GapReason},
-            {"invalidated", "unverifiable", "pending_curation", "unassessed"},
+            {
+                "invalidated",
+                "unverifiable",
+                "pending_curation",
+                "unassessed",
+                "disputed",
+            },
         )
         m.Gap(
             surface=KEY,

@@ -441,9 +441,55 @@ class Beta2CurationArchitectureTest(unittest.TestCase):
         self.assertNotIn("CurationState.CURATED", shell)
 
     def test_missing_curation_never_defaults_to_approval(self):
-        answer = (REPO_ROOT / "src/span/service/answer.py").read_text(encoding="utf-8")
-        self.assertIn("and self._store.find_curation(", answer)
-        self.assertIn("is not None", answer)
+        import datetime
+        from unittest import mock
+
+        from span.service.surface_status import compose_surface_status
+
+        ref = m.ConclusionRevisionRef(
+            m.UnderstandingId("u"), m.ConclusionId("c"), m.ConclusionRevisionNumber(1)
+        )
+        version = m.UnderstandingVersionNumber(1)
+        subject = m.UnderstandingStatusSubject(
+            m.SurfaceKey("repo", m.SurfaceKind.FILE, "src/a.py"),
+            ref.understanding_id,
+            version,
+        )
+        observed_at = datetime.datetime(2026, 12, 4, tzinfo=datetime.timezone.utc)
+        understanding = m.Understanding(
+            ref.understanding_id,
+            subject.surface.repository_id,
+            subject.surface,
+            "What is retained?",
+            m.EvidenceScope(paths=(subject.surface.locator,)),
+            version,
+            observed_at,
+        )
+        qualification = m.UnderstandingSupport(
+            ref.understanding_id,
+            version,
+            (
+                m.ConclusionSupport(
+                    ref, m.SupportEvaluation(m.SupportState.CURRENT, ())
+                ),
+            ),
+            m.SupportState.CURRENT,
+            observed_at,
+        )
+        store = mock.Mock()
+        store.find_curation.return_value = None
+        status = compose_surface_status(
+            subject,
+            store=store,
+            support=mock.Mock(),
+            evidence=mock.Mock(),
+            selected=(understanding,),
+            evaluations=(qualification,),
+        )
+        store.find_curation.assert_called_once_with(ref, as_of_version=version)
+        self.assertEqual(status.current, 0)
+        self.assertEqual(status.pending, 1)
+        self.assertEqual(status.pending_refs, (m.PendingConclusionRef(ref, version),))
         transition = (
             REPO_ROOT / "src/span/shell/store_transition_schema14.py"
         ).read_text(encoding="utf-8")
