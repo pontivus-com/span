@@ -749,6 +749,12 @@ def pending_restore(
         raw = json.loads(receipt_path.read_text())
     except (OSError, ValueError):
         return None
+    from span.shell.install.receipt import PENDING_EFFECTS
+
+    if isinstance(raw, dict) and PENDING_EFFECTS in raw:
+        raise SystemExit(
+            "Incomplete installation effects; resume ordinary setup before restoring data."
+        )
     if not isinstance(raw, dict) or governed.PENDING not in raw:
         return None
     try:

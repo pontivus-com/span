@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 import sys
 import typing as _typing
@@ -75,7 +76,9 @@ from span.shell.install.preflight import (
 )
 from span.shell.install import governed
 from span.shell.install.receipt import (
+    PENDING_EFFECTS,
     administrative_ownership,
+    pending_effects,
     read_receipt,
     write_receipt,
 )
@@ -493,11 +496,60 @@ def _sync_runtime_distribution(
     return source_venv_sync, data_backup, post_install_verified
 
 
+def _retain_ordinary_effects(
+    env: _Environment,
+    prior: dict[str, object],
+    effects: dict[str, object],
+    requests: tuple[m.InitializeRepositoryRequest, ...],
+    expected_identity: dict[str, str],
+) -> str | None:
+    """Retain the same effect decisions before ordinary setup can mutate assets."""
+    from span.core import model as m
+
+    effects["setup_identity"] = {
+        "build": expected_identity,
+        "venv_dir": str(env.venv_dir.resolve()),
+        "bin_dir": str(env.bin_dir.resolve()),
+        "targets": [str(target) for target in env.targets],
+        "requests_digest": hashlib.sha256(
+            json.dumps(m.to_canonical(requests), sort_keys=True).encode()
+        ).hexdigest(),
+        "hooks": bool(env.args.with_hooks),
+        "skills": not env.args.no_skills,
+        "codex": bool(env.args.with_codex),
+        "claude": bool(env.args.with_claude),
+    }
+    saved = pending_effects(prior)
+    if saved is not None:
+        backup = saved.get("backup")
+        effects["backup"] = backup
+        if saved != effects or (backup is not None and not isinstance(backup, str)):
+            raise SystemExit(
+                "Installation recovery conflict: resume the original installation "
+                "with the same build, inputs and integration selection."
+            )
+        return backup
+    backup = backup_data_dir(env.data_dir, dry_run=False)
+    effects["backup"] = backup
+    write_receipt(
+        env.data_dir,
+        {
+            "install_version": INSTALL_VERSION,
+            "repos": [],
+            "host_registration": {},
+            **prior,
+            PENDING_EFFECTS: effects,
+        },
+    )
+    return backup
+
+
 def _provision_runtime(
     env: _Environment,
     prior: dict[str, object],
     pending: dict[str, object] | None,
     artifacts: dict[tuple[str, str], bytes],
+    effects: dict[str, object],
 ) -> _RuntimeState:
     """Install/reuse runtime, then execute explicit repository initialization."""
     args = env.args
@@ -537,13 +589,11 @@ def _provision_runtime(
             for _, path in (*args.authority_seeds_file, *args.authority_bindings_file)
         )
         guidance_plan = prepare_agents_rules(
-            env.span_repo, env.targets, protected, prior, pending
+            env.span_repo, env.targets, protected, prior, pending_effects(prior)
         )
-        if pending is not None:
-            pending["agents"] = guidance_plan
+    effects["agents"] = guidance_plan
     skill_plan = _prepare_host_skills(env, prior)
-    if pending is not None:
-        pending["skills"] = skill_plan
+    effects["skills"] = skill_plan
     preflight = preflight_facts(
         env.targets,
         binding_files=args.authority_bindings_file,
@@ -566,6 +616,10 @@ def _provision_runtime(
             requests,
         )
         governed.retain_pending(env.data_dir, prior, pending, data_backup)
+    elif not env.dry and expected_identity is not None:
+        data_backup = _retain_ordinary_effects(
+            env, prior, effects, requests, expected_identity
+        )
     venv_python = ensure_venv(env.venv_dir, dry_run=env.dry)
     source_venv_sync, data_backup, post_install_verified = _sync_runtime_distribution(
         env, venv_python, data_backup=data_backup, expected_identity=expected_identity
@@ -573,7 +627,7 @@ def _provision_runtime(
     expose_binary(env.venv_dir, env.bin_dir, dry_run=env.dry)
 
     # Protect existing installation state before the first repository mutation.
-    if not env.dry and env.targets and data_backup is None:
+    if not env.dry and env.targets and data_backup is None and pending is not None:
         data_backup = backup_data_dir(env.data_dir, dry_run=False)
 
     if pending is not None and not env.dry:
@@ -589,7 +643,7 @@ def _provision_runtime(
         env.targets,
         dry_run=env.dry,
         plan=guidance_plan,
-        recovering=governed.PENDING in prior,
+        recovering=pending_effects(prior) is not None,
     )
     return _RuntimeState(
         target_census=target_census,
@@ -642,10 +696,10 @@ def _resolve_opencode_install_selection(
     args: argparse.Namespace, prior_receipt: dict[str, object] | None
 ) -> tuple[str, tuple[str | None, str | None, bool]]:
     """Bind scope and actual MCP path before any pending setup or host mutation."""
-    if prior_receipt is None or governed.PENDING not in prior_receipt:
+    pending = pending_effects(prior_receipt or {})
+    if pending is None:
         scope, _ = resolve_opencode_scope(args.opencode_plugin_scope, prior_receipt)
         return scope, _select_opencode_install_config(args, scope, prior_receipt)
-    pending = prior_receipt[governed.PENDING]
     selection = pending.get("opencode_selection") if isinstance(pending, dict) else None
     if not isinstance(selection, dict) or set(selection) != {"scope", "mcp_config"}:
         raise SystemExit(
@@ -691,9 +745,9 @@ def _prepare_opencode_install_registration(
     owned = receipt_opencode_owned_command(prior, env.data_dir)
     if relocating:
         validate_opencode_registration_removal(prior_path, owned_command=owned)
-    pending = prior.get(governed.PENDING)
+    pending = pending_effects(prior)
     saved = pending.get("opencode_registration") if isinstance(pending, dict) else None
-    if governed.PENDING in prior and not isinstance(saved, dict):
+    if pending is not None and not isinstance(saved, dict):
         raise SystemExit("OpenCode recovery conflict: missing registration decision")
     return prepare_opencode_registration(
         path,
@@ -723,9 +777,9 @@ def _prepare_host_hooks(
     plans: dict[str, dict[str, object]] = {}
     if env.dry:
         return plans
-    pending = prior.get(governed.PENDING)
+    pending = pending_effects(prior)
     saved = pending.get("host_hooks") if isinstance(pending, dict) else None
-    if governed.PENDING in prior and not isinstance(saved, dict):
+    if pending is not None and not isinstance(saved, dict):
         raise SystemExit("hook recovery conflict: missing original effect decision")
     if not env.args.with_hooks:
         if saved:
@@ -759,9 +813,9 @@ def _prepare_native_registrations(
     plans: dict[str, dict[str, object]] = {}
     if env.dry:
         return plans
-    pending = prior.get(governed.PENDING)
+    pending = pending_effects(prior)
     saved = pending.get("native_registrations") if isinstance(pending, dict) else None
-    if governed.PENDING in prior and not isinstance(saved, dict):
+    if pending is not None and not isinstance(saved, dict):
         raise SystemExit(
             "native registration recovery conflict: missing effect decision"
         )
@@ -788,9 +842,9 @@ def _prepare_opencode_plugin_effect(
 ) -> dict[str, object] | None:
     if env.dry:
         return None
-    pending = prior.get(governed.PENDING)
+    pending = pending_effects(prior)
     saved = pending.get("opencode_plugin") if isinstance(pending, dict) else None
-    if governed.PENDING in prior and (
+    if pending is not None and (
         not isinstance(pending, dict) or "opencode_plugin" not in pending
     ):
         raise SystemExit("plugin recovery conflict: missing effect decision")
@@ -798,7 +852,7 @@ def _prepare_opencode_plugin_effect(
         if saved is not None:
             raise SystemExit("plugin recovery conflict: requested effects changed")
         return None
-    if governed.PENDING in prior and not isinstance(saved, dict):
+    if pending is not None and not isinstance(saved, dict):
         raise SystemExit("plugin recovery conflict: requested effects changed")
     if scope == "global":
         repos = prior.get("repos", [])
@@ -832,9 +886,9 @@ def _prepare_host_skills(
 ) -> dict[str, dict[str, object]]:
     if env.dry:
         return {}
-    pending = prior.get(governed.PENDING)
+    pending = pending_effects(prior)
     saved = pending.get("skills") if isinstance(pending, dict) else None
-    if governed.PENDING in prior and not isinstance(saved, dict):
+    if pending is not None and not isinstance(saved, dict):
         raise SystemExit("skill recovery conflict: missing effect decision")
     if env.args.no_skills:
         if saved:
@@ -881,7 +935,7 @@ def _register_hosts(
                     opencode_cmd,
                     dry_run=env.dry,
                     plan=opencode_plan,
-                    recovering=governed.PENDING in prior,
+                    recovering=pending_effects(prior) is not None,
                 ),
                 "required": True,
             }
@@ -921,7 +975,7 @@ def _register_hosts(
                 env.dry,
                 prior=prior,
                 plan=native_plans.get("codex"),
-                recovering=governed.PENDING in prior,
+                recovering=pending_effects(prior) is not None,
             ),
             "required": True,
         }
@@ -945,7 +999,7 @@ def _register_hosts(
                 env.dry,
                 prior=prior,
                 plan=native_plans.get("claude"),
-                recovering=governed.PENDING in prior,
+                recovering=pending_effects(prior) is not None,
             ),
             "required": True,
         }
@@ -974,7 +1028,7 @@ def _register_hosts(
             dry_run=env.dry,
             data_dir=env.data_dir,
             plan=skill_plan,
-            recovering=governed.PENDING in prior,
+            recovering=pending_effects(prior) is not None,
         )
         for key in skill_plan:
             skills.pop(key, None)
@@ -1022,7 +1076,7 @@ def _wire_hooks(
             },
         }
     hook_bin = str(exposed_console_script(env.bin_dir, "span-hooks"))
-    recovering = governed.PENDING in prior
+    recovering = pending_effects(prior) is not None
     if not env.dry and (
         (args.with_codex and "codex" not in plans)
         or (args.with_claude and "claude" not in plans)
@@ -1180,7 +1234,7 @@ def _apply_global_scope(
             span_root=span_root,
             prior=prior,
             plan=plan,
-            recovering=governed.PENDING in (prior or {}),
+            recovering=pending_effects(prior or {}) is not None,
         )
     )
     plugin.update(
@@ -1227,7 +1281,7 @@ def _apply_user_managed_scope(
         data_dir=env.data_dir,
         prior=prior,
         plan=plan,
-        recovering=governed.PENDING in (prior or {}),
+        recovering=pending_effects(prior or {}) is not None,
     )
     selected_targets, selected_unreadable = inspect_target_opencode_plugins(selected)
     receipt_targets, receipt_unreadable = inspect_target_opencode_plugins(receipt_only)
@@ -1374,6 +1428,29 @@ def _execute(env: _Environment) -> None:
     prior_receipt = read_receipt(env.data_dir)
     prior = prior_receipt or {}
     mappings = args.functional_pyramid_classification_file
+    if PENDING_EFFECTS in prior and (
+        mappings
+        or (
+            _mutating_invocation(env)
+            and any(
+                (
+                    args.backup,
+                    args.backup_repository is not None,
+                    args.load_repository_backup is not None,
+                    args.reap_repository_backups is not None,
+                    args.restore_backup is not None,
+                    args.reap_backups is not None,
+                    args.uninstall,
+                    args.purge is not None,
+                    args.transition_phase in ("apply", "rollback"),
+                )
+            )
+        )
+    ):
+        raise SystemExit(
+            "Incomplete installation effects; resume the original installation "
+            "before another administrative mutation."
+        )
     if (
         governed.PENDING in prior
         and _mutating_invocation(env)
@@ -1391,20 +1468,21 @@ def _execute(env: _Environment) -> None:
     native_plans = _prepare_native_registrations(env, prior)
     plugin_plan = _prepare_opencode_plugin_effect(env, scope, prior)
     pending = None
+    effects: dict[str, object] = {
+        "opencode_selection": {"scope": scope, "mcp_config": selection[1]},
+        "opencode_registration": opencode_plan,
+        "host_hooks": hook_plans,
+        "native_registrations": native_plans,
+        "opencode_plugin": plugin_plan,
+    }
     artifacts: dict[tuple[str, str], bytes] = {}
     if mappings:
         try:
             pending, artifacts = governed.prepare(
                 env.data_dir, env.targets, mappings, args.authority_bindings_file, prior
             )
-            pending["opencode_selection"] = {
-                "scope": scope,
-                "mcp_config": selection[1],
-            }
-            pending["opencode_registration"] = opencode_plan
-            pending["host_hooks"] = hook_plans
-            pending["native_registrations"] = native_plans
-            pending["opencode_plugin"] = plugin_plan
+            pending.update(effects)
+            effects = pending
         except (OSError, ValueError, KeyError) as exc:
             raise administrative_failure(
                 exc,
@@ -1413,7 +1491,7 @@ def _execute(env: _Environment) -> None:
     elif governed.PENDING in prior:
         print("incomplete governed initialization; observation only")
     try:
-        state = _provision_runtime(env, prior, pending, artifacts)
+        state = _provision_runtime(env, prior, pending, artifacts, effects)
     except (OSError, ValueError, KeyError) as exc:
         raise administrative_failure(
             exc,
@@ -1448,13 +1526,23 @@ def _execute(env: _Environment) -> None:
             if isinstance(entry, dict)
         },
     }
+    _complete_installation(env, prior, pending, state, host_registration)
+
+
+def _complete_installation(
+    env: _Environment,
+    prior: dict[str, object],
+    pending: dict[str, object] | None,
+    state: _RuntimeState,
+    host_registration: dict[str, object],
+) -> None:
     report = verify_installation(
         state.venv_python,
         env.data_dir,
         env.targets,
         env.dry,
         strict=pending is not None,
-        pending_setup=pending is not None,
+        pending_setup=not env.dry,
     )
     if not env.dry:
         identity = report.get("build_identity")
@@ -1482,11 +1570,11 @@ def _execute(env: _Environment) -> None:
         if not integration_ok:
             for issue in _typing.cast(list[str], integration["issues"]):
                 print(issue)
-            if pending is not None:
-                raise SystemExit(
-                    "Governed participation retained; required integration is incomplete. "
-                    "Resolve the reported effects and resume the original installation."
-                )
+            raise SystemExit(
+                "Required integration is incomplete; retained setup decisions "
+                "remain recoverable. Resolve the reported effects and resume "
+                "the original installation."
+            )
     receipt = _build_receipt(env, state, host_registration, report)
     # Retain pre-existing ownership evidence until authorized legacy retirement.
     if "structural_indexer" in prior:
@@ -1497,13 +1585,14 @@ def _execute(env: _Environment) -> None:
 
         project_final_receipt(env.data_dir, report, receipt, strict=pending is not None)
         report["acceptance_ok"] = (
-            report.get("acceptance_ok") is not False and integration_ok
+            report.get("acceptance_ok") is True and integration_ok
         )
+        if report["acceptance_ok"] is not True:
+            raise SystemExit(
+                "Installation incomplete; verify the runtime and repository state, "
+                "then resume the original installation."
+            )
     write_receipt(env.data_dir, receipt, dry_run=env.dry)
-    if not integration_ok:
-        raise SystemExit(
-            "Installation incomplete; resolve the required integration effects and retry."
-        )
     print("install plan only." if env.dry else "install complete.")
 
 

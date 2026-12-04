@@ -114,8 +114,11 @@ Verification reports the observed runtime, repository/governance readiness and
 requested integration assets separately. A failed required integration is an
 outstanding operational action even if participation was accepted. Required
 effect failure prevents successful completion and makes verification exit
-unsuccessfully. Excluded integrations are not required. Native reconnection
-remains a separate check.
+unsuccessfully. Incomplete ordinary setup retains its exact build, input and
+artifact decisions in the existing receipt; resume the same installation
+before changing the selection, removing integration assets or restoring data.
+Excluded integrations are not required. Native reconnection remains a separate
+check.
 Successful verification does not mean Span already understands the repository.
 
 The `activation_readiness` diagnostic distinguishes healthy participation or

@@ -280,6 +280,24 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                             dry_run=False,
                         )
 
+    def _provision(self, request):
+        repository_id = pathlib.Path(request.repository_locator).name
+        runtime = SimpleNamespace(
+            repository_id=repository_id,
+            root=request.repository_locator,
+            evidence=None,
+            store=mock.Mock(),
+        )
+        result = m.InitializeRepositoryResult(
+            repository_id=repository_id,
+            canonical_root=str(pathlib.Path(request.repository_locator).resolve()),
+            schema_version=14,
+            store_ready=True,
+            authority_seeds=request.authority_seeds or (),
+            authority_bindings=request.authority_bindings or (),
+        )
+        return runtime, result
+
     def test_full_install_dispatches_canonical_repository_provisioning(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -290,39 +308,27 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             bin_dir = root / "bin"
 
             def provision(_data_dir, request, **_kwargs):
-                repository_id = pathlib.Path(request.repository_locator).name
-                runtime = SimpleNamespace(
-                    repository_id=repository_id,
-                    root=request.repository_locator,
-                    evidence=None,
-                    store=mock.Mock(),
-                )
-                result = m.InitializeRepositoryResult(
-                    repository_id=repository_id,
-                    canonical_root=str(
-                        pathlib.Path(request.repository_locator).resolve()
-                    ),
-                    schema_version=14,
-                    store_ready=True,
-                )
-                return runtime, result
+                return self._provision(request)
 
             with (
                 self._mock_runtime(venv_dir),
                 mock.patch.object(cli, "load_authority_files", return_value=({}, {})),
-                mock.patch.object(cli, "_register_hosts", return_value={}),
+                mock.patch.object(
+                    cli, "_register_hosts", side_effect=[SystemExit("interrupted"), {}]
+                ),
+                mock.patch.object(cli, "read_receipt", wraps=install.read_receipt),
                 mock.patch.object(
                     cli,
                     "verify_installation",
                     return_value={
                         "repos": [],
+                        "acceptance_ok": True,
                         "build_identity": {
                             "source_revision": "a" * 40,
                             "source_digest": "b" * 64,
                         },
                     },
                 ),
-                mock.patch.object(cli, "write_receipt"),
                 mock.patch.object(cli, "git_rev", return_value="test"),
                 mock.patch(
                     "span.shell.context.provision_repository_runtime",
@@ -330,25 +336,31 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 ) as provision_repository,
                 mock.patch("span.shell.context.close_repository_runtime"),
             ):
-                cli.main(
-                    [
-                        "--repo",
-                        str(repo),
-                        "--data-dir",
-                        str(data_dir),
-                        "--venv-dir",
-                        str(venv_dir),
-                        "--bin-dir",
-                        str(bin_dir),
-                        "--span-repo",
-                        str(pathlib.Path(__file__).resolve().parents[2]),
-                        "--no-codex",
-                        "--no-hooks",
-                        "--no-skills",
-                    ]
-                )
+                command = [
+                    "--repo",
+                    str(repo),
+                    "--data-dir",
+                    str(data_dir),
+                    "--venv-dir",
+                    str(venv_dir),
+                    "--bin-dir",
+                    str(bin_dir),
+                    "--span-repo",
+                    str(pathlib.Path(__file__).resolve().parents[2]),
+                    "--no-codex",
+                    "--no-hooks",
+                    "--no-skills",
+                ]
+                with self.assertRaisesRegex(SystemExit, "interrupted"):
+                    cli.main(command)
+                pending = install.read_receipt(data_dir)
+                self.assertIn(cli.PENDING_EFFECTS, pending)
+                guidance = (repo / "AGENTS.md").read_bytes()
+                cli.main(command)
+                self.assertNotIn(cli.PENDING_EFFECTS, install.read_receipt(data_dir))
+                self.assertEqual((repo / "AGENTS.md").read_bytes(), guidance)
 
-            self.assertEqual(provision_repository.call_count, 1)
+            self.assertEqual(provision_repository.call_count, 2)
             request = provision_repository.call_args.args[1]
             self.assertIsInstance(request, m.InitializeRepositoryRequest)
             self.assertEqual(
@@ -500,24 +512,8 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             events = []
 
             def provision(_data_dir, request, **_kwargs):
-                repository_id = pathlib.Path(request.repository_locator).name
-                events.append(f"provision:{repository_id}")
-                runtime = SimpleNamespace(
-                    repository_id=repository_id,
-                    root=request.repository_locator,
-                    evidence=None,
-                    store=mock.Mock(),
-                )
-                result = m.InitializeRepositoryResult(
-                    repository_id=repository_id,
-                    canonical_root=str(
-                        pathlib.Path(request.repository_locator).resolve()
-                    ),
-                    schema_version=14,
-                    store_ready=True,
-                    authority_seeds=request.authority_seeds or (),
-                    authority_bindings=request.authority_bindings or (),
-                )
+                runtime, result = self._provision(request)
+                events.append(f"provision:{runtime.repository_id}")
                 return runtime, result
 
             def close(runtime):
@@ -541,6 +537,7 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                     "verify_installation",
                     return_value={
                         "repos": [],
+                        "acceptance_ok": True,
                         "build_identity": {
                             "source_revision": "a" * 40,
                             "source_digest": "b" * 64,
@@ -670,7 +667,8 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                     )
             self.assertIn("repo-a", str(raised.exception))
             register_hosts.assert_not_called()
-            write_receipt.assert_not_called()
+            write_receipt.assert_called_once()
+            self.assertIn(cli.PENDING_EFFECTS, write_receipt.call_args.args[1])
 
     def test_dry_run_never_dispatches_repository_initialization(self):
         with tempfile.TemporaryDirectory() as tmp:

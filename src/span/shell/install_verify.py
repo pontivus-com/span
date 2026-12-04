@@ -98,6 +98,7 @@ def _acceptance(
     pending_setup: bool = False,
 ) -> bool:
     from span.shell.install.governed import PENDING
+    from span.shell.install.receipt import PENDING_EFFECTS
 
     facts = [
         typing.cast(dict[str, object], repo["functional_pyramid"]) for repo in repos
@@ -112,8 +113,10 @@ def _acceptance(
         for repo, fact in zip(repos, facts)
     )
     pending = receipt.get(PENDING)
-    pending_ok = pending is None
-    if pending_setup and isinstance(pending, dict):
+    pending_ok = pending is None and (
+        PENDING_EFFECTS not in receipt or pending_setup
+    )
+    if pending_setup and isinstance(pending, dict) and PENDING_EFFECTS not in receipt:
         entries = pending.get("repositories")
         pending_ok = (
             isinstance(entries, dict)
@@ -125,12 +128,12 @@ def _acceptance(
                 if fact["repository_id"] in entries
             )
         )
-    return (
-        pending_ok
-        and bool(installation.get("ready"))
+    repository_state_ok = (
+        bool(installation.get("ready"))
         and active.get("status") in ("valid", "not_active")
         and repositories_accept
-    )
+    ) or (not selected and not repos and installation.get("status") == "absent")
+    return pending_ok and repository_state_ok
 
 
 def project_final_receipt(

@@ -339,7 +339,9 @@ class FunctionalPyramidMembershipTest(unittest.TestCase):
                         self.assertIn("permitted governing placement", item.recovery)
                     else:
                         self.assertEqual(item.detail.lower(), finding.detail.lower())
-                        self.assertEqual(item.recovery.lower(), finding.recovery.lower())
+                        self.assertEqual(
+                            item.recovery.lower(), finding.recovery.lower()
+                        )
                     self.assertEqual(
                         item.directory,
                         m.FunctionalPyramidPath("repo-a", finding.placement.scope),

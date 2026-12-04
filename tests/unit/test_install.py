@@ -2929,6 +2929,7 @@ class UninstallLifecycleTest(unittest.TestCase):
 
     def test_uninstall_preserves_required_custody(self):
         from span.shell.install import governed
+        from span.shell.install.receipt import PENDING_EFFECTS
 
         with tempfile.TemporaryDirectory() as tmp:
             data = pathlib.Path(tmp)
@@ -2938,12 +2939,14 @@ class UninstallLifecycleTest(unittest.TestCase):
                 "repos": [],
                 "host_registration": {},
             }
-            for key in (governed.PENDING, governed.ACCEPTED, "structural_indexer"):
+            for key in (
+                governed.PENDING, PENDING_EFFECTS, governed.ACCEPTED, "structural_indexer"
+            ):
                 with self.subTest(key=key):
                     receipt.write_text(json.dumps({**base, key: {"retained": True}}))
                     original = receipt.read_bytes()
-                    if key == governed.PENDING:
-                        with self.assertRaisesRegex(SystemExit, "Incomplete governed"):
+                    if key in (governed.PENDING, PENDING_EFFECTS):
+                        with self.assertRaisesRegex(SystemExit, "Incomplete"):
                             install.uninstall(str(data), [], None)
                     else:
                         for _ in range(2):

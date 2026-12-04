@@ -42,11 +42,16 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
     receipt = read_receipt(data_dir) or {}
     registered = [Path(repo) for repo in receipt.get("repos", [])]
     from span.shell.install import governed
+    from span.shell.install.receipt import pending_effects
 
-    if governed.PENDING in receipt:
+    if pending_effects(receipt) is not None:
+        if governed.PENDING in receipt:
+            raise SystemExit(
+                "Incomplete governed initialization; resume or restore the verified backup "
+                "before uninstall."
+            )
         raise SystemExit(
-            "Incomplete governed initialization; resume or restore the verified backup "
-            "before uninstall."
+            "Incomplete installation; resume the pending setup before uninstall."
         )
     registration = receipt.get("host_registration", {})
     agents = registration.get("agents", {}) if isinstance(registration, dict) else {}

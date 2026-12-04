@@ -12,6 +12,21 @@ from span.shell.install.constants import INSTALL_VERSION
 from span.shell.install.hosts import OPENCODE_PLUGIN_SCOPES
 
 
+PENDING_EFFECTS = "pending_installation_effects"
+
+
+def pending_effects(receipt: dict[str, object]) -> dict[str, object] | None:
+    """Read the existing installation's exact pending artifact decisions."""
+    from span.shell.install.governed import PENDING
+
+    pending = [receipt[key] for key in (PENDING, PENDING_EFFECTS) if key in receipt]
+    if not pending:
+        return None
+    if len(pending) != 1 or not isinstance(pending[0], dict):
+        raise SystemExit("Installation recovery conflict: ambiguous pending intent")
+    return pending[0]
+
+
 def _invalid(path: Path, reason: str) -> NoReturn:
     raise SystemExit(f"unsupported install receipt {path}: {reason}")
 

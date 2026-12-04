@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Iterator
 
 from span.shell.install.backup_io import logical_database_digest
-from span.shell.install.receipt import _validate_current_receipt
+from span.shell.install.receipt import _validate_current_receipt, pending_effects
 
 _PACKAGE = "@nanonets/graft"
 _VERSION = "0.25.0"
@@ -431,8 +431,8 @@ def _plan(
         )
     except SystemExit as exc:
         raise ValueError("invalid installation receipt") from exc
-    if "pending_governed_initialization" in receipt:
-        raise ValueError("resolve the pending governed setup before retirement")
+    if pending_effects(receipt) is not None:
+        raise ValueError("resolve the pending installation setup before retirement")
     if not cache_paths and all(
         _entry(path) is None for path in (package, binary, pointer)
     ):

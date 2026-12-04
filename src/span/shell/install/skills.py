@@ -68,12 +68,12 @@ def prepare_agents_rules(
     pending: dict[str, object] | None = None,
 ) -> dict[str, dict[str, object]]:
     """Preflight guidance bytes and selected-installation ownership (FD-88A)."""
-    from span.shell.install import governed
+    from span.shell.install.receipt import pending_effects
 
     block = _guidance_block(span_repo)
     plan: dict[str, dict[str, object]] = {}
     saved = None if pending is None else pending.get("agents")
-    if governed.PENDING in prior and not isinstance(saved, dict):
+    if pending_effects(prior) is not None and not isinstance(saved, dict):
         raise SystemExit(
             "guidance recovery conflict: missing original ownership decision"
         )
