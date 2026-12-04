@@ -1184,9 +1184,13 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                 [0, 1, 0, 1],
             )
             pending = status["pending_refs"][0]
-            self.assertEqual(pending["challenge_ids"], [{"value": cid}])
             self.assertTrue(pending["curated"])
-            self.assertEqual(pending["challenge_target_versions"], [{"value": 1}])
+            self.assertEqual(
+                pending["challenges"],
+                [{"challenge_id": {"value": cid}, "target_version": {"value": 1}}],
+            )
+            self.assertNotIn("challenge_ids", pending)
+            self.assertNotIn("challenge_target_versions", pending)
 
     async def test_challenge_raised_by_reconsider_is_settled_by_record(self) -> None:
         async def journey(session: ClientSession) -> dict:

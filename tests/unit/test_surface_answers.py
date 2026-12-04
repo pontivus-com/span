@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import typing
 import unittest
 
@@ -100,6 +101,44 @@ class SurfaceCarrierTest(unittest.TestCase):
             pending_refs=(ref,),
         )
         self.assertEqual(pending_status.pending_refs, (ref,))
+
+    def test_paired_disputes_in_pending_and_stale_status(self) -> None:
+        from span.core import selection
+
+        version = m.UnderstandingVersionNumber(3)
+        challenges = tuple(
+            m.ChallengeTargetRef(
+                m.ChallengeId(name), m.UnderstandingVersionNumber(target)
+            )
+            for name, target in (("one", 1), ("two", 2), ("three", 1))
+        )
+        for state in (m.SupportState.CURRENT, m.SupportState.REASSESSMENT_REQUIRED):
+            with self.subTest(state=state):
+                support = m.ConclusionSupport(
+                    REF, m.SupportEvaluation(state, ()), challenges
+                )
+                evaluated = m.UnderstandingSupport(
+                    REF.understanding_id,
+                    version,
+                    (support,),
+                    state,
+                    datetime.datetime.now(datetime.timezone.utc),
+                )
+                status = selection.status_distribution(
+                    m.UnderstandingStatusSubject(KEY, REF.understanding_id, version),
+                    (evaluated,),
+                    frozenset({REF}),
+                )
+                self.assertEqual((status.current, status.disputed), (0, 1))
+                refs = status.pending_refs or status.stale_refs
+                self.assertEqual(refs[0].challenges, challenges)
+                self.assertEqual(
+                    m.from_canonical(type(refs[0]), m.to_canonical(refs[0])), refs[0]
+                )
+                with self.assertRaisesRegex(ValueError, "distinct challenge identities"):
+                    m.ConclusionSupport(
+                        REF, support.evaluation, challenges + (challenges[0],)
+                    )
 
     def test_stale_refs_name_every_stale_conclusion(self) -> None:
         ref = m.StaleConclusionRef(

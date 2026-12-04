@@ -119,9 +119,11 @@ class SupportService:
                 m.ConclusionSupport(
                     ref=ref,
                     evaluation=evaluation,
-                    challenge_ids=tuple(item.facts.challenge_id for item in disputes),
-                    challenge_target_versions=tuple(
-                        dict.fromkeys(item.facts.target_version for item in disputes)
+                    challenges=tuple(
+                        m.ChallengeTargetRef(
+                            item.facts.challenge_id, item.facts.target_version
+                        )
+                        for item in disputes
                     ),
                 )
             )

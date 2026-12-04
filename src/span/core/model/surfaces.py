@@ -13,11 +13,12 @@ from dataclasses import field as _field
 
 from span.core.schema import constraints as _constraints
 from span.core.model.primitives import (
-    ChallengeId,
+    ChallengeTargetRef,
     ConclusionRevisionRef,
     SupportState,
     UnderstandingId,
     UnderstandingVersionNumber,
+    _require_distinct_challenges,
     _require_non_empty,
     _require_positive_int,
 )
@@ -198,16 +199,14 @@ class PendingConclusionRef:
     ref: ConclusionRevisionRef
     understanding_version: UnderstandingVersionNumber
     curated: bool = False
-    challenge_ids: tuple[ChallengeId, ...] = ()
-    challenge_target_versions: tuple[UnderstandingVersionNumber, ...] = ()
+    challenges: tuple[ChallengeTargetRef, ...] = ()
 
     def __post_init__(self) -> None:
-        if self.curated and not self.challenge_ids:
+        _require_distinct_challenges(self.challenges)
+        if self.curated and not self.challenges:
             raise ValueError(
                 "curated pending knowledge must have an unsettled challenge"
             )
-        if bool(self.challenge_ids) != bool(self.challenge_target_versions):
-            raise ValueError("challenge identity and target coordinates must agree")
 
 
 @_dataclass(frozen=True)
@@ -223,8 +222,7 @@ class StaleConclusionRef:
     ref: ConclusionRevisionRef
     understanding_version: UnderstandingVersionNumber
     state: SupportState
-    challenge_ids: tuple[ChallengeId, ...] = ()
-    challenge_target_versions: tuple[UnderstandingVersionNumber, ...] = ()
+    challenges: tuple[ChallengeTargetRef, ...] = ()
 
     def __post_init__(self) -> None:
         if self.state is SupportState.CURRENT:
@@ -232,8 +230,7 @@ class StaleConclusionRef:
                 "StaleConclusionRef.state must be non-current; a current "
                 "conclusion is counted, not referenced as stale"
             )
-        if bool(self.challenge_ids) != bool(self.challenge_target_versions):
-            raise ValueError("challenge identity and target coordinates must agree")
+        _require_distinct_challenges(self.challenges)
 
 
 @_dataclass(frozen=True)
@@ -322,7 +319,7 @@ class SurfaceStatus:
             self.current, self.pending, self.stale, self.unassessed, self.disputed
         )
         visible_disputed = sum(
-            bool(item.challenge_ids) for item in self.pending_refs + self.stale_refs
+            bool(item.challenges) for item in self.pending_refs + self.stale_refs
         )
         if not visible_disputed <= self.disputed <= self.pending + self.stale or (
             not self.partial and visible_disputed != self.disputed

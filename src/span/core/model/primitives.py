@@ -415,6 +415,19 @@ class UnderstandingVersionNumber:
 
 
 @_dataclass(frozen=True)
+class ChallengeTargetRef:
+    """An indivisible applicable challenge and its original target snapshot."""
+
+    challenge_id: ChallengeId
+    target_version: UnderstandingVersionNumber
+
+
+def _require_distinct_challenges(challenges: tuple[ChallengeTargetRef, ...]) -> None:
+    if len({item.challenge_id for item in challenges}) != len(challenges):
+        raise ValueError("challenge references require distinct challenge identities")
+
+
+@_dataclass(frozen=True)
 class ConclusionRevisionNumber:
     """Immutable per-conclusion revision counter (starts at 1)."""
 

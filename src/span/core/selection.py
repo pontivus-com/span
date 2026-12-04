@@ -25,11 +25,10 @@ def status_distribution(
                         conclusion.ref,
                         qualification.version,
                         state,
-                        conclusion.challenge_ids,
-                        conclusion.challenge_target_versions,
+                        conclusion.challenges,
                     )
                 )
-            elif conclusion.ref in curated and not conclusion.challenge_ids:
+            elif conclusion.ref in curated and not conclusion.challenges:
                 current += 1
             else:
                 pending.append(
@@ -37,8 +36,7 @@ def status_distribution(
                         conclusion.ref,
                         qualification.version,
                         conclusion.ref in curated,
-                        conclusion.challenge_ids,
-                        conclusion.challenge_target_versions,
+                        conclusion.challenges,
                     )
                 )
     return m.SurfaceStatus(
@@ -52,8 +50,8 @@ def status_distribution(
         unexamined=None if coverage is None else coverage[0],
         unexamined_limited=None if coverage is None else coverage[1],
         descendants=descendants,
-        disputed=sum(bool(item.challenge_ids) for item in pending)
-        + sum(bool(item.challenge_ids) for item in stale),
+        disputed=sum(bool(item.challenges) for item in pending)
+        + sum(bool(item.challenges) for item in stale),
     )
 
 

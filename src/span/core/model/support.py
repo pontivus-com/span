@@ -28,7 +28,7 @@ from span.core.model.primitives import (
     AuthorityBinding,
     AuthorityKind,
     AuthorityStatus,
-    ChallengeId,
+    ChallengeTargetRef,
     ConclusionRevisionRef,
     DeclaredPrecedence,
     EvidenceRef,
@@ -38,6 +38,7 @@ from span.core.model.primitives import (
     SupportState,
     UnderstandingId,
     UnderstandingVersionNumber,
+    _require_distinct_challenges,
     _require_non_empty,
 )
 
@@ -115,8 +116,10 @@ class ConclusionSupport:
 
     ref: ConclusionRevisionRef
     evaluation: SupportEvaluation
-    challenge_ids: tuple[ChallengeId, ...] = ()
-    challenge_target_versions: tuple[UnderstandingVersionNumber, ...] = ()
+    challenges: tuple[ChallengeTargetRef, ...] = ()
+
+    def __post_init__(self) -> None:
+        _require_distinct_challenges(self.challenges)
 
 
 @_dataclass(frozen=True)

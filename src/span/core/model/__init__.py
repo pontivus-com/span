@@ -112,6 +112,7 @@ from span.core.model.repository import (  # noqa: F401
 from span.core.model.primitives import (  # noqa: F401
     ChallengeId,
     ChallengeRevision,
+    ChallengeTargetRef,
     ConclusionId,
     ConclusionRevisionNumber,
     ConclusionRevisionRef,
@@ -559,6 +560,7 @@ __all__ = [
     "UnderstandingId",
     "ConclusionId",
     "ChallengeId",
+    "ChallengeTargetRef",
     "InvestigationContextId",
     "VerificationRunId",
     "RequestId",
