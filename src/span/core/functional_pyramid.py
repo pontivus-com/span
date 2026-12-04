@@ -1099,6 +1099,7 @@ def _indexes(
                 )
                 continue
             if placement in seen:
+                by_placement.pop(placement, None)
                 findings.append(
                     _finding(
                         FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_PLACEMENT,
@@ -1106,6 +1107,7 @@ def _indexes(
                         "retain one canonical declaration for the placement identity",
                         repository_id=repository_id,
                         placement=placement,
+                        directory=placement.scope,
                     )
                 )
                 continue
@@ -1860,6 +1862,7 @@ def _relevant_findings(
     extents: tuple[tuple[CoverageRegion, ...], ...],
     uncovered: tuple[CoverageRegion, ...],
     roots: _collections_abc.Mapping[str, str],
+    declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
 ) -> tuple[FunctionalPyramidFinding, ...]:
     required = set(selected)
     for placement in selected:
@@ -1884,8 +1887,20 @@ def _relevant_findings(
                 continue
             if finding.placement in index:
                 continue
-            # Malformed branches have no valid index entry, but their
-            # recoverable inclusion coordinates still affect the selection.
+            # Excluded ambiguous placements retain every decoded coverage claim,
+            # not whichever declaration happened to enter the index first.
+            claims = tuple(
+                _declaration_region(entry, roots)
+                for _, declaration in declarations
+                for entry in declaration.placements
+                if entry.placement == finding.placement
+                and entry.placement.declaring_repository_id in roots
+            )
+            if claims:
+                if _matches_selection(claims, extents, seeds):
+                    relevant.append(finding)
+                continue
+            # Undecodable branches retain only recoverable inclusion coordinates.
         owner = (
             finding.placement.declaring_repository_id
             if finding.placement is not None
@@ -2085,6 +2100,7 @@ def _resolve(
     structural: tuple[FunctionalPyramidFinding, ...],
     authority_bindings: dict[tuple[str, str], AuthorityBinding],
     roots: _collections_abc.Mapping[str, str],
+    declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
 ) -> FunctionalPyramidResolution:
     regions = {
         placement: _declaration_region(entry, roots)
@@ -2115,6 +2131,7 @@ def _resolve(
         extents=extents,
         uncovered=_uncovered_foundation(member_ids, index, regions, roots),
         roots=roots,
+        declarations=declarations,
     )
     routes = tuple(
         FunctionalDocumentRoute(
@@ -2208,6 +2225,7 @@ def resolve_functional_pyramid_route(
         structural=structural,
         authority_bindings=authority_bindings,
         roots=roots,
+        declarations=declarations,
     )
 
 
@@ -2244,4 +2262,5 @@ def resolve_functional_pyramid_directory_route(
         structural=structural,
         authority_bindings=authority_bindings,
         roots=roots,
+        declarations=declarations,
     )

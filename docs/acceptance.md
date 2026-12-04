@@ -31,8 +31,19 @@ set and cross-member governing-witness union control. Focused Actions
 [47108687236](https://github.com/pontivus-com/span/actions/runs/47108687236)
 passed 103 tests and 66 subtests, including the unchanged architecture budgets.
 The former nearest-group and scalar-scope evidence is historical, not amended
-design acceptance. Documentation reconciliation does not alter this tested
-code; the final documentation HEAD remains subject to normal CI.
+design acceptance. Documentation reconciliation at
+`fbd6d8100572ca200ccabb1f27fb735fa4dd636b` passed normal
+[Actions 47109753320](https://github.com/pontivus-com/span/actions/runs/47109753320):
+1,109 tests, 1,094 subtests, 85% coverage and both jobs successful.
+A subsequent FD-65/68/71 source review identified a duplicate-placement
+selection defect: first-entry indexing discarded conflicting coverage
+claims, allowing a route to resolve when only a discarded claim covered
+the selection. The correction removes ambiguous identities from the
+canonical placement index and qualifies the finding against every decoded
+claim, leaving genuinely unrelated extents unaffected. FA-17 now includes
+both declaration orders, each conflicting extent and unrelated/excluded
+negative controls. The amended candidate requires its own executed CI;
+the earlier pass does not establish this correction's acceptance.
 
 The accumulated candidate demonstrates:
 
