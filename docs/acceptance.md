@@ -40,9 +40,31 @@ and [focused acceptance 47322810532](https://github.com/pontivus-com/span/action
 passed at `7fc2ba2`. The ordinary-input custody change at `cf3e14f`
 passed 1,113 tests and 1,161 subtests but failed the unchanged test-line
 budget in [CI 47325732112](https://github.com/pontivus-com/span/actions/runs/47325732112).
-The next increment consolidates test setup and adds store-creation interruption
-coverage without increasing that budget. Exact verification, field-scale
-measurements, lifecycle usability and amended acceptance remain open.
+Revision `a6d8da9` consolidated test setup, exercised partial SQLite creation
+and post-publication interruption/retry, and retained only build identity and
+acceptance in the finalized verification snapshot. Full
+[CI 47326643460](https://github.com/pontivus-com/span/actions/runs/47326643460)
+passed 1,114 tests and 1,161 subtests, including the unchanged budgets.
+At `8683044`, full [CI 47327230586](https://github.com/pontivus-com/span/actions/runs/47327230586)
+and [field-scale measurement 47327225457](https://github.com/pontivus-com/span/actions/runs/47327225457)
+passed. Equivalent installed journeys at `b226818` and `8683044` retained
+1,105 authority bindings each. Private receipt size changed from 2,045,950 to
+2,041,407 bytes (52,318 to 52,159 lines); verify-only remained 912 bytes/16
+lines, MCP status payload 314 bytes, and full JSON-RPC response 753 bytes.
+Both journeys exercised late invalid-input rejection. This comparison does not
+measure native-host model-visible cost or establish that the remaining private
+binding/ownership custody is redundant. Native parity and amended acceptance
+remain open. Revision `0eee196` further names exact public rejection
+coordinates for context, surface, observation, conclusion and challenge
+validation. The stdio evidence-context regression exercises a refused
+out-of-scope locator and corrected retry. Full
+[CI 47327970784](https://github.com/pontivus-com/span/actions/runs/47327970784)
+passed 1,114 tests, 1,161 subtests and 85% coverage; focused
+[retrieval 47327970842](https://github.com/pontivus-com/span/actions/runs/47327970842)
+passed 95 tests/13 subtests, and
+[acceptance 47327970800](https://github.com/pontivus-com/span/actions/runs/47327970800)
+passed 228 tests/64 subtests. Complete failure-family and native-host parity
+acceptance remain open.
 
 **Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
@@ -728,7 +750,7 @@ explicit unresolved custody. These are design decisions, not executed proof.
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
 - PUB-02–10/PY-01–05: last fully green repository engineering CI passed at
-  `7fc2ba2`. Verify subsequent increments and complete remaining task-specific
+  `0eee196`. Verify subsequent increments and complete remaining task-specific
   acceptance discriminators,
   actual consumer measurements and independent conformance under the plan;
 
