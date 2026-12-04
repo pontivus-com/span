@@ -9,6 +9,7 @@ from pathlib import Path
 from span.shell.install.hosts import (
     prepare_hook_removal,
     prepare_native_removal,
+    prepare_opencode_plugin,
     receipt_opencode_mcp_config,
     receipt_opencode_owned_command,
     receipt_opencode_plugin_config,
@@ -93,6 +94,18 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
         else {}
     )
     skill_plan = prepare_skill_removal(Path(data_dir), receipt)
+    plugin_plan = (
+        prepare_opencode_plugin(
+            None,
+            Path(data_dir).parent / "opencode-plugin",
+            Path(plugin_config),
+            "",
+            Path(data_dir),
+            receipt,
+        )
+        if plugin_config is not None and not dry_run
+        else None
+    )
     report = {
         "opencode": (
             remove_opencode_registration(
@@ -107,6 +120,9 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
                 Path(data_dir).parent / "opencode-plugin",
                 dry_run=dry_run,
                 span_root=Path(data_dir).parent,
+                data_dir=data_dir,
+                prior=receipt,
+                plan=plugin_plan,
             )
             if plugin_config is not None
             else {"status": "absent", "reason": "no opencode config known"}

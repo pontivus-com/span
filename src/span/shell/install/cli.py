@@ -31,7 +31,6 @@ from span.shell.install.constants import HOST_RESPONSE_BUDGETS, INSTALL_VERSION
 from span.shell.install.host_inspect import detect_hosts
 from span.shell.install.hosts import (
     OPENCODE_PLUGIN_SCOPES,
-    _hook_bin,
     _same_path,
     _sha256_file,
     _span_plugin_file,
@@ -40,11 +39,13 @@ from span.shell.install.hosts import (
     merge_opencode_config,
     opencode_global_config_path,
     prepare_opencode_registration,
+    prepare_opencode_plugin,
     prepare_hook_wiring,
     prepare_native_registration,
     receipt_hook_effect,
     receipt_native_effect,
     receipt_opencode_owned_command,
+    receipt_opencode_plugin_config,
     register_claude,
     register_codex,
     remove_opencode_plugin,
@@ -767,6 +768,49 @@ def _prepare_native_registrations(
     return plans
 
 
+def _prepare_opencode_plugin_effect(
+    env: _Environment, scope: str, prior: dict[str, object]
+) -> dict[str, object] | None:
+    if env.dry:
+        return None
+    pending = prior.get(governed.PENDING)
+    saved = pending.get("opencode_plugin") if isinstance(pending, dict) else None
+    if governed.PENDING in prior and (
+        not isinstance(pending, dict) or "opencode_plugin" not in pending
+    ):
+        raise SystemExit("plugin recovery conflict: missing effect decision")
+    if not env.args.with_hooks:
+        if saved is not None:
+            raise SystemExit("plugin recovery conflict: requested effects changed")
+        return None
+    if governed.PENDING in prior and not isinstance(saved, dict):
+        raise SystemExit("plugin recovery conflict: requested effects changed")
+    if scope == "global":
+        targets = tuple(
+            dict.fromkeys(
+                (*env.targets, *(Path(repo) for repo in prior.get("repos", [])))
+            )
+        )
+        found, unreadable = inspect_target_opencode_plugins(targets)
+        if unreadable or any(found.values()):
+            raise SystemExit(
+                "OpenCode plugin ownership conflict: reconcile selected or retained "
+                "target-local copies before global wiring"
+            )
+    config = Path(
+        receipt_opencode_plugin_config(prior) or opencode_global_config_path()
+    )
+    return prepare_opencode_plugin(
+        opencode_plugin_path(env.span_repo) if scope == "global" else None,
+        env.data_dir.parent / "opencode-plugin",
+        config,
+        str(exposed_console_script(env.bin_dir, "span-hooks")),
+        env.data_dir,
+        prior,
+        saved=saved,
+    )
+
+
 def _prepare_host_skills(
     env: _Environment, prior: dict[str, object]
 ) -> dict[str, dict[str, object]]:
@@ -799,6 +843,7 @@ def _register_hosts(
     hook_plans: dict[str, dict[str, object]],
     native_plans: dict[str, dict[str, object]],
     skill_plan: dict[str, dict[str, object]],
+    plugin_plan: dict[str, object] | None,
 ) -> dict[str, object]:
     """Register hosts and deploy skills; each host's refusal stays typed."""
     args = env.args
@@ -889,7 +934,9 @@ def _register_hosts(
             "status": "skipped",
             "reason": _claude_reason,
         }
-    host_registration["hooks"] = _wire_hooks(env, scope, prior, hook_plans)
+    host_registration["hooks"] = _wire_hooks(
+        env, scope, prior, hook_plans, plugin_plan
+    )
     skills = receipt_skills(prior)
     if not args.no_skills:
         deployed = deploy_skills(
@@ -913,6 +960,7 @@ def _wire_hooks(
     scope: str | None,
     prior: dict[str, object],
     plans: dict[str, dict[str, object]],
+    plugin_plan: dict[str, object] | None,
 ) -> dict[str, object]:
     args = env.args
 
@@ -929,6 +977,7 @@ def _wire_hooks(
             "codex": excluded("codex", "hooks disabled (--no-hooks)"),
             "claude": excluded("claude", "hooks disabled (--no-hooks)"),
             "opencode_plugin": {
+                **receipt_hook_effect(prior, "opencode_plugin"),
                 "scope": scope,
                 "status": "skipped",
                 "reason": "hooks disabled (--no-hooks)",
@@ -978,12 +1027,14 @@ def _wire_hooks(
     plugin, target_plugins = _apply_opencode_scope(
         env,
         scope,
-        opencode_global_config_path(),
+        Path(receipt_opencode_plugin_config(prior) or opencode_global_config_path()),
         env.data_dir.parent / "opencode-plugin",
         env.data_dir.parent,
         selected,
         receipt_only,
-        _hook_bin(env.venv_dir, env.bin_dir),
+        hook_bin,
+        prior=prior,
+        plan=plugin_plan,
     )
     return {
         "codex": codex_hooks,
@@ -1002,6 +1053,9 @@ def _apply_opencode_scope(
     selected: tuple[Path, ...],
     receipt_only: tuple[Path, ...],
     hook_bin: str,
+    *,
+    prior: dict[str, object] | None = None,
+    plan: dict[str, object] | None = None,
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Apply exactly the selected scope; never act outside it."""
     if scope == "global":
@@ -1013,9 +1067,19 @@ def _apply_opencode_scope(
             selected,
             receipt_only,
             hook_bin,
+            prior=prior,
+            plan=plan,
         )
     return _apply_user_managed_scope(
-        env, scope, global_config, canonical_dir, span_root, selected, receipt_only
+        env,
+        scope,
+        global_config,
+        canonical_dir,
+        span_root,
+        selected,
+        receipt_only,
+        prior=prior,
+        plan=plan,
     )
 
 
@@ -1027,20 +1091,14 @@ def _apply_global_scope(
     selected: tuple[Path, ...],
     receipt_only: tuple[Path, ...],
     hook_bin: str,
+    *,
+    prior: dict[str, object] | None = None,
+    plan: dict[str, object] | None = None,
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Deploy the canonical global plugin and report target conflicts."""
-    plugin = deploy_opencode_plugin(
-        opencode_plugin_path(env.span_repo),
-        canonical_dir,
-        global_config,
-        hook_bin,
-        env.data_dir,
-        dry_run=env.dry,
-        span_root=span_root,
-    )
     selected_targets, selected_unreadable = inspect_target_opencode_plugins(selected)
     receipt_targets, receipt_unreadable = inspect_target_opencode_plugins(receipt_only)
-    conflicts = list(plugin.get("conflicts", []))
+    conflicts = []
     for target, entries in selected_targets.items():
         conflicts.extend(
             {
@@ -1071,6 +1129,22 @@ def _apply_global_scope(
         status = "conflict"
     else:
         status = "wired"
+    plugin = (
+        {"status": status}
+        if status != "wired"
+        else deploy_opencode_plugin(
+            opencode_plugin_path(env.span_repo),
+            canonical_dir,
+            global_config,
+            hook_bin,
+            env.data_dir,
+            dry_run=env.dry,
+            span_root=span_root,
+            prior=prior,
+            plan=plan,
+            recovering=governed.PENDING in (prior or {}),
+        )
+    )
     plugin.update(
         {
             "scope": "global",
@@ -1102,10 +1176,20 @@ def _apply_user_managed_scope(
     span_root: Path,
     selected: tuple[Path, ...],
     receipt_only: tuple[Path, ...],
+    *,
+    prior: dict[str, object] | None = None,
+    plan: dict[str, object] | None = None,
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Remove Span's global registration; report user-managed copies only."""
     plugin = remove_opencode_plugin(
-        global_config, canonical_dir, dry_run=env.dry, span_root=span_root
+        global_config,
+        canonical_dir,
+        dry_run=env.dry,
+        span_root=span_root,
+        data_dir=env.data_dir,
+        prior=prior,
+        plan=plan,
+        recovering=governed.PENDING in (prior or {}),
     )
     selected_targets, selected_unreadable = inspect_target_opencode_plugins(selected)
     receipt_targets, receipt_unreadable = inspect_target_opencode_plugins(receipt_only)
@@ -1266,6 +1350,7 @@ def _execute(env: _Environment) -> None:
     opencode_plan = _prepare_opencode_install_registration(env, selection, prior)
     hook_plans = _prepare_host_hooks(env, prior)
     native_plans = _prepare_native_registrations(env, prior)
+    plugin_plan = _prepare_opencode_plugin_effect(env, scope, prior)
     pending = None
     artifacts: dict[tuple[str, str], bytes] = {}
     if mappings:
@@ -1280,6 +1365,7 @@ def _execute(env: _Environment) -> None:
             pending["opencode_registration"] = opencode_plan
             pending["host_hooks"] = hook_plans
             pending["native_registrations"] = native_plans
+            pending["opencode_plugin"] = plugin_plan
         except (OSError, ValueError, KeyError) as exc:
             raise administrative_failure(
                 exc,
@@ -1303,6 +1389,7 @@ def _execute(env: _Environment) -> None:
         hook_plans,
         native_plans,
         state.skill_plan,
+        plugin_plan,
     )
     prior_hosts = prior.get("host_registration", {})
     prior_agents = (

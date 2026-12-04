@@ -87,19 +87,8 @@ def _sha256_file(path) -> str:
 
 
 def _is_span_managed_entry(item, canonical_dir, span_root) -> bool:
-    """True when a global plugin entry is Span's own installed registration.
-
-    An entry is provably Span's when it is the canonical directory, declares
-    Span's plugin id, or is a stale registration under Span's data root whose
-    directory is already gone. A foreign entry is never claimed.
-    """
-    if _same_path(item, canonical_dir):
-        return True
-    if not _is_under(item, span_root):
-        return False
-    if Path(item).name == Path(canonical_dir).name:
-        return True
-    return _span_plugin_file(item) is not None
+    """Recognize the canonical location for observation, not mutation authority."""
+    return _same_path(item, canonical_dir)
 
 
 def receipt_opencode_scope(receipt) -> str | None:
@@ -336,6 +325,279 @@ def validate_opencode_registration_removal(
     return {"status": "ready", "config": str(path)}
 
 
+def _plugin_config(path: Path) -> tuple[dict[str, object], list[object]]:
+    if path.resolve() != path or (path.exists() and not path.is_file()):
+        raise SystemExit(f"OpenCode plugin configuration ownership conflict: {path}")
+    try:
+        config = json.loads(path.read_text()) if path.exists() else {}
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"cannot read OpenCode plugin configuration: {path}") from exc
+    if not isinstance(config, dict) or not isinstance(config.get("plugins", []), list):
+        raise SystemExit(f"invalid OpenCode plugin configuration: {path}")
+    return config, config.get("plugins", [])
+
+
+def _plugin_digest(index: bytes, wrapper: bytes, executable: bool) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            [
+                hashlib.sha256(index).hexdigest(),
+                hashlib.sha256(wrapper).hexdigest(),
+                executable,
+            ]
+        ).encode()
+    ).hexdigest()
+
+
+def _observed_plugin_digest(directory: Path) -> str | None:
+    if directory.resolve() != directory:
+        raise SystemExit(f"OpenCode plugin ownership conflict: {directory}")
+    if not directory.exists():
+        return None
+    if not directory.is_dir() or {p.name for p in directory.iterdir()} != {
+        "index.js",
+        "span-hooks",
+    }:
+        return "unrecognized"
+    index, wrapper = directory / "index.js", directory / "span-hooks"
+    if any(path.is_symlink() or not path.is_file() for path in (index, wrapper)):
+        return "unrecognized"
+    return _plugin_digest(
+        index.read_bytes(), wrapper.read_bytes(), bool(wrapper.stat().st_mode & 0o111)
+    )
+
+
+def _plugin_payload(source: Path, hook_bin: str, data_dir: Path) -> tuple[bytes, bytes]:
+    return (
+        source.read_bytes(),
+        (
+            "#!/bin/sh\nexec "
+            + shlex.join([hook_bin, "--data-dir", str(data_dir)])
+            + ' "$@"\n'
+        ).encode(),
+    )
+
+
+def _plugin_entries(plugins: list[object], directory: Path) -> tuple[int, list[str]]:
+    count = sum(
+        isinstance(item, str) and _same_path(item, directory) for item in plugins
+    )
+    foreign = [
+        item
+        for item in plugins
+        if isinstance(item, str)
+        and not _same_path(item, directory)
+        and _span_plugin_file(item) is not None
+    ]
+    return count, foreign
+
+
+def prepare_opencode_plugin(
+    plugin_source: Path | None,
+    plugin_dir: Path,
+    config_path: Path,
+    hook_bin: str,
+    data_dir: Path,
+    prior: dict[str, object],
+    *,
+    saved: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Authorize exact directory and registration effects against retained provenance."""
+    directory = plugin_dir.absolute()
+    path = Path(_absolute_path(config_path))
+    data_dir = data_dir.resolve()
+    _, plugins = _plugin_config(path)
+    count, foreign = _plugin_entries(plugins, directory)
+    observed = _observed_plugin_digest(directory)
+    retained = receipt_hook_effect(prior, "opencode_plugin")
+    owned_digest = retained.get("owned_digest")
+    owned = (
+        isinstance(owned_digest, str)
+        and len(owned_digest) == 64
+        and retained.get("data_dir") == str(data_dir)
+        and retained.get("plugin") == str(directory)
+        and retained.get("config") == str(path)
+    )
+    target = None
+    if plugin_source is not None:
+        if foreign:
+            raise SystemExit(f"OpenCode plugin ownership conflict: {', '.join(foreign)}")
+        index, wrapper = _plugin_payload(plugin_source, hook_bin, data_dir)
+        target = _plugin_digest(index, wrapper, True)
+    expected_count = int(target is not None)
+    if count > 1 or (
+        owned
+        and observed not in (None, owned_digest)
+        and not (saved is not None and observed == target)
+    ):
+        raise SystemExit(f"OpenCode plugin ownership conflict: {directory}")
+    if saved is not None:
+        if (
+            set(saved) != {
+                "config",
+                "plugin",
+                "data_dir",
+                "before",
+                "before_count",
+                "digest",
+                "owned",
+            }
+            or saved["config"] != str(path)
+            or saved["plugin"] != str(directory)
+            or saved["data_dir"] != str(data_dir)
+            or saved["digest"] != target
+            or type(saved["owned"]) is not bool
+            or (saved["owned"] and saved["before"] not in (None, owned_digest))
+            or (
+                saved["owned"]
+                and (
+                    observed not in (saved["before"], target, None)
+                    or count not in (saved["before_count"], expected_count)
+                )
+            )
+            or (
+                not saved["owned"]
+                and (observed != saved["before"] or count != saved["before_count"])
+            )
+        ):
+            raise SystemExit(f"OpenCode plugin recovery conflict: {directory}")
+        return saved
+    if not owned and (observed is not None or count):
+        if target is None:
+            return {
+                "config": str(path),
+                "plugin": str(directory),
+                "data_dir": str(data_dir),
+                "before": observed,
+                "before_count": count,
+                "digest": None,
+                "owned": False,
+            }
+        if observed != target or count != expected_count:
+            raise SystemExit(f"OpenCode plugin ownership conflict: {directory}")
+    return {
+        "config": str(path),
+        "plugin": str(directory),
+        "data_dir": str(data_dir),
+        "before": observed,
+        "before_count": count,
+        "digest": target,
+        "owned": owned or (observed is None and count == 0 and target is not None),
+    }
+
+
+def _publish_plugin_config(path: Path, config: dict[str, object]) -> None:
+    from span.shell.install.receipt import publish_install_bytes
+
+    publish_install_bytes(
+        path, (json.dumps(config, indent=2) + "\n").encode(), replace=path.exists()
+    )
+
+
+def _apply_plugin_plan(
+    plan: dict[str, object],
+    payload: tuple[bytes, bytes] | None,
+    *,
+    recovering: bool,
+) -> dict[str, object]:
+    from span.shell.install.receipt import fsync_directory, publish_install_bytes
+
+    directory = Path(str(plan["plugin"]))
+    path = Path(str(plan["config"]))
+    config, plugins = _plugin_config(path)
+    count, foreign = _plugin_entries(plugins, directory)
+    actual = _observed_plugin_digest(directory)
+    target = plan["digest"]
+    expected_count = int(target is not None)
+    if (
+        (actual != plan["before"] or count != plan["before_count"])
+        and not (
+            recovering
+            and plan["owned"]
+            and actual in (plan["before"], target, None)
+            and count in (plan["before_count"], expected_count)
+        )
+    ):
+        raise SystemExit(f"OpenCode plugin changed after preflight: {directory}")
+    if target is not None and foreign:
+        raise SystemExit(f"OpenCode plugin ownership conflict: {', '.join(foreign)}")
+    removed: list[str] = []
+    if plan["owned"] and target is None:
+        if count:
+            removed = [
+                item
+                for item in plugins
+                if isinstance(item, str) and _same_path(item, directory)
+            ]
+            config["plugins"] = [item for item in plugins if item not in removed]
+            _publish_plugin_config(path, config)
+        if actual is not None:
+            shutil.rmtree(directory)
+            fsync_directory(directory.parent)
+    elif plan["owned"] and target is not None:
+        if actual != target:
+            if payload is None or _plugin_digest(*payload, True) != target:
+                raise SystemExit("OpenCode plugin source changed after preflight")
+            # A pending governed intent can recognize an absent directory after interruption.
+            import tempfile
+
+            directory.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=directory.parent) as temp:
+                staged = Path(temp) / directory.name
+                staged.mkdir()
+                publish_install_bytes(staged / "index.js", payload[0], replace=False)
+                wrapper = staged / "span-hooks"
+                publish_install_bytes(wrapper, payload[1], replace=False)
+                wrapper.chmod(0o755)
+                fsync_directory(staged)
+                if (
+                    _observed_plugin_digest(staged) != target
+                    or _observed_plugin_digest(directory) != actual
+                ):
+                    raise SystemExit(
+                        f"OpenCode plugin changed during staging: {directory}"
+                    )
+                if actual is not None:
+                    shutil.rmtree(directory)
+                staged.rename(directory)
+                fsync_directory(directory.parent)
+        if not count:
+            config, plugins = _plugin_config(path)
+            current_count, current_foreign = _plugin_entries(plugins, directory)
+            if current_count or current_foreign:
+                raise SystemExit(f"OpenCode plugin changed after preflight: {path}")
+            config["plugins"] = [*plugins, str(directory)]
+            _publish_plugin_config(path, config)
+    elif target is None and (actual is not None or count):
+        foreign = [str(directory), *foreign]
+    if target is not None:
+        if (
+            _observed_plugin_digest(directory) != target
+            or _plugin_entries(_plugin_config(path)[1], directory)[0] != 1
+        ):
+            raise SystemExit(f"OpenCode plugin verification failed: {directory}")
+    result: dict[str, object] = {
+        "status": (
+            "wired"
+            if target is not None
+            else (
+                "removed"
+                if removed or (plan["owned"] and actual is not None)
+                else ("preserved" if actual is not None or count else "absent")
+            )
+        ),
+        "plugin": str(directory),
+        "config": str(path),
+        "data_dir": plan["data_dir"],
+        "removed_config_entries": removed,
+        "user_managed": foreign,
+        "conflicts": foreign,
+    }
+    if target is not None and plan["owned"]:
+        result["owned_digest"] = target
+    return result
+
+
 def deploy_opencode_plugin(
     plugin_source,
     plugin_dir,
@@ -344,92 +606,21 @@ def deploy_opencode_plugin(
     data_dir,
     dry_run=False,
     span_root=None,
+    *,
+    prior=None,
+    plan=None,
+    recovering=False,
 ):
-    """Deploy the FD-58 notice plugin outside any target and register it.
-
-    The plugin lives under Span's own data root; the host configuration gains
-    one ``plugins`` entry. No target repository is written. The wrapper beside
-    the plugin pins the hook binary and data directory, so the plugin does not
-    depend on PATH.
-
-    Only Span-managed registrations under ``span_root`` are removed. A
-    Span-owned copy in a user-managed global directory is reported as a
-    conflict and left untouched, because the operator owns that location.
-    """
-    print(f"+ deploy opencode plugin: {plugin_dir}")
-    root = Path(data_dir).parent if span_root is None else Path(span_root)
+    """Deploy only authorized global plugin effects and preserve foreign entries."""
     if dry_run:
         return {"status": "skipped", "reason": "dry-run"}
-    source = Path(plugin_source)
-    if not source.is_file():
-        raise SystemExit(f"opencode plugin source missing: {source}")
-    target_dir = Path(plugin_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, target_dir / "index.js")
-    wrapper = target_dir / "span-hooks"
-    wrapper.write_text(
-        f'#!/bin/sh\nexec "{hook_bin}" --data-dir "{data_dir}" "$@"\n',
-        encoding="utf-8",
+    source, directory, data = Path(plugin_source), Path(plugin_dir), Path(data_dir)
+    plan = plan or prepare_opencode_plugin(
+        source, directory, Path(config_path), hook_bin, data, prior or {}
     )
-    wrapper.chmod(0o755)
-    path = Path(_absolute_path(config_path))
-    config: dict[str, object] = {}
-    if path.is_file():
-        try:
-            config = json.loads(path.read_text())
-        except (OSError, ValueError) as exc:
-            raise SystemExit(f"cannot read opencode config {config_path}: {exc}")
-    plugins = config.get("plugins")
-    if not isinstance(plugins, list):
-        plugins = []
-    entry = str(target_dir)
-    cleaned = []
-    removed_entries = []
-    user_managed = []
-    canonical_seen = False
-    for item in plugins:
-        if not isinstance(item, str):
-            cleaned.append(item)
-            continue
-        if _same_path(item, entry):
-            if canonical_seen:
-                removed_entries.append(item)
-                continue
-            canonical_seen = True
-            cleaned.append(entry)
-            continue
-        # A Span-owned registration under Span's data root is stale; a copy
-        # under a user-managed directory is reported, never modified.
-        if _is_span_managed_entry(item, entry, root):
-            removed_entries.append(item)
-            continue
-        if _span_plugin_file(item) is not None:
-            user_managed.append(item)
-        cleaned.append(item)
-    if not canonical_seen:
-        cleaned.append(entry)
-    config["plugins"] = cleaned
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(config, indent=2) + "\n")
-    print(f"opencode plugin registered: {path}")
-    if removed_entries:
-        print(
-            "opencode stale Span plugin registrations removed: "
-            + ", ".join(removed_entries)
-        )
-    if user_managed:
-        print(
-            "opencode user-managed Span plugin copies left untouched: "
-            + ", ".join(user_managed)
-        )
-    return {
-        "status": "conflict" if user_managed else "wired",
-        "plugin": str(target_dir),
-        "config": str(path),
-        "removed_config_entries": removed_entries,
-        "user_managed": user_managed,
-        "conflicts": user_managed,
-    }
+    return _apply_plugin_plan(
+        plan, _plugin_payload(source, hook_bin, data.resolve()), recovering=recovering
+    )
 
 
 def inspect_target_opencode_plugins(
@@ -460,54 +651,26 @@ def inspect_target_opencode_plugins(
     return found, unreadable
 
 
-def remove_opencode_plugin(config_path, plugin_dir, dry_run=False, span_root=None):
-    """Remove Span's own plugin directory and managed ``plugins`` entries.
-
-    Foreign plugins, user-managed Span copies, and every other configuration
-    key are preserved. A missing entry or directory is already uninstalled.
-    """
-    print(f"+ remove opencode plugin: {plugin_dir}")
+def remove_opencode_plugin(
+    config_path,
+    plugin_dir,
+    dry_run=False,
+    span_root=None,
+    *,
+    data_dir=None,
+    prior=None,
+    plan=None,
+    recovering=False,
+):
+    """Remove only receipt-proven effects; never claim by name or location."""
     if dry_run:
         return {"status": "skipped", "reason": "dry-run"}
-    path = Path(_absolute_path(config_path))
-    entry = str(Path(plugin_dir))
-    root = Path(plugin_dir).parent if span_root is None else Path(span_root)
-    removed_entries = []
-    user_managed = []
-    if path.is_file():
-        try:
-            config = json.loads(path.read_text())
-        except (OSError, ValueError) as exc:
-            raise SystemExit(f"cannot read opencode config {config_path}: {exc}")
-        plugins = config.get("plugins")
-        if isinstance(plugins, list):
-            cleaned = []
-            for item in plugins:
-                if not isinstance(item, str):
-                    cleaned.append(item)
-                    continue
-                if _is_span_managed_entry(item, entry, root):
-                    removed_entries.append(item)
-                    continue
-                if _span_plugin_file(item) is not None:
-                    user_managed.append(item)
-                cleaned.append(item)
-            if removed_entries:
-                config["plugins"] = cleaned
-                path.write_text(json.dumps(config, indent=2) + "\n")
-    directory = Path(plugin_dir)
-    removed_dir = False
-    if directory.is_dir():
-        shutil.rmtree(directory)
-        removed_dir = True
-    return {
-        "status": "removed" if (removed_entries or removed_dir) else "absent",
-        "config": str(path),
-        "plugin": str(directory),
-        "removed_config_entries": removed_entries,
-        "user_managed": user_managed,
-        "conflicts": user_managed,
-    }
+    if data_dir is None:
+        data_dir = Path(plugin_dir).parent / "data"
+    plan = plan or prepare_opencode_plugin(
+        None, Path(plugin_dir), Path(config_path), "", Path(data_dir), prior or {}
+    )
+    return _apply_plugin_plan(plan, None, recovering=recovering)
 
 
 def remove_opencode_registration(

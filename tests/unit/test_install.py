@@ -328,6 +328,8 @@ class OpencodePluginTest(unittest.TestCase):
             merged = json.loads(config.read_text())
             self.assertEqual(merged["theme"], "dark")
             self.assertEqual(merged["plugins"], ["/other/plugin", str(plugin_dir)])
+            before = config.read_bytes()
+            prior = {"host_registration": {"hooks": {"opencode_plugin": result}}}
             install.deploy_opencode_plugin(
                 str(source),
                 str(plugin_dir),
@@ -335,7 +337,9 @@ class OpencodePluginTest(unittest.TestCase):
                 "/bin/span-hooks",
                 "/data",
                 dry_run=False,
+                prior=prior,
             )
+            self.assertEqual(config.read_bytes(), before)
             self.assertEqual(
                 json.loads(config.read_text())["plugins"],
                 ["/other/plugin", str(plugin_dir)],
@@ -345,15 +349,30 @@ class OpencodePluginTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             plugin_dir = root / "opencode-plugin"
-            plugin_dir.mkdir()
-            (plugin_dir / "index.js").write_text("// plugin\n")
+            source = root / "source.js"
+            source.write_text("// plugin\n")
             config = root / "opencode.json"
-            config.write_text(
-                json.dumps({"plugins": ["/other/plugin", str(plugin_dir)]})
+            config.write_text(json.dumps({"plugins": ["/other/plugin"]}))
+            effect = install.deploy_opencode_plugin(
+                source, plugin_dir, config, "/bin/span-hooks", root / "data"
             )
-            result = install.remove_opencode_plugin(
-                str(config), str(plugin_dir), dry_run=False
+            prior = {"host_registration": {"hooks": {"opencode_plugin": effect}}}
+            before = config.read_bytes()
+            self.assertEqual(
+                install.remove_opencode_plugin(config, plugin_dir)["status"],
+                "preserved",
             )
+            self.assertEqual(config.read_bytes(), before)
+            self.assertTrue(plugin_dir.exists())
+            wrapper = plugin_dir / "span-hooks"
+            original = wrapper.read_bytes()
+            wrapper.write_bytes(b"foreign modification")
+            with self.assertRaisesRegex(SystemExit, "ownership conflict"):
+                install.remove_opencode_plugin(config, plugin_dir, prior=prior)
+            self.assertEqual(config.read_bytes(), before)
+            self.assertEqual(wrapper.read_bytes(), b"foreign modification")
+            wrapper.write_bytes(original)
+            result = install.remove_opencode_plugin(config, plugin_dir, prior=prior)
             self.assertEqual(result["status"], "removed")
             self.assertFalse(plugin_dir.exists())
             self.assertEqual(
@@ -369,7 +388,7 @@ class OpencodePluginTest(unittest.TestCase):
             )
             self.assertEqual(config.read_bytes(), untouched)
 
-    def test_deploy_removes_duplicate_span_plugin_registrations(self):
+    def test_deploy_refuses_unowned_duplicate_span_plugin_registrations(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             source = root / "span-hooks.js"
@@ -393,19 +412,15 @@ class OpencodePluginTest(unittest.TestCase):
                     }
                 )
             )
-            result = install.deploy_opencode_plugin(
-                str(source),
-                str(plugin_dir),
-                str(config),
-                "/bin/span-hooks",
-                "/data",
-                dry_run=False,
-            )
-            self.assertEqual(result["removed_config_entries"], [str(stale_dir)])
-            self.assertEqual(
-                json.loads(config.read_text())["plugins"],
-                [str(foreign_dir), str(plugin_dir)],
-            )
+            before = config.read_bytes()
+            with self.assertRaisesRegex(SystemExit, "ownership conflict"):
+                install.deploy_opencode_plugin(
+                    source, plugin_dir, config, "/bin/span-hooks", root / "data"
+                )
+            self.assertEqual(config.read_bytes(), before)
+            self.assertFalse(plugin_dir.exists())
+            self.assertTrue(stale_dir.is_dir())
+            self.assertTrue(foreign_dir.is_dir())
 
 
 class OpencodeScopeTest(unittest.TestCase):
@@ -438,8 +453,9 @@ class OpencodeScopeTest(unittest.TestCase):
         hooks = cli._prepare_host_hooks(env, prior)
         native = cli._prepare_native_registrations(env, prior)
         skills = cli._prepare_host_skills(env, prior)
+        plugin = cli._prepare_opencode_plugin_effect(env, scope, prior)
         return cli._register_hosts(
-            env, scope, selection, prior, plan, hooks, native, skills
+            env, scope, selection, prior, plan, hooks, native, skills, plugin
         )
 
     def test_upgrade_rewrites_stale_global_command_with_repository_bindings(self):
@@ -495,9 +511,6 @@ class OpencodeScopeTest(unittest.TestCase):
                         cli_module,
                         "_prepare_native_registrations",
                         return_value={"codex": {}, "claude": {}},
-                    ),
-                    mock.patch.object(
-                        cli_module, "_hook_bin", return_value="/bin/hooks"
                     ),
                 ):
                     self.assertEqual(shutil.which("span-mcp"), str(foreign))
@@ -576,9 +589,6 @@ class OpencodeScopeTest(unittest.TestCase):
                 with (
                     mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config_home)}),
                     mock.patch.object(cli_module, "wire_codex_hooks") as codex,
-                    mock.patch.object(
-                        cli_module, "_hook_bin", return_value="/bin/hooks"
-                    ),
                 ):
                     registration = self._register_hosts(
                         env,
@@ -905,35 +915,34 @@ class OpencodeScopeTest(unittest.TestCase):
             user.write_text('export default { id: "span-hooks" }\n')
             config = root / "opencode.json"
             config.write_text(json.dumps({"plugins": [str(user), str(canonical)]}))
-            result = install.deploy_opencode_plugin(
-                str(source),
-                str(canonical),
-                str(config),
-                "/bin/span-hooks",
-                str(span_root / "data"),
-                span_root=span_root,
-            )
-            self.assertEqual(result["status"], "conflict")
-            self.assertIn(str(user), result["user_managed"])
-            plugins = json.loads(config.read_text())["plugins"]
-            self.assertIn(str(user), plugins)
+            before = config.read_bytes()
+            with self.assertRaisesRegex(SystemExit, "ownership conflict"):
+                install.deploy_opencode_plugin(
+                    source, canonical, config, "/bin/span-hooks", span_root / "data"
+                )
+            self.assertEqual(config.read_bytes(), before)
+            self.assertFalse(canonical.exists())
             self.assertTrue(user.is_file())
+
 
     def test_remove_opencode_plugin_keeps_user_managed_entries(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             span_root = root / "span"
             canonical = span_root / "opencode-plugin"
-            canonical.mkdir(parents=True)
-            (canonical / "index.js").write_text("// plugin\n")
+            span_root.mkdir()
+            source = root / "source.js"
+            source.write_text("// plugin\n")
             user = root / "user-plugin"
             user.mkdir()
             (user / "index.js").write_text('export default { id: "span-hooks" }\n')
             config = root / "opencode.json"
-            config.write_text(json.dumps({"plugins": [str(canonical), str(user)]}))
-            result = install.remove_opencode_plugin(
-                str(config), str(canonical), span_root=span_root
+            effect = install.deploy_opencode_plugin(
+                source, canonical, config, "/bin/span-hooks", span_root / "data"
             )
+            config.write_text(json.dumps({"plugins": [str(canonical), str(user)]}))
+            prior = {"host_registration": {"hooks": {"opencode_plugin": effect}}}
+            result = install.remove_opencode_plugin(config, canonical, prior=prior)
             self.assertEqual(result["removed_config_entries"], [str(canonical)])
             self.assertEqual(result["user_managed"], [str(user)])
             self.assertFalse(canonical.exists())
@@ -2821,16 +2830,17 @@ class UninstallLifecycleTest(unittest.TestCase):
             )
             plugin_config = root / "plugin-opencode.json"
             plugin_dir = root / "opencode-plugin"
-            plugin_dir.mkdir()
-            (plugin_dir / "index.js").write_text(
-                'export default { id: "span-hooks" }\n'
-            )
+            source = root / "source.js"
+            source.write_text('export default { id: "span-hooks" }\n')
             plugin_config.write_text(
                 json.dumps(
                     {
-                        "plugins": ["/foreign/plugin", str(plugin_dir)],
+                        "plugins": ["/foreign/plugin"],
                     }
                 )
+            )
+            effect = install.deploy_opencode_plugin(
+                source, plugin_dir, plugin_config, "/bin/span-hooks", data_dir
             )
             (data_dir / "install.json").write_text(
                 json.dumps(
@@ -2843,7 +2853,7 @@ class UninstallLifecycleTest(unittest.TestCase):
                                 "owned_command": command,
                             },
                             "hooks": {
-                                "opencode_plugin": {"config": str(plugin_config)}
+                                "opencode_plugin": effect
                             },
                         },
                     }
