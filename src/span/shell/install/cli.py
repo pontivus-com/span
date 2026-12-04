@@ -40,6 +40,8 @@ from span.shell.install.hosts import (
     merge_opencode_config,
     opencode_global_config_path,
     prepare_opencode_registration,
+    prepare_hook_wiring,
+    receipt_hook_effect,
     receipt_opencode_owned_command,
     register_claude,
     register_codex,
@@ -682,12 +684,57 @@ def _prepare_opencode_install_registration(
     )
 
 
+def _resolve_host_flags(args: argparse.Namespace) -> None:
+    detected = detect_hosts()
+    args.with_codex = not args.no_codex and (
+        detected["codex"] if args.with_codex is None else args.with_codex
+    )
+    args.with_claude = not args.no_claude and (
+        detected["claude"] if args.with_claude is None else args.with_claude
+    )
+    if args.no_hooks or args.with_hooks is None:
+        args.with_hooks = not args.no_hooks
+
+
+def _prepare_host_hooks(
+    env: _Environment, prior: dict[str, object]
+) -> dict[str, dict[str, object]]:
+    """Bind requested hook effects before provisioning or publishing intent."""
+    _resolve_host_flags(env.args)
+    plans: dict[str, dict[str, object]] = {}
+    if env.dry:
+        return plans
+    pending = prior.get(governed.PENDING)
+    saved = pending.get("host_hooks") if isinstance(pending, dict) else None
+    if governed.PENDING in prior and not isinstance(saved, dict):
+        raise SystemExit("hook recovery conflict: missing original effect decision")
+    if not env.args.with_hooks:
+        if saved:
+            raise SystemExit("hook recovery conflict: requested host effects changed")
+        return plans
+    hook_bin = str(exposed_console_script(env.bin_dir, "span-hooks"))
+    for host, enabled in (
+        ("codex", env.args.with_codex),
+        ("claude", env.args.with_claude),
+    ):
+        if not enabled:
+            continue
+        retained = saved.get(host) if isinstance(saved, dict) else None
+        if saved is not None and not isinstance(retained, dict):
+            raise SystemExit("hook recovery conflict: requested host effects changed")
+        plans[host] = prepare_hook_wiring(host, hook_bin, env.data_dir, prior, retained)
+    if saved is not None and saved != plans:
+        raise SystemExit("hook recovery conflict: requested host effects changed")
+    return plans
+
+
 def _register_hosts(
     env: _Environment,
     scope: str,
     selection: tuple[str | None, str | None, bool],
     prior: dict[str, object],
     opencode_plan: dict[str, object] | None,
+    hook_plans: dict[str, dict[str, object]],
 ) -> dict[str, object]:
     """Register hosts and deploy skills; each host's refusal stays typed."""
     args = env.args
@@ -736,12 +783,6 @@ def _register_hosts(
                 "or create ./opencode.json)"
             ),
         }
-    if args.with_codex is None:
-        args.with_codex = detect_hosts()["codex"] and not args.no_codex
-    elif args.no_codex:
-        args.with_codex = False
-    if args.no_hooks or args.with_hooks is None:
-        args.with_hooks = not args.no_hooks
     if args.with_codex:
         host_registration["codex"] = register_codex(codex_cmd, dry_run=env.dry)
     else:
@@ -753,10 +794,6 @@ def _register_hosts(
             "status": "skipped",
             "reason": _codex_reason,
         }
-    if args.with_claude is None:
-        args.with_claude = detect_hosts()["claude"] and not args.no_claude
-    elif args.no_claude:
-        args.with_claude = False
     if args.with_claude:
         host_registration["claude"] = register_claude(span_cmd, dry_run=env.dry)
     else:
@@ -770,7 +807,7 @@ def _register_hosts(
             "status": "skipped",
             "reason": _claude_reason,
         }
-    host_registration["hooks"] = _wire_hooks(env, scope)
+    host_registration["hooks"] = _wire_hooks(env, scope, prior, hook_plans)
     if not args.no_skills:
         host_registration["skills"] = deploy_skills(
             env.span_repo,
@@ -784,29 +821,62 @@ def _register_hosts(
     return host_registration
 
 
-def _wire_hooks(env: _Environment, scope: str | None) -> dict[str, object]:
+def _wire_hooks(
+    env: _Environment,
+    scope: str | None,
+    prior: dict[str, object],
+    plans: dict[str, dict[str, object]],
+) -> dict[str, object]:
     args = env.args
+
+    def excluded(host: str, reason: str) -> dict[str, object]:
+        return {
+            **receipt_hook_effect(prior, host),
+            "status": "skipped",
+            "reason": reason,
+        }
+
     if not args.with_hooks:
         print("skipping hook wiring (--no-hooks).")
         return {
-            "codex": {"status": "skipped", "reason": "hooks disabled (--no-hooks)"},
-            "claude": {"status": "skipped", "reason": "hooks disabled (--no-hooks)"},
+            "codex": excluded("codex", "hooks disabled (--no-hooks)"),
+            "claude": excluded("claude", "hooks disabled (--no-hooks)"),
             "opencode_plugin": {
                 "scope": scope,
                 "status": "skipped",
                 "reason": "hooks disabled (--no-hooks)",
             },
         }
-    hook_bin = _hook_bin(env.venv_dir, env.bin_dir)
+    hook_bin = str(exposed_console_script(env.bin_dir, "span-hooks"))
+    recovering = governed.PENDING in prior
+    if not env.dry and (
+        (args.with_codex and "codex" not in plans)
+        or (args.with_claude and "claude" not in plans)
+    ):
+        raise SystemExit("required hook ownership preflight missing")
     codex_hooks = (
-        wire_codex_hooks(hook_bin, env.data_dir, dry_run=env.dry)
+        wire_codex_hooks(
+            hook_bin,
+            env.data_dir,
+            env.dry,
+            prior=prior,
+            plan=plans.get("codex"),
+            recovering=recovering
+        )
         if args.with_codex
-        else {"status": "skipped", "reason": "codex integration not enabled"}
+        else excluded("codex", "codex integration not enabled")
     )
     claude_hooks = (
-        wire_claude_hooks(hook_bin, env.data_dir, dry_run=env.dry)
+        wire_claude_hooks(
+            hook_bin,
+            env.data_dir,
+            env.dry,
+            prior=prior,
+            plan=plans.get("claude"),
+            recovering=recovering
+        )
         if args.with_claude
-        else {"status": "skipped", "reason": "claude integration not enabled"}
+        else excluded("claude", "claude integration not enabled")
     )
     receipt = read_receipt(env.data_dir) or {}
     selected = tuple(Path(target).resolve() for target in env.targets)
@@ -826,7 +896,7 @@ def _wire_hooks(env: _Environment, scope: str | None) -> dict[str, object]:
         env.data_dir.parent,
         selected,
         receipt_only,
-        hook_bin,
+        _hook_bin(env.venv_dir, env.bin_dir),
     )
     return {
         "codex": codex_hooks,
@@ -1107,6 +1177,7 @@ def _execute(env: _Environment) -> None:
         return
     scope, selection = _resolve_opencode_install_selection(args, prior_receipt)
     opencode_plan = _prepare_opencode_install_registration(env, selection, prior)
+    hook_plans = _prepare_host_hooks(env, prior)
     pending = None
     artifacts: dict[tuple[str, str], bytes] = {}
     if mappings:
@@ -1119,6 +1190,7 @@ def _execute(env: _Environment) -> None:
                 "mcp_config": selection[1],
             }
             pending["opencode_registration"] = opencode_plan
+            pending["host_hooks"] = hook_plans
         except (OSError, ValueError, KeyError) as exc:
             raise administrative_failure(
                 exc,
@@ -1133,7 +1205,9 @@ def _execute(env: _Environment) -> None:
             exc,
             action="Installation could not complete; verify the current installation and follow the reported recovery action.",
         ) from None
-    host_registration = _register_hosts(env, scope, selection, prior, opencode_plan)
+    host_registration = _register_hosts(
+        env, scope, selection, prior, opencode_plan, hook_plans
+    )
     prior_hosts = prior.get("host_registration", {})
     prior_agents = (
         prior_hosts.get("agents", {}) if isinstance(prior_hosts, dict) else {}

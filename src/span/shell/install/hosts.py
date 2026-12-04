@@ -592,152 +592,313 @@ def _hook_bin(venv_dir, bin_dir):
     return str(fallback)
 
 
-def wire_codex_hooks(hook_bin, data_dir, dry_run=False):
-    """Append report-only span entries to the user's codex hooks."""
-    hooks_path = Path(os.path.expanduser("~")) / ".codex" / "hooks.json"
-    print(f"+ wire codex hooks: {hooks_path}")
-    if dry_run:
-        return {"status": "skipped", "reason": "dry-run"}
-    if not hooks_path.exists():
-        print("no codex hooks.json; skipping codex hook wiring.")
-        return {"status": "skipped", "reason": "no codex hooks.json"}
-    try:
-        config = json.loads(hooks_path.read_text())
-    except ValueError as exc:
-        raise SystemExit(f"cannot parse codex hooks.json: {exc}")
-    backup = hooks_path.with_suffix(".json.bak-span")
-    if not backup.exists():
-        shutil.copy2(hooks_path, backup)
-        print(f"codex hooks backed up: {backup}")
-    # Converge on the installed hook binary: an entry from an earlier install
-    # (different venv path or matcher) is replaced, not added beside. Foreign
-    # hooks and matchers are untouched.
-    replaced = _strip_span_hooks(config)
-    entries = [
-        (
-            "SessionStart",
-            "startup|resume|compact",
-            [hook_bin, "session-start", "--data-dir", str(data_dir)],
-        ),
-        (
-            "PostToolUse",
-            "^apply_patch$",
-            [hook_bin, "codex-post-tool", "--data-dir", str(data_dir)],
-        ),
-    ]
-    added = 0
-    hooks = config.setdefault("hooks", {})
-    for event, matcher, cmd in entries:
-        command = shlex.join(cmd)
-        group = hooks.setdefault(event, [])
-        group.append(
-            {
-                "matcher": matcher,
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": command,
-                        "timeout": 10,
-                        "statusMessage": "Span lifecycle notice",
-                    }
-                ],
-            }
+def _hook_path(host: str) -> Path:
+    home = Path(os.path.expanduser("~")).absolute()
+    return (
+        home / ".codex" / "hooks.json"
+        if host == "codex"
+        else home / ".claude" / "settings.json"
+    )
+
+
+def _hook_blocks(host: str, hook_bin: str, data_dir: Path) -> dict[str, object]:
+    post_matcher = "^apply_patch$" if host == "codex" else "Write|Edit"
+    return {
+        event: {
+            "matcher": matcher,
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": shlex.join(
+                        [hook_bin, operation, "--data-dir", str(data_dir)]
+                    ),
+                    "timeout": 10,
+                    "statusMessage": "Span lifecycle notice",
+                }
+            ],
+        }
+        for event, matcher, operation in (
+            ("SessionStart", "startup|resume|compact", "session-start"),
+            ("PostToolUse", post_matcher, f"{host}-post-tool"),
         )
-        added += 1
-    hooks_path.write_text(json.dumps(config, indent=2) + "\n")
-    print(f"codex hooks updated ({added} added, {replaced} replaced).")
-    return {"status": "wired", "added": added, "replaced": replaced}
+    }
 
 
-def wire_claude_hooks(hook_bin, data_dir, dry_run=False) -> dict[str, object]:
-    """Converge Span-owned advisory hooks in Claude's user settings."""
-    settings_path = Path(os.path.expanduser("~")) / ".claude" / "settings.json"
-    print(f"+ wire claude hooks: {settings_path}")
-    if dry_run:
-        return {"status": "skipped", "reason": "dry-run"}
-    if not settings_path.exists():
-        print("no claude settings.json; skipping claude hook wiring.")
-        return {"status": "skipped", "reason": "no claude settings.json"}
+def _read_hooks(path: Path) -> tuple[bytes | None, dict[str, object]]:
+    """Read the native hook configuration without normalizing unrelated state."""
+    if path.is_symlink() or path.parent.resolve() != path.parent:
+        raise SystemExit(f"hook ownership conflict: {path}")
     try:
-        config = json.loads(settings_path.read_text(encoding="utf-8"))
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None, {}
     except OSError as exc:
-        raise SystemExit(f"cannot read claude settings.json: {exc}") from exc
+        raise SystemExit(f"cannot read hooks configuration: {path}") from exc
+    try:
+        config = json.loads(raw)
     except ValueError as exc:
-        raise SystemExit(f"cannot parse claude settings.json: {exc}") from exc
-    if not isinstance(config, dict):
-        raise SystemExit(
-            "cannot parse claude settings.json: top level is not an object"
-        )
-    hooks = config.get("hooks")
-    if hooks is not None and not isinstance(hooks, dict):
-        raise SystemExit("cannot parse claude settings.json: hooks is not an object")
-    entries = [
-        (
-            "SessionStart",
-            "startup|resume|compact",
-            [hook_bin, "session-start", "--data-dir", str(data_dir)],
-        ),
-        (
-            "PostToolUse",
-            "Write|Edit",
-            [hook_bin, "claude-post-tool", "--data-dir", str(data_dir)],
-        ),
-    ]
-    hooks = {} if hooks is None else hooks
-    added = 0
-    replaced = 0
-    for event, matcher, command_parts in entries:
-        group = hooks.get(event)
-        if group is None:
-            group = []
-        if not isinstance(group, list):
-            raise SystemExit(
-                f"cannot parse claude settings.json: hooks.{event} is not a list"
-            )
-        command = shlex.join(command_parts)
-        kept_blocks = []
+        raise SystemExit(f"cannot parse hooks configuration: {path}") from exc
+    if not isinstance(config, dict) or not isinstance(config.get("hooks", {}), dict):
+        raise SystemExit(f"cannot parse hooks configuration: {path}")
+    for group in config.get("hooks", {}).values():
+        if not isinstance(group, list) or any(
+            not isinstance(block, dict)
+            or not isinstance(block.get("hooks"), list)
+            or any(not isinstance(hook, dict) for hook in block["hooks"])
+            for block in group
+        ):
+            raise SystemExit(f"cannot parse hooks configuration: {path}")
+    return raw, config
+
+
+def receipt_hook_effect(receipt: dict[str, object], host: str) -> dict[str, object]:
+    registration = receipt.get("host_registration")
+    hooks = registration.get("hooks") if isinstance(registration, dict) else None
+    entry = hooks.get(host) if isinstance(hooks, dict) else None
+    return entry if isinstance(entry, dict) else {}
+
+
+def _owned_hooks(
+    receipt: dict[str, object], host: str, path: Path, data_dir: Path
+) -> dict[str, object]:
+    entry = receipt_hook_effect(receipt, host)
+    owned = entry.get("owned_blocks", {})
+    if not owned:
+        return {}
+    hook_bin = entry.get("hook_bin")
+    if (
+        not isinstance(owned, dict)
+        or entry.get("config") != str(path)
+        or entry.get("data_dir") != str(data_dir)
+        or not isinstance(hook_bin, str)
+        or not Path(hook_bin).is_absolute()
+    ):
+        raise SystemExit(f"retained hook ownership unavailable: {path}")
+    expected = _hook_blocks(host, hook_bin, data_dir)
+    if any(expected.get(event) != block for event, block in owned.items()):
+        raise SystemExit(f"retained hook identity conflict: {path}")
+    return owned
+
+
+def _hook_digest(raw: bytes | None) -> str | None:
+    return None if raw is None else hashlib.sha256(raw).hexdigest()
+
+
+def _hook_commands(block: object) -> set[str]:
+    if not isinstance(block, dict):
+        return set()
+    return {
+        hook["command"]
+        for hook in block["hooks"]
+        if isinstance(hook.get("command"), str)
+    }
+
+
+def _reconcile_hook_blocks(
+    config: dict[str, object],
+    desired: dict[str, object],
+    owned: dict[str, object],
+    path: Path,
+) -> tuple[dict[str, object], int, int]:
+    """Compute only exact attributable changes; never strip by executable name."""
+    hooks = config.get("hooks", {})
+    if not isinstance(hooks, dict):
+        raise SystemExit(f"cannot parse hooks configuration: {path}")
+    remaining: dict[str, object] = {}
+    added = replaced = 0
+    for event in tuple(dict.fromkeys((*hooks, *desired))):
+        group = hooks.get(event, [])
+        wanted = desired.get(event)
+        previous = owned.get(event)
+        if previous is not None and group.count(previous) > 1:
+            raise SystemExit(f"ambiguous retained hook ownership: {path} ({event})")
+        if wanted is not None and group.count(wanted) > 1:
+            raise SystemExit(f"ambiguous hook registration: {path} ({event})")
+        kept = []
         for block in group:
-            if not isinstance(block, dict):
-                kept_blocks.append(block)
-                continue
-            block_hooks = block.get("hooks", [])
-            if not isinstance(block_hooks, list):
-                raise SystemExit(
-                    f"cannot parse claude settings.json: hooks.{event} entry is invalid"
+            if previous is not None and block == previous:
+                if block == wanted:
+                    kept.append(block)
+                    remaining[event] = block
+                else:
+                    replaced += 1
+            elif wanted is not None and block == wanted:
+                kept.append(block)
+            else:
+                if (
+                    _hook_commands(block) & _hook_commands(previous)
+                    or (
+                        wanted is not None
+                        and any(_span_hook_command(c) for c in _hook_commands(block))
+                    )
+                ):
+                    raise SystemExit(f"hook ownership conflict: {path} ({event})")
+                kept.append(block)
+        if wanted is not None and wanted not in kept:
+            kept.append(wanted)
+            remaining[event] = wanted
+            added += 1
+        if kept:
+            hooks[event] = kept
+        elif group:
+            hooks.pop(event, None)
+    if hooks:
+        config["hooks"] = hooks
+    elif "hooks" in config and replaced:
+        config.pop("hooks")
+    return remaining, added, replaced
+
+
+def _hook_change(
+    host: str,
+    hook_bin: str | None,
+    data_dir: Path,
+    prior: dict[str, object],
+) -> tuple[dict[str, object], bytes | None]:
+    path = _hook_path(host)
+    data_dir = data_dir.resolve()
+    owned = _owned_hooks(prior, host, path, data_dir)
+    raw, config = _read_hooks(path)
+    result: dict[str, object] = {
+        "config": str(path),
+        "data_dir": str(data_dir),
+        "hook_bin": hook_bin,
+        "before": _hook_digest(raw),
+        "digest": _hook_digest(raw),
+        "owned_blocks": {},
+        "status": "absent",
+        "added": 0,
+        "replaced": 0,
+    }
+    if raw is None:
+        if hook_bin is not None:
+            if owned:
+                raise SystemExit(f"retained hook configuration missing: {path}")
+            result.update(
+                status="skipped", reason=f"missing hook configuration: {path}"
+            )
+        return result, raw
+    desired = {} if hook_bin is None else _hook_blocks(host, hook_bin, data_dir)
+    remaining, added, replaced = _reconcile_hook_blocks(config, desired, owned, path)
+    # Preserve exact bytes on convergence and on removal of no owned block.
+    encoded = (
+        (json.dumps(config, indent=2) + "\n").encode() if added or replaced else raw
+    )
+    status = (
+        ("removed" if replaced else "absent")
+        if hook_bin is None
+        else ("wired" if added or replaced else "converged")
+    )
+    result.update(
+        digest=_hook_digest(encoded),
+        owned_blocks=remaining,
+        status=status,
+        added=added,
+        replaced=replaced,
+    )
+    return result, encoded
+
+
+def prepare_hook_wiring(
+    host: str,
+    hook_bin: str,
+    data_dir: Path,
+    prior: dict[str, object],
+    saved: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Preflight the entire native hook effect before installer mutation."""
+    if saved is not None:
+        path = _hook_path(host)
+        raw, _ = _read_hooks(path)
+        if (
+            saved.get("config") != str(path)
+            or saved.get("data_dir") != str(data_dir.resolve())
+            or saved.get("hook_bin") != hook_bin
+            or _hook_digest(raw) not in (saved.get("before"), saved.get("digest"))
+        ):
+            raise SystemExit(f"hook recovery conflict: {path}")
+        if _hook_digest(raw) == saved.get("digest"):
+            expected = _hook_blocks(host, hook_bin, data_dir.resolve())
+            owned = saved.get("owned_blocks")
+            if not isinstance(owned, dict) or any(
+                expected.get(event) != block for event, block in owned.items()
+            ):
+                raise SystemExit(f"retained hook identity conflict: {path}")
+            if raw is not None:
+                _, config = _read_hooks(path)
+                _, added, replaced = _reconcile_hook_blocks(
+                    config, expected, owned, path
                 )
-            kept = [
-                hook
-                for hook in block_hooks
-                if not isinstance(hook, dict)
-                or not _span_hook_command(hook.get("command"))
-            ]
-            replaced += len(block_hooks) - len(kept)
-            if kept:
-                kept_blocks.append({**block, "hooks": kept})
-        group = kept_blocks
-        group.append(
-            {
-                "matcher": matcher,
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": command,
-                        "timeout": 10,
-                        "statusMessage": "Span lifecycle notice",
-                    }
-                ],
-            }
-        )
-        hooks[event] = group
-        added += 1
-    config["hooks"] = hooks
-    backup = settings_path.with_suffix(".json.bak-span")
-    if not backup.exists():
-        shutil.copy2(settings_path, backup)
-        print(f"claude settings backed up: {backup}")
-    settings_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
-    print(f"claude hooks updated ({added} entries).")
-    return {"status": "wired", "added": added, "replaced": replaced}
+                if added or replaced:
+                    raise SystemExit(f"hook recovery conflict: {path}")
+            elif saved.get("status") != "skipped":
+                raise SystemExit(f"hook recovery conflict: {path}")
+            return saved
+    result, _ = _hook_change(host, hook_bin, data_dir, prior)
+    if saved is not None and result != saved:
+        raise SystemExit(f"hook recovery conflict: {_hook_path(host)}")
+    return result
+
+
+def _apply_hook_change(
+    host: str,
+    hook_bin: str | None,
+    data_dir: Path,
+    prior: dict[str, object],
+    plan: dict[str, object],
+    *,
+    recovering: bool = False,
+) -> dict[str, object]:
+    path = _hook_path(host)
+    raw, _ = _read_hooks(path)
+    actual = _hook_digest(raw)
+    if recovering and actual == plan["digest"]:
+        return plan
+    result, encoded = _hook_change(host, hook_bin, data_dir, prior)
+    if result != plan or actual != plan["before"]:
+        raise SystemExit(f"hooks changed after preflight: {path}")
+    if encoded is not None and encoded != raw:
+        current, _ = _read_hooks(path)
+        if current != raw:
+            raise SystemExit(f"hooks changed after preflight: {path}")
+        path.write_bytes(encoded)
+    return result
+
+
+def _wire_host_hooks(
+    host: str,
+    hook_bin: str,
+    data_dir: str | Path,
+    dry_run: bool,
+    prior: dict[str, object] | None,
+    plan: dict[str, object] | None,
+    recovering: bool,
+) -> dict[str, object]:
+    if dry_run:
+        return {"status": "skipped", "reason": "dry-run"}
+    data_dir = Path(data_dir)
+    prior = prior or {}
+    if plan is None:
+        plan = prepare_hook_wiring(host, hook_bin, data_dir, prior)
+    return _apply_hook_change(
+        host, hook_bin, data_dir, prior, plan, recovering=recovering
+    )
+
+
+def wire_codex_hooks(
+    hook_bin, data_dir, dry_run=False, *, prior=None, plan=None, recovering=False
+) -> dict[str, object]:
+    return _wire_host_hooks(
+        "codex", hook_bin, data_dir, dry_run, prior, plan, recovering
+    )
+
+
+def wire_claude_hooks(
+    hook_bin, data_dir, dry_run=False, *, prior=None, plan=None, recovering=False
+) -> dict[str, object]:
+    return _wire_host_hooks(
+        "claude", hook_bin, data_dir, dry_run, prior, plan, recovering
+    )
 
 
 def remove_codex_registration(dry_run=False):
@@ -782,82 +943,45 @@ def _span_hook_command(command: object) -> bool:
     return Path(executable).name == "span-hooks"
 
 
-def _strip_span_hooks(config) -> int:
-    """Remove every Span hook entry from a parsed host configuration.
-
-    Returns the number of removed hooks. Foreign hooks, matchers, and every
-    other setting are preserved; an emptied event or ``hooks`` map is dropped
-    so a pre-install shape is restored.
-    """
-    hooks = config.get("hooks")
-    if not isinstance(hooks, dict):
-        return 0
-    removed = 0
-    for event in list(hooks):
-        group = hooks.get(event)
-        if not isinstance(group, list):
-            continue
-        kept_blocks = []
-        for block in group:
-            if not isinstance(block, dict):
-                kept_blocks.append(block)
-                continue
-            block_hooks = block.get("hooks", [])
-            if not isinstance(block_hooks, list):
-                kept_blocks.append(block)
-                continue
-            kept = [
-                hook
-                for hook in block_hooks
-                if not _span_hook_command(hook.get("command"))
-            ]
-            removed += len(block_hooks) - len(kept)
-            if kept:
-                kept_blocks.append({**block, "hooks": kept})
-        if kept_blocks:
-            hooks[event] = kept_blocks
-        else:
-            hooks.pop(event)
-    if not hooks:
-        config.pop("hooks", None)
-    return removed
+def prepare_hook_removal(
+    host: str, data_dir: Path, prior: dict[str, object]
+) -> dict[str, object]:
+    """Preflight only the exact retained installation's owned blocks."""
+    if not receipt_hook_effect(prior, host).get("owned_blocks"):
+        return {"status": "preserved", "reason": "no retained hook ownership"}
+    result, _ = _hook_change(host, None, data_dir, prior)
+    return result
 
 
-def _remove_span_hooks(path, dry_run=False):
-    """Strip Span hook entries from one host configuration file.
-
-    Span owns every command invoking the hook binary; foreign hooks,
-    matchers, and unrelated settings are preserved. An empty event or
-    ``hooks`` map is removed so a pre-install shape is restored.
-    """
+def _remove_span_hooks(
+    host: str,
+    data_dir: str | Path,
+    prior: dict[str, object],
+    dry_run: bool = False,
+    *,
+    plan: dict[str, object] | None = None,
+) -> dict[str, object]:
     if dry_run:
         return {"status": "skipped", "reason": "dry-run"}
-    if not path.is_file():
-        return {"status": "absent"}
-    try:
-        config = json.loads(path.read_text())
-    except ValueError as exc:
-        raise SystemExit(f"cannot parse {path}: {exc}")
-    removed = _strip_span_hooks(config)
-    if not removed:
-        return {"status": "absent"}
-    path.write_text(json.dumps(config, indent=2) + "\n")
-    backup = path.with_suffix(".json.bak-span")
-    if backup.exists():
-        backup.unlink()
-    print(f"span hooks removed from {path} ({removed} entries).")
-    return {"status": "removed", "removed": removed}
+    if plan is None:
+        plan = prepare_hook_removal(host, Path(data_dir), prior)
+    if plan["status"] == "preserved":
+        return plan
+    result = _apply_hook_change(host, None, Path(data_dir), prior, plan)
+    return {**result, "removed": result["replaced"]}
 
 
-def remove_codex_hooks(dry_run=False):
-    return _remove_span_hooks(
-        Path(os.path.expanduser("~")) / ".codex" / "hooks.json", dry_run=dry_run
-    )
+def remove_codex_hooks(
+    dry_run=False, *, data_dir=None, prior=None, plan=None
+) -> dict[str, object]:
+    if data_dir is None or prior is None:
+        return {"status": "preserved", "reason": "no retained hook ownership"}
+    return _remove_span_hooks("codex", data_dir, prior, dry_run, plan=plan)
 
 
-def remove_claude_hooks(dry_run=False):
-    """Remove only Span-owned Claude lifecycle hook entries."""
-    return _remove_span_hooks(
-        Path(os.path.expanduser("~")) / ".claude" / "settings.json",
-        dry_run=dry_run,
-    )
+def remove_claude_hooks(
+    dry_run=False, *, data_dir=None, prior=None, plan=None
+) -> dict[str, object]:
+    if data_dir is None or prior is None:
+        return {"status": "preserved", "reason": "no retained hook ownership"}
+    return _remove_span_hooks("claude", data_dir, prior, dry_run, plan=plan)

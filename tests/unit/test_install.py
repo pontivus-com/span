@@ -433,7 +433,8 @@ class OpencodeScopeTest(unittest.TestCase):
         cli = importlib.import_module("span.shell.install.cli")
         prior = prior or {}
         plan = cli._prepare_opencode_install_registration(env, selection, prior)
-        return cli._register_hosts(env, scope, selection, prior, plan)
+        hooks = cli._prepare_host_hooks(env, prior)
+        return cli._register_hosts(env, scope, selection, prior, plan, hooks)
 
     def test_upgrade_rewrites_stale_global_command_with_repository_bindings(self):
         cli_module = importlib.import_module("span.shell.install.cli")
@@ -1866,239 +1867,134 @@ class Tier1MechanismTest(unittest.TestCase):
 
 
 class HookWiringTest(unittest.TestCase):
-    def test_codex_merge_adds_entries_and_dedupes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            home = pathlib.Path(tmp)
-            hooks_path = home / ".codex" / "hooks.json"
-            hooks_path.parent.mkdir(parents=True)
-            hooks_path.write_text(json.dumps({"hooks": {}}))
-            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
-                install.wire_codex_hooks(
-                    "/bin/span-hooks", "/isolated/data", dry_run=False
-                )
-                first = json.loads(hooks_path.read_text())
-                self.assertIn("SessionStart", first["hooks"])
-                span_commands = [
+    def _receipt(self, host, effect):
+        return {"host_registration": {"hooks": {host: effect}}}
+
+    def test_hook_merge_converges_and_replaces_only_attributable_blocks(self):
+        data = "/isolated/data"
+        for host, filename, wire, matcher in (
+            ("codex", "hooks.json", install.wire_codex_hooks, "^apply_patch$"),
+            ("claude", "settings.json", install.wire_claude_hooks, "Write|Edit"),
+        ):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as tmp:
+                home = pathlib.Path(tmp)
+                path = home / f".{host}" / filename
+                path.parent.mkdir()
+                foreign = {
+                    "matcher": "startup|resume|compact",
+                    "hooks": [{"type": "command", "command": "/bin/foreign-hook"}],
+                }
+                original = {"theme": "dark", "hooks": {"SessionStart": [foreign]}}
+                path.write_text(json.dumps(original))
+                with mock.patch.object(os.path, "expanduser", _expanduser(home)):
+                    first = wire("/old/span-hooks", data)
+                    self.assertEqual(first["status"], "wired")
+                    prior = self._receipt(host, first)
+                    before = path.read_bytes()
+                    second = wire("/old/span-hooks", data, prior=prior)
+                    self.assertEqual(second["status"], "converged")
+                    self.assertEqual(second["owned_blocks"], first["owned_blocks"])
+                    self.assertEqual(path.read_bytes(), before)
+                    # Matching owner-authored bytes do not confer mutation rights.
+                    unowned = wire("/old/span-hooks", data)
+                    self.assertEqual(unowned["owned_blocks"], {})
+                    for root in (data, "/foreign/data"):
+                        with self.assertRaisesRegex(SystemExit, "ownership conflict"):
+                            wire("/new/span-hooks", root)
+                        self.assertEqual(path.read_bytes(), before)
+                    result = wire("/new/span-hooks", data, prior=prior)
+                    self.assertEqual(result["replaced"], 2)
+                    self.assertEqual(result["added"], 2)
+                config = json.loads(path.read_text())
+                self.assertEqual(config["theme"], "dark")
+                self.assertEqual(config["hooks"]["SessionStart"][0], foreign)
+                commands = [
                     hook["command"]
-                    for group in first["hooks"].values()
+                    for group in config["hooks"].values()
                     for block in group
                     for hook in block["hooks"]
-                    if "span-hooks" in hook["command"]
                 ]
-                self.assertEqual(len(span_commands), 2)
+                self.assertEqual(sum("/new/span-hooks" in c for c in commands), 2)
                 self.assertTrue(
                     all(
-                        "--data-dir /isolated/data" in command
-                        for command in span_commands
+                        "--data-dir /isolated/data" in c
+                        for c in commands
+                        if "/new/span-hooks" in c
                     )
                 )
-                self.assertTrue(
-                    any("codex-post-tool" in command for command in span_commands)
-                )
-                self.assertNotIn("Stop", first["hooks"])
-                self.assertEqual(
-                    first["hooks"]["PostToolUse"][0]["matcher"],
-                    "^apply_patch$",
-                )
-                install.wire_codex_hooks(
-                    "/bin/span-hooks", "/isolated/data", dry_run=False
-                )
-                second = json.loads(hooks_path.read_text())
-                self.assertEqual(first, second)
+                self.assertNotIn("Stop", config["hooks"])
+                self.assertEqual(config["hooks"]["PostToolUse"][0]["matcher"], matcher)
+                self.assertTrue(any(f"{host}-post-tool" in c for c in commands))
+                self.assertFalse(path.with_suffix(".json.bak-span").exists())
 
-    def test_codex_merge_missing_file_skips(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(os.path, "expanduser", _expanduser(tmp)):
-                install.wire_codex_hooks(
-                    "/bin/span-hooks", "/isolated/data", dry_run=False
-                )
+    def test_hook_missing_configuration_skips_and_malformed_preserves_bytes(self):
+        for host, filename, wire in (
+            ("codex", "hooks.json", install.wire_codex_hooks),
+            ("claude", "settings.json", install.wire_claude_hooks),
+        ):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as tmp:
+                home = pathlib.Path(tmp)
+                path = home / f".{host}" / filename
+                with mock.patch.object(os.path, "expanduser", _expanduser(home)):
+                    self.assertEqual(wire("/bin/span-hooks", "/d")["status"], "skipped")
+                    self.assertFalse(path.exists())
+                    path.parent.mkdir()
+                    path.write_bytes(b"[]")
+                    with self.assertRaises(SystemExit):
+                        wire("/bin/span-hooks", "/d")
+                    self.assertEqual(path.read_bytes(), b"[]")
 
-    def test_codex_merge_replaces_span_entry_with_changed_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            home = pathlib.Path(tmp)
-            hooks_path = home / ".codex" / "hooks.json"
-            hooks_path.parent.mkdir(parents=True)
-            hooks_path.write_text(
-                json.dumps(
-                    {
-                        "hooks": {
-                            "SessionStart": [
-                                {
-                                    "matcher": "startup|resume|compact",
-                                    "hooks": [
-                                        {
-                                            "type": "command",
-                                            "command": "/old/bin/span-hooks session-start",
-                                        },
-                                        {
-                                            "type": "command",
-                                            "command": "/bin/foreign-hook",
-                                        },
-                                    ],
-                                }
-                            ]
-                        }
-                    }
-                )
-            )
-            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
-                result = install.wire_codex_hooks(
-                    "/new/bin/span-hooks", "/isolated/data", dry_run=False
-                )
-            self.assertEqual(result["replaced"], 1)
-            config = json.loads(hooks_path.read_text())
-            commands = [
-                hook["command"]
-                for group in config["hooks"].values()
-                for block in group
-                for hook in block["hooks"]
-            ]
-            self.assertNotIn("/old/bin/span-hooks session-start", commands)
-            self.assertIn(
-                "/new/bin/span-hooks session-start --data-dir /isolated/data", commands
-            )
-            self.assertIn("/bin/foreign-hook", commands)
-            self.assertEqual(sum("span-hooks" in command for command in commands), 2)
-
-    def test_claude_merge_preserves_foreign_hooks_and_converges(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            home = pathlib.Path(tmp) / "home"
-            settings_path = home / ".claude" / "settings.json"
-            settings_path.parent.mkdir(parents=True)
-            settings_path.write_text(
-                json.dumps(
-                    {
-                        "theme": "dark",
-                        "hooks": {
-                            "SessionStart": [
-                                {
-                                    "matcher": "startup|resume|compact",
-                                    "hooks": [
-                                        {
-                                            "type": "command",
-                                            "command": "/old/span-hooks session-start",
-                                        },
-                                        {
-                                            "type": "command",
-                                            "command": "/foreign-hook",
-                                        },
-                                    ],
-                                }
-                            ]
-                        },
-                    }
-                )
-            )
-            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
-                first = install.wire_claude_hooks(
-                    "/new/span-hooks", "/isolated/data", dry_run=False
-                )
-                second = install.wire_claude_hooks(
-                    "/new/span-hooks", "/isolated/data", dry_run=False
-                )
-            config = json.loads(settings_path.read_text())
-            commands = [
-                hook["command"]
-                for group in config["hooks"].values()
-                for block in group
-                for hook in block["hooks"]
-            ]
-            self.assertEqual(first["status"], "wired")
-            self.assertEqual(second["replaced"], 2)
-            self.assertIn("/foreign-hook", commands)
-            self.assertEqual(
-                sum("/new/span-hooks" in command for command in commands), 2
-            )
-            self.assertTrue(
-                all(
-                    "--data-dir /isolated/data" in command
-                    for command in commands
-                    if "/new/span-hooks" in command
-                )
-            )
-            self.assertNotIn("Stop", config["hooks"])
-            self.assertEqual(
-                config["hooks"]["PostToolUse"][0]["matcher"],
-                "Write|Edit",
-            )
-            self.assertTrue(any("claude-post-tool" in command for command in commands))
-            self.assertTrue((settings_path.with_suffix(".json.bak-span")).is_file())
-
-    def test_claude_missing_settings_skips(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            home = pathlib.Path(tmp) / "home"
-            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
-                result = install.wire_claude_hooks("/bin/span-hooks", "/d")
-        self.assertEqual(result["status"], "skipped")
-
-    def test_claude_malformed_settings_fails_without_rewrite(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            home = pathlib.Path(tmp) / "home"
-            settings_path = home / ".claude" / "settings.json"
-            settings_path.parent.mkdir(parents=True)
-            settings_path.write_text("[]")
-            before = settings_path.read_bytes()
-            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
-                with self.assertRaises(SystemExit):
-                    install.wire_claude_hooks("/bin/span-hooks", "/d")
-            self.assertEqual(settings_path.read_bytes(), before)
-
-    def test_claude_hook_removal_preserves_foreign_state_and_is_idempotent(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            home = pathlib.Path(tmp) / "home"
-            settings_path = home / ".claude" / "settings.json"
-            settings_path.parent.mkdir(parents=True)
-            settings_path.write_text(
-                json.dumps(
-                    {
-                        "theme": "dark",
-                        "hooks": {
-                            "SessionStart": [
-                                {
-                                    "matcher": "startup",
-                                    "hooks": [
-                                        {
-                                            "type": "command",
-                                            "command": "/bin/span-hooks session-start",
-                                        },
-                                        {
-                                            "type": "command",
-                                            "command": "/bin/foreign-hook",
-                                        },
-                                    ],
-                                }
-                            ],
-                            "Stop": [
-                                {
-                                    "matcher": "",
-                                    "hooks": [
-                                        {
-                                            "type": "command",
-                                            "command": "/bin/span-hooks stop",
-                                        }
-                                    ],
-                                }
-                            ],
-                        },
-                    }
-                )
-            )
-            backup = settings_path.with_suffix(".json.bak-span")
-            backup.write_text("backup")
-            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
-                first = install.remove_claude_hooks(dry_run=False)
-                second = install.remove_claude_hooks(dry_run=False)
-
-            config = json.loads(settings_path.read_text())
-            self.assertEqual(first["status"], "removed")
-            self.assertEqual(first["removed"], 2)
-            self.assertEqual(second["status"], "absent")
-            self.assertEqual(config["theme"], "dark")
-            self.assertEqual(
-                config["hooks"]["SessionStart"][0]["hooks"][0]["command"],
-                "/bin/foreign-hook",
-            )
-            self.assertFalse(backup.exists())
+    def test_hook_removal_requires_retained_identity_and_is_idempotent(self):
+        for host, filename, wire, remove in (
+            (
+                "codex",
+                "hooks.json",
+                install.wire_codex_hooks,
+                install.remove_codex_hooks,
+            ),
+            (
+                "claude",
+                "settings.json",
+                install.wire_claude_hooks,
+                install.remove_claude_hooks,
+            ),
+        ):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as tmp:
+                home = pathlib.Path(tmp)
+                path = home / f".{host}" / filename
+                path.parent.mkdir()
+                foreign = {
+                    "matcher": "",
+                    "hooks": [
+                        {"type": "command", "command": "/foreign/span-hooks stop"}
+                    ],
+                }
+                original = {"theme": "dark", "hooks": {"Stop": [foreign]}}
+                path.write_text(json.dumps(original))
+                backup = path.with_suffix(".json.bak-span")
+                backup.write_bytes(b"foreign backup")
+                with mock.patch.object(os.path, "expanduser", _expanduser(home)):
+                    prior = self._receipt(host, wire("/bin/span-hooks", "/d"))
+                    before = path.read_bytes()
+                    self.assertEqual(remove()["status"], "preserved")
+                    self.assertEqual(path.read_bytes(), before)
+                    config = json.loads(before)
+                    config["hooks"]["SessionStart"][0]["hooks"][0]["timeout"] = 99
+                    path.write_text(json.dumps(config))
+                    changed = path.read_bytes()
+                    with self.assertRaisesRegex(SystemExit, "ownership conflict"):
+                        remove(data_dir="/d", prior=prior)
+                    self.assertEqual(path.read_bytes(), changed)
+                    path.write_bytes(before)
+                    first = remove(data_dir="/d", prior=prior)
+                    self.assertEqual(first["status"], "removed")
+                    self.assertEqual(first["removed"], 2)
+                    after = path.read_bytes()
+                    self.assertEqual(json.loads(after), original)
+                    second = remove(data_dir="/d", prior=prior)
+                    self.assertEqual(second["status"], "absent")
+                    self.assertEqual(path.read_bytes(), after)
+                    self.assertEqual(backup.read_bytes(), b"foreign backup")
 
     def test_claude_registration_removal_is_scoped_and_idempotent(self):
         hosts_module = importlib.import_module("span.shell.install.hosts")
