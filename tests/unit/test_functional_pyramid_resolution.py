@@ -761,9 +761,11 @@ class FunctionalPyramidSinglePyramidSelectionTest(unittest.TestCase):
                             )
                             for witness in shared.coverage
                         },
-                        {("child", "parent", "child", ())}
-                        if owner == "child"
-                        else {("parent", "parent", ".", ("child",))},
+                        (
+                            {("child", "parent", "child", ())}
+                            if owner == "child"
+                            else {("parent", "parent", ".", ("child",))}
+                        ),
                     )
 
     def test_parent_pyramid_is_returned_when_member_has_none(self) -> None:

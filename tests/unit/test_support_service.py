@@ -383,7 +383,6 @@ class SupportServiceTest(unittest.TestCase):
         )
         self.assertEqual(len(qualification.findings), 1)
         basis = qualification.findings[0].basis
-        self.assertIsInstance(basis, m.SourceSupportBasis)
         assert isinstance(basis, m.SourceSupportBasis)
         observation = self.store.get_source_observation("public-source")
         self.assertEqual(basis.evidence, observation.evidence)
@@ -474,7 +473,6 @@ class SupportServiceTest(unittest.TestCase):
         for lookup, dependency in cases:
             with self.subTest(lookup=lookup):
                 missing = self.service.support_basis(dependency)
-                self.assertIsInstance(missing, m.UnavailableSupportBasis)
                 assert isinstance(missing, m.UnavailableSupportBasis)
                 self.assertEqual(missing.reference, dependency.observation_id)
                 with mock.patch.object(self.store, lookup, side_effect=OSError("down")):

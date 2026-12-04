@@ -309,22 +309,28 @@ class LifecycleServiceTest(unittest.TestCase):
         self.assertIsInstance(result, m.UnderstandingRecorded)
         return result
 
-    def test_curate_accepts_exact_current_revision_and_replays(self) -> None:
-        self.service.record(_create_wire())
-        conclusion_id = self._version_conclusion_id("u:sub-create", 1)
-
-        result = self._update(
-            "sub-curate",
+    def _record_curation(
+        self, submission: str, conclusion_id: str, reasoning: str
+    ) -> m.UnderstandingRecorded:
+        return self._update(
+            submission,
             w.RecordActionsWire(
                 curate=(
                     w.CurateConclusionWire(
-                        conclusion_id=conclusion_id,
-                        reasoning="stable for shared reuse",
+                        conclusion_id=conclusion_id, reasoning=reasoning
                     ),
                 )
             ),
             1,
             provenance="reviewer-session",
+        )
+
+    def test_curate_accepts_exact_current_revision_and_replays(self) -> None:
+        self.service.record(_create_wire())
+        conclusion_id = self._version_conclusion_id("u:sub-create", 1)
+
+        result = self._record_curation(
+            "sub-curate", conclusion_id, "stable for shared reuse"
         )
 
         self.assertEqual(result.version.value, 2)
@@ -341,18 +347,8 @@ class LifecycleServiceTest(unittest.TestCase):
         self.assertEqual(disposition.accepted_in_version.value, 2)
         self.assertEqual(disposition.provenance, "reviewer-session")
 
-        replay = self._update(
-            "sub-curate",
-            w.RecordActionsWire(
-                curate=(
-                    w.CurateConclusionWire(
-                        conclusion_id=conclusion_id,
-                        reasoning="stable for shared reuse",
-                    ),
-                )
-            ),
-            1,
-            provenance="reviewer-session",
+        replay = self._record_curation(
+            "sub-curate", conclusion_id, "stable for shared reuse"
         )
         self.assertEqual(replay.version, result.version)
         self.assertEqual(replay.committed_at, result.committed_at)
@@ -377,19 +373,7 @@ class LifecycleServiceTest(unittest.TestCase):
             return_value=non_current,
         ):
             with self.assertRaises(RecordingValidationError) as raised:
-                self._update(
-                    "sub-curate-stale",
-                    w.RecordActionsWire(
-                        curate=(
-                            w.CurateConclusionWire(
-                                conclusion_id=conclusion_id,
-                                reasoning="reviewed",
-                            ),
-                        )
-                    ),
-                    1,
-                    provenance="reviewer-session",
-                )
+                self._record_curation("sub-curate-stale", conclusion_id, "reviewed")
 
         self.assertIs(
             raised.exception.cause_kind,
@@ -404,32 +388,10 @@ class LifecycleServiceTest(unittest.TestCase):
     def test_curate_same_request_different_reasoning_is_replay_conflict(self) -> None:
         self.service.record(_create_wire())
         conclusion_id = self._version_conclusion_id("u:sub-create", 1)
-        self._update(
-            "sub-curate-conflict",
-            w.RecordActionsWire(
-                curate=(
-                    w.CurateConclusionWire(
-                        conclusion_id=conclusion_id,
-                        reasoning="first review",
-                    ),
-                )
-            ),
-            1,
-            provenance="reviewer-session",
-        )
+        self._record_curation("sub-curate-conflict", conclusion_id, "first review")
         with self.assertRaises(RecordingConflict) as raised:
-            self._update(
-                "sub-curate-conflict",
-                w.RecordActionsWire(
-                    curate=(
-                        w.CurateConclusionWire(
-                            conclusion_id=conclusion_id,
-                            reasoning="different review",
-                        ),
-                    )
-                ),
-                1,
-                provenance="reviewer-session",
+            self._record_curation(
+                "sub-curate-conflict", conclusion_id, "different review"
             )
         self.assertIs(
             raised.exception.cause_kind,
@@ -440,18 +402,8 @@ class LifecycleServiceTest(unittest.TestCase):
     def test_add_after_curation_starts_new_lineage_captured(self) -> None:
         self.service.record(_create_wire())
         conclusion_id = self._version_conclusion_id("u:sub-create", 1)
-        curated = self._update(
-            "sub-curate-before-add",
-            w.RecordActionsWire(
-                curate=(
-                    w.CurateConclusionWire(
-                        conclusion_id=conclusion_id,
-                        reasoning="stable for shared reuse",
-                    ),
-                )
-            ),
-            1,
-            provenance="reviewer-session",
+        curated = self._record_curation(
+            "sub-curate-before-add", conclusion_id, "stable for shared reuse"
         )
         self.assertEqual(curated.version.value, 2)
 
@@ -495,18 +447,8 @@ class LifecycleServiceTest(unittest.TestCase):
     def test_replace_after_curation_starts_replacement_captured(self) -> None:
         self.service.record(_create_wire())
         conclusion_id = self._version_conclusion_id("u:sub-create", 1)
-        self._update(
-            "sub-curate-before-replace",
-            w.RecordActionsWire(
-                curate=(
-                    w.CurateConclusionWire(
-                        conclusion_id=conclusion_id,
-                        reasoning="stable for shared reuse",
-                    ),
-                )
-            ),
-            1,
-            provenance="reviewer-session",
+        self._record_curation(
+            "sub-curate-before-replace", conclusion_id, "stable for shared reuse"
         )
 
         replaced = self._update(
@@ -539,18 +481,8 @@ class LifecycleServiceTest(unittest.TestCase):
     def test_withdrawn_curated_lineage_is_not_reusable(self) -> None:
         self.service.record(_create_wire())
         conclusion_id = self._version_conclusion_id("u:sub-create", 1)
-        self._update(
-            "sub-curate-before-withdraw",
-            w.RecordActionsWire(
-                curate=(
-                    w.CurateConclusionWire(
-                        conclusion_id=conclusion_id,
-                        reasoning="stable for shared reuse",
-                    ),
-                )
-            ),
-            1,
-            provenance="reviewer-session",
+        self._record_curation(
+            "sub-curate-before-withdraw", conclusion_id, "stable for shared reuse"
         )
 
         withdrawn = self._update(
@@ -1756,7 +1688,6 @@ class LifecycleServiceTest(unittest.TestCase):
                 conclusion=_conclusion(),
             )
         )
-        self.assertIsInstance(result, m.UnderstandingRecorded)
         assert isinstance(result, m.UnderstandingRecorded)
         self.assertEqual(
             result.revision_effects[0].qualification.state, m.SupportState.CURRENT
@@ -1775,7 +1706,6 @@ class LifecycleServiceTest(unittest.TestCase):
                 conclusion=_conclusion(),
             )
         )
-        self.assertIsInstance(result, m.UnderstandingRecorded)
         assert isinstance(result, m.UnderstandingRecorded)
         self.assertEqual(
             result.revision_effects[0].qualification.state, m.SupportState.CURRENT
@@ -1882,7 +1812,6 @@ class LifecycleServiceTest(unittest.TestCase):
                 ),
             )
         )
-        self.assertIsInstance(created, m.SurfaceDeclared)
         assert isinstance(created, m.SurfaceDeclared)
         self.assertEqual(created.boundary_version, 1)
 
@@ -1900,7 +1829,6 @@ class LifecycleServiceTest(unittest.TestCase):
                 ),
             )
         )
-        self.assertIsInstance(updated, m.SurfaceDeclared)
         assert isinstance(updated, m.SurfaceDeclared)
         self.assertEqual(updated.boundary_version, 2)
         self.assertEqual(
@@ -1955,7 +1883,6 @@ class LifecycleServiceTest(unittest.TestCase):
                 expected_version=1,
             )
         )
-        self.assertIsInstance(updated, m.UnderstandingRecorded)
         assert isinstance(updated, m.UnderstandingRecorded)
         self.assertEqual(updated.version.value, 2)
 
@@ -1978,7 +1905,6 @@ class LifecycleServiceTest(unittest.TestCase):
                 ),
             )
         )
-        self.assertIsInstance(result, m.VerificationRecorded)
         assert isinstance(result, m.VerificationRecorded)
         self.assertEqual(result.outcome, m.VerificationOutcome.PASS)
 

@@ -609,7 +609,6 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         view = self.admin_service.directory(
             m.FunctionalPyramidDirectorySelector("repo-a", "src/service")
         )
-        self.assertIsInstance(view, m.FunctionalPyramidView)
         assert isinstance(view, m.FunctionalPyramidView)
         self.assertEqual(
             tuple(placement.document.path for placement in view.placements),

@@ -1075,14 +1075,12 @@ class Schema13To15Test(unittest.TestCase):
                     )
                 )
             )
-            self.assertIsInstance(captured, m.Gap)
             assert isinstance(captured, m.Gap)
             self.assertIs(captured.reason, m.GapReason.PENDING_CURATION)
 
             pending = answer.ask(
                 m.AskRequest(selector=m.PendingCurationSelector(repository_id="demo"))
             )
-            self.assertIsInstance(pending, m.PendingCuration)
             assert isinstance(pending, m.PendingCuration)
             self.assertEqual(tuple(item.ref for item in pending.items), (ref,))
 

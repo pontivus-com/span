@@ -651,17 +651,24 @@ def public_pyramid_finding(
             "Restore the participating repository and authority binding",
         ),
     }[reason]
-    # These graph producers supply actionable, locator-free diagnostics.
-    # The public reason remains the FD-88B category, not the internal code.
-    if finding.reason in (
-        FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_LAYER,
-        FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_SCOPE,
-        FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
-    ):
-        detail, recovery = finding.detail, finding.recovery
-    if finding.reason is FunctionalPyramidFindingReason.DOCUMENT_SCOPE_MISMATCH:
-        detail = "Document placement scope differs from its declaration scope"
-        recovery = "Correct the placement scope or the declaration scope"
+    detail, recovery = {
+        FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_LAYER: (
+            "Canonical document is placed at more than one layer",
+            "Retain one authoritative layer for the document",
+        ),
+        FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_SCOPE: (
+            "Distinct branches of one document have overlapping coverage",
+            "Declare disjoint effective coverage for one document",
+        ),
+        FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE: (
+            "Governing relationship is not admissible for the governed placement",
+            "Declare a permitted governing placement with sufficient coverage",
+        ),
+        FunctionalPyramidFindingReason.DOCUMENT_SCOPE_MISMATCH: (
+            "Document placement scope differs from its declaration scope",
+            "Correct the placement scope or the declaration scope",
+        ),
+    }.get(finding.reason, (detail, recovery))
     if (
         directory is None
         and finding.placement is not None

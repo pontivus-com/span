@@ -325,15 +325,21 @@ class FunctionalPyramidMembershipTest(unittest.TestCase):
                 self.assertEqual(
                     {item.reason.value for item in public},
                     {
-                        "DECLARATION_INVALID"
-                        if expected == "INVALID_GOVERNING_EDGE"
-                        else "DOCUMENT_AMBIGUOUS"
+                        (
+                            "DECLARATION_INVALID"
+                            if expected == "INVALID_GOVERNING_EDGE"
+                            else "DOCUMENT_AMBIGUOUS"
+                        )
                     },
                 )
                 for finding, item in zip(findings, public, strict=True):
                     assert finding.placement is not None
-                    self.assertEqual(item.detail, finding.detail)
-                    self.assertEqual(item.recovery, finding.recovery)
+                    if expected == "INVALID_GOVERNING_EDGE":
+                        self.assertIn("Governing relationship", item.detail)
+                        self.assertIn("permitted governing placement", item.recovery)
+                    else:
+                        self.assertEqual(item.detail.lower(), finding.detail.lower())
+                        self.assertEqual(item.recovery.lower(), finding.recovery.lower())
                     self.assertEqual(
                         item.directory,
                         m.FunctionalPyramidPath("repo-a", finding.placement.scope),

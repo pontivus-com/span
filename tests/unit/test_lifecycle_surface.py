@@ -381,7 +381,6 @@ class RoutingTest(unittest.TestCase):
                 "surface": {"kind": "FILE", "locator": "src/a.py"},
             },
         )
-        self.assertIsInstance(request, m.AskRequest)
         assert isinstance(request, m.AskRequest)
         self.assertEqual(request.surface.kind, m.SurfaceKind.FILE)
         self.assertEqual(request.surface.locator, "src/a.py")

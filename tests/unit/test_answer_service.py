@@ -119,13 +119,11 @@ class AnswerServiceTest(unittest.TestCase):
             ),
         )
         blocked = service.initial_completed(result, PAGED_RESPONSE_BUDGET)
-        self.assertIsInstance(blocked, m.Unavailable)
         assert isinstance(blocked, m.Unavailable)
         self.assertIn(ref.label, blocked.failure)
         cursor = blocked.recovery.split("continuation=", 1)[1]
         bound = service.load(cursor)
         again = service.resume_effect(bound, result, PAGED_RESPONSE_BUDGET)
-        self.assertIsInstance(again, m.Unavailable)
         assert isinstance(again, m.Unavailable)
         self.assertIn(ref.label, again.failure)
         self.assertEqual(service.load(cursor), bound)
@@ -146,7 +144,6 @@ class AnswerServiceTest(unittest.TestCase):
             ),
         )
         page = service.resume_effect(bound, resolved, PAGED_RESPONSE_BUDGET)
-        self.assertIsInstance(page, m.ResultPage)
         assert isinstance(page, m.ResultPage)
         self.assertIsNone(page.continuation)
         self.assertEqual(page.parts[0].items, resolved.surfaces)
@@ -305,12 +302,14 @@ class AnswerServiceTest(unittest.TestCase):
         conclusions: int = 1,
         curate: bool = True,
         observation_id: str = "obs-a",
+        statement: str | None = None,
+        request_id: str | None = None,
     ) -> None:
         self.store.record_understanding(
             m.CreateUnderstandingCommand(
                 identity=m.RecordingIdentity(
                     repository_id="repo-1",
-                    request_id=m.RequestId(f"req-{understanding_id}"),
+                    request_id=m.RequestId(request_id or f"req-{understanding_id}"),
                     context_id=CONTEXT_ID,
                 ),
                 surface=m.SurfaceKey(
@@ -325,7 +324,7 @@ class AnswerServiceTest(unittest.TestCase):
                 conclusions=tuple(
                     m.ProposedConclusion(
                         conclusion_id=m.ConclusionId(f"c-{index}"),
-                        statement=f"A does X number {index}.",
+                        statement=statement or f"A does X number {index}.",
                         assertion_nature=m.AssertionNature.DESCRIPTIVE,
                         scope=m.EvidenceScope(paths=(locator,)),
                         support=(
@@ -518,7 +517,6 @@ class AnswerServiceTest(unittest.TestCase):
         )
         self._curate("u-svc")
         result = self._ask("svc", None)
-        self.assertIsInstance(result, m.Answer)
         assert isinstance(result, m.Answer)
         self.assertEqual(result.status.unexamined, 1)
         self.assertTrue(result.status.unexamined_limited)
@@ -583,7 +581,6 @@ class AnswerServiceTest(unittest.TestCase):
             )
             self._curate(understanding_id)
         result = self._ask("domain", None)
-        self.assertIsInstance(result, m.Answer)
         assert isinstance(result, m.Answer)
         self.assertEqual(len(result.status.descendants), 1)
         self.assertEqual(result.status.descendants[0].surface, child)
@@ -675,52 +672,32 @@ class AnswerServiceTest(unittest.TestCase):
             child_result.status.stale_refs[0].ref.conclusion_id.value, "c-2"
         )
 
-    def test_ranged_support_ignores_an_unrelated_edit(self) -> None:
-        (self.root / "src/a.py").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    def _admit_range(self, start: int, end: int) -> m.SourceObservationId:
         evidence = EvidenceService(
             store=self.store, evidence=self.evidence, clock=lambda: NOW
         )
-        context = self.store.get_context(CONTEXT_ID.value)
         admission = evidence.admit(
-            context,
-            (m.EvidenceRequest("src/a.py", ranges=(m.SourceRange(1, 2),)),),
+            self.store.get_context(CONTEXT_ID.value),
+            (m.EvidenceRequest("src/a.py", ranges=(m.SourceRange(start, end),)),),
             DEFAULT_SERVICE_BOUNDS_POLICY.default_query_bounds,
         )
-        observation = next(
+        return next(
             item.observation_id
             for item in admission
             if isinstance(item, m.AdmittedEvidence)
         )
-        self.store.record_understanding(
-            m.CreateUnderstandingCommand(
-                identity=m.RecordingIdentity(
-                    repository_id="repo-1",
-                    request_id=m.RequestId("req-range"),
-                    context_id=CONTEXT_ID,
-                ),
-                surface=m.SurfaceKey(
-                    repository_id="repo-1",
-                    kind=m.SurfaceKind.FILE,
-                    locator="src/a.py",
-                ),
-                target=m.ExplicitTarget(
-                    question="What are the first two lines?",
-                    scope=m.EvidenceScope(paths=("src/a.py",)),
-                ),
-                conclusions=(
-                    m.ProposedConclusion(
-                        conclusion_id=m.ConclusionId("c-1"),
-                        statement="The first two lines are one and two.",
-                        assertion_nature=m.AssertionNature.DESCRIPTIVE,
-                        scope=m.EvidenceScope(paths=("src/a.py",)),
-                        support=(m.SourceSupport(observation_id=observation),),
-                        basis=_basis(),
-                    ),
-                ),
-            ),
-            understanding_id=m.UnderstandingId("u-range"),
+
+    def test_ranged_support_ignores_an_unrelated_edit(self) -> None:
+        (self.root / "src/a.py").write_text("one\ntwo\nthree\n", encoding="utf-8")
+        observation = self._admit_range(1, 2)
+        self._create(
+            "u-range",
+            "src/a.py",
+            "What are the first two lines?",
+            observation_id=observation.value,
+            statement="The first two lines are one and two.",
+            request_id="req-range",
         )
-        self._curate("u-range")
         first = self._ask("src/a.py", "What are the first two lines?")
         self.assertIsInstance(first, m.Answer)
         (self.root / "src/a.py").write_text("one\ntwo\nchanged\n", encoding="utf-8")
@@ -728,60 +705,23 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertIsInstance(after_unrelated, m.Answer)
         (self.root / "src/a.py").write_text("changed\ntwo\nchanged\n", encoding="utf-8")
         after_range = self._ask("src/a.py", "What are the first two lines?")
-        self.assertIsInstance(after_range, m.Gap)
         assert isinstance(after_range, m.Gap)
         self.assertEqual(after_range.reason, m.GapReason.INVALIDATED)
 
     def test_unbound_range_falls_back_to_the_whole_file(self) -> None:
         (self.root / "src/a.py").write_text("one\ntwo\nthree\n", encoding="utf-8")
-        evidence = EvidenceService(
-            store=self.store, evidence=self.evidence, clock=lambda: NOW
+        observation = self._admit_range(2, 3)
+        self._create(
+            "u-unbound",
+            "src/a.py",
+            "What are the last two lines?",
+            observation_id=observation.value,
+            statement="The last two lines are two and three.",
+            request_id="req-unbound",
         )
-        context = self.store.get_context(CONTEXT_ID.value)
-        admission = evidence.admit(
-            context,
-            (m.EvidenceRequest("src/a.py", ranges=(m.SourceRange(2, 3),)),),
-            DEFAULT_SERVICE_BOUNDS_POLICY.default_query_bounds,
-        )
-        observation = next(
-            item.observation_id
-            for item in admission
-            if isinstance(item, m.AdmittedEvidence)
-        )
-        self.store.record_understanding(
-            m.CreateUnderstandingCommand(
-                identity=m.RecordingIdentity(
-                    repository_id="repo-1",
-                    request_id=m.RequestId("req-unbound"),
-                    context_id=CONTEXT_ID,
-                ),
-                surface=m.SurfaceKey(
-                    repository_id="repo-1",
-                    kind=m.SurfaceKind.FILE,
-                    locator="src/a.py",
-                ),
-                target=m.ExplicitTarget(
-                    question="What are the last two lines?",
-                    scope=m.EvidenceScope(paths=("src/a.py",)),
-                ),
-                conclusions=(
-                    m.ProposedConclusion(
-                        conclusion_id=m.ConclusionId("c-1"),
-                        statement="The last two lines are two and three.",
-                        assertion_nature=m.AssertionNature.DESCRIPTIVE,
-                        scope=m.EvidenceScope(paths=("src/a.py",)),
-                        support=(m.SourceSupport(observation_id=observation),),
-                        basis=_basis(),
-                    ),
-                ),
-            ),
-            understanding_id=m.UnderstandingId("u-unbound"),
-        )
-        self._curate("u-unbound")
         # The range can no longer bind; the whole file still matches.
         (self.root / "src/a.py").write_text("one\ntwo\n", encoding="utf-8")
         unbound = self._ask("src/a.py", "What are the last two lines?")
-        self.assertIsInstance(unbound, m.Gap)
         assert isinstance(unbound, m.Gap)
         self.assertEqual(unbound.reason, m.GapReason.INVALIDATED)
         (self.root / "src/a.py").write_text("zero\ntwo\n", encoding="utf-8")
@@ -811,49 +751,21 @@ class AnswerServiceTest(unittest.TestCase):
                 whole_file=False,
             )
         )
-        self.store.record_understanding(
-            m.CreateUnderstandingCommand(
-                identity=m.RecordingIdentity(
-                    repository_id="repo-1",
-                    request_id=m.RequestId("req-legacy"),
-                    context_id=CONTEXT_ID,
-                ),
-                surface=m.SurfaceKey(
-                    repository_id="repo-1",
-                    kind=m.SurfaceKind.FILE,
-                    locator="src/a.py",
-                ),
-                target=m.ExplicitTarget(
-                    question="What are the first two lines?",
-                    scope=m.EvidenceScope(paths=("src/a.py",)),
-                ),
-                conclusions=(
-                    m.ProposedConclusion(
-                        conclusion_id=m.ConclusionId("c-1"),
-                        statement="The first two lines are one and two.",
-                        assertion_nature=m.AssertionNature.DESCRIPTIVE,
-                        scope=m.EvidenceScope(paths=("src/a.py",)),
-                        support=(
-                            m.SourceSupport(
-                                observation_id=m.SourceObservationId("obs-legacy")
-                            ),
-                        ),
-                        basis=_basis(),
-                    ),
-                ),
-            ),
-            understanding_id=m.UnderstandingId("u-legacy"),
+        self._create(
+            "u-legacy",
+            "src/a.py",
+            "What are the first two lines?",
+            observation_id="obs-legacy",
+            statement="The first two lines are one and two.",
+            request_id="req-legacy",
         )
-        self._curate("u-legacy")
         path.write_text("one\ntwo\nchanged\n", encoding="utf-8")
         result = self._ask("src/a.py", "What are the first two lines?")
-        self.assertIsInstance(result, m.Gap)
         assert isinstance(result, m.Gap)
         self.assertEqual(result.reason, m.GapReason.INVALIDATED)
 
     def test_current_content_is_an_answer(self) -> None:
         result = self._ask("src/a.py", "What does A do?")
-        self.assertIsInstance(result, m.Answer)
         assert isinstance(result, m.Answer)
         self.assertEqual(
             sum(len(group.conclusions) for group in result.groups),
@@ -879,7 +791,6 @@ class AnswerServiceTest(unittest.TestCase):
         )
         with mock.patch.object(self.store, "list_understandings", side_effect=OSError):
             captured = self.service.ask(request)
-        self.assertIsInstance(captured, m.Gap)
         assert isinstance(captured, m.Gap)
         self.assertIs(captured.reason, m.GapReason.PENDING_CURATION)
         self.assertEqual(captured.status.current, 0)
@@ -900,7 +811,6 @@ class AnswerServiceTest(unittest.TestCase):
         self._curate("u-pending")
         with mock.patch.object(self.store, "list_understandings", side_effect=OSError):
             curated = self.service.ask(request)
-        self.assertIsInstance(curated, m.Answer)
         assert isinstance(curated, m.Answer)
         self.assertEqual(curated.status.current, 1)
         self.assertEqual(curated.status.pending, 0)
@@ -936,7 +846,6 @@ class AnswerServiceTest(unittest.TestCase):
         result = self.service.ask(
             m.AskRequest(repository_id="repo-1", reference="src/mixed.py")
         )
-        self.assertIsInstance(result, m.Answer)
         assert isinstance(result, m.Answer)
         self.assertEqual(result.status.current, 1)
         self.assertEqual(result.status.pending, 1)
@@ -1001,7 +910,9 @@ class AnswerServiceTest(unittest.TestCase):
                 {target: set(coordinates), sibling: {coordinates[0]}},
             )
             refs = {item.ref for item in answer.conclusions}
-            refs.update(item.ref for group in answer.groups for item in group.conclusions)
+            refs.update(
+                item.ref for group in answer.groups for item in group.conclusions
+            )
             self.assertEqual(refs, {eligible})
         self.store.record_understanding(
             m.UpdateUnderstandingCommand(
@@ -1049,7 +960,6 @@ class AnswerServiceTest(unittest.TestCase):
                 selector=m.CurrentUnderstandingSelector("repo-1", "u-stale-capture")
             )
         )
-        self.assertIsInstance(result, m.Gap)
         assert isinstance(result, m.Gap)
         self.assertIs(result.reason, m.GapReason.INVALIDATED)
         self.assertEqual(result.status.pending, 0)
@@ -1127,7 +1037,6 @@ class AnswerServiceTest(unittest.TestCase):
         first = service.ask(
             m.AskRequest(selector=m.PendingCurationSelector(repository_id="repo-1"))
         )
-        self.assertIsInstance(first, m.PendingCuration)
         assert isinstance(first, m.PendingCuration)
         self.assertTrue(first.truncated)
         self.assertEqual(len(first.items), 1)
@@ -1155,7 +1064,6 @@ class AnswerServiceTest(unittest.TestCase):
                 )
             )
         )
-        self.assertIsInstance(second, m.PendingCuration)
         assert isinstance(second, m.PendingCuration)
         self.assertFalse(second.truncated)
         self.assertIsNone(second.next_after)
@@ -1186,7 +1094,6 @@ class AnswerServiceTest(unittest.TestCase):
         first = self._service(51_133, max_results=1).ask(
             m.AskRequest(selector=m.PendingCurationSelector(repository_id="repo-1"))
         )
-        self.assertIsInstance(first, m.PendingCuration)
         assert isinstance(first, m.PendingCuration)
         self.assertTrue(first.truncated)
         self.assertEqual(len(first.items), 1)
@@ -1219,7 +1126,6 @@ class AnswerServiceTest(unittest.TestCase):
                 )
             )
         )
-        self.assertIsInstance(second, m.PendingCuration)
         assert isinstance(second, m.PendingCuration)
         self.assertFalse(second.truncated)
         self.assertIsNone(second.next_after)
@@ -1236,7 +1142,6 @@ class AnswerServiceTest(unittest.TestCase):
     def test_changed_source_is_an_invalidated_gap(self) -> None:
         (self.root / "src/a.py").write_text("changed\n", encoding="utf-8")
         result = self._ask("src/a.py", "What does A do?")
-        self.assertIsInstance(result, m.Gap)
         assert isinstance(result, m.Gap)
         self.assertEqual(result.reason, m.GapReason.INVALIDATED)
         self.assertEqual(len(result.historical), 1)
@@ -1329,7 +1234,6 @@ class AnswerServiceTest(unittest.TestCase):
 
     def test_unknown_surface_is_unassessed(self) -> None:
         result = self._ask("src/missing.py", "What does it do?")
-        self.assertIsInstance(result, m.Gap)
         assert isinstance(result, m.Gap)
         self.assertEqual(result.reason, m.GapReason.UNASSESSED)
         self.assertEqual(result.source_pointers, ())
@@ -1409,20 +1313,17 @@ class AnswerServiceTest(unittest.TestCase):
 
     def test_exact_question_without_membership_is_unassessed(self) -> None:
         result = self._ask_exact_question("What else?")
-        self.assertIsInstance(result, m.Gap)
         assert isinstance(result, m.Gap)
         self.assertEqual(result.reason, m.GapReason.UNASSESSED)
         self.assertEqual(result.missing, ("What else?",))
 
     def test_exact_question_selector_does_not_paraphrase_match(self) -> None:
         result = self._ask_exact_question("Why does A exist?")
-        self.assertIsInstance(result, m.Gap)
         assert isinstance(result, m.Gap)
         self.assertEqual(result.reason, m.GapReason.UNASSESSED)
 
     def test_surface_document_view_is_reuse_path(self) -> None:
         result = self._ask("src/a.py", None)
-        self.assertIsInstance(result, m.Answer)
         assert isinstance(result, m.Answer)
         self.assertEqual(
             [group.question for group in result.groups],
@@ -1626,7 +1527,6 @@ class AnswerServiceTest(unittest.TestCase):
             m.AskRequest(repository_id="repo-1", reference="src/missing.py")
         )
 
-        self.assertIsInstance(result, m.Gap)
         assert isinstance(result, m.Gap)
         self.assertEqual(result.reason, m.GapReason.UNASSESSED)
         self.assertIsInstance(result.functional_pyramid, m.FunctionalPyramidView)
@@ -1707,7 +1607,6 @@ class AnswerServiceTest(unittest.TestCase):
 
         result = service.ask(m.AskRequest(repository_id="repo-1", reference="src/a.py"))
 
-        self.assertIsInstance(result, m.Answer)
         assert isinstance(result, m.Answer)
         statements = tuple(
             conclusion.statement
@@ -1716,7 +1615,6 @@ class AnswerServiceTest(unittest.TestCase):
         )
         self.assertIn("A does X number 1.", statements)
         self.assertNotIn("A conforms to the governing route.", statements)
-        self.assertIsInstance(result.functional_pyramid, m.FunctionalPyramidView)
         assert isinstance(result.functional_pyramid, m.FunctionalPyramidView)
         self.assertEqual(
             result.functional_pyramid.status,
@@ -1747,12 +1645,10 @@ class AnswerServiceTest(unittest.TestCase):
 
         result = service.ask(m.AskRequest(repository_id="repo-1", reference="src/a.py"))
 
-        self.assertIsInstance(result, m.Answer)
         assert isinstance(result, m.Answer)
         self.assertEqual(
             result.groups[0].conclusions[0].statement, "A does X number 1."
         )
-        self.assertIsInstance(result.functional_pyramid, m.FunctionalPyramidView)
         assert isinstance(result.functional_pyramid, m.FunctionalPyramidView)
         self.assertEqual(
             result.functional_pyramid.status,
@@ -1800,7 +1696,6 @@ class AnswerServiceTest(unittest.TestCase):
             )
         )
 
-        self.assertIsInstance(result, m.Gap)
         assert isinstance(result, m.Gap)
         self.assertEqual(result.source_pointers, (m.EvidenceRequest("src/a.py"),))
         self.assertEqual(
@@ -2057,7 +1952,6 @@ class AnswerServiceTest(unittest.TestCase):
             )
         )
         result = self._ask("src/a.py", "What does A do?")
-        self.assertIsInstance(result, m.AmbiguousSurface)
         assert isinstance(result, m.AmbiguousSurface)
         self.assertIn(m.SurfaceKind.SERVICE, [item.kind for item in result.candidates])
 
@@ -2236,7 +2130,6 @@ class AnswerServiceTest(unittest.TestCase):
 
     def test_no_question_groups_current_content(self) -> None:
         result = self._ask("src/a.py", None)
-        self.assertIsInstance(result, m.Answer)
         assert isinstance(result, m.Answer)
         self.assertEqual(len(result.groups), 1)
         self.assertEqual(result.groups[0].question, "What does A do?")
@@ -2248,7 +2141,6 @@ class AnswerServiceTest(unittest.TestCase):
                 surface=m.SurfaceReference(kind=m.SurfaceKind.FILE, locator="src/a.py"),
             )
         )
-        self.assertIsInstance(result, m.Answer)
         assert isinstance(result, m.Answer)
         self.assertEqual(result.surface.locator, "src/a.py")
         self.assertEqual(
@@ -2272,7 +2164,6 @@ class AnswerServiceTest(unittest.TestCase):
             )
         )
         ambiguous = self._ask("src/a.py", "What does A do?")
-        self.assertIsInstance(ambiguous, m.AmbiguousSurface)
         assert isinstance(ambiguous, m.AmbiguousSurface)
         selected = next(
             item for item in ambiguous.candidates if item.kind is m.SurfaceKind.FILE
@@ -2313,7 +2204,6 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertEqual(result.receipt_selector.request_id, "req-u-a")
         self.assertEqual(result.committed_at, NOW)
         effect = result.accepted_effect
-        self.assertIsInstance(effect, m.AcceptedUnderstandingReceipt)
         assert isinstance(effect, m.AcceptedUnderstandingReceipt)
         self.assertEqual(effect.understanding_id, m.UnderstandingId("u-a"))
         self.assertEqual(effect.version, m.UnderstandingVersionNumber(1))
