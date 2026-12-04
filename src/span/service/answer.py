@@ -566,23 +566,9 @@ class AnswerService:
         )
 
     def _source_pointers(self, surface: m.SurfaceKey) -> tuple[m.EvidenceRequest, ...]:
-        if surface.kind is m.SurfaceKind.FILE:
-            paths = {surface.locator}
-        elif surface.kind is m.SurfaceKind.SYMBOL:
-            owner = containment.surface_file_locator(surface.locator)
-            paths = {owner} if owner is not None else set()
-        else:
-            declared = self._store.find_surface(surface)
-            if declared is None:
-                return ()
-            paths = set(declared.boundary.paths)
-            for symbol in declared.boundary.symbols:
-                owner = containment.surface_file_locator(symbol)
-                if owner is not None:
-                    paths.add(owner)
         return tuple(
             m.EvidenceRequest(path)
-            for path in sorted(paths)
+            for path in self._surface_paths(surface, required=False)
             if self._evidence.is_servable(surface.repository_id, path)
         )
 
@@ -601,8 +587,9 @@ class AnswerService:
         request_id = request.request_id
         assert repository_id is not None
         assert request_id is not None
+        paths = self._surface_paths(surface)
         binding = context_binding(
-            scope=m.EvidenceScope(paths=self._surface_paths(surface)),
+            scope=m.EvidenceScope(paths=() if "." in paths else paths),
             origin=m.ContextOrigin.EVIDENCE_ONLY,
             source_requests=evidence,
         )
@@ -627,10 +614,32 @@ class AnswerService:
             ),
         )
 
-    def _surface_paths(self, surface: m.SurfaceKey) -> tuple[str, ...]:
-        scope = self._surface_semantic_scope(surface)
-        paths = {containment.surface_file_locator(path) or path for path in scope.paths}
-        return () if "." in paths else tuple(sorted(paths))
+    def _surface_paths(
+        self, surface: m.SurfaceKey, *, required: bool = True
+    ) -> tuple[str, ...]:
+        """Project physical paths without interpreting typed paths as symbols."""
+        if surface.kind is m.SurfaceKind.FILE:
+            return (surface.locator,)
+        if surface.kind is m.SurfaceKind.SYMBOL:
+            paths: set[str] = set()
+            symbols = (surface.locator,)
+        else:
+            declared = self._store.find_surface(surface)
+            boundary = (
+                declared.boundary if declared is not None else m.SurfaceBoundary()
+            )
+            paths, symbols = set(boundary.paths), boundary.symbols
+        for symbol in symbols:
+            owner = containment.surface_file_locator(symbol)
+            if owner is not None:
+                paths.add(owner)
+            elif required:
+                raise RecordingValidationError(
+                    "selected symbol has no canonical owning path"
+                )
+        if required and not paths:
+            raise RecordingValidationError("selected surface has no source scope")
+        return tuple(sorted(paths))
 
     def _verification(
         self, surface: m.SurfaceKey, semantic_scope: m.EvidenceScope | None = None

@@ -1288,19 +1288,20 @@ class AnswerServiceTest(unittest.TestCase):
                 )
             )
 
-    def test_exact_question_status_excludes_unrelated_capture(self) -> None:
-        self._create("u-unrelated", "src/a.py", "Another question?", curate=False)
-        result = self.service.ask(
+    def _ask_exact_question(self, question: str) -> m.AskResult:
+        return self.service.ask(
             m.AskRequest(
                 selector=m.RecordedQuestionSelector(
                     repository_id="repo-1",
-                    surface=m.SurfaceReference(
-                        kind=m.SurfaceKind.FILE, locator="src/a.py"
-                    ),
-                    question="What does A do?",
+                    surface=m.SurfaceReference(m.SurfaceKind.FILE, "src/a.py"),
+                    question=question,
                 )
             )
         )
+
+    def test_exact_question_status_excludes_unrelated_capture(self) -> None:
+        self._create("u-unrelated", "src/a.py", "Another question?", curate=False)
+        result = self._ask_exact_question("What does A do?")
         assert isinstance(result, m.Answer)
         self.assertEqual(result.status.current, 1)
         self.assertEqual(result.status.pending, 0)
@@ -1310,36 +1311,14 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertIsInstance(result.status.subject, m.QuestionStatusSubject)
 
     def test_exact_question_without_membership_is_unassessed(self) -> None:
-        result = self.service.ask(
-            m.AskRequest(
-                selector=m.RecordedQuestionSelector(
-                    repository_id="repo-1",
-                    surface=m.SurfaceReference(
-                        kind=m.SurfaceKind.FILE,
-                        locator="src/a.py",
-                    ),
-                    question="What else?",
-                )
-            )
-        )
+        result = self._ask_exact_question("What else?")
         self.assertIsInstance(result, m.Gap)
         assert isinstance(result, m.Gap)
         self.assertEqual(result.reason, m.GapReason.UNASSESSED)
         self.assertEqual(result.missing, ("What else?",))
 
     def test_exact_question_selector_does_not_paraphrase_match(self) -> None:
-        result = self.service.ask(
-            m.AskRequest(
-                selector=m.RecordedQuestionSelector(
-                    repository_id="repo-1",
-                    surface=m.SurfaceReference(
-                        kind=m.SurfaceKind.FILE,
-                        locator="src/a.py",
-                    ),
-                    question="Why does A exist?",
-                )
-            )
-        )
+        result = self._ask_exact_question("Why does A exist?")
         self.assertIsInstance(result, m.Gap)
         assert isinstance(result, m.Gap)
         self.assertEqual(result.reason, m.GapReason.UNASSESSED)
@@ -2368,37 +2347,67 @@ class AnswerServiceTest(unittest.TestCase):
                 self.service.ask(request)
 
     def test_admission_replay_is_immutable_after_source_drift(self) -> None:
-        key = m.SurfaceKey("repo-1", m.SurfaceKind.SERVICE, "symbol-service")
-        symbol = "src/a.py::A"
-        self.store.put_surface(m.Surface(key, m.SurfaceBoundary(symbols=(symbol,))))
-        (self.root / "src/b.py").write_text("b\n", encoding="utf-8")
-        requests = tuple(map(m.EvidenceRequest, ("src/a.py", "src/b.py")))
-        for kind, locator in (
-            (m.SurfaceKind.FILE, "src/a.py"),
-            (m.SurfaceKind.SYMBOL, symbol),
-            (key.kind, key.locator),
+        kind = m.SurfaceKind
+        symbol, literal = "src/a.py::A", "src/data:input.py"
+        paths = ("src/a.py", "src/b.py", "src/data", literal)
+        for path in paths[1:]:
+            (self.root / path).write_text("b\n", encoding="utf-8")
+        for name, boundary in (
+            ("symbol-service", m.SurfaceBoundary(symbols=(symbol,))),
+            ("mixed-service", m.SurfaceBoundary(paths=(literal,), symbols=(symbol,))),
         ):
-            with self.subTest(kind=kind):
+            key = m.SurfaceKey("repo-1", kind.SERVICE, name)
+            self.store.put_surface(m.Surface(key, boundary))
+        requests = tuple(map(m.EvidenceRequest, paths))
+        with self.assertRaises(RecordingValidationError):
+            self.service.ask(
+                m.AskRequest(
+                    repository_id="repo-1",
+                    request_id="no-source-scope",
+                    evidence=requests,
+                    surface=m.SurfaceReference(kind.SYMBOL, "unresolved-symbol"),
+                )
+            )
+        self.assertIsNone(
+            self.store.find_context_by_request("repo-1", m.RequestId("no-source-scope"))
+        )
+        for surface, locator, expected in (
+            (kind.FILE, "src/a.py", ("src/a.py",)),
+            (kind.FILE, literal, (literal,)),
+            (kind.SYMBOL, symbol, ("src/a.py",)),
+            (kind.SERVICE, "symbol-service", ("src/a.py",)),
+            (kind.SERVICE, "mixed-service", ("src/a.py", literal)),
+        ):
+            with self.subTest(surface=surface, locator=locator):
                 request = m.AskRequest(
                     repository_id="repo-1",
-                    request_id=f"req-admission-{kind.value}",
+                    request_id=f"req-admission-{surface.value}-{locator}",
                     evidence=requests,
-                    surface=m.SurfaceReference(kind, locator),
+                    surface=m.SurfaceReference(surface, locator),
                 )
                 first = self.service.ask(request)
                 assert isinstance(first, (m.Answer, m.Gap))
                 assert first.admission is not None
-                admitted, omitted = first.admission.outcomes
-                self.assertIsInstance(
-                    admitted, (m.AdmittedEvidence, m.AlreadyAdmittedEvidence)
+                self.assertEqual(
+                    {item.request for item in first.admission.outcomes}, set(requests)
                 )
-                self.assertIsInstance(omitted, m.OmittedEvidence)
+                self.assertEqual(len(first.admission.outcomes), len(requests))
+                for outcome in first.admission.outcomes:
+                    admitted = (m.AdmittedEvidence, m.AlreadyAdmittedEvidence)
+                    self.assertIsInstance(
+                        outcome,
+                        (
+                            admitted
+                            if outcome.request.locator in expected
+                            else m.OmittedEvidence
+                        ),
+                    )
                 context = first.admission.context.context_id.value
                 retained = self.store.get_context(context)
-                scope = m.EvidenceScope(paths=("src/a.py",))
-                self.assertEqual(retained.scope, scope)
+                self.assertEqual(retained.scope, m.EvidenceScope(paths=expected))
                 observations = self.store.list_context_evidence(context)
-                (self.root / "src/a.py").write_text(kind.value, encoding="utf-8")
+                for path in expected:
+                    (self.root / path).write_text(locator, encoding="utf-8")
                 replay = self.service.ask(request)
                 assert isinstance(replay, (m.Answer, m.Gap))
                 self.assertEqual(replay.admission, first.admission)

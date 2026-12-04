@@ -1145,6 +1145,7 @@ def _member_availability_findings(
 def _placement_graph_findings(
     index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
     *,
+    ambiguous: frozenset[FunctionalDocumentPlacement],
     member_ids: frozenset[str],
     available_repositories: frozenset[str],
     regions: dict[FunctionalDocumentPlacement, CoverageRegion],
@@ -1177,6 +1178,7 @@ def _placement_graph_findings(
                 placement,
                 declaration,
                 index=index,
+                ambiguous=ambiguous,
                 member_ids=member_ids,
                 available_repositories=available_repositories,
                 regions=regions,
@@ -1190,6 +1192,7 @@ def _governing_findings(
     declaration: FunctionalDocumentDeclaration,
     *,
     index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    ambiguous: frozenset[FunctionalDocumentPlacement],
     member_ids: frozenset[str],
     available_repositories: frozenset[str],
     regions: dict[FunctionalDocumentPlacement, CoverageRegion],
@@ -1245,11 +1248,24 @@ def _governing_findings(
                 )
             )
         elif parent not in index:
+            duplicate = parent in ambiguous
             findings.append(
                 _finding(
-                    FunctionalPyramidFindingReason.UNKNOWN_DOCUMENT,
-                    "governing placement does not exist in the named available member",
-                    "correct or declare the exact governing placement",
+                    (
+                        FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_PLACEMENT
+                        if duplicate
+                        else FunctionalPyramidFindingReason.UNKNOWN_DOCUMENT
+                    ),
+                    (
+                        "required governing placement has conflicting declarations"
+                        if duplicate
+                        else "required governing placement is absent"
+                    ),
+                    (
+                        "retain one canonical declaration for the governing placement"
+                        if duplicate
+                        else "correct or declare the exact governing placement"
+                    ),
                     repository_id=parent.declaring_repository_id,
                     placement=placement,
                 )
@@ -1656,6 +1672,13 @@ def _structural_findings(
         *_member_availability_findings(member_ids, available_repositories),
         *_placement_graph_findings(
             index,
+            ambiguous=frozenset(
+                item.placement
+                for item in duplicate_findings
+                if item.reason
+                is FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_PLACEMENT
+                and item.placement is not None
+            ),
             member_ids=member_ids,
             available_repositories=available_repositories,
             regions=regions,

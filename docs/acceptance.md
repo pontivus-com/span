@@ -40,9 +40,9 @@ selection defect: first-entry indexing discarded conflicting coverage
 claims, allowing a route to resolve when only a discarded claim covered
 the selection. The correction removes ambiguous identities from the
 canonical placement index and qualifies the finding against every decoded
-claim, leaving genuinely unrelated extents unaffected. FA-17 now includes
-both declaration orders, each conflicting extent and unrelated/excluded
-negative controls. The amended candidate passed
+claim, leaving genuinely unrelated extents unaffected. FA-17 checks both
+declaration orders, each conflicting extent and unrelated/excluded controls.
+That candidate passed
 [Actions 47235182345](https://github.com/pontivus-com/span/actions/runs/47235182345)
 at `6f6b8da980769dd77e60a634d631029e6bd35d9c`: 1,110 tests, 1,102
 subtests, 85% coverage, both jobs successful. Focused Actions 47234854017
@@ -51,18 +51,26 @@ correction passed integrated CI. Further FD-66/68 review found that repeated
 area source identities were reported without scope, incorrectly degrading
 unaffected routes. Qualify each duplicate identity finding at its actual
 source scope; the FA-17 route-relevance control exercises both affected
-areas and unrelated root/area selections. FD-2/59 admission also now derives
-file coordinates from the resolved semantic surface: SYMBOL and symbol-only
-declared boundaries formerly produced an empty (repository-wide) context,
-allowing unrelated evidence. The existing immutable replay control now
-requires exact persisted file scope, explicit outside-scope omission and
-unchanged outcomes and membership after source drift for each surface kind.
+areas and unrelated root/area selections. The subsequent FD-65/68/70
+correction retains DUPLICATE_DOCUMENT_PLACEMENT rather than UNKNOWN_DOCUMENT
+for a required ambiguous governing placement, even when the selected child
+lies outside every disputed parent claim. The FA-17 fixture distinguishes
+truly absent parents. FD-1/2/59 admission now projects
+physical coordinates from the typed surface and boundary: FILE and declared
+paths remain literal; only SYMBOL and declared symbols yield containing files.
+A missing physical extent refuses admission rather than issuing an unrestricted
+context. Concrete source pointers share the projection without requiring a
+source extent. Typed file, source and boundary addressing preserve literal
+paths. The immutable replay control checks exact scope, omitted unrelated
+sources, unchanged outcomes and membership after drift for FILE, SYMBOL,
+symbol-only and mixed declared boundaries, including a literal colon path.
+The registered-root control covers a literal colon in a nested root.
 The nested totality and addressing controls additionally exercise inherited
 and missing foundation across an intermediate registered nonmember,
 unaffected parent-owned extent, and exact UNCONFIGURED/EXCLUDED/distinct
 ACTIVE directory outcomes; retired declaration versions 1–3 remain refused
-or DEGRADED at their respective owners. These controls are implemented, not
-yet executed. These increments require accumulated-candidate CI.
+or DEGRADED at their respective owners. These corrections and controls are implemented; exact accumulated-candidate
+execution and complete task-specific acceptance remain open.
 
 The accumulated candidate demonstrates:
 
@@ -673,9 +681,9 @@ explicit unresolved custody. These are design decisions, not executed proof.
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
 - PUB-02–10/PY-01–05: repository engineering CI passed at `6f6b8da`.
-  Verify the scoped source-identity increment and complete any remaining
-  task-specific acceptance discriminators, actual consumer measurements and
-  independent conformance under the governing plan;
+  Verify the accumulated scoped-source, governing-identity and typed-admission
+  increments and complete remaining task-specific acceptance discriminators,
+  actual consumer measurements and independent conformance under the plan;
 
 - task 14: adopter-owned approved classification input and isolated governed cutover
   rehearsal outside the Span repository;

@@ -329,23 +329,16 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         locator: str = "decl.json",
     ) -> m.FunctionalPyramidMemberIntent:
         declarations = _declaration(repository_id, local_scope=local_scope)
-        requests = [m.EvidenceRequest(locator)]
-        self.declarations.results[(repository_id, locator)] = (
-            _ref(repository_id, locator),
-            declarations[0],
-            (),
-        )
-        if len(declarations) > 1:
-            area_locator = f"{locator}.area"
-            self.declarations.results[(repository_id, area_locator)] = (
-                _ref(repository_id, area_locator),
-                declarations[1],
+        requests = []
+        for index, declaration in enumerate(declarations):
+            source = locator if index == 0 else f"{locator}.area"
+            self.declarations.results[(repository_id, source)] = (
+                _ref(repository_id, source),
+                declaration,
                 (),
             )
-            requests.append(m.EvidenceRequest(area_locator))
-        bindings = [
-            _binding(repository_id, "docs/foundation.md"),
-        ]
+            requests.append(m.EvidenceRequest(source))
+        bindings = [_binding(repository_id, "docs/foundation.md")]
         if local_scope is not None:
             bindings.append(_binding(repository_id, "docs/design.md"))
         self.runtime_stores[repository_id].load_authority_bindings.return_value = tuple(
@@ -604,10 +597,7 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         assert result.pyramid_id is not None
         with self.assertRaises(RecordingValidationError):
             self.admin_service.directory(
-                m.FunctionalPyramidDirectorySelector(
-                    repository_id="repo-a",
-                    directory="not-a-directory",
-                )
+                m.FunctionalPyramidDirectorySelector("repo-a", "not-a-directory")
             )
 
     def test_directory_lookup_returns_document_placements(self) -> None:
@@ -617,10 +607,7 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             members=(self._install_v3("repo-a", local_scope="src/service"),),
         )
         view = self.admin_service.directory(
-            m.FunctionalPyramidDirectorySelector(
-                repository_id="repo-a",
-                directory="src/service",
-            )
+            m.FunctionalPyramidDirectorySelector("repo-a", "src/service")
         )
         self.assertIsInstance(view, m.FunctionalPyramidView)
         assert isinstance(view, m.FunctionalPyramidView)
@@ -746,6 +733,19 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         addressing = AddressingService(
             FilesystemRegisteredRoots(roots.__getitem__, lambda: tuple(roots))
         )
+        roots["literal"] = "/repos/parent/nested:member"
+        request = m.AskRequest(
+            repository_id="parent",
+            request_id="literal",
+            surface=m.SurfaceReference(m.SurfaceKind.FILE, "nested:member/a.py"),
+            evidence=(m.EvidenceRequest("nested:member/a.py"),),
+        )
+        addressed_file = addressing.obtain(request)
+        self.assertEqual(addressed_file.repository_id, "literal")
+        self.assertEqual(
+            addressed_file.surface, m.SurfaceReference(m.SurfaceKind.FILE, "a.py")
+        )
+        self.assertEqual(addressed_file.evidence, (m.EvidenceRequest("a.py"),))
         create = rw.RecordRequestWire(
             request_id="child-create",
             kind=m.RecordKind.UNDERSTANDING,

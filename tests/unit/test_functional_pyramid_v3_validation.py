@@ -149,20 +149,10 @@ class FunctionalPyramidSourceSetTest(unittest.TestCase):
         self.assertIn("INVALID_DECLARATION", _reasons(findings))
 
     def test_repository_kind_source_must_be_root_and_area_must_not(self) -> None:
-        repository_at_area = _source(
-            "repo-a",
-            "src",
-            m.FunctionalPyramidSourceKind.REPOSITORY,
-            (),
-            (),
-        )
+        kind = m.FunctionalPyramidSourceKind
+        repository_at_area = _source("repo-a", "src", kind.REPOSITORY, (), ())
         area_at_root = _source(
-            "repo-a",
-            ".",
-            m.FunctionalPyramidSourceKind.AREA,
-            (),
-            (),
-            source_id="repo-a:area",
+            "repo-a", ".", kind.AREA, (), (), source_id="repo-a:area"
         )
         findings = fp.evaluate_functional_pyramid_source_structure(
             (repository_at_area, area_at_root), roots=_ROOTS
@@ -248,42 +238,23 @@ class FunctionalPyramidMembershipTest(unittest.TestCase):
         self.assertIn("DUPLICATE_DOCUMENT_SOURCE", _reasons(findings))
 
     def test_duplicate_membership_across_sources(self) -> None:
+        kind, layer = m.FunctionalPyramidSourceKind, m.FunctionalPyramidLayer
+        goal = _root_placement()
+        shared = _placement("repo-a", "docs/shared.md", layer.P0, ".")
         root = _source(
             "repo-a",
             ".",
-            m.FunctionalPyramidSourceKind.REPOSITORY,
-            (
-                _identity("repo-a", "docs/goals.md"),
-                _identity("repo-a", "docs/shared.md"),
-            ),
-            (
-                _entry(
-                    _placement(
-                        "repo-a", "docs/goals.md", m.FunctionalPyramidLayer.P0, "."
-                    ),
-                    "ROOT",
-                ),
-                _entry(
-                    _placement(
-                        "repo-a", "docs/shared.md", m.FunctionalPyramidLayer.P0, "."
-                    ),
-                    "ROOT",
-                ),
-            ),
+            kind.REPOSITORY,
+            (goal.document.identity, shared.document.identity),
+            (_entry(goal, "ROOT"), _entry(shared, "ROOT")),
         )
+        local = _placement("repo-a", "docs/shared.md", layer.P3, "src")
         area = _source(
             "repo-a",
             "src",
-            m.FunctionalPyramidSourceKind.AREA,
-            (_identity("repo-a", "docs/shared.md"),),
-            (
-                _entry(
-                    _placement(
-                        "repo-a", "docs/shared.md", m.FunctionalPyramidLayer.P3, "src"
-                    ),
-                    _root_placement(),
-                ),
-            ),
+            kind.AREA,
+            (local.document.identity,),
+            (_entry(local, goal),),
         )
         findings = fp.evaluate_functional_pyramid_source_structure(
             (root, area), roots=_ROOTS
@@ -292,40 +263,24 @@ class FunctionalPyramidMembershipTest(unittest.TestCase):
         self.assertIn("DUPLICATE_DOCUMENT_SCOPE", _reasons(findings))
 
     def test_duplicate_layer_and_scope(self) -> None:
-        root = _root_source()
-        layer_source = _source(
-            "repo-a",
-            "src",
-            m.FunctionalPyramidSourceKind.AREA,
-            (_identity("repo-a", "docs/shared.md"),),
-            (
-                _entry(
-                    _placement(
-                        "repo-a", "docs/shared.md", m.FunctionalPyramidLayer.P3, "src"
-                    ),
-                    _root_placement(),
-                ),
-            ),
-        )
-        scope_source = _source(
-            "repo-a",
-            "src/service",
-            m.FunctionalPyramidSourceKind.AREA,
-            (_identity("repo-a", "docs/shared.md"),),
-            (
-                _entry(
-                    _placement(
-                        "repo-a",
-                        "docs/shared.md",
-                        m.FunctionalPyramidLayer.P4,
-                        "src/service",
-                    ),
-                    "ROOT",
-                ),
-            ),
-        )
+        kind, layer = m.FunctionalPyramidSourceKind, m.FunctionalPyramidLayer
+        sources = [_root_source()]
+        for scope, level, parent in (
+            ("src", layer.P3, _root_placement()),
+            ("src/service", layer.P4, "ROOT"),
+        ):
+            placement = _placement("repo-a", "docs/shared.md", level, scope)
+            sources.append(
+                _source(
+                    "repo-a",
+                    scope,
+                    kind.AREA,
+                    (placement.document.identity,),
+                    (_entry(placement, parent),),
+                )
+            )
         findings = fp.evaluate_functional_pyramid_source_structure(
-            (root, layer_source, scope_source), roots=_ROOTS
+            tuple(sources), roots=_ROOTS
         )
         reasons = _reasons(findings)
         self.assertIn("DUPLICATE_DOCUMENT_LAYER", reasons)
@@ -482,8 +437,15 @@ class FunctionalPyramidRouteRelevanceTest(unittest.TestCase):
                 )
 
     def test_duplicate_placement_claims_never_select_an_arbitrary_branch(self) -> None:
-        placement = _placement(
-            "repo-a", "docs/shared.md", m.FunctionalPyramidLayer.P3, "src"
+        layer = m.FunctionalPyramidLayer
+        placement = _placement("repo-a", "docs/shared.md", layer.P1, "src")
+        child = _placement("repo-a", "docs/src.md", layer.P3, "src/common/child")
+        child_source = _source(
+            "repo-a",
+            child.scope,
+            m.FunctionalPyramidSourceKind.AREA,
+            (child.document.identity,),
+            (_entry(child, placement),),
         )
         entries = tuple(
             _entry(
@@ -493,32 +455,47 @@ class FunctionalPyramidRouteRelevanceTest(unittest.TestCase):
             )
             for side in ("first", "second")
         )
-        for order in (entries, entries[::-1]):
-            declarations = (
-                self._root(),
-                _source(
-                    "repo-a",
-                    "src",
-                    m.FunctionalPyramidSourceKind.AREA,
-                    (placement.document.identity,),
-                    order,
-                ),
+        for order in (entries, entries[::-1], ()):
+            declarations = (self._root(), child_source)
+            if order:
+                declarations += (
+                    _source(
+                        "repo-a",
+                        "src",
+                        m.FunctionalPyramidSourceKind.AREA,
+                        (placement.document.identity,),
+                        order,
+                    ),
+                )
+            findings = fp.evaluate_functional_pyramid_source_structure(
+                declarations, roots=_ROOTS
             )
-            for path in ("src/first", "src/second", "src/common", "ui"):
+            self.assertEqual(
+                {item.reason.value for item in findings if item.placement == child},
+                {"DUPLICATE_DOCUMENT_PLACEMENT" if order else "UNKNOWN_DOCUMENT"},
+            )
+            for path in ("src/first", "src/second", "src/common", child.scope, "ui"):
                 with self.subTest(order=order, path=path):
                     view = self._resolve(declarations, path)
-                    affected = path in ("src/first", "src/second")
+                    affected = path == child.scope or (
+                        bool(order) and path in ("src/first", "src/second")
+                    )
+                    reason = (
+                        "DOCUMENT_AMBIGUOUS" if order else "DOCUMENT_SET_INCOMPLETE"
+                    )
+                    expected = {"docs/goals.md"}
+                    if path == child.scope:
+                        expected.add(child.document.document_ref)
                     self.assertEqual(
                         view.status is m.FunctionalPyramidRouteStatus.UNRESOLVED,
                         affected,
                     )
                     self.assertEqual(
                         {item.reason.value for item in view.unresolved},
-                        {"DOCUMENT_AMBIGUOUS"} if affected else set(),
+                        {reason} if affected else set(),
                     )
                     self.assertEqual(
-                        {item.document.path for item in view.placements},
-                        {"docs/goals.md"},
+                        {item.document.path for item in view.placements}, expected
                     )
 
     def test_mismatched_placement_is_reported_at_its_actual_scope(self) -> None:

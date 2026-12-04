@@ -114,8 +114,12 @@ class AddressingService:
             owner_runtime.evidence.is_servable(owner, locator),
         )
 
-    def _locator(self, repository_id: str, locator: str) -> tuple[str, str]:
-        path, separator, symbol = locator.partition(":")
+    def _locator(
+        self, repository_id: str, locator: str, *, symbol: bool = True
+    ) -> tuple[str, str]:
+        path, separator, suffix = (
+            locator.partition(":") if symbol else (locator, "", "")
+        )
         try:
             owner, relative = self._roots.resolve(repository_id, path)
         except ValueError as exc:
@@ -124,14 +128,16 @@ class AddressingService:
                 public_identity=locator,
                 public_cause="select a path inside exactly one registered owner",
             ) from exc
-        return owner, relative + separator + symbol
+        return owner, relative + separator + suffix
 
     def _surface(
         self, repository_id: str, surface: m.SurfaceReference
     ) -> tuple[str, m.SurfaceReference]:
         if surface.kind.is_declared:
             return repository_id, surface
-        owner, locator = self._locator(repository_id, surface.locator)
+        owner, locator = self._locator(
+            repository_id, surface.locator, symbol=surface.kind is m.SurfaceKind.SYMBOL
+        )
         return owner, _dataclasses.replace(surface, locator=locator)
 
     def obtain(self, request: m.AskRequest) -> m.AskRequest:
@@ -155,7 +161,9 @@ class AddressingService:
         assert selected.repository_id is not None
         evidence: list[m.EvidenceRequest] = []
         for item in request.evidence:
-            owner, locator = self._locator(request.repository_id, item.locator)
+            owner, locator = self._locator(
+                request.repository_id, item.locator, symbol=False
+            )
             if owner != selected.repository_id:
                 raise RecordingValidationError(
                     "admission crosses registered repository owners",
@@ -216,15 +224,19 @@ class AddressingService:
                 )
             return locator
 
-        def path(locator: str) -> str:
-            return take(*self._locator(declared, locator))
+        def path(locator: str, *, symbol: bool = True) -> str:
+            return take(*self._locator(declared, locator, symbol=symbol))
 
         def surface_locator(kind: m.SurfaceKind, locator: str) -> str:
-            return take(declared, locator) if kind.is_declared else path(locator)
+            if kind.is_declared:
+                return take(declared, locator)
+            return path(locator, symbol=kind is m.SurfaceKind.SYMBOL)
 
         def support(value: _rw.SupportWire) -> _rw.SupportWire:
             if isinstance(value, _rw.SourceSupportWire):
-                return _dataclasses.replace(value, locator=path(value.locator))
+                return _dataclasses.replace(
+                    value, locator=path(value.locator, symbol=False)
+                )
             if isinstance(value, _rw.DiscoveryBoundarySupportWire):
                 return _dataclasses.replace(
                     value,
@@ -269,7 +281,7 @@ class AddressingService:
             if boundary is not None:
                 boundary = _dataclasses.replace(
                     boundary,
-                    paths=tuple(path(p) for p in boundary.paths),
+                    paths=tuple(path(p, symbol=False) for p in boundary.paths),
                     symbols=tuple(path(p) for p in boundary.symbols),
                 )
             parent = surface.parent
@@ -299,7 +311,7 @@ class AddressingService:
                 run,
                 scope_paths=tuple(path(p) for p in run.scope_paths),
                 evidence=tuple(
-                    _dataclasses.replace(item, locator=path(item.locator))
+                    _dataclasses.replace(item, locator=path(item.locator, symbol=False))
                     for item in run.evidence
                 ),
             )
@@ -321,7 +333,9 @@ class AddressingService:
         paths: dict[str, list[str]] = {}
         surfaces: dict[str, list[m.SurfaceKey]] = {}
         for path in request.changed_paths:
-            owner, locator = self._locator(request.bound_repository_id, path)
+            owner, locator = self._locator(
+                request.bound_repository_id, path, symbol=False
+            )
             paths.setdefault(owner, []).append(locator)
         for surface in request.changed_surfaces:
             owner, reference = self._surface(
