@@ -489,19 +489,23 @@ class OpencodeScopeTest(unittest.TestCase):
                     registration = cli_module._register_hosts(
                         env,
                         "global",
-                        {
-                            "host_registration": {
-                                "opencode": {
-                                    "status": "skipped",
-                                    "reason": "no opencode.json found",
-                                },
-                                "hooks": {
-                                    "opencode_plugin": {
-                                        "scope": "global",
-                                    }
-                                },
-                            }
-                        },
+                        cli_module._select_opencode_install_config(
+                            args,
+                            "global",
+                            {
+                                "host_registration": {
+                                    "opencode": {
+                                        "status": "skipped",
+                                        "reason": "no opencode.json found",
+                                    },
+                                    "hooks": {
+                                        "opencode_plugin": {
+                                            "scope": "global",
+                                        }
+                                    },
+                                }
+                            },
+                        ),
                     )
             finally:
                 os.chdir(previous)
@@ -549,7 +553,13 @@ class OpencodeScopeTest(unittest.TestCase):
             os.chdir(root)
             try:
                 with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config_home)}):
-                    cli_module._register_hosts(env, None)
+                    cli_module._register_hosts(
+                        env,
+                        "global",
+                        cli_module._select_opencode_install_config(
+                            args, "global", None
+                        ),
+                    )
             finally:
                 os.chdir(previous)
 
@@ -597,7 +607,13 @@ class OpencodeScopeTest(unittest.TestCase):
                         cli_module, "_hook_bin", return_value="/bin/hooks"
                     ),
                 ):
-                    registration = cli_module._register_hosts(env, "global")
+                    registration = cli_module._register_hosts(
+                        env,
+                        "global",
+                        cli_module._select_opencode_install_config(
+                            args, "global", None
+                        ),
+                    )
 
                 codex.assert_not_called()
                 self.assertEqual(registration["hooks"]["codex"]["status"], "skipped")
@@ -704,7 +720,15 @@ class OpencodeScopeTest(unittest.TestCase):
                 registration = cli_module._register_hosts(
                     env,
                     "global",
-                    {"host_registration": {"opencode": {"config": str(old_config)}}},
+                    cli_module._select_opencode_install_config(
+                        args,
+                        "global",
+                        {
+                            "host_registration": {
+                                "opencode": {"config": str(old_config)}
+                            }
+                        },
+                    ),
                 )
             finally:
                 os.chdir(previous)
@@ -756,7 +780,15 @@ class OpencodeScopeTest(unittest.TestCase):
                 registration = cli_module._register_hosts(
                     env,
                     "global",
-                    {"host_registration": {"opencode": {"config": str(recorded)}}},
+                    cli_module._select_opencode_install_config(
+                        args,
+                        "global",
+                        {
+                            "host_registration": {
+                                "opencode": {"config": str(recorded)}
+                            }
+                        },
+                    ),
                 )
             finally:
                 os.chdir(previous)
@@ -803,7 +835,15 @@ class OpencodeScopeTest(unittest.TestCase):
                 cli_module._register_hosts(
                     env,
                     "global",
-                    {"host_registration": {"opencode": {"config": str(old_config)}}},
+                    cli_module._select_opencode_install_config(
+                        args,
+                        "global",
+                        {
+                            "host_registration": {
+                                "opencode": {"config": str(old_config)}
+                            }
+                        },
+                    ),
                 )
             self.assertIn("cannot read opencode config", str(ctx.exception))
             self.assertFalse(new_config.exists())
@@ -845,11 +885,15 @@ class OpencodeScopeTest(unittest.TestCase):
                     cli_module._register_hosts(
                         env,
                         "global",
-                        {
-                            "host_registration": {
-                                "opencode": {"config": str(old_config)}
-                            }
-                        },
+                        cli_module._select_opencode_install_config(
+                            args,
+                            "global",
+                            {
+                                "host_registration": {
+                                    "opencode": {"config": str(old_config)}
+                                }
+                            },
+                        ),
                     )
             finally:
                 old_config.chmod(0o644)
@@ -890,6 +934,64 @@ class OpencodeScopeTest(unittest.TestCase):
         self.assertTrue(
             any("global (default" in str(call) for call in printed.call_args_list)
         )
+
+    def test_install_selection_is_independent_of_hook_execution(self):
+        from types import SimpleNamespace
+
+        cli_module = importlib.import_module("span.shell.install.cli")
+        for no_hooks in (False, True):
+            for scope in ("global", "local", "none"):
+                with self.subTest(no_hooks=no_hooks, scope=scope):
+                    args = SimpleNamespace(
+                        no_hooks=no_hooks,
+                        opencode_plugin_scope=None,
+                        opencode_config=None,
+                    )
+                    receipt = {
+                        "host_registration": {
+                            "hooks": {"opencode_plugin": {"scope": scope}},
+                            "opencode": {"config": "/owned/opencode.json"},
+                        }
+                    }
+                    selected, config = cli_module._resolve_opencode_install_selection(
+                        args, receipt
+                    )
+                    self.assertEqual(selected, scope)
+                    self.assertEqual(
+                        config,
+                        ("/owned/opencode.json", "/owned/opencode.json", False),
+                    )
+
+    def test_pending_selection_is_reused_and_conflicting_flags_are_rejected(self):
+        from types import SimpleNamespace
+
+        cli_module = importlib.import_module("span.shell.install.cli")
+        args = SimpleNamespace(
+            no_hooks=True, opencode_plugin_scope=None, opencode_config=None
+        )
+        receipt = {
+            "pending_governed_initialization": {
+                "opencode_selection": {
+                    "scope": "local",
+                    "mcp_config": "/pending/opencode.json",
+                }
+            },
+            "host_registration": {
+                "hooks": {"opencode_plugin": {"scope": "global"}},
+                "opencode": {"config": "/prior/opencode.json"},
+            },
+        }
+        self.assertEqual(
+            cli_module._resolve_opencode_install_selection(args, receipt),
+            ("local", ("/prior/opencode.json", "/pending/opencode.json", True)),
+        )
+        args.opencode_plugin_scope = "none"
+        with self.assertRaisesRegex(SystemExit, "selection differs"):
+            cli_module._resolve_opencode_install_selection(args, receipt)
+        args.opencode_plugin_scope = "local"
+        args.opencode_config = "/other/opencode.json"
+        with self.assertRaisesRegex(SystemExit, "selection differs"):
+            cli_module._resolve_opencode_install_selection(args, receipt)
 
     def test_receipt_scope_is_reused(self):
         receipt = {

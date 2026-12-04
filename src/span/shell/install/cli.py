@@ -30,6 +30,7 @@ from span.shell.install.backup import (
 from span.shell.install.constants import HOST_RESPONSE_BUDGETS, INSTALL_VERSION
 from span.shell.install.host_inspect import detect_hosts
 from span.shell.install.hosts import (
+    OPENCODE_PLUGIN_SCOPES,
     _hook_bin,
     _same_path,
     _sha256_file,
@@ -588,17 +589,51 @@ def _select_opencode_install_config(
     return prior_mcp_config, opencode_config, relocating
 
 
-def _mcp_selection_scope(args: argparse.Namespace, scope: str | None) -> str | None:
-    """Keep MCP registration active when lifecycle hooks are disabled."""
-    if scope is not None:
-        return scope
-    return "global" if args.no_hooks else None
+def _resolve_opencode_install_selection(
+    args: argparse.Namespace, prior_receipt: dict[str, object] | None
+) -> tuple[str, tuple[str | None, str | None, bool]]:
+    """Bind scope and actual MCP path before any pending setup or host mutation."""
+    if prior_receipt is None or governed.PENDING not in prior_receipt:
+        scope, _ = resolve_opencode_scope(args.opencode_plugin_scope, prior_receipt)
+        return scope, _select_opencode_install_config(args, scope, prior_receipt)
+    pending = prior_receipt[governed.PENDING]
+    selection = pending.get("opencode_selection") if isinstance(pending, dict) else None
+    if not isinstance(selection, dict) or set(selection) != {"scope", "mcp_config"}:
+        raise SystemExit(
+            "recovery conflict: pending setup has no exact OpenCode selection; "
+            "restore the verified backup"
+        )
+    scope = selection["scope"]
+    config = selection["mcp_config"]
+    if not isinstance(scope, str) or scope not in OPENCODE_PLUGIN_SCOPES:
+        raise SystemExit("recovery conflict: invalid pending OpenCode scope")
+    if config is not None and (
+        not isinstance(config, str) or not Path(config).is_absolute()
+    ):
+        raise SystemExit("recovery conflict: invalid pending OpenCode MCP path")
+    if (
+        args.opencode_plugin_scope is not None and args.opencode_plugin_scope != scope
+    ) or (
+        args.opencode_config is not None
+        and select_opencode_mcp_config(args.opencode_config, scope) != config
+    ):
+        raise SystemExit(
+            "recovery conflict: OpenCode selection differs from pending setup; "
+            "resume the original request or restore the verified backup"
+        )
+    prior_config = receipt_opencode_mcp_config(prior_receipt)
+    relocating = (
+        prior_config is not None
+        and config is not None
+        and not _same_path(config, prior_config)
+    )
+    return scope, (prior_config, config, relocating)
 
 
 def _register_hosts(
     env: _Environment,
-    scope: str | None,
-    prior_receipt: dict[str, object] | None = None,
+    scope: str,
+    selection: tuple[str | None, str | None, bool],
 ) -> dict[str, object]:
     """Register hosts and deploy skills; each host's refusal stays typed."""
     args = env.args
@@ -606,10 +641,7 @@ def _register_hosts(
     opencode_cmd = _host_command(span_cmd, "opencode")
     codex_cmd = _host_command(span_cmd, "codex")
     host_registration: dict[str, object] = {}
-    mcp_scope = _mcp_selection_scope(args, scope)
-    prior_mcp_config, opencode_config, relocating = _select_opencode_install_config(
-        args, mcp_scope, prior_receipt
-    )
+    prior_mcp_config, opencode_config, relocating = selection
     if opencode_config is not None:
         try:
             if relocating:
@@ -1015,6 +1047,7 @@ def _execute(env: _Environment) -> None:
         )
     if _run_one_shot(env):
         return
+    scope, selection = _resolve_opencode_install_selection(args, prior_receipt)
     pending = None
     artifacts: dict[tuple[str, str], bytes] = {}
     if mappings:
@@ -1022,6 +1055,10 @@ def _execute(env: _Environment) -> None:
             pending, artifacts = governed.prepare(
                 env.data_dir, env.targets, mappings, args.authority_bindings_file, prior
             )
+            pending["opencode_selection"] = {
+                "scope": scope,
+                "mcp_config": selection[1],
+            }
         except (OSError, ValueError, KeyError) as exc:
             raise administrative_failure(
                 exc,
@@ -1029,12 +1066,6 @@ def _execute(env: _Environment) -> None:
             ) from None
     elif governed.PENDING in prior:
         print("incomplete governed initialization; observation only")
-    scope = None
-    if not args.no_hooks:
-        scope_receipt = prior_receipt
-        if governed.PENDING in prior and not prior.get("host_registration"):
-            scope_receipt = None
-        scope, _ = resolve_opencode_scope(args.opencode_plugin_scope, scope_receipt)
     try:
         state = _provision_runtime(env, prior, pending, artifacts)
     except (OSError, ValueError, KeyError) as exc:
@@ -1042,7 +1073,7 @@ def _execute(env: _Environment) -> None:
             exc,
             action="Installation could not complete; verify the current installation and follow the reported recovery action.",
         ) from None
-    host_registration = _register_hosts(env, scope, prior_receipt)
+    host_registration = _register_hosts(env, scope, selection)
     report = verify_installation(
         state.venv_python,
         env.data_dir,

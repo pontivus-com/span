@@ -120,7 +120,7 @@ def receipt_opencode_mcp_config(receipt: object) -> str | None:
     registration = receipt.get("host_registration")
     opencode = registration.get("opencode") if isinstance(registration, dict) else None
     config = opencode.get("config") if isinstance(opencode, dict) else None
-    if config is None or not os.path.isabs(config):
+    if not isinstance(config, str) or not config or not os.path.isabs(config):
         return None
     return config
 
