@@ -2348,65 +2348,65 @@ class AnswerServiceTest(unittest.TestCase):
         from unittest import mock
 
         from span.core.recording import RecordingConflict
-
-        with mock.patch(
-            "span.shell.sqlite_store.lifecycle.LifecycleStore.resolve_context",
-            side_effect=RecordingConflict("sentinel binding conflict"),
-        ):
-            with self.assertRaises(RecordingConflict):
-                self.service.ask(
-                    m.AskRequest(
-                        repository_id="repo-1",
-                        request_id="req-conflict",
-                        evidence=(m.EvidenceRequest("src/a.py"),),
-                        surface=m.SurfaceReference(
-                            kind=m.SurfaceKind.FILE, locator="src/a.py"
-                        ),
-                    )
-                )
-
-    def test_store_failure_is_not_converted_to_a_semantic_gap(self) -> None:
-        from unittest import mock
-
         from span.shell.sqlite_store.lifecycle import LifecycleStoreError
 
-        with mock.patch.object(
-            self.service._evidence,
-            "_stage_admission",
-            side_effect=LifecycleStoreError("sentinel store failure"),
-        ):
-            with self.assertRaises(LifecycleStoreError):
-                self.service.ask(
-                    m.AskRequest(
-                        repository_id="repo-1",
-                        request_id="req-store-failure",
-                        evidence=(m.EvidenceRequest("src/a.py"),),
-                        surface=m.SurfaceReference(
-                            kind=m.SurfaceKind.FILE, locator="src/a.py"
-                        ),
-                    )
-                )
-
-    def test_admission_replay_is_immutable_after_source_drift(self) -> None:
         request = m.AskRequest(
             repository_id="repo-1",
-            request_id="req-immutable-admission",
+            request_id="req-failure",
             evidence=(m.EvidenceRequest("src/a.py"),),
             surface=m.SurfaceReference(m.SurfaceKind.FILE, "src/a.py"),
         )
-        first = self.service.ask(request)
-        assert isinstance(first, (m.Answer, m.Gap))
-        assert first.admission is not None
-        (self.root / "src/a.py").write_text("changed\n", encoding="utf-8")
-        replay = self.service.ask(request)
-        assert isinstance(replay, (m.Answer, m.Gap))
-        self.assertEqual(replay.admission, first.admission)
-        retained = self.store.get_context(first.admission.context.context_id.value)
-        self.assertEqual(retained.admission_outcomes, first.admission.outcomes)
-        self.assertEqual(
-            self.store.list_context_evidence(retained.context_id.value),
-            self.store.list_context_evidence(first.admission.context.context_id.value),
-        )
+        for owner, method, error in (
+            (self.store, "resolve_context", RecordingConflict),
+            (self.service._evidence, "_stage_admission", LifecycleStoreError),
+        ):
+            with (
+                self.subTest(error=error),
+                mock.patch.object(type(owner), method, side_effect=error("sentinel")),
+                self.assertRaises(error),
+            ):
+                self.service.ask(request)
+
+    def test_admission_replay_is_immutable_after_source_drift(self) -> None:
+        key = m.SurfaceKey("repo-1", m.SurfaceKind.SERVICE, "symbol-service")
+        symbol = "src/a.py::A"
+        self.store.put_surface(m.Surface(key, m.SurfaceBoundary(symbols=(symbol,))))
+        (self.root / "src/b.py").write_text("b\n", encoding="utf-8")
+        requests = tuple(map(m.EvidenceRequest, ("src/a.py", "src/b.py")))
+        for kind, locator in (
+            (m.SurfaceKind.FILE, "src/a.py"),
+            (m.SurfaceKind.SYMBOL, symbol),
+            (key.kind, key.locator),
+        ):
+            with self.subTest(kind=kind):
+                request = m.AskRequest(
+                    repository_id="repo-1",
+                    request_id=f"req-admission-{kind.value}",
+                    evidence=requests,
+                    surface=m.SurfaceReference(kind, locator),
+                )
+                first = self.service.ask(request)
+                assert isinstance(first, (m.Answer, m.Gap))
+                assert first.admission is not None
+                admitted, omitted = first.admission.outcomes
+                self.assertIsInstance(
+                    admitted, (m.AdmittedEvidence, m.AlreadyAdmittedEvidence)
+                )
+                self.assertIsInstance(omitted, m.OmittedEvidence)
+                context = first.admission.context.context_id.value
+                retained = self.store.get_context(context)
+                scope = m.EvidenceScope(paths=("src/a.py",))
+                self.assertEqual(retained.scope, scope)
+                observations = self.store.list_context_evidence(context)
+                (self.root / "src/a.py").write_text(kind.value, encoding="utf-8")
+                replay = self.service.ask(request)
+                assert isinstance(replay, (m.Answer, m.Gap))
+                self.assertEqual(replay.admission, first.admission)
+                retained = self.store.get_context(context)
+                self.assertEqual(retained.admission_outcomes, first.admission.outcomes)
+                self.assertEqual(
+                    self.store.list_context_evidence(context), observations
+                )
 
     def test_malformed_continuation_is_a_typed_rejection(self) -> None:
         with self.assertRaises(RecordingValidationError) as raised:

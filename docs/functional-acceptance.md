@@ -30,7 +30,7 @@ Historical traceability is retained at the
 | FA-07 | Degraded-health recovery | `test_status_keeps_active_v1_instance_active_but_degraded`; `test_status_keeps_active_v2_instance_active_but_degraded`; `test_unaffected_route_can_resolve_while_health_is_degraded` |
 | FA-08 | Cold governed path | `test_cold_governed_path_returns_gap_with_governing_view` |
 | FA-09 | Directory obtain | `test_directory_lookup_returns_document_placements`; `test_directory_lookup_rejects_non_directory`; `test_neutral_example_is_structurally_valid_and_resolves`; `test_installed_cross_repository_governance_journey` |
-| FA-10 | Same semantic scope | `test_exact_question_selector_does_not_paraphrase_match`; `test_declared_symbol_boundary_is_exact_functional_pyramid_scope`; `test_document_locator_never_infers_applicability` |
+| FA-10 | Same semantic scope | `test_exact_question_selector_does_not_paraphrase_match`; `test_declared_symbol_boundary_is_exact_functional_pyramid_scope`; `test_document_locator_never_infers_applicability`; `test_admission_replay_is_immutable_after_source_drift` |
 | FA-11 | Additive composition | `test_root_totality_and_additive_ancestor_composition`; `test_directory_without_own_placement_inherits_all_ancestors` |
 | FA-12 | Sibling and descendant exclusion | `test_descendant_placement_does_not_apply_to_ancestor`; `test_root_totality_and_additive_ancestor_composition` |
 | FA-13 | Disjoint and overlapping domain coverage (amended evidence OPEN) | `test_disconnected_placements_apply_only_at_their_declared_scopes`; `test_equivalent_branch_partitions_preserve_route_identity`; `test_disjoint_cross_source_reuse_resolves_each_affected_route`; duplicate placement evidence in FA-17 |

@@ -51,7 +51,13 @@ correction passed integrated CI. Further FD-66/68 review found that repeated
 area source identities were reported without scope, incorrectly degrading
 unaffected routes. Qualify each duplicate identity finding at its actual
 source scope; the FA-17 route-relevance control exercises both affected
-areas and unrelated root/area selections. This increment requires its own CI.
+areas and unrelated root/area selections. FD-2/59 admission also now derives
+file coordinates from the resolved semantic surface: SYMBOL and symbol-only
+declared boundaries formerly produced an empty (repository-wide) context,
+allowing unrelated evidence. The existing immutable replay control now
+requires exact persisted file scope, explicit outside-scope omission and
+unchanged outcomes and membership after source drift for each surface kind.
+These increments require accumulated-candidate CI.
 
 The accumulated candidate demonstrates:
 

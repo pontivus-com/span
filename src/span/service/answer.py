@@ -628,10 +628,9 @@ class AnswerService:
         )
 
     def _surface_paths(self, surface: m.SurfaceKey) -> tuple[str, ...]:
-        if surface.kind is m.SurfaceKind.FILE:
-            return (surface.locator,)
-        declared = self._store.find_surface(surface)
-        return () if declared is None else declared.boundary.paths
+        scope = self._surface_semantic_scope(surface)
+        paths = {containment.surface_file_locator(path) or path for path in scope.paths}
+        return () if "." in paths else tuple(sorted(paths))
 
     def _verification(
         self, surface: m.SurfaceKey, semantic_scope: m.EvidenceScope | None = None
