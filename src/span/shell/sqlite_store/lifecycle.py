@@ -1272,6 +1272,11 @@ class LifecycleStore:
                 now,
                 existing_challenges=self._get_challenges_in(connection, selected.value),
                 existing_curations=existing_curations,
+                existing_effects=(
+                    self.accepted_understanding_effects(selected)
+                    if command.challenge_dispositions or command.curate
+                    else ()
+                ),
                 current_confirmations=current_confirmations,
             )
         if isinstance(command, m.CreateUnderstandingCommand) or (

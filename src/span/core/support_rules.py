@@ -15,41 +15,93 @@ from span.core import model as _m
 from span.core.model import support as _s
 
 
+class RetainedChallengeHistoryUnavailable(OSError):
+    """FD-37: the retained dispute cannot be qualified or settled exactly."""
+
+    def __init__(
+        self, challenge_id: _m.ChallengeId, target: _m.ConclusionRevisionRef
+    ) -> None:
+        self.challenge_id = challenge_id
+        self.target = target
+        super().__init__(
+            f"challenge {challenge_id.value}: target {target.label} unavailable"
+        )
+
+
+def challenge_successors(
+    challenge: _m.Challenge,
+    membership: tuple[_m.ConclusionRevisionRef, ...],
+    revisions: tuple[_m.ConclusionRevision, ...],
+    accepted: tuple[_m.AcceptedUnderstandingEffect, ...],
+    *,
+    proposed: tuple[_m.AcceptedRevisionEffect, ...] = (),
+) -> tuple[_m.ConclusionRevisionRef, ...]:
+    """Resolve every original target through exact retained lineage facts."""
+    known = {
+        (item.understanding_id, item.conclusion_id, item.revision) for item in revisions
+    }
+    successors: list[_m.ConclusionRevisionRef] = []
+    for target in challenge.target_conclusions:
+        successor = retained_successor(target, membership, accepted, proposed=proposed)
+        target_key = (target.understanding_id, target.conclusion_id, target.revision)
+        if (
+            target_key not in known
+            or successor is None
+            or successor in successors
+            or (successor.understanding_id, successor.conclusion_id, successor.revision)
+            not in known
+        ):
+            raise RetainedChallengeHistoryUnavailable(
+                challenge.facts.challenge_id, target
+            )
+        successors.append(successor)
+    return tuple(successors)
+
+
 def unsettled_challenges(
     ref: _m.ConclusionRevisionRef,
     challenges: tuple[_m.Challenge, ...],
     revisions: tuple[_m.ConclusionRevision, ...],
+    snapshot: _m.UnderstandingVersion,
+    accepted: tuple[_m.AcceptedUnderstandingEffect, ...],
 ) -> tuple[_m.Challenge, ...]:
-    """Keep disputes attached to exact targets and unchanged meaning in a lineage."""
-    content = {(item.conclusion_id, item.revision): item.content for item in revisions}
-    selected = content.get((ref.conclusion_id, ref.revision))
-
-    def matches(target: _m.ConclusionRevisionRef) -> bool:
-        if target == ref:
-            return True
-        if (
-            target.understanding_id != ref.understanding_id
-            or target.conclusion_id != ref.conclusion_id
-            or target.revision.value >= ref.revision.value
-        ):
-            return False
-        prior = content.get((target.conclusion_id, target.revision))
-        if prior is None or selected is None:
-            raise ValueError("retained challenge revision is missing")
-        return (
-            isinstance(prior, _m.SupportedConclusion)
-            and isinstance(selected, _m.SupportedConclusion)
-            and prior.statement == selected.statement
-            and prior.assertion_nature == selected.assertion_nature
-            and prior.scope == selected.scope
-        )
-
-    return tuple(
-        challenge
-        for challenge in challenges
-        if challenge.facts.state is not _m.ChallengeState.RESOLVED
-        and any(matches(target) for target in challenge.target_conclusions)
+    """Keep disputes attached to exact targets and unchanged successor meaning."""
+    content = {
+        (item.understanding_id, item.conclusion_id, item.revision): item.content
+        for item in revisions
+    }
+    selected = content.get((ref.understanding_id, ref.conclusion_id, ref.revision))
+    applicable: list[_m.Challenge] = []
+    applicable_effects = tuple(
+        effect for effect in accepted if effect.version.value <= snapshot.version.value
     )
+    for challenge in challenges:
+        if challenge.facts.state is _m.ChallengeState.RESOLVED:
+            continue
+        if snapshot.version.value < challenge.facts.target_version.value:
+            # A later dispute can still name an exact revision in an older snapshot.
+            if ref in challenge.target_conclusions:
+                applicable.append(challenge)
+            continue
+        successors = challenge_successors(
+            challenge, snapshot.conclusions, revisions, applicable_effects
+        )
+        for target, successor in zip(challenge.target_conclusions, successors):
+            if successor != ref:
+                continue
+            prior = content.get(
+                (target.understanding_id, target.conclusion_id, target.revision)
+            )
+            if target == ref or (
+                isinstance(prior, _m.SupportedConclusion)
+                and isinstance(selected, _m.SupportedConclusion)
+                and prior.statement == selected.statement
+                and prior.assertion_nature == selected.assertion_nature
+                and prior.scope == selected.scope
+            ):
+                applicable.append(challenge)
+                break
+    return tuple(applicable)
 
 
 def unvisited_premises(
@@ -353,11 +405,14 @@ def functional_route_state(
 def _replacement_edges(
     ref: _m.ConclusionRevisionRef,
     accepted: tuple[_m.AcceptedUnderstandingEffect, ...],
+    proposed: tuple[_m.AcceptedRevisionEffect, ...] = (),
 ) -> tuple[_m.AcceptedRevisionEffect, ...]:
+    effects = tuple(
+        effect for transition in accepted for effect in transition.revision_effects
+    ) + proposed
     return tuple(
         effect
-        for transition in accepted
-        for effect in transition.revision_effects
+        for effect in effects
         if effect.replaced_ref is not None
         and effect.replaced_ref.understanding_id == ref.understanding_id
         and effect.replaced_ref.conclusion_id == ref.conclusion_id
@@ -369,6 +424,8 @@ def retained_successor(
     ref: _m.ConclusionRevisionRef,
     membership: tuple[_m.ConclusionRevisionRef, ...],
     accepted: tuple[_m.AcceptedUnderstandingEffect, ...],
+    *,
+    proposed: tuple[_m.AcceptedRevisionEffect, ...] = (),
 ) -> _m.ConclusionRevisionRef | None:
     """Follow only retained lineage and unambiguous accepted replacement edges."""
     visited: set[_m.ConclusionId] = set()
@@ -387,7 +444,9 @@ def retained_successor(
         )
         if current is not None:
             return current
-        replacements = {effect.ref for effect in _replacement_edges(selected, accepted)}
+        replacements = {
+            effect.ref for effect in _replacement_edges(selected, accepted, proposed)
+        }
         if len(replacements) != 1:
             return None
         selected = next(iter(replacements))
@@ -399,6 +458,7 @@ def replacement_receipts_to_retain(
     eligible: tuple[_m.RecordReceipt | _m.FunctionalPyramidReceipt, ...],
     *,
     completed_refs: tuple[_m.ConclusionRevisionRef, ...] = (),
+    challenge_refs: tuple[_m.ConclusionRevisionRef, ...] = (),
 ) -> frozenset[_m.RecordingKey]:
     """Keep exact replacement edges needed by obligations outside the reap set.
 
@@ -420,11 +480,14 @@ def replacement_receipts_to_retain(
         if isinstance(receipt, _m.RecordReceipt)
         and isinstance(receipt.accepted_effect, _m.AcceptedUnderstandingEffect)
     )
-    frontier: set[_m.ConclusionRevisionRef] = set(completed_refs)
+    frontier: set[_m.ConclusionRevisionRef] = set(completed_refs) | set(challenge_refs)
     for receipt in retained:
         if isinstance(receipt, _m.RecordReceipt):
             if receipt.key not in eligible_keys:
                 frontier.update(receipt.obligation_refs)
+                opening = receipt.accepted_effect
+                if isinstance(opening, _m.AcceptedChallengeOpeningEffect):
+                    frontier.update(opening.target_conclusions)
         elif receipt.request_id not in eligible_participation:
             frontier.update(receipt.dependency_refs)
     visited: set[_m.ConclusionRevisionRef] = set()

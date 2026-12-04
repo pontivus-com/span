@@ -21,7 +21,11 @@ from span.core.schema import (
     schema_for_result,
     to_wire_root,
 )
-from span.core.support_rules import combine_states
+from span.core.support_rules import (
+    RetainedChallengeHistoryUnavailable,
+    combine_states,
+    unsettled_challenges,
+)
 from span.core.recording import (
     RecordingConflict,
     RecordingValidationError,
@@ -1132,7 +1136,7 @@ class ChallengeTransitionTest(unittest.TestCase):
             resulting_understanding_id=m.UnderstandingId("u-1"),
             resulting_understanding=_resulting_version(version, 2),
             known_revisions=revisions,
-            actions=(),
+            revision_effects=(),
             now=NOW,
         )
         self.assertEqual(effects[0].new_revision.value, 2)
@@ -1165,7 +1169,7 @@ class ChallengeTransitionTest(unittest.TestCase):
             resulting_understanding_id=m.UnderstandingId("u-1"),
             resulting_understanding=_resulting_version(version, 2),
             known_revisions=revisions,
-            actions=(),
+            revision_effects=(),
             now=NOW,
         )
         self.assertEqual(effects[0].state, m.ChallengeState.RESOLVED)
@@ -1197,9 +1201,125 @@ class ChallengeTransitionTest(unittest.TestCase):
                 resulting_understanding_id=m.UnderstandingId("u-1"),
                 resulting_understanding=_resulting_version(version, 2),
                 known_revisions=revisions,
-                actions=(),
+                revision_effects=(),
                 now=NOW,
             )
+
+    def test_resolution_rejects_partial_and_unrelated_targets(self):
+        understanding, version, revisions = _created()
+        added = apply_update(
+            understanding,
+            version,
+            revisions,
+            _update_command(add=(_proposed("c-2"), _proposed("c-3"))),
+            _context(),
+            LATER,
+        )
+        targets = added.new_version.conclusions[:2]
+        challenge = create_challenge(
+            challenge_id=m.ChallengeId("ch-1"),
+            understanding_id=understanding.understanding_id,
+            target_version=added.new_version.version,
+            target_conclusions=targets,
+            reason="both targets are disputed",
+            evidence=(_evidence(),),
+            provenance="test",
+            now=LATER,
+        )
+        for ids in (
+            (targets[0].conclusion_id,),
+            (targets[0].conclusion_id, added.new_version.conclusions[2].conclusion_id),
+            (targets[0].conclusion_id, targets[0].conclusion_id),
+        ):
+            with self.subTest(ids=ids), self.assertRaises(RecordingValidationError):
+                apply_challenge_dispositions(
+                    existing_challenges=(challenge,),
+                    dispositions=(
+                        m.ResolvedChallengeDisposition(
+                            challenge_id=challenge.facts.challenge_id,
+                            expected_challenge_revision=m.ChallengeRevision(1),
+                            reasoning="incomplete",
+                            target_conclusion_ids=ids,
+                        ),
+                    ),
+                    resulting_understanding_id=understanding.understanding_id,
+                    resulting_understanding=added.new_version,
+                    known_revisions=(*revisions, *added.new_conclusions),
+                    revision_effects=(),
+                    now=LATER,
+                )
+
+    def test_prior_replacement_preserves_dispute_and_can_be_settled(self):
+        understanding, version, revisions = _created()
+        original = version.conclusions[0]
+        challenge = create_challenge(
+            challenge_id=m.ChallengeId("ch-1"),
+            understanding_id=understanding.understanding_id,
+            target_version=version.version,
+            target_conclusions=(original,),
+            reason="why?",
+            evidence=(_evidence(),),
+            provenance="test",
+            now=NOW,
+        )
+        replaced = apply_update(
+            understanding,
+            version,
+            revisions,
+            _update_command(replace=(_replace(original, statement="A does X"),)),
+            _context(),
+            LATER,
+            existing_challenges=(challenge,),
+        )
+        successor = replaced.new_version.conclusions[0]
+        history = (*revisions, *replaced.new_conclusions)
+        accepted = (replaced.accepted_effect(m.AcceptedDependencyEffects(())),)
+        self.assertEqual(
+            unsettled_challenges(
+                successor, (challenge,), history, replaced.new_version, accepted
+            ),
+            (challenge,),
+        )
+        with self.assertRaises(RetainedChallengeHistoryUnavailable):
+            unsettled_challenges(
+                successor, (challenge,), history, replaced.new_version, ()
+            )
+        command = _update_command(
+            expected=2,
+            dispositions=(
+                m.ResolvedChallengeDisposition(
+                    challenge_id=challenge.facts.challenge_id,
+                    expected_challenge_revision=m.ChallengeRevision(1),
+                    reasoning="confirmed",
+                    target_conclusion_ids=(original.conclusion_id,),
+                ),
+            ),
+        )
+        with self.assertRaises(RetainedChallengeHistoryUnavailable):
+            apply_update(
+                replaced.understanding,
+                replaced.new_version,
+                history,
+                command,
+                _context(),
+                LATER,
+                existing_challenges=(challenge,),
+            )
+        settled = apply_update(
+            replaced.understanding,
+            replaced.new_version,
+            history,
+            command,
+            _context(),
+            LATER,
+            existing_challenges=(challenge,),
+            existing_effects=accepted,
+        )
+        resolution = settled.challenge_effects[0].resolution
+        self.assertIsNotNone(resolution)
+        assert resolution is not None
+        self.assertEqual(resolution.conclusions, (successor,))
+        self.assertEqual(resolution.withdrawn, ())
 
     def test_wrong_expected_revision_rejects(self):
         understanding, version, revisions = _created()
@@ -1227,7 +1347,7 @@ class ChallengeTransitionTest(unittest.TestCase):
                 resulting_understanding_id=m.UnderstandingId("u-1"),
                 resulting_understanding=_resulting_version(version, 2),
                 known_revisions=revisions,
-                actions=(),
+                revision_effects=(),
                 now=NOW,
             )
 
@@ -1239,7 +1359,7 @@ class ChallengeTransitionTest(unittest.TestCase):
             resulting_understanding_id=m.UnderstandingId("u-1"),
             resulting_understanding=_resulting_version(version, 2),
             known_revisions=revisions,
-            actions=(),
+            revision_effects=(),
             now=NOW,
         )
         self.assertEqual(effects, ())

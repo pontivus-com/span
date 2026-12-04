@@ -200,6 +200,24 @@ def test_reaping_preserves_transitive_replacement_lineage_for_retained_receipts(
     assert support_rules.replacement_receipts_to_retain(
         (first, second), (first, second), completed_refs=(REF,)
     ) == frozenset({first.key, second.key})
+    opening = replace(
+        _ordinary(
+            m.AcceptedChallengeOpeningEffect(
+                m.ChallengeId("dispute"),
+                m.ChallengeRevision(1),
+                REF.understanding_id,
+                m.UnderstandingVersionNumber(1),
+                (REF,),
+            )
+        ),
+        key=m.RecordingKey("repo", m.RequestId("opening")),
+    )
+    assert support_rules.replacement_receipts_to_retain(
+        (first, second, opening), (first, second)
+    ) == frozenset({first.key, second.key})
+    assert support_rules.replacement_receipts_to_retain(
+        (first, second), (first, second), challenge_refs=(REF,)
+    ) == frozenset({first.key, second.key})
     pending = _participation(REF)
     retained = (first, second, pending)
     eligible = (first, second)

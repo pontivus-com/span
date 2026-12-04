@@ -29,6 +29,7 @@ from span.core.rejection import (
     StructuralValidationError,
 )
 from span.core.schema import record_wire as _rw
+from span.core.support_rules import RetainedChallengeHistoryUnavailable
 from span.shell.mcp.models import ServiceContext, ToolResult
 from span.shell.mcp.schemas import TOOL_OUTPUT_TYPES, TOOL_REQUEST_TYPES
 from span.shell.mcp.wire import (
@@ -376,6 +377,12 @@ def _rejected(request: object, exc: Exception) -> m.Rejected:
 
 def _operational_failure(exc: Exception) -> tuple[str, str]:
     """Map typed operational owners to stable public failure/recovery text."""
+    if isinstance(exc, RetainedChallengeHistoryUnavailable):
+        return (
+            f"retained history for challenge {exc.challenge_id.value}, "
+            f"target {exc.target.label}, is unavailable or ambiguous",
+            "recover the exact accepted target and replacement history before retrying",
+        )
     if isinstance(
         exc,
         (

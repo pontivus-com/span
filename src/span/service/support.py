@@ -105,9 +105,16 @@ class SupportService:
         limitations: list[str] = []
         challenges = self._store.get_challenges(understanding_id)
         revisions = self._store.get_conclusions(understanding_id) if challenges else ()
+        accepted = (
+            self._store.accepted_understanding_effects(understanding.understanding_id)
+            if challenges
+            else ()
+        )
         for ref in snapshot.conclusions:
             evaluation = self.evaluate_revision(ref)
-            disputes = _rules.unsettled_challenges(ref, challenges, revisions)
+            disputes = _rules.unsettled_challenges(
+                ref, challenges, revisions, snapshot, accepted
+            )
             evaluations.append(
                 m.ConclusionSupport(
                     ref=ref,
@@ -142,8 +149,16 @@ class SupportService:
         challenges = self._store.get_challenges(ref.understanding_id.value)
         if not challenges:
             return ()
+        understanding = self._store.get_understanding(ref.understanding_id.value)
+        snapshot = self._store.get_version(
+            ref.understanding_id.value, understanding.current_version.value
+        )
         return _rules.unsettled_challenges(
-            ref, challenges, self._store.get_conclusions(ref.understanding_id.value)
+            ref,
+            challenges,
+            self._store.get_conclusions(ref.understanding_id.value),
+            snapshot,
+            self._store.accepted_understanding_effects(ref.understanding_id),
         )
 
     def evaluate_command(

@@ -410,10 +410,28 @@ class FunctionalPyramidService:
                 )
                 for receipt, _ in approved
             ):
+                challenged_understandings = {
+                    (receipt.key.repository_id, effect.understanding_id)
+                    for receipt, _ in approved
+                    if isinstance(receipt, m.RecordReceipt)
+                    and isinstance(
+                        effect := receipt.accepted_effect, m.AcceptedUnderstandingEffect
+                    )
+                }
+                challenge_refs = tuple(
+                    target
+                    for repository_id, understanding_id in challenged_understandings
+                    for challenge in transaction.repository_store(
+                        repository_id
+                    ).get_challenges(understanding_id.value)
+                    if challenge.facts.state is not m.ChallengeState.RESOLVED
+                    for target in challenge.target_conclusions
+                )
                 protected = _support_rules.replacement_receipts_to_retain(
                     transaction.retained_receipts(),
                     tuple(receipt for receipt, _ in approved),
                     completed_refs=tuple(completed_refs),
+                    challenge_refs=challenge_refs,
                 )
                 approved = [
                     (receipt, expiry)

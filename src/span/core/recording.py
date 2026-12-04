@@ -85,7 +85,7 @@ from span.core.model.understanding import (
     WithdrawnConclusion,
 )
 from span.core.rejection import Rejection, RejectionCauseKind
-from span.core.support_rules import unsettled_challenges
+from span.core.support_rules import challenge_successors, unsettled_challenges
 
 
 def accepted_detail_unavailable(
@@ -659,6 +659,7 @@ def _curation_effects(
     now: _datetime.datetime,
     challenges: tuple[Challenge, ...],
     revisions: tuple[ConclusionRevision, ...],
+    existing_effects: tuple[AcceptedUnderstandingEffect, ...],
 ) -> tuple[CurationDisposition, ...]:
     """Derive exact immutable curation effects from one accepted update."""
     prior_by_lineage = {ref.conclusion_id: ref for ref in current_version.conclusions}
@@ -673,7 +674,9 @@ def _curation_effects(
                 "curation target is not in the current understanding version: "
                 f"{curate_action.conclusion_id.value}"
             )
-        if unsettled_challenges(ref, challenges, revisions):
+        if unsettled_challenges(
+            ref, challenges, revisions, current_version, existing_effects
+        ):
             raise RecordingValidationError(
                 "curation target has an unsettled challenge",
                 public_identity=ref.label,
@@ -804,6 +807,7 @@ def apply_update(
     *,
     existing_challenges: tuple[Challenge, ...] = (),
     existing_curations: tuple[CurationDisposition, ...] = (),
+    existing_effects: tuple[AcceptedUnderstandingEffect, ...] = (),
     current_confirmations: frozenset[ConclusionRevisionRef] = frozenset(),
 ) -> UnderstandingTransition:
     """Apply one closed update to the current version, or reject atomically."""
@@ -911,6 +915,10 @@ def apply_update(
         now,
         existing_challenges,
         existing_conclusions,
+        existing_effects,
+    )
+    revision_effects = _accepted_revision_effects(
+        accepted, curations, unchanged, existing_curations
     )
     effects = apply_challenge_dispositions(
         existing_challenges=existing_challenges,
@@ -918,7 +926,8 @@ def apply_update(
         resulting_understanding_id=current_understanding.understanding_id,
         resulting_understanding=new_version,
         known_revisions=(*existing_conclusions, *revisions),
-        actions=actions,
+        revision_effects=revision_effects,
+        existing_effects=existing_effects,
         now=now,
     )
     return UnderstandingTransition(
@@ -927,9 +936,7 @@ def apply_update(
         new_conclusions=tuple(revisions),
         challenge_effects=effects,
         curations=curations,
-        revision_effects=_accepted_revision_effects(
-            accepted, curations, unchanged, existing_curations
-        ),
+        revision_effects=revision_effects,
     )
 
 
@@ -938,71 +945,36 @@ def _resolved_challenge_effect(
     disposition: ResolvedChallengeDisposition,
     new_revision: ChallengeRevision,
     resulting_understanding: UnderstandingVersion,
-    by_revision: dict[tuple[ConclusionId, int], ConclusionRevision],
-    actions: tuple[
-        ProposedConclusion
-        | ConfirmConclusion
-        | CorrectConclusion
-        | ReplaceConclusion
-        | WithdrawConclusion,
-        ...,
-    ],
+    known_revisions: tuple[ConclusionRevision, ...],
+    revision_effects: tuple[AcceptedRevisionEffect, ...],
+    existing_effects: tuple[AcceptedUnderstandingEffect, ...],
     now: _datetime.datetime,
 ) -> ChallengeEffect:
     """Derive one resolved challenge entirely from the resulting atomic state."""
-    replacement_by_old: dict[ConclusionId, ConclusionId] = {}
-    for action in actions:
-        if not isinstance(action, ReplaceConclusion):
-            continue
-        if action.old.conclusion_id in replacement_by_old:
-            raise RecordingValidationError(
-                "challenge resolution replacement mapping is ambiguous"
-            )
-        replacement_by_old[action.old.conclusion_id] = action.new_conclusion_id
-
-    target_ids = (
-        disposition.target_conclusion_ids
-        if disposition.target_conclusion_ids
-        else tuple(ref.conclusion_id for ref in challenge.target_conclusions)
-    )
-    if len(set(target_ids)) != len(target_ids):
+    original_ids = tuple(ref.conclusion_id for ref in challenge.target_conclusions)
+    target_ids = disposition.target_conclusion_ids or original_ids
+    if len(set(target_ids)) != len(target_ids) or set(target_ids) != set(original_ids):
         raise RecordingValidationError(
-            "a challenge resolution names one conclusion lineage twice"
+            "challenge resolution must account for every original target exactly once",
+            public_identity=challenge.facts.challenge_id.value,
+            public_cause="resolution must name each original target lineage once",
+            required_action="supply original target IDs or use unresolved disposition",
         )
-    membership_by_id = {
-        ref.conclusion_id: ref for ref in resulting_understanding.conclusions
+    successors = challenge_successors(
+        challenge,
+        resulting_understanding.conclusions,
+        known_revisions,
+        existing_effects,
+        proposed=revision_effects,
+    )
+    by_revision = {
+        (item.understanding_id, item.conclusion_id, item.revision): item
+        for item in known_revisions
     }
     conclusions: list[ConclusionRevisionRef] = []
     withdrawn: list[ConclusionRevisionRef] = []
-    resolved_ids: set[ConclusionId] = set()
-    for target_id in target_ids:
-        resolved_id = target_id
-        if resolved_id not in membership_by_id:
-            replacement = replacement_by_old.get(target_id)
-            if replacement is None:
-                raise RecordingValidationError(
-                    "challenge resolution target does not identify a "
-                    f"resulting conclusion: {target_id.value}"
-                )
-            resolved_id = replacement
-        if resolved_id in resolved_ids:
-            raise RecordingValidationError(
-                "challenge resolution targets collapse to one resulting "
-                f"conclusion: {resolved_id.value}"
-            )
-        resolved_ids.add(resolved_id)
-        ref = membership_by_id.get(resolved_id)
-        if ref is None:
-            raise RecordingValidationError(
-                "challenge resolution replacement is not in the "
-                f"resulting membership: {resolved_id.value}"
-            )
-        revision = by_revision.get((ref.conclusion_id, ref.revision.value))
-        if revision is None:
-            raise RecordingValidationError(
-                "challenge resolution resulting revision is missing: "
-                f"{ref.conclusion_id.value}@{ref.revision.value}"
-            )
+    for ref in successors:
+        revision = by_revision[(ref.understanding_id, ref.conclusion_id, ref.revision)]
         if isinstance(revision.content, WithdrawnConclusion):
             withdrawn.append(ref)
         else:
@@ -1042,22 +1014,13 @@ def apply_challenge_dispositions(
     resulting_understanding_id: UnderstandingId,
     resulting_understanding: UnderstandingVersion,
     known_revisions: tuple[ConclusionRevision, ...],
-    actions: tuple[
-        ProposedConclusion
-        | ConfirmConclusion
-        | CorrectConclusion
-        | ReplaceConclusion
-        | WithdrawConclusion,
-        ...,
-    ],
+    revision_effects: tuple[AcceptedRevisionEffect, ...],
     now: _datetime.datetime,
+    existing_effects: tuple[AcceptedUnderstandingEffect, ...] = (),
 ) -> tuple[ChallengeEffect, ...]:
     """Validate and apply only explicitly addressed challenge dispositions."""
     by_id = {
         challenge.facts.challenge_id: challenge for challenge in existing_challenges
-    }
-    by_revision = {
-        (item.conclusion_id, item.revision.value): item for item in known_revisions
     }
     seen: set[ChallengeId] = set()
     effects: list[ChallengeEffect] = []
@@ -1110,8 +1073,9 @@ def apply_challenge_dispositions(
                     disposition,
                     new_revision,
                     resulting_understanding,
-                    by_revision,
-                    actions,
+                    known_revisions,
+                    revision_effects,
+                    existing_effects,
                     now,
                 )
             )
