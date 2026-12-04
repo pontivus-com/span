@@ -461,8 +461,8 @@ dispose();
             )
         return str(runtime_exe), command, env
 
-    def _execute_installer(self, command, env):
-        installed = _subprocess.run(
+    def _run_installer(self, command, env):
+        return _subprocess.run(
             command,
             cwd=str(self.tmp),
             capture_output=True,
@@ -470,12 +470,26 @@ dispose();
             timeout=900,
             env=env,
         )
+
+    def _execute_installer(self, command, env):
+        installed = self._run_installer(command, env)
         self.assertEqual(
             installed.returncode,
             0,
             (installed.stderr or installed.stdout)[-12000:],
         )
         return installed
+
+    def _verification_command(self, runtime_exe, data_dir, repo):
+        return [
+            str(_pathlib.Path(runtime_exe).with_name("python")),
+            "-m",
+            "span.shell.install_verify",
+            "--data-dir",
+            str(data_dir),
+            "--repo",
+            str(repo),
+        ]
 
     def test_installed_document_only_governed_initialization(self):
         root = self.tmp / "document-only"
@@ -511,27 +525,13 @@ dispose();
             receipt["verify"]["build_identity"]["revision_origin"], "packaged"
         )
         for repo in receipt["verify"]["repos"]:
+            facts = repo["functional_pyramid"]
+            self.assertEqual(facts["participation"]["state"], "ACTIVE")
+            self.assertEqual(facts["provenance"]["state"], "PROVENANCE_MATCH")
             self.assertEqual(
-                repo["functional_pyramid"]["participation"]["state"], "ACTIVE"
+                facts["activation_readiness"], {"status": "not_required", "action": None}
             )
-            self.assertEqual(
-                repo["functional_pyramid"]["provenance"]["state"], "PROVENANCE_MATCH"
-            )
-        for repo in receipt["verify"]["repos"]:
-            self.assertEqual(
-                repo["functional_pyramid"]["activation_readiness"],
-                {"status": "not_required", "action": None},
-            )
-        verify = [
-            str(_pathlib.Path(runtime_exe).with_name("python")),
-            "-m",
-            "span.shell.install_verify",
-            "--data-dir",
-            str(data_dir),
-            "--repo",
-            str(repo_a),
-            "--strict",
-        ]
+        verify = [*self._verification_command(runtime_exe, data_dir, repo_a), "--strict"]
         observed = _json.loads(self._execute_installer(verify, env).stdout)
         self.assertTrue(observed["acceptance_ok"])
         self.assertEqual(
@@ -566,14 +566,7 @@ dispose();
         accepted_bytes = receipt_path.read_bytes()
         original = path.read_text()
         path.write_text("{invalid")
-        rejected = _subprocess.run(
-            command,
-            cwd=str(self.tmp),
-            capture_output=True,
-            text=True,
-            timeout=900,
-            env=env,
-        )
+        rejected = self._run_installer(command, env)
         self.assertNotEqual(rejected.returncode, 0)
         self.assertEqual(receipt_path.read_bytes(), accepted_bytes)
         path.write_text(original)
@@ -633,14 +626,7 @@ dispose();
             backup.name,
         ]
         accepted_bytes = receipt_path.read_bytes()
-        refused = _subprocess.run(
-            restore,
-            cwd=str(self.tmp),
-            capture_output=True,
-            text=True,
-            timeout=900,
-            env=env,
-        )
+        refused = self._run_installer(restore, env)
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("participation was accepted", refused.stderr + refused.stdout)
         self.assertEqual(receipt_path.read_bytes(), accepted_bytes)
@@ -761,13 +747,8 @@ dispose();
                     "patch.object(context, 'provision_repository_runtime', side_effect=interrupt).start()\n"
                     "cli.main(sys.argv[1:])"
                 )
-                failed = _subprocess.run(
-                    [self.isolated_python, "-c", injected, *command[1:]],
-                    cwd=str(self.tmp),
-                    capture_output=True,
-                    text=True,
-                    timeout=900,
-                    env=env,
+                failed = self._run_installer(
+                    [self.isolated_python, "-c", injected, *command[1:]], env
                 )
                 self.assertNotEqual(failed.returncode, 0)
                 self.assertIn("after first registration", failed.stderr)
@@ -794,13 +775,8 @@ dispose();
                     "patch.object(recovery, '_restore_database', side_effect=interrupt).start()\n"
                     "cli.main(sys.argv[1:])"
                 )
-                failed = _subprocess.run(
-                    [self.isolated_python, "-c", injected_restore, *restore[1:]],
-                    cwd=str(self.tmp),
-                    capture_output=True,
-                    text=True,
-                    timeout=900,
-                    env=env,
+                failed = self._run_installer(
+                    [self.isolated_python, "-c", injected_restore, *restore[1:]], env
                 )
                 self.assertNotEqual(failed.returncode, 0)
                 self.assertIn("during recovery", failed.stderr)
@@ -884,10 +860,14 @@ dispose();
             )
         classification.write_text(_json.dumps(payload))
         data_dir = root / "data"
-        _, command, env = self._install_governed_runtime(repo_a, repo_b, data_dir)
+        runtime_exe, command, env = self._install_governed_runtime(
+            repo_a, repo_b, data_dir
+        )
         receipt_path = data_dir / "install.json"
         receipt = _json.loads(receipt_path.read_text())
         self.assertTrue(receipt["verify"]["acceptance_ok"])
+        for obsolete in ("target_census", "source_venv_sync", "post_install_verified"):
+            self.assertNotIn(obsolete, receipt)
         entry = receipt["governed_initialization"]["repo-b"]
         bindings = entry["bindings"]
         self.assertEqual(
@@ -926,15 +906,25 @@ dispose();
         # A late invalid locator must fail before modifying accepted state.
         previous = receipt_path.read_bytes()
         missing = repo_b / "rules/field-1100.md"
-        missing.unlink()
-        rejected = _subprocess.run(
-            command,
-            cwd=str(self.tmp),
-            capture_output=True,
-            text=True,
-            timeout=900,
-            env=env,
+        original = missing.read_bytes()
+        missing.write_bytes(original + b"\nchanged\n")
+        verify = self._verification_command(runtime_exe, data_dir, repo_a)
+        observed = _json.loads(self._execute_installer(verify, env).stdout)
+        self.assertFalse(observed["acceptance_ok"])
+        self.assertIn(
+            {
+                "locator": "rules/field-1100.md",
+                "reason": "configured authority has changed",
+            },
+            observed["repos"][1]["functional_pyramid"]["provenance"]["mismatches"],
         )
+        self.assertEqual(receipt_path.read_bytes(), previous)
+        missing.write_bytes(original)
+        self.assertTrue(
+            _json.loads(self._execute_installer(verify, env).stdout)["acceptance_ok"]
+        )
+        missing.unlink()
+        rejected = self._run_installer(command, env)
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn("field-1100.md", rejected.stderr + rejected.stdout)
         self.assertEqual(receipt_path.read_bytes(), previous)

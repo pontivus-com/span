@@ -809,6 +809,64 @@ def _distinct_diagnostics(
     )
 
 
+def _classified_authority_mismatches(
+    data_dir: str | _pathlib.Path,
+    repository_id: str,
+    root: str | _pathlib.Path,
+    entry: dict[str, object],
+) -> list[dict[str, object]]:
+    """Observe classified authority bytes through the registered evidence owner."""
+    from span.shell.filesystem_evidence import (
+        FilesystemEvidenceSource,
+        FilesystemRegisteredRoots,
+    )
+    from span.shell.install.governed import (
+        _canonical_bindings,
+        _object,
+        setup_roots,
+    )
+
+    documents = _object(entry["documents"])
+    locators = tuple(
+        dict.fromkeys(
+            binding.evidence_ref.locator
+            for binding in _canonical_bindings(entry["bindings"])
+            if binding.evidence_ref.locator in documents
+        )
+    )
+    if not locators:
+        return []
+    try:
+        roots = setup_roots(_pathlib.Path(data_dir), (_pathlib.Path(root),), None)
+        source = FilesystemEvidenceSource(
+            repository_id,
+            root,
+            registered_roots=FilesystemRegisteredRoots(
+                roots.__getitem__, lambda: tuple(sorted(roots))
+            ),
+        )
+        observed = source.fingerprints(repository_id, locators)
+    except (OSError, ValueError):
+        return [
+            {
+                "locator": repository_id,
+                "reason": "configured authority cannot be verified",
+            }
+        ]
+    return [
+        {
+            "locator": locator,
+            "reason": (
+                "configured authority has changed"
+                if locator in observed
+                else "configured authority is unavailable"
+            ),
+        }
+        for locator in locators
+        if observed.get(locator) != documents[locator]
+    ]
+
+
 def _initialization_provenance(
     data_dir: str | _pathlib.Path,
     repository_id: str,
@@ -819,7 +877,7 @@ def _initialization_provenance(
     version: object,
 ) -> dict[str, object]:
     """Verify the actual installed generated configuration against its receipt."""
-    mismatches: list[dict[str, object]] = []
+    mismatches = _classified_authority_mismatches(data_dir, repository_id, root, entry)
     artifacts = entry.get("artifacts")
     if not isinstance(artifacts, dict):
         raise ValueError("invalid generated artifact provenance")
@@ -1122,7 +1180,13 @@ def project_activation_guidance(
 ) -> dict[str, object]:
     """Project the existing administrative guidance from observed facts only."""
     from span.shell.install.governed import ACCEPTED, PENDING
+    from span.shell.install.receipt import PENDING_EFFECTS
 
+    if PENDING_EFFECTS in receipt:
+        return {
+            "status": "pending_recovery",
+            "action": "resume span-install with the original installation inputs and integration selection",
+        }
     pending = receipt.get(PENDING)
     if isinstance(pending, dict):
         if "restore_intent" in pending:

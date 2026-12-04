@@ -33,7 +33,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
     def _mock_runtime(self, venv_dir):
         with (
             mock.patch.object(cli, "check_prereqs"),
-            mock.patch.object(cli, "target_artifact_snapshot", return_value={}),
             mock.patch.object(cli, "preflight_facts", return_value={}),
             mock.patch.object(
                 cli, "ensure_venv", return_value=venv_dir / "bin" / "python"
@@ -381,7 +380,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             malformed.write_text("{}", encoding="utf-8")
             with (
                 mock.patch.object(cli, "check_prereqs"),
-                mock.patch.object(cli, "target_artifact_snapshot", return_value={}),
                 mock.patch.object(cli, "ensure_venv") as ensure_venv,
             ):
                 with self.assertRaises(SystemExit):

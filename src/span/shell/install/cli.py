@@ -24,7 +24,6 @@ from span.shell.install.backup import (
     backup_data_dir,
     compare_census,
     snapshot_census,
-    target_artifact_snapshot,
     _clean_build_staging,
 )
 from span.shell.install.constants import HOST_RESPONSE_BUDGETS, INSTALL_VERSION
@@ -137,13 +136,10 @@ class _Environment:
 class _RuntimeState:
     """What provisioning produced, carried into the receipt."""
 
-    target_census: dict[str, object]
     initializations: tuple[m.InitializeRepositoryResult, ...]
     preflight: dict[str, object]
     venv_python: Path
-    source_venv_sync: dict[str, object]
     data_backup: str | None
-    post_install_verified: str | None
     expected_identity: dict[str, str] | None
     agents: dict[str, object]
     skill_plan: dict[str, dict[str, object]]
@@ -443,7 +439,7 @@ def _sync_runtime_distribution(
     *,
     data_backup: str | None = None,
     expected_identity: dict[str, str] | None = None,
-) -> tuple[dict[str, object], str | None, str | None]:
+) -> str | None:
     """Bring the installed runtime in sync without touching repository state."""
     mode = install_mode(env.span_repo)
     if mode == "checkout":
@@ -457,18 +453,15 @@ def _sync_runtime_distribution(
         )
         match_detail = f"span-mcp {distribution_version()}"
 
-    post_install_verified = None
     if in_sync:
         print(f"venv matches {match_detail}; skipping reinstall with proof.")
-        reinstalled = False
     else:
         if data_backup is None:
             data_backup = backup_data_dir(env.data_dir, dry_run=env.dry)
         if mode == "checkout":
             _clean_build_staging(env.span_repo, dry_run=env.dry)
         pip_install(venv_python, env.span_repo, dry_run=env.dry)
-        reinstalled = not env.dry
-        if reinstalled:
+        if not env.dry:
             ok, detail = verify_installed(
                 env.span_repo, venv_python, expected_identity=expected_identity
             )
@@ -479,20 +472,13 @@ def _sync_runtime_distribution(
                     "fix the build and rerun."
                 )
             print(f"installed runtime verified: {detail}.")
-            post_install_verified = detail
 
     if extra_files:
         print(
             "warning: stale files in venv pip reinstall never removes: "
             + f"({len(extra_files)} files). Recreate the runtime environment to clear them."
         )
-    source_venv_sync = {
-        "in_sync_before_install": bool(in_sync),
-        "files_checked": files_checked,
-        "extra_venv_files": list(extra_files),
-        "reinstalled": bool(reinstalled),
-    }
-    return source_venv_sync, data_backup, post_install_verified
+    return data_backup
 
 
 def _retain_ordinary_effects(
@@ -550,10 +536,6 @@ def _provision_runtime(
     args = env.args
     check_prereqs()
     preflight_binary_exposure(env.venv_dir, env.bin_dir)
-    target_census: dict[str, object] = {
-        str(target): target_artifact_snapshot(target) for target in env.targets
-    }
-
     # T02: validate all authority configuration before installer mutation.
     authority_seeds, authority_bindings = load_authority_files(
         env.targets,
@@ -617,7 +599,7 @@ def _provision_runtime(
             env, prior, effects, requests, expected_identity
         )
     venv_python = ensure_venv(env.venv_dir, dry_run=env.dry)
-    source_venv_sync, data_backup, post_install_verified = _sync_runtime_distribution(
+    data_backup = _sync_runtime_distribution(
         env, venv_python, data_backup=data_backup, expected_identity=expected_identity
     )
     expose_binary(env.venv_dir, env.bin_dir, dry_run=env.dry)
@@ -642,13 +624,10 @@ def _provision_runtime(
         recovering=pending_effects(prior) is not None,
     )
     return _RuntimeState(
-        target_census=target_census,
         initializations=initializations,
         preflight=preflight,
         venv_python=venv_python,
-        source_venv_sync=source_venv_sync,
         data_backup=data_backup,
-        post_install_verified=post_install_verified,
         expected_identity=expected_identity,
         agents=agents,
         skill_plan=skill_plan,
@@ -1360,9 +1339,6 @@ def _build_receipt(
         "repos": [str(target) for target in env.targets],
         "verify": report,
         "host_registration": host_registration,
-        "target_census": state.target_census,
-        "source_venv_sync": state.source_venv_sync,
-        "post_install_verified": state.post_install_verified,
         "data_backup": state.data_backup,
         "repository_initialization": [
             {

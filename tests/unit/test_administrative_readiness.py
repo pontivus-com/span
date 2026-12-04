@@ -457,19 +457,21 @@ class ActivationGuidanceTest(unittest.TestCase):
             root, data = base / "repo", base / "data"
             root.mkdir()
             data.mkdir()
-            for pending in (
-                {"backup_manifest_digest": "digest"},
-                {"accepted_pyramid_id": "p"},
-                {"restore_intent": {"backup": "backup"}},
+            governed = "pending_governed_initialization"
+            for key, pending in (
+                (governed, {"backup_manifest_digest": "digest"}),
+                (governed, {"accepted_pyramid_id": "p"}),
+                (governed, {"restore_intent": {"backup": "backup"}}),
+                ("pending_installation_effects", {}),
             ):
-                with self.subTest(pending=pending):
+                with self.subTest(key=key, pending=pending):
                     write_receipt(
                         data,
                         {
                             "install_version": INSTALL_VERSION,
                             "repos": [str(root)],
                             "host_registration": {},
-                            "pending_governed_initialization": pending,
+                            key: pending,
                         },
                     )
                     before = (data / "install.json").read_bytes()
@@ -479,6 +481,8 @@ class ActivationGuidanceTest(unittest.TestCase):
                     self.assertEqual(guidance["status"], "pending_recovery")
                     if "restore_intent" in pending:
                         self.assertIn("--restore-backup", guidance["action"])
+                    if key == "pending_installation_effects":
+                        self.assertIn("original installation inputs", guidance["action"])
                     self.assertEqual((data / "install.json").read_bytes(), before)
                     self.assertFalse((data / "repo.db").exists())
 
