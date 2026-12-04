@@ -727,14 +727,69 @@ Administrative invocation compatibility is decided before consulting mutable
 installation state or performing setup effects. Reject incompatible supplied
 options by naming the user-visible options, why their combination is invalid
 and the supported way to proceed. Operational preflight and semantic
-validation retain their respective owners. Installation verification establishes
-the identity of the actually installed runtime independently of the requested
-source or package version. An unknown or inconsistent identity cannot establish
-that the requested build is installed; identify the uncertainty and supported
-correction without substituting requested identity for observed identity.
+validation retain their respective owners. For every affected administrative
+operation, resolve the complete authorized artifact effect set and ownership
+under lifecycle §5 before mutation. Compare qualified target file identities
+with supplied and retained canonical authority/classification, including
+ordinary bindings and independently retained authority. For explicitly selected install targets, verify the canonical lifecycle
+snippet in the managed region; correct existing guidance requires no write
+even when owner-authored. --no-hooks and --no-skills do not disable this
+repository guidance prerequisite. A required change to canonical authority
+or existing unowned guidance is owner preparation before affected
+establishment, using the published snippet; Span does not interpret equivalent
+prose or infer authority from markers. An absent noncanonical guidance
+artifact at an authorized selected target can be created; subsequent changes
+require established selected-installation ownership. On removal, preserve
+owner-authored or canonical guidance and report any owner action separately;
+no removal of unowned content is required for uninstall completion. Deploy or
+remove other guidance only with established selected-installation ownership. Foreign or
+uncertain required ownership blocks the affected operation; a disabled effect
+is not attempted. Use exact observed binding, retained provenance and the
+explicit invocation, never a product-name or marker-only inference. A fresh
+absent artifact at an authorized location can be established; an existing
+foreign artifact cannot be taken over without explicit owner reconciliation.
+Validate the entire requested effect set before commitment; under the existing
+administrative ownership boundary recheck identity/bytes at each mutation and
+report changed state rather than overwriting it. Preserve unrelated content.
+Remove only attributable effects; a no-op leaves bytes unchanged. Retain
+recovery/ownership evidence until verified removal and disposition of required
+obligations; removal does not deactivate participation.
+
+Resolve OpenCode scope before pending setup or host effects: explicit valid
+scope wins; otherwise reuse the unambiguous retained scope; a fresh installation
+without retained scope defaults to global, while an existing ambiguous/missing
+scope requires explicit selection. Same-intent pending recovery uses its
+retained selection; conflicting invocation is a recovery conflict.
+Hook execution enablement does not change selected scope. MCP config selection
+uses explicit path, retained path, existing local config, then global only
+for effective global scope. Skipped hooks cause no hook/plugin mutation; no
+scope inference from host files.
+
+Installation verification establishes actual packaged build, registered
+stores, exact accepted governance/input provenance, current configured authority fingerprints and requested integration
+assets independently of requested identity. Verify affected support through
+the existing dependent-effect handoff, not by requiring unrelated retained
+knowledge to be CURRENT. Check runtime, configured command/data identity, actual advertised
+schema and deployed guidance/skill/plugin/hook content or origin as applicable
+to the selected host. Do not treat an absent or inconsistent observation as
+agreement. Requested integration failure or unavailable required verification
+leaves the administrative journey incomplete; excluded effects are not required.
+An accepted participation remains accepted with its exact handoff and required
+effects until recovery completes. Native connection remains separately
+observed under FD-49/53; report reconnection needed without inferring delivery
+from registration. Routine verification reports actual observed facts without
+initializing or modifying artifacts.
 
 Administrative results and guidance expose the outcome, affected user-selected
-repository or input, actionable cause and permitted next operation. Apply
+repository or input, actionable cause and permitted next operation. Compose
+one distinct finding per actionable affected identity/cause/recovery and
+reference shared observed facts rather than repeating inventories across
+repository, instance and installation results. Successful verification carries
+the necessary identity/readiness summary, not internal declaration inventory.
+Private receipts retain only facts required for exact recovery, custody or
+verification; each retained field must have an identified consumer. Complete
+validation precedes projection and distinct failures are never suppressed to
+reduce output. Apply
 FD-27's diagnostic boundary to these user-facing surfaces: internal exception
 text, graph reason codes, private generated paths and recovery bookkeeping are
 not remedies. An operator may receive the exact public option, supplied document
@@ -1174,9 +1229,8 @@ document view. Its contents are fixed in `lifecycle-contract` §4.1.
 
 Pure surface obtain groups all Answer-eligible membership by recorded question
 metadata and reports CURRENT-support membership awaiting curation or dispute
-settlement separately as pending. Direct disputes remain attached to exact
-revision targets or unchanged statement, assertion nature and semantic scope in
-the same lineage. Premise-dependent support retains its actual state and
+settlement separately as pending. Direct disputes use the exact target and explicit successor relation
+under F13 and FD-37; a status reference retains each challenge/snapshot pair. Premise-dependent support retains its actual state and
 propagates exact unresolved premise limitations; agents must resolve the named
 dispute before unqualified reliance.
 `RecordedQuestionSelector` restricts membership to one exact recorded question
@@ -1307,19 +1361,31 @@ transaction; replay never substitutes later membership or disposition.
 Challenge opening projects exact disputed retained content and basis from
 the target version, with accepted challenge and context. *(F4, L4, L10)*
 
-For a resolved challenge disposition, Span resolves each semantic target against
-the resulting version after the update actions have been applied. An omitted
-target set uses the challenge's target conclusion lineages. A supplied target
-must either identify a lineage in the resulting membership or identify the old
-lineage of exactly one `replace` action in the same command, in which case the
-replacement action's server-derived lineage is the target. Duplicate or
-ambiguous mappings reject the write. The selected resulting revision is derived
-from the resulting membership: a withdrawal revision is recorded in the
-resolution's `withdrawn` set and any supported revision in its `conclusions`
-set. The resolution's resulting understanding/version are the same atomic
-transition's coordinates. Disposition evidence references are resolved only
-through the recording context. No caller-provided resulting version or revision
-participates in this procedure. *(F5, F7, L4, L7)*
+For challenge applicability and settlement, derive the exact target
+lineages from the retained opening, and follow explicit accepted replacement
+predecessor/successor facts within the same understanding, including effects
+accepted earlier and the proposed atomic transition. Never infer a replacement
+from similar text or missing membership. For F13 applicability, an exact target
+or its later same-lineage or explicit replacement successor with equal
+statement, assertion nature and scope remains disputed; a changed semantic
+revision is separately CAPTURED and does not implicitly settle the original
+challenge. Retain the exact original challenge/snapshot association; multiple
+unsettled challenges remain independent. Missing required retained relationship
+or target evidence is operational unavailability, not absence of a dispute.
+
+For a resolved disposition validate the supplied target set against lifecycle
+§4.2 before mutation; an omitted set uses the original targets. Map every
+original target through the recorded successor relationship to exactly one
+resulting member, or its explicit withdrawal revision. Reject duplicate,
+unrelated or ambiguous mappings; if an indispensable relationship cannot be
+verified, report the required recovery without settlement. The resulting
+`withdrawn` and `conclusions` refs record the complete accounted-for set.
+Use the resulting understanding/version and context-bound evidence of that
+same atomic transition. An unresolved disposition retains the challenge's
+complete original obligation. Resolution affects only that challenge, not
+independent challenges, support or curation. Curation is checked against the
+pre-update applicable disputes; settlement and curation are separate acts.
+*(F2, F5, F7, F13, L4, L7, L17)*
 
 ## 9. Failure taxonomy
 
@@ -1371,8 +1437,10 @@ change selections and receipts with outstanding actionable effects also
 retain their exact immutable obligation coordinates until disposed. Reaping
 requires elapsed replay retention and no outstanding obligation, including
 an accepted participation needed by an unresolved governed administrative
-handoff (FD-88A). Protect that exact receipt while the original pending
-intent remains, even with no dependent semantic effects. Unknown pending
+handoff (FD-88A) and exact accepted replacement/target facts required to
+qualify or settle an unresolved challenge (FD-37). Protect those facts while
+the corresponding obligation remains, even with no other dependent semantic
+effects. Unknown pending
 ownership or unavailable qualification is not proof of eligibility.
 Finalized administrative provenance does not itself extend receipt lifetime;
 when the replay window elapses and all obligations are disposed, the receipt
@@ -1598,9 +1666,9 @@ reusable semantic content. *(A10, F7, F13, L17)*
 A curation action resolves each target lineage against the expected current
 understanding version, derives the exact revision, requires non-empty reviewer
 reasoning, and evaluates the target's required support at acceptance time. Only
-a `CURRENT` target without an unresolved challenge may be curated; non-current
-support or an unsettled challenge is a typed validation rejection requiring
-re-establishment or explicit challenge resolution first. Acceptance records one immutable
+a `CURRENT` target without an applicable direct unresolved challenge may be
+curated; reject otherwise with the exact recovery under FD-37 and lifecycle
+§4.2. Acceptance records one immutable
 curation disposition per exact revision and advances the understanding version
 without creating or changing a semantic conclusion revision. Compare-and-set and
 receipt/replay rules remain the existing ones.
@@ -1905,19 +1973,19 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
 
 47. **New capture is not shared reuse.** A newly recorded supported conclusion is
     CAPTURED and absent from ordinary Answer content even when support is CURRENT.
-48. **Pending-capture gap.** A surface with CURRENT captured knowledge but no
-    CURRENT + CURATED conclusion returns `Gap/pending_curation` and exact
-    pending revision references.
-49. **Pending-curation discovery.** Repository pending-curation obtain returns
-    exactly the deterministic CURRENT-support, current-membership revision set
-    lacking curation and resumes by the exact revision keyset cursor.
-50. **Curation does not rewrite or bypass support.** Curation accepts only a
-    CURRENT exact revision, advances understanding history, and records an
-    immutable disposition without creating a conclusion revision or changing
-    semantic content/support; a non-current target is rejected for
-    re-establishment first.
-51. **Curated reuse.** The exact CURRENT revision becomes ordinary Answer content
-    after accepted curation.
+48. **Pending-capture gap.** FD-25/101 determine the exact Gap reason and
+    pending/stale/disputed references, including mixed membership and no
+    eligible conclusion.
+49. **Pending-curation discovery.** FD-99 selects exactly the reviewable set,
+    excludes disputed captures, and resumes by the exact revision keyset
+    cursor without skip or duplication.
+50. **Curation does not rewrite or bypass support.** FD-97 accepts only its
+    qualified target, preserves content/support and exact immutable disposition;
+    non-current and directly disputed targets reject atomically with recovery.
+51. **Qualified reuse.** F2 controls every ordinary selector, including direct
+    disputes, unchanged confirmation/replacement successors, mixed siblings,
+    multiple challenges and transitive premise limitations. Settlement removes
+    only the applicable limitation; exact support and maturity remain independent.
 52. **Curation cannot override later support loss.** A previously CURATED
     revision that becomes REASSESSMENT_REQUIRED/UNVERIFIABLE is not Answer
     content and does not lose its curation history.
@@ -1938,11 +2006,14 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
     with create/add/confirm/correct/replace/withdraw semantic mutation.
 60. **Curation is not governance.** Curation changes no Functional Pyramid
     participation, health, applicability, route or authority support.
-61. **Normative reuse requires both planes.** A normative revision is Answer
-    content only when CURRENT under its empirical/governing support and CURATED.
-62. **Failed review repairs meaning first.** Challenge/correct/replace/withdraw
-    can resolve a curation review finding without creating a rejected-curation
-    state; only the resulting stable revision is curated.
+61. **Normative reuse requires both planes.** F2 applies to normative content
+    with all derived empirical/governing dependencies (L12, FD-100).
+62. **Failed review and complete settlement.** FD-37/102: resolve all original
+    challenged targets, reject subset/unrelated/duplicate targets, follow
+    accepted same-request and earlier replacement/withdrawal relationships,
+    preserve independent unresolved challenges and exact target/snapshot
+    associations. Missing required history blocks settlement. Verify atomic
+    rejection, exact accepted replay, retained history and separate curation.
 63. **Schema-14 migration fabricates no curation.** Transition preserves every
     retained semantic/audit row while historical/current Beta-1 revisions begin
     CAPTURED under the new reuse contract.
@@ -2005,21 +2076,36 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
     contradictory initialization request (FD-94). Partial target selection and
     multiple independent ACTIVE instances cannot manufacture health. A completed
     receipt agrees with subsequent observation for the same committed state.
+    FD-88A additionally proves canonical input bytes and configured authority
+    identities unchanged, owner-prepared guidance/no-op/owned new deployment,
+    foreign/excluded assets unchanged, ownership conflicts before mutation and
+    interrupted/blocked removal retaining custody and participation.
 71. **Public findings.** FD-88B applies across all public governance results;
-    internal reasons/locators never leak.
+    internal reasons/locators never leak. Use otherwise valid declarations to
+    discriminate graph failures from decode failures and assert actionable
+    public coordinates/cause/recovery.
 72. **Complete bounded retrieval.** FD-88C directory continuation returns all
     applicable placements and findings in deterministic pages, never a false
-    resolved state or unrecoverable omission.
-73. **Installed runtime identity.** FD-88A verifies the actual requested build
-    across checkout and distribution installation, including same-version
-    differing builds and absent/stale identity; verification is observational.
+    resolved state or unrecoverable omission. FD-55 preserves indivisible
+    paired dispute coordinates; native cursor/schema transitions reassemble
+    exactly without alternate grammar.
+73. **Installed runtime and integration identity.** FD-88A verifies actual
+    requested build and enabled integration effects across checkout and
+    distribution, including same-version differing builds, absent/stale
+    identity, required effect failure after accepted participation and excluded
+    effects. Native connection remains independently observed; verification
+    is observational.
 74. **Host reachability.** FD-49/52/53/58 distinguish complete, partial, lost
     and restored lifecycle delivery for the intended installation. User-facing
     recovery remains host-supported; live delivery needs recorded evidence.
 75. **Administrative invocation and output.** FD-88A rejects incompatible
-    options before operational effects; failure, readiness and recovery
-    messages contain public actionable coordinates and no private diagnostics.
-    FD-27/88B continue to govern every MCP result, including prose fields.
+    options before operational effects, preserves explicit/retained/default
+    scope independently of hooks and proves exact MCP path precedence and
+    pending recovery. Failure, readiness and recovery messages carry actionable
+    coordinates without private diagnostics. Measure successful and failing
+    output and private receipt separately; complete validation, distinct
+    diagnostics and exact recovery survive removal of repeated inventory.
+    FD-27/88B govern every MCP result, including prose fields.
 76. **One effective hierarchy across nested members.** Mono and nested layouts
     with equivalent declared coverage resolve the same complete canonical
     authority set for equivalent selected physical extents. Parent-owned broad
@@ -2028,7 +2114,9 @@ rules. These are behavioral cases, not layer-4 mechanism choices.
     findings and witnesses drive route identity, normative support and
     reconsideration. Adding/removing broad authority without incoming edges
     requalifies affected routes; changes confined to child-only authority do
-    not requalify unrelated parent-owned understanding.
+    not requalify unrelated parent-owned understanding. Assert exact document
+    owner and declaring member separately from rebased public address on each
+    installed result and continuation, using independent expected identities.
 77. **Breadth by layer.** The hierarchy is presented from first principles to
     domain-specific design; no filesystem-depth or document-count predicate
     determines semantic layer. Owner classification review is distinct from

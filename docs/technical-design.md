@@ -2845,6 +2845,56 @@ the OpenCode wrapper/plugin therefore carry the exact configured data-directory
 identity; a non-default installation may not fall through to the default data
 directory.
 
+Realize FD-88A's ownership and scope decisions at the existing installer
+orchestration boundary. In `shell/install/cli.py`, resolve scope with
+`hosts.resolve_opencode_scope` and select the actual MCP path before
+`governed.prepare` publishes pending intent. Bind the selected scope/path and
+authorized artifact effects to the existing pending/receipt provenance;
+remove the no-hooks global substitution in `_mcp_selection_scope`. Retain
+scope in the existing host-registration receipt branch even when wiring is
+skipped. Use the existing administrative lease and observed-state recheck;
+do not introduce another ownership registry. Use registered-root/authority
+lookup and the approved classification to check the exact guidance target
+before `skills.ensure_agents_rule` or `remove_agents_block`; protect existing
+and proposed canonical documents and classification, including ordinary
+authority. Compute the candidate managed-block change without writing, compare
+bytes and the published snippet. Establish receipt ownership for an absent
+authorized noncanonical artifact when creating it; existing correct owner
+guidance is read-only and confers no mutation/removal permission. Report owner
+preparation when FD-88A prohibits a required write.
+All install/repair/remove paths consume this same decision. Do not normalize
+authority content or refresh fingerprints to hide a write.
+
+Use `hosts.py` native inspection and retained installation command/data/path
+binding before registration, relocation, hook changes and removal. The
+selected installation is identified by its canonical data directory and
+configured runtime location, not merely the tool name. For skill/guidance
+artifacts whose contents do not carry that command, retain the exact owned
+target and observed artifact identity in the existing receipt provenance
+and existing origin marker where applicable. Product markers alone are
+insufficient; independently owned or unprovable artifacts remain intact.
+Preflight required effects before writes, recheck exact identities immediately
+before applying them, and leave an unchanged host configuration byte-identical.
+Pass the selected installation's proven effects to `uninstall.py` and existing
+removers instead of scanning/removing by product name. Keep the receipt
+and needed pending/accepted identities on a blocked or interrupted removal;
+remove only administrative metadata no longer required by recovery or
+outstanding obligations. Reuse FD-88A/§17.2 recovery ownership, not a new
+semantic transition.
+
+Compose final installation verification in the existing CLI/readiness/
+`install_verify.py`/doctor and receipt owners: exact observed runtime and
+governance verification plus the results of the requested integration
+effects and observed owned assets, with native reachability separate.
+Do not print unconditional completion on a failed required effect; retain
+accepted participation and report the outstanding operational action. A
+verify-only invocation checks observed facts and does not repair them.
+Use one shared declaration-validation report; project distinct public
+diagnostics and necessary summary at the existing operator-facing composition
+boundary instead of emitting the same source inventory under each member,
+instance and receipt. Keep only recovery-required provenance in the private
+receipt. No second evaluator, installer or health operation.
+
 Host adapters translate only documented native event fields. Unsupported or
 ambiguous event shapes are skipped or diagnosed rather than guessed into a
 repository/path set. OpenCode may retain transient per-session changed paths and
@@ -3013,10 +3063,9 @@ FD-95–FD-102.
 
 Extend the existing canonical selector/result union with
 `PendingCurationSelector` and `PendingCuration`. The repository-local queue
-is the current understanding membership whose exact revision has no curation
-disposition **and** whose existing support evaluator returns CURRENT.
-Non-current CAPTURED revisions remain stale/re-establishment work and are not
-also pending.
+uses FD-99 at the existing pending-curation selection owner.
+Resolve support and applicable direct challenges through the shared
+qualification mechanism; do not maintain a second review queue.
 
 The query order is exactly ascending
 `(understanding_id, conclusion_id, revision)`. When
@@ -3026,14 +3075,21 @@ return `next_after` equal to the last emitted item's exact ref; if not
 truncated, `next_after=None`. The item's statement is not copied: the reviewer
 uses its exact snapshot coordinates to retrieve content.
 
-The one AnswerService composes semantic support and curation state. A conclusion
-is Answer-eligible only when its existing support evaluator returns CURRENT and
-the exact revision has a curation disposition effective in the current
-understanding version. CURRENT + CAPTURED revisions project only through pending
-status/references; any non-current revision projects only through the existing
-stale/historical path. If no eligible conclusion exists but CURRENT captured
-membership does, the existing Gap composer returns
-`reason=pending_curation`.
+The one AnswerService uses `core/selection.status_distribution` and
+`service/surface_status.py` for F2 eligibility and FD-101 population composition;
+both ordinary surface and exact question/current selectors consume the same
+qualified refs. Extend the existing canonical primitive identity package with
+the indivisible `ChallengeTargetRef` specified in P2 §4.1; replace the parallel
+ID/version tuples in ConclusionSupport and Pending/StaleConclusionRef in
+place. One typed reference per actual challenge, with stable deterministic
+ordering; no detached version set, second projection carrier or compatibility
+grammar. `service/support.py` obtains applicable exact disputes from
+`core/support_rules.unsettled_challenges` using retained target and explicit
+replacement facts under FD-37. Recursive premise evaluation propagates exact
+limitations under FD-28 without changing evidence state. The shared Gap
+composer follows FD-25; the shared delivery owner preserves whole reference
+units, selected counts, safe omission and replay. Reconcile generated schemas
+through their canonical source, never edit generated files.
 
 Do not create a curation-specific answer composer or support evaluator.
 
@@ -3042,10 +3098,19 @@ Do not create a curation-specific answer composer or support evaluator.
 Extend the existing `UpdateUnderstandingCommand`/understanding-writer owner
 with `curate`. The action resolves every supplied lineage against
 `expected_version`, derives each exact current revision, then runs the existing
-support evaluator before mutation. Every target must be CURRENT at that moment;
-otherwise reject the whole update with the existing typed
-`Rejected/validation` path and a public recovery instructing the reviewer to
-re-establish support first.
+support evaluator and canonical challenge applicability check before mutation.
+Apply FD-97 and FD-37 through the existing typed rejection/operational failure
+owners. At `core/recording.py::_resolved_challenge_effect`, derive the complete
+target mapping from original challenge refs, current membership, proposed
+replacement actions and retained accepted revision effects; pass typed
+facts from the existing lifecycle/store composition, not SQL or shell
+decisions inside the core. Reject invalid target sets atomically. The existing
+receipt/revision-effect owner retains exact replacement witnesses under FD-43
+until the challenge obligation is disposed; do not infer a missing edge or
+invent a parallel lineage store. For legacy retained gaps report Unavailable
+with existing history/recovery coordinates, not successful settlement. Apply
+the same successor facts to qualification. Preserve one accepted transition,
+receipt, CAS and replay path; no new semantic writer.
 
 On acceptance the one existing understanding CAS transaction:
 1. creates version `expected_version + 1` with unchanged conclusion membership;
@@ -3078,14 +3143,15 @@ publication decision, not a new reviewer judgment.
 #### 24.3 reconsider and Functional Pyramid composition
 
 The existing effect engine continues to traverse retained revisions regardless
-of curation state. `reconsider` changes support state only and never mutates
-curation.
+of curation state. Changed-scope reconsideration qualifies support without
+mutating curation; challenge opening and settlement use the existing
+challenge/understanding owners and FD-37, not the evidence-drift transition.
 
 Part-C Functional Pyramid route/authority derivation and evaluation are reused
 unchanged. Curation storage has no participation, graph, route, authority or
 health writer. A query may therefore observe any combination allowed by Layer 3,
 including CURATED + non-current governance and CAPTURED + current governance;
-only CURRENT + CURATED is ordinary Answer content.
+ordinary Answer eligibility is F2 through §24.1.
 
 ### 25. Historical Beta-3 repository schema 15 transition
 
@@ -3172,7 +3238,7 @@ Verification must prove at least:
 - capture is retained but not Answer content;
 - `Gap/pending_curation` and pending selector behavior;
 - curation advances understanding history without a semantic revision;
-- CURRENT + CURATED reuse;
+- F2-qualified reuse and explicit unresolved dispute controls;
 - support still gates curated content;
 - correct/replace/add reset to CAPTURED;
 - confirm inheritance rules;

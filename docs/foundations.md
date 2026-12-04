@@ -391,9 +391,11 @@ may preserve prior curation only because the statement, assertion nature and
 semantic scope remain unchanged; curation never transfers across a semantic
 content change. Curation never substitutes for evidence, authority, support
 currency or challenge settlement. An unresolved challenge remains applicable to
-later revisions in its target lineage whose statement, assertion nature and
-semantic scope are unchanged. Neither confirmation nor inherited curation
-settles it; resolution requires an explicit challenge disposition.
+later revisions of its target, including explicit replacement successors,
+whose statement, assertion nature and semantic scope are unchanged.
+Neither revision, replacement nor inherited curation settles a challenge;
+resolution requires an explicit disposition accounting for its complete
+target set.
 
 *Demonstration:* a correction to a curated conclusion is retained as a new
 CAPTURED revision and cannot be served as shared Answer content until separately

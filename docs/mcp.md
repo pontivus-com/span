@@ -166,8 +166,9 @@ returned by their owning operations, not as new initial ask families.
   source bytes were admitted. Investigate as needed and capture only supported
   meaning actually established. A pending-curation result requires review
   of the exact captured revision, not another speculative capture. A disputed
-  revision is not ordinary Answer content; inspect its challenge IDs and target
-  versions through exact snapshots and record a resolving disposition. An
+  revision is not ordinary Answer content; use each returned `challenges`
+  reference's exact challenge ID and target version to retrieve its snapshot,
+  then record a disposition. An
   unresolved premise limitation requires settlement before unqualified reliance.
   When explicit evidence admission ran, the same optional `admission` field is
   present. A non-matching exact recorded-question selector is `unassessed`.
@@ -265,9 +266,11 @@ the public grammar. `challenge_dispositions` settles a challenge raised by
 `expected_challenge_revision`, `remaining_question`, and `basis`. A resolved
 disposition carries `challenge_id`, `expected_challenge_revision`, `reasoning`,
 optional `target_conclusion_ids`, and optional context-bound `evidence_refs`.
-When targets are omitted Span uses the challenge's target lineages. The caller
-never sends a resulting understanding/version/revision; Span derives those
-coordinates from the same atomic update, including a same-request replacement.
+Omit targets to address the complete original challenged set, or supply that
+exact set of original lineage IDs. If any remains unresolved, use the unresolved
+disposition. Span follows accepted replacement/withdrawal relationships; the
+caller never predicts resulting understanding/version/revision. See lifecycle
+§4.2 for the settlement contract.
 
 A create may supply the canonical `context` reference returned by explicit
 evidence admission. Omit top-level `repository_id`: the context binds the owner.

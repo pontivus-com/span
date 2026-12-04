@@ -100,7 +100,7 @@ Exactly one form is supplied:
 | Exact recorded-question obtain | `selector=RecordedQuestionSelector{repository_id, surface, question}` | Read current membership for that exact recorded question on that exact surface; no similarity matching, request ID or context |
 | Explicit source admission | Surface obtain inputs, non-empty `evidence` selection and `request_id` | Admit selected sources/ranges into a recoverable evidence-only context |
 | Exact current obtain | `selector=CurrentUnderstandingSelector{repository_id, understanding_id}` | Read that understanding's current membership with live support, curation and status |
-| Pending curation | `selector=PendingCurationSelector{repository_id}` | Read a deterministic bounded set of current-membership semantic revision references that have no accepted curation disposition; no semantic ranking or mutation |
+| Pending curation | `selector=PendingCurationSelector{repository_id}` | Read the deterministic bounded reviewable membership under FD-99; no semantic ranking or mutation |
 | Historical/audit obtain | `selector=UnderstandingSnapshotSelector{repository_id, understanding_id, version?}`, `ReceiptRetrievalSelector{repository_id, request_id}`, or `FunctionalPyramidReceiptSelector{request_id}` | Retrieve the exact snapshot or receipt in its owning namespace; never current-answer content |
 | Functional Pyramid state | `selector=FunctionalPyramidSelector{repository_id? , pyramid_id?}`, exactly one identity | Read durable participation/instance state, current version/members and live health; no semantic conclusion is generated |
 | Functional Pyramid directory lookup | `selector=FunctionalPyramidDirectorySelector{repository_id, directory, after?}` | Read the governing projection for a directory, including the repository root; `after` continues a truncated page; no semantic surface or mutation |
@@ -739,10 +739,13 @@ support are stale, not simultaneously pending. `stale_refs` names each non-curre
 identity, the understanding version
 that holds it, and its present non-current support state
 (`REASSESSMENT_REQUIRED` or `UNVERIFIABLE`). Both reference families carry
-`challenge_ids` and `challenge_target_versions` as distinct exact identity and
-snapshot-version sets for unresolved disputes; these let the agent retrieve the
-named challenges from their target snapshots. Empty sets mean no applicable
-unresolved challenge. `disputed` counts these references once, including across
+`challenges: tuple[ChallengeTargetRef, ...]`, where each exact domain reference
+pairs `challenge_id: ChallengeId` with `target_version: UnderstandingVersionNumber`
+in the understanding identified by the enclosing conclusion ref. Each pair
+identifies one applicable unsettled challenge and its original target snapshot;
+an empty tuple means none. Recover it using the exact snapshot selector.
+The pairs are indivisible parts of the owning reference, not independently
+paged collections. `disputed` counts these references once, including across
 bound pages. Each count and reference set describes the same population across all pages;
 pending/stale references are never Answer content. Child summaries do not
 carry their refs; ask the exact child surface for those refs. A reference is not
@@ -1011,9 +1014,9 @@ assertion nature or scope, the mechanical basis, and the submission digest.
 **Curation.** A `curate` action supplies one or more
 `CurateConclusion{conclusion_id, reasoning}` values. Span resolves each exact
 current revision from the expected understanding version, evaluates its required
-support, and accepts curation only when that support is presently `CURRENT`.
-A non-current target is a typed `Rejected/validation` requiring
-re-establishment before review can be accepted. Span then records one immutable
+support and applicable challenges under FD-97. Reject a non-current or directly
+disputed target with its exact identity and required re-establishment or
+settlement action; curation is a separate subsequent review. Span then records one immutable
 curation disposition per exact revision. The action does not change statement,
 assertion nature, semantic scope, support or Functional Pyramid state. It
 advances the understanding version so history shows when each exact semantic
@@ -1035,15 +1038,18 @@ in the same atomic `record`. An unresolved disposition carries exactly
 `expected_challenge_revision`, `reasoning`, optional `target_conclusion_ids`,
 and optional `evidence_refs`. `target_conclusion_ids` are semantic lineage
 identities already returned by Span; they never contain a version or revision.
-When omitted, the targets are the challenge's own target lineages. A target may
-name a challenged lineage being replaced by an action in this same request;
-Span follows that explicit replacement effect to the server-derived replacement
-lineage. Every resolved target must identify exactly one conclusion effect or
-current resulting member in the resulting understanding. Span derives the
-resulting understanding/version and exact resulting revision references,
-classifying a resulting `WithdrawnConclusion` under `withdrawn` and every other
-resulting target under `conclusions`. A caller never predicts an identity,
-version, or revision created by the same request.
+When omitted, the targets are the challenge's original target lineages.
+When supplied, the set must equal those original lineage identities: neither a
+subset nor an unrelated or substitute lineage settles the challenge. A resolved
+disposition accounts for every original target by its resulting current member
+or explicit accepted replacement/withdrawal relationship (FD-37); otherwise
+reject invalid input or report unavailable required history, never resolve the
+challenge on partial evidence. Partial investigation uses the existing
+unresolved disposition. Span derives the resulting understanding/version and
+exact resulting revision references, classifying withdrawal under `withdrawn`
+and supported resulting members under `conclusions`. The reviewer supplies
+settlement reasoning; Span verifies identity coverage, not semantic truth.
+A caller never predicts an identity, version or revision created by the update.
 
 `evidence_refs` are optional opaque evidence handles already admitted in the
 recording context. New source evidence that supports the resulting conclusion is
@@ -1408,6 +1414,22 @@ construction or diagnostic representations. Opaque handles and evidence
 identity may be public where required by a supported consumer action or audit.
 Delivery limits do not change semantic truth or erase obligations (FD-54–57).
 
+**Administrative boundary (F1, F5, F10–F12, L4).** Installation, upgrade,
+repair, recovery and removal may mutate only artifacts authorized for the
+selected installation and established as within its administrative ownership.
+Repository-owned canonical authority and classification are inputs, including
+ordinary registered authority and previously accepted governance; administrative
+operations never change those inputs. The operator selects integration scope
+and intended installation; a host or product name, marker, or incidental
+filesystem presence is not authorization to replace another installation.
+An affected ownership conflict or unavailable required evidence is a named
+blocker. Observational verification never writes. Administrative outcomes
+distinguish completed requested effects, accepted participation, operational
+verification, outstanding recovery/semantic obligations and native host
+reachability. Disabled integration is not failed integration; actual failure
+of a requested effect is not completion. No administration implicitly changes
+participation or discards required recovery evidence.
+
 Everything in this table exists. None of it is the agent's job. The right-hand
 column is the law that forces it inward.
 
@@ -1452,7 +1474,7 @@ bookkeeping, which is the specific failure this layer exists to prevent.
 | **L14** | Functional Pyramid candidate validation is pure and action-aware: activation validates a proposed member set; revision additionally validates target pyramid/version and removals. Activation/revision/deactivation/exclusion are atomic installation-scoped receipted `record` writes that revalidate repository-owned declarations, never use a member repository as an artificial receipt owner, and never copy canonical document content. Accepted activation/revision/deactivation writes also return the semantic dependent effects caused by their participation/route change through the same affected-conclusion projection used by `reconsider`. | G3, G6, G8, A2, A3, F1, F4, F7, F12 |
 | **L15** | Governance change analysis crosses repository boundaries within the affected Functional Pyramid instance and returns every directly or indirectly affected retained conclusion without requiring the caller to predict dependent repositories. Every repository with actionable affected conclusions receives its own existing repository-bound re-establishment context; no cross-repository context carrier is invented. | G3, F4, F11, F12 |
 | **L16** | Governed software work uses the same effective semantic scope for retained understanding and Functional Pyramid orientation; completion of work that makes a normative claim, including a conformance judgment, requires all affected governance/support dispositions to be current or an explicit named blocker. | G1, G3, G7, F2, F4, F11 |
-| **L17** | Capture and curation are distinct. Semantic create/add/correct/replace retain CAPTURED revisions; only a separate accepted curation disposition makes an exact CURRENT revision eligible for shared Answer reuse. Curation never changes support or Functional Pyramid authority and never shares an atomic write with semantic mutation. | G2, A10, F2, F5, F7, F13 |
+| **L17** | Capture and curation are distinct. Semantic create/add/correct/replace retain CAPTURED revisions; a separate accepted curation disposition establishes revision-bound maturity; ordinary Answer eligibility follows F2. Curation never changes support or Functional Pyramid authority and never shares an atomic write with semantic mutation. | G2, A10, F2, F5, F7, F13 |
 
 ## 7. Lifecycle mapping
 
@@ -1487,7 +1509,9 @@ classification and explicit member intent, not derived declarations,
 bindings, bootstrap or an additional MCP selector.
 
 Span owns the complete mechanical journey, including installation, derivation,
-provisioning, participation establishment and verification. Ordinary installation
+provisioning, participation establishment and verification, within §5's
+administrative boundary. Required owner preparation is reported before
+establishment; the owner does not create derived metadata. Ordinary installation
 without governed input does not activate participation. The same explicitly
 requested governed initialization can revise an existing instance; it cannot
 silently remove members, merge instances or infer participation from a file's
@@ -1504,8 +1528,8 @@ stateDiagram-v2
     ESTABLISH --> VERIFY: accepted activation/revision or identical applied state
     VERIFY --> BLOCKED: verification failure
     VERIFY --> REESTABLISH: actionable semantic effects
-    VERIFY --> ACTIVE: exact ACTIVE + VALID and no outstanding effects
-    REESTABLISH --> ACTIVE: dispositions complete
+    VERIFY --> COMPLETE: verified required effects, ACTIVE + VALID, no outstanding obligations
+    REESTABLISH --> COMPLETE: dispositions complete and verification holds
     REESTABLISH --> BLOCKED: unresolved semantic/operational obligation
 ```
 
@@ -1513,9 +1537,9 @@ stateDiagram-v2
 | --- | --- | --- |
 | INPUT | Repository owner supplies the classification and requests initialization; Span validates the complete input and selected membership | Invalid, ambiguous or incomplete governance is reported to the owner; no inferred authority |
 | ESTABLISH | Span composes its installation, derived-input provisioning, candidate validation and existing ACTIVATE/REVISE writer | Accepted receipt or verified identical state; rejection/unavailability is explicit |
-| VERIFY | Span verifies exact applied identity/version/membership, live health, operational readiness and input provenance | ACTIVE + VALID and no outstanding operational failure; preserve accepted receipt if verification fails |
+| VERIFY | Span verifies exact applied identity/version/membership, live health, operational readiness, input provenance and requested integration effects under §5 | ACTIVE + VALID, verified required administrative effects and no outstanding operational failure; preserve accepted receipt if verification fails; separately report native reconnection still required |
 | REESTABLISH | Span reports canonical dependent effects and contexts; agent performs only semantic investigation/disposition where required | No outstanding actionable effect, or explicit blocker; no automatic semantic judgments |
-| ACTIVE | Ordinary §7.2 runtime | Existing public operations |
+| COMPLETE | Requested administrative journey and required semantic handoff are complete | Native connection is independently observed; ordinary §7.2 runtime needs that connection. COMPLETE is a workflow outcome, not a participation state |
 
 Explicit deactivation/exclusion remain existing lifecycle `record` actions,
 with their ordinary dependent-effect obligations. Governance document edits

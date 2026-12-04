@@ -110,8 +110,11 @@ After installer-driven MCP registration changes, reconnect or restart the
 coding-agent host. If the complete Span tool set is not available, start a
 fresh session. Registration alone is not proof of live tool availability.
 
-A successful verification means Span is operational for the repository. It does
-**not** mean Span already understands the repository.
+Verification reports the observed runtime, repository/governance readiness and
+requested integration assets separately. A failed required integration is an
+outstanding operational action even if participation was accepted. Excluded
+integrations are not required. Native reconnection remains a separate check.
+Successful verification does not mean Span already understands the repository.
 
 The `activation_readiness` diagnostic distinguishes healthy participation or
 ordinary descriptive use (`not_required`), intended governed initialization
@@ -173,8 +176,8 @@ Report-only lifecycle hooks are written only to an existing
 `~/.claude/settings.json`. Foreign settings and hooks are preserved. Existing
 `~/.claude` roots can receive the canonical Span skills.
 
-`--uninstall` removes only Span's user-scope registration, Span-owned hook
-entries, and ownership-marked skills.
+`--uninstall` removes only the selected installation's proved owned user-scope
+registration, hook entries and skills; see [Remove or purge](#remove-or-purge).
 
 Claude registration and health can be inspected, but authenticated model
 delivery remains a separate verification claim.
@@ -300,8 +303,12 @@ host-owned indexes. See the implementation plan and technical design.
 `--verify-only` is observational and never initializes or rebuilds.
 
 The MCP runtime itself does not edit target source, invoke an LLM, choose a
-model, store provider credentials, or run application tests. Host integration
-and managed lifecycle guidance belong to the installer.
+model, store provider credentials, or run application tests. For installer
+ownership and owner preparation see the [administrative boundary](lifecycle-contract.md#5-the-internal-boundary).
+If a canonical governing file (including AGENTS.md when it is authority)
+needs lifecycle guidance changed, the owner prepares and approves that file
+before the affected installation. Span manages only authorized noncanonical
+integration artifacts.
 
 ## Advanced OpenCode configuration
 
@@ -316,9 +323,12 @@ OpenCode MCP configuration selection follows this precedence:
    path.
 
 `--no-hooks` skips lifecycle hook/plugin wiring only. It does not skip MCP
-server registration. `--no-codex` and `--no-claude` exclude all integration for
-the named host, including registration, hooks and skills; other enabled hosts
-remain unaffected.
+server registration or erase the chosen plugin scope. `--no-codex` and
+`--no-claude` exclude all integration for the named host, including registration,
+hooks and skills; other enabled hosts remain unaffected. For isolation, use
+isolated host configuration locations as well as isolated runtime/data
+directories; scope none is not an isolation switch. Existing foreign or
+unverifiable host ownership requires operator reconciliation before mutation.
 
 Selected paths are stored as absolute receipt identities. A later bare install
 therefore reuses the recorded MCP file. An explicit path changes the selection;
@@ -337,8 +347,10 @@ The installer manages the Span lifecycle plugin under an explicit scope:
 | `local` | remove Span-owned entry | remove Span-owned dir | report only | read-only; report only | never | report only |
 | `none` | remove Span-owned entry | remove Span-owned dir | report only | read-only; report only | never | report only |
 
-A fresh install defaults to `global` and prints that choice. An upgrade uses
-the scope in the install receipt. If the receipt does not identify an
+An explicit scope wins. Otherwise a fresh install defaults to `global`
+and prints that choice; an upgrade uses the scope in the install receipt.
+Same-input pending recovery preserves its recorded selection. These rules
+also apply with `--no-hooks`. If an existing receipt does not identify an
 unambiguous scope, rerun with:
 
 ```text
@@ -355,9 +367,10 @@ repository.
 A Span plugin already found under a selected target's
 `.opencode/plugins` is reported as a conflict and left untouched.
 
-Under `local` and `none`, target plugins are user-managed. Span removes only
-its own global registration and data-root plugin, reports local copies, and
-leaves the target untouched.
+Under `local` and `none`, target plugins are user-managed. When hook wiring
+is enabled, Span removes only the selected installation's proved owned global
+registration and data-root plugin, reports local copies, and leaves the
+target untouched. With hooks disabled those effects are skipped.
 
 The current installer does not perform obsolete target-plugin compatibility
 migration.
@@ -407,13 +420,12 @@ To remove Span-owned host integration:
 span-install --uninstall
 ```
 
-`--uninstall` reverses only Span-owned host-side writes: MCP registration,
-hook entries, managed agent guidance/skills, and the install receipt. It does
-not remove repository data stores or historical provider artifacts. Repeating it is a
-no-op.
-
-A malformed or duplicated managed marker is left for review rather than guessed
-at.
+`--uninstall` reverses only proved owned integration effects of the selected
+installation: MCP registration, hooks and authorized managed guidance/skills.
+It preserves canonical governing files, repository data stores, participation
+and unrelated installations. Receipt/recovery facts remain while removal or
+accepted obligations are unresolved. Repeating a completed removal is a
+no-op. Unknown ownership or malformed markers require review, not guessing.
 
 To remove one repository's stored runtime data:
 
