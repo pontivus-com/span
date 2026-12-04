@@ -104,7 +104,7 @@ def _generated_files(pending: dict[str, object]) -> dict[str, Path]:
         ):
             _conflict(f"registered root identity changed: {root}")
     result: dict[str, Path] = {}
-    for repository_id, raw in governed._object(pending.get("repositories", {})).items():
+    for repository_id, raw in governed._object(pending["repositories"]).items():
         entry = governed._object(raw)
         root = Path(governed._string(entry["root"]))
         if (

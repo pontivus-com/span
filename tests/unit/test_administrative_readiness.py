@@ -518,7 +518,9 @@ class ActivationGuidanceTest(unittest.TestCase):
                 item for instance in graph["instances"] for item in instance["findings"]
             ]
             self.assertTrue(findings)
-            self.assertTrue(all(item["detail"] and item["recovery"] for item in findings))
+            self.assertTrue(
+                all(item["detail"] and item["recovery"] for item in findings)
+            )
             report = probe_functional_pyramid_repository(data, "a", roots["a"])
             self.assertEqual(
                 report["activation_readiness"]["status"], "requires_repair"

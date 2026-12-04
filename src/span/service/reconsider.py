@@ -194,7 +194,13 @@ class ReconsiderService:
                 if reference not in admitted:
                     raise RecordingValidationError(
                         f"exact challenge evidence {reference.evidence_id.value!r} "
-                        f"is not admitted in context {context_id.value}"
+                        f"is not admitted in context {context_id.value}",
+                        public_identity=reference.evidence_id.value,
+                        public_cause="challenge.evidence is not admitted exactly",
+                        required_action=(
+                            "use the exact evidence reference admitted in this "
+                            "context, or omit evidence and retry the challenge"
+                        ),
                     )
         command = self._challenge_command(repository_id, challenge, context_id)
         return self._store.record_challenge(

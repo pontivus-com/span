@@ -14,6 +14,7 @@ from pathlib import Path
 from span.shell.install.constants import INSTALL_VERSION
 from span.shell.install.preflight import _repository_mapping
 from span.shell.install.receipt import (
+    PENDING_EFFECTS,
     publish_install_bytes,
     read_receipt,
     write_receipt,
@@ -280,8 +281,8 @@ def guidance_protected_paths(
     for ref in refs:
         protect(ref.repository_id, ref.locator)
     entries = [_object(prior.get(ACCEPTED, {}))]
-    if pending is not None:
-        entries.append(_object(pending.get("repositories", {})))
+    if pending is not None and PENDING_EFFECTS not in prior:
+        entries.append(_object(pending["repositories"]))
     for group in entries:
         for repository_id, raw_entry in group.items():
             entry = _object(raw_entry)

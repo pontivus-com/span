@@ -505,6 +505,7 @@ def _retain_ordinary_effects(
     """Retain the same effect decisions before ordinary setup can mutate assets."""
     from span.shell.install.governed_recovery import protect_setup
 
+    effects["repositories"] = {}
     effects["setup_identity"] = {
         "build": expected_identity,
         "venv_dir": str(env.venv_dir.resolve()),

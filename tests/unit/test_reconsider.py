@@ -1758,8 +1758,11 @@ class ReconsiderServiceTest(unittest.TestCase):
             reason="Check this.",
             evidence=(forged,),
         )
-        with self.assertRaisesRegex(RecordingValidationError, "not admitted"):
+        with self.assertRaisesRegex(RecordingValidationError, "not admitted") as caught:
             self.service.reconsider(m.ReconsiderRequest(challenge=challenge))
+        self.assertEqual(caught.exception.public_identity, forged.evidence_id.value)
+        self.assertIn("challenge.evidence", caught.exception.public_cause)
+        self.assertIn("exact evidence reference", caught.exception.required_action)
         accepted = self.service.reconsider(
             m.ReconsiderRequest(
                 challenge=dataclasses.replace(challenge, evidence=(admitted,))

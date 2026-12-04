@@ -18,7 +18,23 @@ The [functional-acceptance matrix](functional-acceptance.md) maps live test
 owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
 owns the task scope and gates. Neither substitutes for actual verification.
 
-**Repository engineering verification PASS — 2026-12-03.**
+**Repository engineering verification — 2026-12-04.**
+[Actions 47311186435](https://github.com/pontivus-com/span/actions/runs/47311186435)
+at `8d147a7` passed all 1,114 tests and 1,160 subtests and both jobs.
+Ordinary setup now reuses verified pre-setup store ownership and recovery
+through the existing receipt and initialization owners. Its interruption
+regression exercises an owned empty SQLite store followed by host interruption
+and exact same-intent resume. [Actions 47317078523](https://github.com/pontivus-com/span/actions/runs/47317078523)
+at `a84f6d2` passed 1,113 tests and 1,160 subtests; the test-line budget and
+Black checks failed. ACTIVE diagnostic projection and compact doctor output
+at `c1b8b99` passed 1,114 tests and 1,160 subtests, including unchanged
+architecture budgets, build and typing, in [Actions 47318017044](https://github.com/pontivus-com/span/actions/runs/47318017044);
+Black alone failed. The next revision corrects that formatting and tightens
+pending-store provenance and challenge-evidence recovery diagnostics; its
+exact-candidate verification remains open. Complete recovery, field-scale
+measurements, lifecycle usability and amended acceptance remain open.
+
+**Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
 at `40406229c33f6bcc72b259a63a5428b2f22b488b` on
 `release/1.0.0-beta5` passed both jobs: 1,109 tests, 1,094 subtests, zero
@@ -701,9 +717,10 @@ explicit unresolved custody. These are design decisions, not executed proof.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
-- PUB-02–10/PY-01–05: repository engineering CI passed at `6f6b8da`.
-  Verify the accumulated scoped-source, governing-identity and typed-admission
-  increments and complete remaining task-specific acceptance discriminators,
+- PUB-02–10/PY-01–05: last fully green repository engineering CI passed at
+  `8d147a7`; the recovery and administrative-output increments passed the
+  regression suite at `c1b8b99` but not Black. Verify the corrected accumulated
+  candidate and complete remaining task-specific acceptance discriminators,
   actual consumer measurements and independent conformance under the plan;
 
 - task 14: adopter-owned approved classification input and isolated governed cutover
