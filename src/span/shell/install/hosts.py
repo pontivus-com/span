@@ -421,7 +421,9 @@ def prepare_opencode_plugin(
     target = None
     if plugin_source is not None:
         if foreign:
-            raise SystemExit(f"OpenCode plugin ownership conflict: {', '.join(foreign)}")
+            raise SystemExit(
+                f"OpenCode plugin ownership conflict: {', '.join(foreign)}"
+            )
         index, wrapper = _plugin_payload(plugin_source, hook_bin, data_dir)
         target = _plugin_digest(index, wrapper, True)
     expected_count = int(target is not None)
@@ -433,7 +435,8 @@ def prepare_opencode_plugin(
         raise SystemExit(f"OpenCode plugin ownership conflict: {directory}")
     if saved is not None:
         if (
-            set(saved) != {
+            set(saved)
+            != {
                 "config",
                 "plugin",
                 "data_dir",
@@ -509,14 +512,11 @@ def _apply_plugin_plan(
     actual = _observed_plugin_digest(directory)
     target = plan["digest"]
     expected_count = int(target is not None)
-    if (
-        (actual != plan["before"] or count != plan["before_count"])
-        and not (
-            recovering
-            and plan["owned"]
-            and actual in (plan["before"], target, None)
-            and count in (plan["before_count"], expected_count)
-        )
+    if (actual != plan["before"] or count != plan["before_count"]) and not (
+        recovering
+        and plan["owned"]
+        and actual in (plan["before"], target, None)
+        and count in (plan["before_count"], expected_count)
     ):
         raise SystemExit(f"OpenCode plugin changed after preflight: {directory}")
     if target is not None and foreign:

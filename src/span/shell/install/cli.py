@@ -786,11 +786,10 @@ def _prepare_opencode_plugin_effect(
     if governed.PENDING in prior and not isinstance(saved, dict):
         raise SystemExit("plugin recovery conflict: requested effects changed")
     if scope == "global":
-        targets = tuple(
-            dict.fromkeys(
-                (*env.targets, *(Path(repo) for repo in prior.get("repos", [])))
-            )
-        )
+        repos = prior.get("repos", [])
+        if not isinstance(repos, list) or not all(isinstance(repo, str) for repo in repos):
+            raise SystemExit("retained repository identities unavailable")
+        targets = tuple(dict.fromkeys((*env.targets, *(Path(repo) for repo in repos))))
         found, unreadable = inspect_target_opencode_plugins(targets)
         if unreadable or any(found.values()):
             raise SystemExit(
@@ -934,9 +933,7 @@ def _register_hosts(
             "status": "skipped",
             "reason": _claude_reason,
         }
-    host_registration["hooks"] = _wire_hooks(
-        env, scope, prior, hook_plans, plugin_plan
-    )
+    host_registration["hooks"] = _wire_hooks(env, scope, prior, hook_plans, plugin_plan)
     skills = receipt_skills(prior)
     if not args.no_skills:
         deployed = deploy_skills(
@@ -1098,7 +1095,7 @@ def _apply_global_scope(
     """Deploy the canonical global plugin and report target conflicts."""
     selected_targets, selected_unreadable = inspect_target_opencode_plugins(selected)
     receipt_targets, receipt_unreadable = inspect_target_opencode_plugins(receipt_only)
-    conflicts = []
+    conflicts: list[dict[str, str]] = []
     for target, entries in selected_targets.items():
         conflicts.extend(
             {

@@ -924,7 +924,6 @@ class OpencodeScopeTest(unittest.TestCase):
             self.assertFalse(canonical.exists())
             self.assertTrue(user.is_file())
 
-
     def test_remove_opencode_plugin_keeps_user_managed_entries(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -2852,9 +2851,7 @@ class UninstallLifecycleTest(unittest.TestCase):
                                 "config": str(mcp_config),
                                 "owned_command": command,
                             },
-                            "hooks": {
-                                "opencode_plugin": effect
-                            },
+                            "hooks": {"opencode_plugin": effect},
                         },
                     }
                 )
