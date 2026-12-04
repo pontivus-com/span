@@ -9,7 +9,8 @@ Complete the applicable lifecycle before task completion; report named operation
 blockers explicitly. [Lifecycle authority](https://github.com/pontivus-com/span/blob/master/docs/lifecycle-contract.md#required-agent-completion).
 
 
-Span serves ordinary Answer content only from current curated shared knowledge.
+Span serves ordinary Answer content only from current curated shared knowledge
+without applicable unresolved direct challenges.
 It separately retains captured understanding and exact source evidence for
 review and investigation. It owns validation, identity,
 freshness, persistence, and deterministic lifecycle projection. You own
@@ -43,8 +44,9 @@ governing projection for the same semantic scope. Use the
 reconstruct that lifecycle here.
 
 Before editing, use `ask` for shared reusable understanding. Ordinary Answer
-content is both CURRENT and CURATED; CURRENT captured-only meaning remains
-explicit pending knowledge rather than shared reuse. A gap is not a failure. It
+content is CURRENT, CURATED, and free of applicable unresolved direct
+challenges. CURRENT captured-only meaning remains explicit pending knowledge;
+premise disputes qualify otherwise reusable meaning. A gap is not a failure. It
 names status, what is missing, recovery, and source pointers; Span never
 delivers source bytes. Read the source with native tools, then record the
 semantic conclusion you establish and its references, not source code,

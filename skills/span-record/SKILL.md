@@ -128,14 +128,16 @@ may supply one or none:
 `correct` and `replace` preserve an omitted nature or scope; Span derives the
 new lineage identity on `add` and `replace`, the old revision, and the
 mechanical basis. A semantic-preserving confirm of a CURATED predecessor may
-inherit that curation; add/correct/replace produce CAPTURED meaning that requires
-separate review. `reconsider` already returns the `expected_version` and
+inherit that curation without settling an applicable challenge; add/correct/replace
+produce CAPTURED meaning that requires separate review. `reconsider` already returns the `expected_version` and
 context, so the update follows without another `ask`.
 
 To settle a challenge in the same update, add `challenge_dispositions`.
 A resolved disposition supplies `challenge_id`, `expected_challenge_revision`,
 `reasoning`, optional `target_conclusion_ids`, and optional context-bound
-`evidence_refs`. Omit targets to resolve the challenge's own lineages. Never
+`evidence_refs`. Omit targets or supply the complete original challenged lineage
+set. Span follows accepted replacement/withdrawal relationships; use an unresolved
+disposition when any original target remains unsettled. Never
 send the resulting understanding/version/revision; Span derives those from the
 same atomic update.
 
@@ -201,7 +203,7 @@ Do not treat the first page as the complete review queue.
 Retrieve the exact owning understanding and inspect broader retained
 knowledge/governance as needed. If review finds the meaning wrong, incomplete,
 duplicated, or wrongly scoped, use challenge/correct/replace/withdraw first.
-Curate only a stable revision whose required support is CURRENT:
+Curate only a stable, undisputed revision whose required support is CURRENT:
 
 ```json
 {

@@ -112,8 +112,10 @@ scoped meaning through the ordinary lifecycle.
 
 When the exact revision is suitable for reuse, curate it through `record`.
 
-Curation accepts the exact revision for shared reuse. It does not create project
-authority or replace the evidence/governing support the statement depends on.
+Curation accepts the exact revision for shared reuse only while its support
+remains current and no applicable direct challenge remains unresolved. It does
+not create project authority or replace the evidence/governing support the
+statement depends on. Premise disputes qualify reuse independently of support.
 
 Exact pending-review selection and curation actions are in the
 [MCP reference](mcp.md).

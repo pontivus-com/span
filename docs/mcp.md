@@ -44,10 +44,11 @@ another Span MCP operation.
 
 Understanding create/change retains semantic meaning as `CAPTURED`. Ordinary
 shared Answer content requires the exact revision to remain `CURRENT` under
-the canonical support evaluator and to be `CURATED` by an explicit reviewer
-act.
+the canonical support evaluator, to be `CURATED` by an explicit reviewer
+act, and to have no applicable unresolved direct challenge. An unresolved
+premise dispute qualifies reuse without changing support currency.
 
-`ask(PendingCurationSelector)` discovers current captures awaiting review.
+`ask(PendingCurationSelector)` discovers current, undisputed captures awaiting review.
 `record(actions.curate)` records the immutable curation disposition without
 changing semantic content, support, or Functional Pyramid authority. Span runs
 no background curator and exposes no fourth curation tool. For the next pending

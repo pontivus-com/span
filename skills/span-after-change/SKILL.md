@@ -28,7 +28,9 @@ retrieve the named receipt instead of reconstructing the write.
 Each conclusion carries its own support state. Reconsider traverses retained
 CAPTURED and CURATED revisions; it does not change curation. `CURRENT` means
 the conclusion was considered and its required support remains current; it is
-not a semantic-truth certification.
+not a semantic-truth certification or proof of dispute settlement. Unresolved
+direct challenges withhold shared reuse; premise disputes qualify reuse without
+manufacturing support loss.
 `REASSESSMENT_REQUIRED` or `UNVERIFIABLE` means actual support loss:
 investigate and re-establish it. A CURATED revision with non-current support is
 not shared Answer content but keeps its curation history. A surface with no
@@ -59,8 +61,10 @@ correction/replacement becomes CAPTURED and requires separate curation for
 shared reuse. Settle a challenge through `record` with named
 `challenge_dispositions`. A resolved
 disposition supplies semantic intent (challenge/revision, reasoning, optional
-target lineage IDs and context-bound evidence refs); Span derives the resulting
-version/revision coordinates. Record new supported conclusions established
+target lineage IDs and context-bound evidence refs). Omit targets or supply the
+complete original challenged lineage set; use an unresolved disposition for
+partial settlement. Span follows accepted successor relationships and derives the
+resulting version/revision coordinates. Record new supported conclusions established
 during the investigation too.
 Containment alone does not require changing a conclusion.
 
