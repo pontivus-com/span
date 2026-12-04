@@ -85,8 +85,10 @@ question-bound targeting. Both administrative declaration reports share a
 complete source check and retain each distinct public diagnostic once.
 Pending-curation pagination retains its canonical revision-reference keyset
 object; server schema/ingress controls and guidance are reconciled, while
-native-host schema parity remains unverified. F3 challenge-aware reuse
-requires the governing lifecycle correction before acceptance. The stale
+native-host schema parity remains unverified. F3 challenge-aware reuse now
+retains support currency and curation independently, excludes directly disputed
+meaning from shared Answers, names unresolved challenges in status and Gap,
+requires settlement before curation, and exposes unsettled premise limitations. The stale
 runtime and skills require adopter-side coordinated installation. These
 corrections and controls are implemented; exact accumulated-candidate
 execution and complete task-specific acceptance remain open.

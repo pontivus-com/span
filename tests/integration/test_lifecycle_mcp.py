@@ -279,18 +279,7 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(withdrawn["content"]["$type"], "WithdrawnAuditContent")
             self.assertNotIn("qualification", withdrawn["content"])
             self.assertNotIn("maturity", withdrawn["content"])
-            original = await self._call(
-                session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "UnderstandingSnapshotSelector",
-                        "repository_id": REPOSITORY_ID,
-                        "understanding_id": uid,
-                        "version": 1,
-                    }
-                },
-            )
+            original = await self._snapshot(session, uid, 1)
             self.assertEqual(original["conclusions"][0]["ref"]["revision"]["value"], 1)
             self.assertEqual(
                 original["conclusions"][0]["content"]["statement"],
@@ -1156,34 +1145,56 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             "CURRENT",
         )
 
+    async def _snapshot(self, session: ClientSession, uid: str, version: int) -> dict:
+        selector = dict(repository_id=REPOSITORY_ID, understanding_id=uid, version=version)
+        selector["$type"] = "UnderstandingSnapshotSelector"
+        return await self._call(session, "ask", dict(selector=selector))
+
+    def _challenge_request(self, created: dict, request_id: str, reason: str) -> dict:
+        uid = created["understanding_id"]["value"]
+        target = dict(
+            understanding_id=uid, conclusion_id=self._created_conclusion_id(created), revision=1
+        )
+        challenge = dict(
+            request_id=request_id, understanding_id=uid, target_version=1,
+            target_conclusions=[target], reason=reason, evidence=[],
+        )
+        return dict(repository_id=REPOSITORY_ID, challenge=challenge)
+
+    async def _assert_disputed(self, session: ClientSession, uid: str, cid: str) -> None:
+        exact = dict(repository_id=REPOSITORY_ID, understanding_id=uid)
+        exact["$type"] = "CurrentUnderstandingSelector"
+        surface = dict(repository_id=REPOSITORY_ID, reference="src/app.py")
+        for args in (surface, dict(selector=exact)):
+            result = await self._call(session, "ask", args)
+            self.assertEqual((result["$type"], result["reason"]), ("Gap", "disputed"))
+            status = result["status"]
+            self.assertEqual(
+                [status[k] for k in ("current", "pending", "stale", "disputed")],
+                [0, 1, 0, 1],
+            )
+            pending = status["pending_refs"][0]
+            self.assertEqual(pending["challenge_ids"], [{"value": cid}])
+            self.assertTrue(pending["curated"])
+            self.assertEqual(pending["challenge_target_versions"], [{"value": 1}])
+
     async def test_challenge_raised_by_reconsider_is_settled_by_record(self) -> None:
         async def journey(session: ClientSession) -> dict:
             created = await self._record_create(session, "sub-challenge")
             self.assertEqual(created["$type"], "UnderstandingRecorded")
             understanding_id = created["understanding_id"]["value"]
             target_id = self._created_conclusion_id(created)
-            request = {
-                "repository_id": REPOSITORY_ID,
-                "challenge": {
-                    "request_id": "ch-1",
-                    "understanding_id": understanding_id,
-                    "target_version": 1,
-                    "target_conclusions": [
-                        {
-                            "understanding_id": understanding_id,
-                            "conclusion_id": target_id,
-                            "revision": 1,
-                        }
-                    ],
-                    "reason": ("The cited source does not support the statement."),
-                    "evidence": [],
-                },
-            }
+            curated = await self._curate_recorded(session, created, "curate-challenge")
+            self.assertEqual(curated["$type"], "UnderstandingRecorded")
+            request = self._challenge_request(
+                created, "ch-1", "The cited source does not support the statement."
+            )
             challenged = await self._call(session, "reconsider", request)
             self.assertEqual(challenged["$type"], "Challenged")
             challenge = challenged["challenge"]
             challenge_id = challenge["facts"]["challenge_id"]["value"]
             challenge_revision = challenge["facts"]["challenge_revision"]["value"]
+            await self._assert_disputed(session, understanding_id, challenge_id)
             settled = await self._call(
                 session,
                 "record",
@@ -1192,7 +1203,7 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                     "request_id": "sub-challenge-settle",
                     "kind": "understanding",
                     "understanding_id": understanding_id,
-                    "expected_version": 1,
+                    "expected_version": 2,
                     "actions": {
                         "confirm": [
                             {
@@ -1212,18 +1223,8 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                     ],
                 },
             )
-            historical = await self._call(
-                session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "UnderstandingSnapshotSelector",
-                        "repository_id": REPOSITORY_ID,
-                        "understanding_id": understanding_id,
-                        "version": 1,
-                    }
-                },
-            )
+            await self._assert_disputed(session, understanding_id, challenge_id)
+            historical = await self._snapshot(session, understanding_id, 1)
             self.assertEqual(historical["$type"], "RetrievedUnderstanding")
             self.assertEqual(len(historical["challenges"]), 1)
             self.assertEqual(
@@ -1232,18 +1233,7 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 historical["challenges"][0]["facts"]["target_version"]["value"], 1
             )
-            current = await self._call(
-                session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "UnderstandingSnapshotSelector",
-                        "repository_id": REPOSITORY_ID,
-                        "understanding_id": understanding_id,
-                        "version": 2,
-                    }
-                },
-            )
+            current = await self._snapshot(session, understanding_id, 3)
             self.assertEqual(current["challenges"], [])
             replay = await self._call(session, "reconsider", request)
             self.assertEqual(replay["$type"], "Challenged")
@@ -1263,7 +1253,7 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         outcome = await self._session(journey)
         settled = outcome["settled"]
         self.assertEqual(settled["$type"], "UnderstandingRecorded")
-        self.assertEqual(settled["version"]["value"], 2)
+        self.assertEqual(settled["version"]["value"], 3)
         store = LifecycleStore(
             self.data / f"{REPOSITORY_ID}.db",
             retention=DEFAULT_LIFECYCLE_RETENTION,
@@ -1290,29 +1280,14 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(created["$type"], "UnderstandingRecorded")
             understanding_id = created["understanding_id"]["value"]
             target_id = self._created_conclusion_id(created)
-            challenged = await self._call(
-                session,
-                "reconsider",
-                {
-                    "repository_id": REPOSITORY_ID,
-                    "challenge": {
-                        "request_id": "ch-resolved",
-                        "understanding_id": understanding_id,
-                        "target_version": 1,
-                        "target_conclusions": [
-                            {
-                                "understanding_id": understanding_id,
-                                "conclusion_id": target_id,
-                                "revision": 1,
-                            }
-                        ],
-                        "reason": "The current support does not settle the dispute.",
-                        "evidence": [],
-                    },
-                },
+            request = self._challenge_request(
+                created, "ch-resolved", "The current support does not settle the dispute."
             )
+            challenged = await self._call(session, "reconsider", request)
             self.assertEqual(challenged["$type"], "Challenged")
             challenge = challenged["challenge"]
+            rejected = await self._curate_recorded(session, created, "curate-disputed")
+            self.assertEqual(rejected["$type"], "Rejected")
             resolved = await self._call(
                 session,
                 "record",
@@ -1355,6 +1330,13 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                     ],
                 },
             )
+            curated = await self._curate_recorded(session, resolved, "curate-resolved")
+            self.assertEqual(curated["$type"], "UnderstandingRecorded")
+            answer = await self._call(
+                session, "ask", dict(repository_id=REPOSITORY_ID, reference="src/app.py")
+            )
+            self.assertEqual(answer["$type"], "Answer")
+            self.assertEqual(answer["status"]["disputed"], 0)
             return {
                 "understanding_id": understanding_id,
                 "target_id": target_id,

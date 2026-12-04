@@ -418,14 +418,12 @@ in §3B; this register records disposition and acceptance ownership only.
 | Gap recovery/reference and lifecycle guidance; 2026-12-04 F5 | PUB-05/06/09: concrete source-pointer producer and conditional recovery; evidence-only create explicitly supplies semantic question/scope and returns actionable validation at the producing owner. No new intent flag, guessed evidence ranges, confirmation flags, context metadata or curation assignment schema. |
 | Reconsideration breadth | PY-03/PUB-03: exact relevant route effects and disputed membership witnesses; shared root/declared-boundary change selection, live member-availability qualification and complete-or-Unavailable discovery; no materiality filter or removal of valid outstanding obligations. |
 
-The 2026-12-04 F3 challenge visibility finding requires an explicit governing
-reuse rule under F2/F13 and L1–L3/L10, with corresponding PUB-05/08/09
-projection and acceptance. Support currency, curation and unresolved dispute
-must remain independent; do not falsify evidence currency, revoke curation
-history or settle challenges implicitly. Ordinary shared reuse must not serve
-an unresolved disputed revision as unqualified knowledge. Exact-current and
-surface status, premise usability, bounded delivery and historical audit must
-agree. This design/implementation task remains OPEN.
+The 2026-12-04 F3 challenge visibility finding is governed by amended F2/F13,
+P2 §4.1 and FD-23/25/28/97–101 under PUB-05/08/09. Directly disputed exact or
+unchanged meaning is withheld from shared Answers; status names its challenges,
+curation remains independent, and premise limitations qualify dependent reuse
+without falsifying evidence currency. Existing bounded delivery and historical
+audit are preserved. Execution and exact native acceptance remain OPEN.
 
 Historical attribution and current-candidate correction are distinct;
 §4 owns their execution and closure discipline. The field register is a

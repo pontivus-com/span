@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from span.core import model as m
+from span.core.recording import create_challenge
 from span.service.support import SupportService
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
 from span.shell.sqlite_store.lifecycle import LifecycleStore
@@ -666,6 +667,19 @@ class SupportServiceTest(unittest.TestCase):
         self.assertEqual(
             self.service.evaluate_version("u-b").state, m.SupportState.CURRENT
         )
+        self.store.create_challenge(
+            create_challenge(
+                challenge_id=m.ChallengeId("ch-premise"),
+                understanding_id=premise.understanding_id,
+                target_version=m.UnderstandingVersionNumber(1),
+                target_conclusions=(premise,),
+                reason="disputed premise", evidence=(), provenance="review", now=NOW,
+            )
+        )
+        self.assertIs(self.service.evaluate_revision(premise).state, m.SupportState.CURRENT)
+        dependent = self.service.evaluate_version("u-b").conclusions[0].evaluation
+        self.assertIs(dependent.state, m.SupportState.CURRENT)
+        self.assertIn("ch-premise", " ".join(dependent.limitations))
         self.store.record_understanding(
             m.UpdateUnderstandingCommand(
                 identity=m.RecordingIdentity(

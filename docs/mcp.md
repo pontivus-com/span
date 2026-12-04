@@ -160,12 +160,15 @@ returned by their owning operations, not as new initial ask families.
   gaps, applicable `VerificationView` values and explicit truncation state.
   Surface document view content is grouped by recorded question. `admission`
   is absent unless explicit evidence admission ran.
-- `Gap` carries one reason (`invalidated`, `unverifiable`, `unassessed`, or
-  `pending_curation`), historical non-current content where applicable,
+- `Gap` carries one reason (`invalidated`, `unverifiable`, `unassessed`,
+  `pending_curation`, or `disputed`), historical non-current content where applicable,
   missing items, recovery and concrete `source_pointers`. It does not imply
   source bytes were admitted. Investigate as needed and capture only supported
   meaning actually established. A pending-curation result requires review
-  of the exact captured revision, not another speculative capture.
+  of the exact captured revision, not another speculative capture. A disputed
+  revision is not ordinary Answer content; inspect its challenge IDs and target
+  versions through exact snapshots and record a resolving disposition. An
+  unresolved premise limitation requires settlement before unqualified reliance.
   When explicit evidence admission ran, the same optional `admission` field is
   present. A non-matching exact recorded-question selector is `unassessed`.
 - `AmbiguousSurface` carries exact repository-qualified `SurfaceKey` candidates.

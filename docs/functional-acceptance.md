@@ -71,7 +71,7 @@ Historical traceability is retained at the
 | FA-48 | Pending-capture gap | `test_current_capture_is_pending_until_curated`; `test_noncurrent_capture_is_stale_not_pending` |
 | FA-49 | Pending-curation discovery | `test_pending_curation_keyset_paging_has_no_skip_or_duplicate`; `test_pending_curation_keyset_paging_resumes_after_restart` |
 | FA-50 | Curation does not rewrite or bypass support | `test_curate_accepts_exact_current_revision_and_replays`; `test_curate_rejects_non_current_target_before_mutation`; `test_curation_storage_is_exact_version_aware_and_immutable` |
-| FA-51 | Curated reuse | `test_current_capture_is_pending_until_curated` |
+| FA-51 | Curated, undisputed reuse | `test_current_capture_is_pending_until_curated`; `test_challenge_raised_by_reconsider_is_settled_by_record`; `test_resolved_challenge_reestablishes_with_new_external_support` |
 | FA-52 | Curation cannot override later support loss | `test_changed_source_is_an_invalidated_gap` |
 | FA-53 | Correction resets curation | `test_confirm_inherits_curation_but_semantic_change_does_not` |
 | FA-54 | Replacement resets curation | `test_replace_after_curation_starts_replacement_captured` |

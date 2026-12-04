@@ -1089,12 +1089,11 @@ paging never sets dependency traversal depth/node limits. *(F4, A8, L10)*
 ## 7. Response composition
 
 **FD-23 — The Answer/Gap threshold is defined.**
-`ask` returns `Answer` when at least one matched conclusion is both
-`CURRENT` and `CURATED`. Functional Pyramid orientation does not itself turn
+`ask` returns `Answer` when at least one matched conclusion satisfies F2. Functional Pyramid orientation does not itself turn
 a semantic Gap into an Answer and an unresolved pyramid does not by itself
 discard an otherwise eligible descriptive conclusion. It returns `Gap` when
 no matched conclusion is eligible for shared reuse. `Answer` contains only
-CURRENT + CURATED conclusions; current CAPTURED and non-current conclusions
+F2-eligible conclusions; current CAPTURED, disputed and non-current conclusions
 appear as references/status, never as answer content. One eligible conclusion is
 not withheld because a sibling is pending curation or stale. See §14.
 *(F2, F13, L2, L17)*
@@ -1110,16 +1109,18 @@ their refs by exact surface ask. Neither view auto-withdraws or rewrites history
 explicit `record` action. *(FD-20, FD-21, FD-23, FD-35, FD-36)*
 
 **FD-24 — Partial answers are usable.**
-An `Answer` may therefore contain CURRENT + CURATED conclusions while the
-surface status reports pending, stale and unassessed items, and while recorded
+An `Answer` may therefore contain F2-eligible conclusions while the
+surface status reports pending, disputed, stale and unassessed items, and while recorded
 gaps are returned. The agent can act on the reusable part and see exactly what
 is missing. *(A9, F13, L3)*
 
 **FD-25 — Gap reasons are exhaustive.**
 For surface/current-identity/exact-recorded-question membership selected under
 lifecycle §4.1, no Answer-eligible conclusion yields one reason from current
-membership. If at least one matched revision is CURRENT but CAPTURED, the reason
-is `pending_curation`. Otherwise REASSESSMENT_REQUIRED becomes
+membership. If any matched revision has an applicable unresolved challenge,
+the reason is `disputed`, with its challenge and target snapshot coordinates.
+Otherwise if a matched revision is CURRENT but CAPTURED, the reason is
+`pending_curation`. Otherwise REASSESSMENT_REQUIRED becomes
 `invalidated`, UNVERIFIABLE becomes `unverifiable`, and no retained usable
 understanding becomes `unassessed`. The ordinary free `question` lookup
 branch and its `no_match` production path are retired.
@@ -1165,16 +1166,19 @@ public corrective action; absence alone does not establish expiry or reaping.
 Stateful validation stays with its canonical owner. *(FD-39, FD-41, L3, L5)*
 
 **FD-28 — The surface document view is assembled, never stored.**
-The semantic surface view is composed on read from CURRENT + CURATED
-conclusions; no stored copy exists. This assembled explanatory view is distinct from canonical governing
+The semantic surface view is composed on read from F2-eligible conclusions; no stored copy exists. This assembled explanatory view is distinct from canonical governing
 documents. Functional Pyramid documents remain at their canonical owners and are
 referenced by the accompanying pyramid view rather than copied into the surface
 document view. Its contents are fixed in `lifecycle-contract` §4.1.
 *(G6, F11, L11, L12)*
 
 Pure surface obtain groups all Answer-eligible membership by recorded question
-metadata and reports current CAPTURED membership separately as pending
-curation.
+metadata and reports CURRENT-support membership awaiting curation or dispute
+settlement separately as pending. Direct disputes remain attached to exact
+revision targets or unchanged statement, assertion nature and semantic scope in
+the same lineage. Premise-dependent support retains its actual state and
+propagates exact unresolved premise limitations; agents must resolve the named
+dispute before unqualified reliance.
 `RecordedQuestionSelector` restricts membership to one exact recorded question
 on one exact surface; current identity selectors restrict membership to one
 returned understanding identity. All three reuse forms use the same composition,
@@ -1594,8 +1598,9 @@ reusable semantic content. *(A10, F7, F13, L17)*
 A curation action resolves each target lineage against the expected current
 understanding version, derives the exact revision, requires non-empty reviewer
 reasoning, and evaluates the target's required support at acceptance time. Only
-a `CURRENT` target may be curated; non-current support is a typed validation
-rejection requiring re-establishment first. Acceptance records one immutable
+a `CURRENT` target without an unresolved challenge may be curated; non-current
+support or an unsettled challenge is a typed validation rejection requiring
+re-establishment or explicit challenge resolution first. Acceptance records one immutable
 curation disposition per exact revision and advances the understanding version
 without creating or changing a semantic conclusion revision. Compare-and-set and
 receipt/replay rules remain the existing ones.
@@ -1611,8 +1616,8 @@ scope. Confirm of a CAPTURED predecessor remains CAPTURED.
 
 **FD-99 — Pending curation is deterministic, not semantic search.**
 Pending-curation obtain returns current-membership semantic revisions that both
-lack a curation disposition and presently evaluate `CURRENT` under their
-required support. CAPTURED non-current revisions remain in the ordinary
+lack a curation disposition, have no applicable unresolved challenge and
+presently evaluate `CURRENT` under their required support. CAPTURED non-current revisions remain in the ordinary
 stale/re-establishment path until support is restored. Queue order is the
 ascending exact key `(understanding_id, conclusion_id, revision)`; an optional
 exact `ConclusionRevisionRef` keyset cursor resumes strictly after that key.
@@ -1628,12 +1633,14 @@ is not Answer content, and a resolved governing route cannot make CAPTURED
 content reusable. *(F1, F11–F13, L12, L17)*
 
 **FD-101 — Surface composition exposes pending knowledge safely.**
-CURRENT + CURATED conclusions form Answer content. CURRENT + CAPTURED revisions
-form pending references/status. Any non-current revision, whether CAPTURED or
-CURATED, follows the existing historical/stale path and is not simultaneously
-counted as pending. If no eligible conclusion exists but pending current capture
-exists, the result is `Gap/pending_curation`. Each current semantic revision
-therefore belongs to exactly one Answer or pending population.
+F2-eligible conclusions form Answer content. CURRENT-support captured or
+disputed revisions form pending references/status. Any non-current revision,
+whether CAPTURED or CURATED, follows the existing historical/stale path and is
+not simultaneously counted as pending. Unresolved challenge counts and exact
+coordinates accompany pending/stale references without changing support or
+curation. If no eligible conclusion exists, FD-25 determines the Gap reason.
+Each current semantic revision belongs to exactly one current, pending or stale
+population; the disputed count is an independent subset.
 *(A7, F2, F9, F13, L2, L3, L17)*
 
 **FD-102 — Failed curation review uses the existing semantic lifecycle.**

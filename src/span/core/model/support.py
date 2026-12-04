@@ -28,6 +28,7 @@ from span.core.model.primitives import (
     AuthorityBinding,
     AuthorityKind,
     AuthorityStatus,
+    ChallengeId,
     ConclusionRevisionRef,
     DeclaredPrecedence,
     EvidenceRef,
@@ -114,6 +115,8 @@ class ConclusionSupport:
 
     ref: ConclusionRevisionRef
     evaluation: SupportEvaluation
+    challenge_ids: tuple[ChallengeId, ...] = ()
+    challenge_target_versions: tuple[UnderstandingVersionNumber, ...] = ()
 
 
 @_dataclass(frozen=True)

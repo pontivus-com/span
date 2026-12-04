@@ -146,15 +146,20 @@ other.
 ### F2 — Only supported and curated understanding is an answer
 
 A conclusion may be returned as ordinary shared Answer content only while its
-exact semantic revision has been explicitly curated and every dependency
-required by its support contract remains usable. Source, discovery, authority,
+exact semantic revision has been explicitly curated, every dependency
+required by its support contract remains usable, and no unresolved challenge
+targets that revision or its unchanged meaning. Source, discovery, authority,
 Functional Pyramid route and premise dependencies are evaluated by their own
-rules. Captured-only and non-current content may be retained and audited; neither
-is served as shared Answer content.
+rules. Captured-only, disputed and non-current content remains auditable but
+is not served as shared Answer content. An unsettled challenge is a review
+obligation, not evidence drift or withdrawal of curation. Premise-dependent
+support exposes the exact unresolved premise dispute as a limitation; actual
+premise supersession or withdrawal follows the existing support rules.
 
 ```text
 servable(conclusion, t)
     ⇔ curation(conclusion.revision) = CURATED
+    ∧ unresolved_challenges(conclusion.revision) = ∅
     ∧ ∀ d ∈ deps_required(conclusion):
           state(d, t) = CURRENT
 ```
@@ -385,7 +390,10 @@ produces no reusable semantic content. A substantive support-only confirmation
 may preserve prior curation only because the statement, assertion nature and
 semantic scope remain unchanged; curation never transfers across a semantic
 content change. Curation never substitutes for evidence, authority, support
-currency or challenge settlement.
+currency or challenge settlement. An unresolved challenge remains applicable to
+later revisions in its target lineage whose statement, assertion nature and
+semantic scope are unchanged. Neither confirmation nor inherited curation
+settles it; resolution requires an explicit challenge disposition.
 
 *Demonstration:* a correction to a curated conclusion is retained as a new
 CAPTURED revision and cannot be served as shared Answer content until separately

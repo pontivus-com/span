@@ -103,9 +103,21 @@ class SupportService:
         snapshot = self._store.get_version(understanding_id, selected)
         evaluations: list[m.ConclusionSupport] = []
         limitations: list[str] = []
+        challenges = self._store.get_challenges(understanding_id)
+        revisions = self._store.get_conclusions(understanding_id) if challenges else ()
         for ref in snapshot.conclusions:
             evaluation = self.evaluate_revision(ref)
-            evaluations.append(m.ConclusionSupport(ref=ref, evaluation=evaluation))
+            disputes = _rules.unsettled_challenges(ref, challenges, revisions)
+            evaluations.append(
+                m.ConclusionSupport(
+                    ref=ref,
+                    evaluation=evaluation,
+                    challenge_ids=tuple(item.facts.challenge_id for item in disputes),
+                    challenge_target_versions=tuple(
+                        dict.fromkeys(item.facts.target_version for item in disputes)
+                    ),
+                )
+            )
             if evaluation.state is not m.SupportState.CURRENT:
                 limitations.append(
                     f"{ref.conclusion_id.value}@{ref.revision.value}: "
@@ -123,6 +135,16 @@ class SupportService:
 
     def evaluate_revision(self, ref: m.ConclusionRevisionRef) -> m.SupportEvaluation:
         return self._revision_eval(ref, frozenset())
+
+    def unsettled_challenges(
+        self, ref: m.ConclusionRevisionRef
+    ) -> tuple[m.Challenge, ...]:
+        challenges = self._store.get_challenges(ref.understanding_id.value)
+        if not challenges:
+            return ()
+        return _rules.unsettled_challenges(
+            ref, challenges, self._store.get_conclusions(ref.understanding_id.value)
+        )
 
     def evaluate_command(
         self,
@@ -318,6 +340,13 @@ class SupportService:
             "; ".join(reasons),
             dependencies=dependencies,
             findings=findings,
+            limitations=tuple(
+                dict.fromkeys(
+                    limitation
+                    for _, evaluation in evaluations
+                    for limitation in evaluation.limitations
+                )
+            ),
         )
 
     def _dependency_eval(
@@ -576,4 +605,23 @@ class SupportService:
         )
         if membership.state is not m.SupportState.CURRENT:
             return membership
-        return self._revision_eval(premise, visited)
+        evaluation = self._revision_eval(premise, visited)
+        disputes = self.unsettled_challenges(premise)
+        if not disputes:
+            return evaluation
+        repository = self._store.get_understanding(
+            premise.understanding_id.value
+        ).surface.repository_id
+        return _replace(
+            evaluation,
+            limitations=(
+                *evaluation.limitations,
+                *(
+                    f"Premise {premise.label} in repository {repository} "
+                    f"has unsettled challenge {item.facts.challenge_id.value}; "
+                    f"inspect target version {item.facts.target_version.value} "
+                    "and resolve before unqualified reliance"
+                    for item in disputes
+                ),
+            ),
+        )

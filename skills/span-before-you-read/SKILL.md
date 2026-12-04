@@ -34,13 +34,14 @@ into `surface`; do not re-resolve the same path.
 
 Read the surface document view and select the current curated conclusion that
 answers the task. Ordinary Answer content is shared reusable knowledge only when
-the exact semantic revision is both CURRENT and CURATED. A genuinely unassessed
+the exact semantic revision is CURRENT, CURATED and free of unresolved
+challenges. A genuinely unassessed
 surface returns `Gap/unassessed`; exact recorded question lookup is optional
 and never relies on paraphrase or similarity matching.
 
 ## Read the result
 
-- `Answer` — CURRENT + CURATED conclusions with statement, nature, scope,
+- `Answer` — eligible CURRENT + CURATED conclusions with statement, nature, scope,
   support, and evidence, plus surface status. For ACTIVE Functional Pyramid participation,
   the same result also carries governing orientation for the selected semantic
   scope; use `span-functional-pyramid` for status/candidate/participation work. `status.stale_refs` names each stale
@@ -49,7 +50,9 @@ and never relies on paraphrase or similarity matching.
 - `Gap` — no shared reusable conclusion. It carries status, the reason,
   historical non-current conclusions where applicable, source pointers, and
   recovery. CURRENT captured-only meaning is reported as Gap/pending_curation
-  rather than ordinary Answer content. Source
+  rather than ordinary Answer content. `Gap/disputed` names unresolved challenges
+  and target snapshots; settle the dispute explicitly. Do not rely unqualifiedly
+  on a conclusion carrying an unresolved premise limitation. Source
   bytes are not dumped automatically. Select only the evidence you need through
   an explicit evidence-admission `ask`, then `record` what you establish.
 - `AmbiguousSurface` — choose the file, symbol, service, or domain surface.

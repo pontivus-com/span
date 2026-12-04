@@ -96,6 +96,7 @@ class GapReason(_enum.Enum):
     INVALIDATED = "invalidated"
     UNVERIFIABLE = "unverifiable"
     PENDING_CURATION = "pending_curation"
+    DISPUTED = "disputed"
     UNASSESSED = "unassessed"
 
 

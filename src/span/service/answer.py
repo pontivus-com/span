@@ -57,6 +57,11 @@ def gap_recovery(reason: m.GapReason) -> str:
     """
     if reason is m.GapReason.UNASSESSED:
         return "inspect the cited evidence; record only if a conclusion is established"
+    if reason is m.GapReason.DISPUTED:
+        return (
+            "inspect the named challenges in target-version snapshots "
+            "and record a resolving disposition"
+        )
     if reason is m.GapReason.PENDING_CURATION:
         return (
             "review the captured exact revision and record actions.curate "
@@ -342,7 +347,7 @@ class AnswerService:
         historical: list[m.HistoricalConclusion] = []
         gaps: list[m.RecordedQuestionGap] = []
         states: list[m.SupportState] = []
-        pending = False
+        pending = {item.ref for item in status.pending_refs}
         for understanding, support in zip(matched, evaluations, strict=True):
             states.append(support.state)
             version = self._store.get_version(
@@ -358,14 +363,8 @@ class AnswerService:
             }
             for item in support.conclusions:
                 if item.evaluation.state is m.SupportState.CURRENT:
-                    curated = self._store.find_curation(
-                        item.ref,
-                        as_of_version=understanding.current_version,
-                    )
-                    if curated is not None:
+                    if item.ref not in pending:
                         current.append(self._view(item, revisions))
-                    else:
-                        pending = True
                 else:
                     historical.extend(
                         self._historical(item, revisions, understanding.current_version)
@@ -384,12 +383,16 @@ class AnswerService:
 
         combined = support_rules.combine_states(tuple(states))
         reason = (
-            m.GapReason.PENDING_CURATION
-            if pending
+            m.GapReason.DISPUTED
+            if status.disputed
             else (
-                m.GapReason.INVALIDATED
-                if combined is m.SupportState.REASSESSMENT_REQUIRED
-                else m.GapReason.UNVERIFIABLE
+                m.GapReason.PENDING_CURATION
+                if pending
+                else (
+                    m.GapReason.INVALIDATED
+                    if combined is m.SupportState.REASSESSMENT_REQUIRED
+                    else m.GapReason.UNVERIFIABLE
+                )
             )
         )
         result = m.Gap(
@@ -747,6 +750,7 @@ class AnswerService:
                 after=selector.after,
             )
             if self._support.evaluate_revision(item.ref).state is m.SupportState.CURRENT
+            and not self._support.unsettled_challenges(item.ref)
         )
         if not eligible:
             return m.PendingCuration(repository_id=selector.repository_id, items=())
@@ -802,6 +806,7 @@ class AnswerService:
         grouped: dict[str, list[m.ConclusionView]] = {}
         gaps: list[m.RecordedQuestionGap] = []
         historical: list[m.HistoricalConclusion] = []
+        pending = {item.ref for item in status.pending_refs}
         for understanding, support in zip(understandings, evaluations, strict=True):
             version = self._store.get_version(
                 understanding.understanding_id.value,
@@ -818,11 +823,7 @@ class AnswerService:
                 self._view(item, revisions)
                 for item in support.conclusions
                 if item.evaluation.state is m.SupportState.CURRENT
-                and self._store.find_curation(
-                    item.ref,
-                    as_of_version=understanding.current_version,
-                )
-                is not None
+                and item.ref not in pending
             ]
             historical.extend(
                 content
@@ -839,12 +840,16 @@ class AnswerService:
                 m.GapReason.UNASSESSED
                 if not understandings
                 else (
-                    m.GapReason.PENDING_CURATION
-                    if status.pending
+                    m.GapReason.DISPUTED
+                    if status.disputed
                     else (
-                        m.GapReason.INVALIDATED
-                        if status.stale
-                        else m.GapReason.UNVERIFIABLE
+                        m.GapReason.PENDING_CURATION
+                        if status.pending
+                        else (
+                            m.GapReason.INVALIDATED
+                            if status.stale
+                            else m.GapReason.UNVERIFIABLE
+                        )
                     )
                 )
             )

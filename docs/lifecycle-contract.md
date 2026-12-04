@@ -199,9 +199,9 @@ and foundational coverage under FD-84/86, and never changes participation.
 A later `record` revalidates present state; validation is not acceptance.
 
 **Pure obtain.** Surface/reference obtain returns all conclusions on that
-surface that are both `CURRENT` and `CURATED`, grouped by recorded question,
-with status, gaps, verification, limitations and explicit omissions. Current
-CAPTURED revisions remain outside Answer content and are exposed through pending
+surface satisfying F2, grouped by recorded question, with status, gaps,
+verification, limitations and explicit omissions. CURRENT-support captured or
+disputed revisions remain outside Answer content and are exposed through pending
 status/references. For an ACTIVE Functional Pyramid repository, the same obtain resolves the
 selected scope's declared Functional Pyramid and returns it as orientation state. An exact recorded-question selector first
 restricts membership by surface and exact recorded question; a current selector
@@ -430,7 +430,7 @@ for bound continuation of an exact selected result):
 
 | Result | Meaning |
 | --- | --- |
-| `Answer` | Current supported and curated understanding for the selected membership |
+| `Answer` | F2-eligible understanding for the selected membership |
 | `Gap` | No conclusion eligible for shared reuse for the selected membership, with status and recovery |
 | `PendingCuration` | Deterministic references to current-membership semantic revisions awaiting curation |
 | `AmbiguousSurface` | A reference resolves to more than one exact surface |
@@ -674,10 +674,10 @@ repository coordinate because activation/revision can atomically own several
 repositories. Candidate validation returns no reusable authority or commit token;
 a later record revalidates current declaration source state.
 
-Answer carries only CURRENT + CURATED statements, nature, scope,
+Answer carries only F2-eligible statements, nature, scope,
 per-conclusion support, evidence references, surface status and applicable
 verification. Gap carries status, cause
-(invalidated/unverifiable/unassessed/pending_curation), changed evidence,
+(invalidated/unverifiable/unassessed/pending_curation/disputed), changed evidence,
 historical content, pending references, missing items and actionable recovery. `Answer.admission` and
 `Gap.admission` are absent unless explicit evidence admission ran; when present
 they contain the one shared `EvidenceAdmissionView` above. All bounded results
@@ -699,8 +699,9 @@ substitute for recovering omitted members (FD-54–FD-57). *(L2, L3)*
 
 | Component | Meaning |
 | --- | --- |
-| `current` | conclusions in this surface that are both CURATED and supported by present dependencies |
-| `pending` | CURRENT-support, current-membership CAPTURED conclusions; counted and returned as `pending_refs`, never as answer content |
+| `current` | F2-eligible conclusions in the selected membership |
+| `pending` | CURRENT-support revisions awaiting curation or challenge settlement; counted and returned as `pending_refs`, never as answer content |
+| `disputed` | subset of pending/stale revisions with an unresolved challenge; not an additional population count |
 | `stale` | conclusions whose support no longer holds, directly or through a premise; counted and returned as `stale_refs`, never as answer content |
 | `unassessed` | recorded gaps or declared questions with no supported conclusion |
 | `unexamined` | boundary members with no understanding at all; computed from the boundary and reported with explicit enumeration limits (F9) |
@@ -715,12 +716,12 @@ through ordinary ask. `SurfaceStatus` carries `subject: StatusSubject`, exactly 
 SURFACE{surface: SurfaceKey}, QUESTION{surface: SurfaceKey, question: str},
 UNDERSTANDING{surface: SurfaceKey, understanding_id: UnderstandingId,
 version: UnderstandingVersionNumber}. It carries
-`current`, `pending`, `stale`, `unassessed` (non-negative counts),
+`current`, `pending`, `stale`, `unassessed`, `disputed` (non-negative counts),
 `pending_refs: tuple[PendingConclusionRef, ...]`,
 `stale_refs: tuple[StaleConclusionRef, ...]`, and, on ordinary surface obtain,
 `unexamined: int`, `unexamined_limited: bool`, and
 `descendants: tuple[SurfaceStatusSummary, ...]`. `SurfaceStatusSummary` carries
-`surface`, `current`, `pending`, `stale`, `unassessed`, `unexamined`,
+`surface`, `current`, `pending`, `stale`, `unassessed`, `disputed`, `unexamined`,
 `unexamined_limited` and no nested refs or descendants. The enclosing result
 page owns omission and continuation. The complete distribution requires
 exact unique pending/stale refs matching its counts; a delivered prefix
@@ -731,13 +732,18 @@ never the length of a page. L1/L9 refer to this explicitly
 selected population, not a broader surface when a question/understanding
 was requested.
 
-`pending_refs` names each CURRENT-support, current-membership CAPTURED
-conclusion by exact revision identity and owning understanding version.
-CAPTURED conclusions with non-current support are stale, not simultaneously
-pending. `stale_refs` names each non-current conclusion by exact revision
+`pending_refs` names each CURRENT-support, current-membership non-servable
+conclusion by exact revision identity and owning understanding version, with
+`curated` recording its independent curation status. Revisions with non-current
+support are stale, not simultaneously pending. `stale_refs` names each non-current conclusion by exact revision
 identity, the understanding version
 that holds it, and its present non-current support state
-(`REASSESSMENT_REQUIRED` or `UNVERIFIABLE`). Each count and reference set describes the same population across all pages;
+(`REASSESSMENT_REQUIRED` or `UNVERIFIABLE`). Both reference families carry
+`challenge_ids` and `challenge_target_versions` as distinct exact identity and
+snapshot-version sets for unresolved disputes; these let the agent retrieve the
+named challenges from their target snapshots. Empty sets mean no applicable
+unresolved challenge. `disputed` counts these references once, including across
+bound pages. Each count and reference set describes the same population across all pages;
 pending/stale references are never Answer content. Child summaries do not
 carry their refs; ask the exact child surface for those refs. A reference is not
 answer content: to read the statement, `ask` with
@@ -1431,7 +1437,7 @@ bookkeeping, which is the specific failure this layer exists to prevent.
 | Law | Statement | From |
 | --- | --- | --- |
 | **L1** | Every `Answer` carries per-conclusion support, evidence, and status of its explicitly selected population. | F1, F2, F9 |
-| **L2** | Unsupported or uncurated content is never in Answer `conclusions`; non-current content appears as history/stale references and current CAPTURED content appears as pending-curation references/status. | F2, F13, A7 |
+| **L2** | Unsupported, uncurated or directly disputed content is never in Answer `conclusions`; non-current content appears as history/stale references and current captured or disputed content appears as pending references/status. Unsettled premise disputes qualify dependent support without manufacturing evidence drift. | F2, F13, A7 |
 | **L3** | Every `Gap` carries cause, status, changed evidence, missing items and public recovery; explicit evidence admission also carries its bound context and source outcomes. | F4, A8 |
 | **L4** | Every write is atomic, receipted, retry-safe, and compare-and-set on update. | A2, A3 |
 | **L5** | An operation accepts its declared inputs without an unrelated API preflight; this does not waive the agent lifecycle in §7. | F7, A8 |
@@ -1440,7 +1446,7 @@ bookkeeping, which is the specific failure this layer exists to prevent.
 | **L8** | The public operations are exactly `ask`, `record`, and `reconsider`. | F6 |
 | **L9** | Obtain reports the explicitly selected population's status as a distribution, never a single stamp or a misleading wider scope. Write acceptance reports its own effects. | F9 |
 | **L10** | `reconsider` returns every containing surface for a changed path, reports direct and premise-dependent support loss separately, and supplies the bounded re-establishment context F4 requires. | F4, F9 |
-| **L11** | A surface's supported and curated current conclusions are readable as that surface's shared documentation; captured-only revisions remain retained pending knowledge, not a second document artifact. | G2, G6, F2, F3, F13 |
+| **L11** | A surface's F2-eligible conclusions are readable as its shared documentation; captured-only or disputed revisions remain retained pending knowledge, not a second document artifact. | G2, G6, F2, F3, F13 |
 | **L12** | For an ACTIVE repository, directory lookup and current surface obtain through `ask` return the applicable Functional Pyramid document branches or explicit operational unavailability. Normative understanding automatically depends on the route for its semantic scope and its applicable authorities. A semantically valid normative record whose derived governance support is non-current may be retained but is qualified non-current and never served as CURRENT Answer content. No separate authority operation exists. | G1, G3, G7, F2, F6, F7, F11 |
 | **L13** | Functional Pyramid participation is explicit and versioned: registration alone means UNCONFIGURED; EXCLUDED is an explicit decision; ACTIVE belongs to exactly one instance at a time and covers the whole participating repository. Candidate readiness requires complete declared foundational coverage (FD-86). ACTIVE health is computed from present graph/member state and does not change durable participation. | G1, G4, G7, G8, F11, F12 |
 | **L14** | Functional Pyramid candidate validation is pure and action-aware: activation validates a proposed member set; revision additionally validates target pyramid/version and removals. Activation/revision/deactivation/exclusion are atomic installation-scoped receipted `record` writes that revalidate repository-owned declarations, never use a member repository as an artificial receipt owner, and never copy canonical document content. Accepted activation/revision/deactivation writes also return the semantic dependent effects caused by their participation/route change through the same affected-conclusion projection used by `reconsider`. | G3, G6, G8, A2, A3, F1, F4, F7, F12 |
@@ -1618,7 +1624,7 @@ stateDiagram-v2
 | Orient | `ask` returns current semantic Answer/Gap and surface status | for ACTIVE participation, the same call resolves the governing projection for the exact same effective semantic scope; UNCONFIGURED/EXCLUDED remain explicit participation results |
 | Investigate | explicit evidence admission + source reading establishes empirical understanding | follow returned canonical owner references only when governing meaning is needed; governing prose stays at its source and is not copied into Span |
 | Conclude | `record(kind="understanding")` retains agent-authored meaning as CAPTURED when semantic meaning is created or changed | a conformance judgment is NORMATIVE, and every NORMATIVE conclusion in an ACTIVE repository automatically receives route support and every applicable authority dependency; capture does not itself publish shared knowledge |
-| Reuse | `ask(surface/reference)` or exact recorded-question/current selectors reuse retained understanding only when the exact revision is CURATED and support is CURRENT | governing applicability is re-resolved on read so curation, semantic currency and governing currency remain independent |
+| Reuse | `ask(surface/reference)` or exact recorded-question/current selectors reuse retained understanding only when the exact revision satisfies F2 | governing applicability is re-resolved on read so curation, semantic currency and governing currency remain independent |
 | Edit | the agent edits externally; Span never predicts or authors the change; after edit use `reconsider(changed_scope)` | before an authority-source edit, use the ordinary Orient/Investigate moments above; the same reconsider call evaluates authority/route effects |
 | Re-align | `reconsider` preserves containment/direct/indirect semantics and returns bounded re-establishment context | direct support evaluation additionally includes authority and Functional Pyramid route support; dependency traversal may cross member repositories while returned surfaces remain repository-owned |
 | Re-establish | existing `confirm/correct/replace/withdraw/add` recording and history/CAS/replay semantics | refreshed normative revisions receive freshly server-derived route/authority support; support-only confirm may preserve prior curation, while semantic correction/replacement becomes CAPTURED and requires later curation for shared reuse |

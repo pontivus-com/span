@@ -85,6 +85,7 @@ from span.core.model.understanding import (
     WithdrawnConclusion,
 )
 from span.core.rejection import Rejection, RejectionCauseKind
+from span.core.support_rules import unsettled_challenges
 
 
 def accepted_detail_unavailable(
@@ -656,6 +657,8 @@ def _curation_effects(
     command: UpdateUnderstandingCommand,
     existing_curations: tuple[CurationDisposition, ...],
     now: _datetime.datetime,
+    challenges: tuple[Challenge, ...],
+    revisions: tuple[ConclusionRevision, ...],
 ) -> tuple[CurationDisposition, ...]:
     """Derive exact immutable curation effects from one accepted update."""
     prior_by_lineage = {ref.conclusion_id: ref for ref in current_version.conclusions}
@@ -669,6 +672,13 @@ def _curation_effects(
             raise RecordingValidationError(
                 "curation target is not in the current understanding version: "
                 f"{curate_action.conclusion_id.value}"
+            )
+        if unsettled_challenges(ref, challenges, revisions):
+            raise RecordingValidationError(
+                "curation target has an unsettled challenge",
+                public_identity=ref.label,
+                public_cause="curation target has an unsettled challenge",
+                required_action="resolve the challenge before curation",
             )
         if ref in curated:
             raise RecordingValidationError(
@@ -899,6 +909,8 @@ def apply_update(
         command,
         existing_curations,
         now,
+        existing_challenges,
+        existing_conclusions,
     )
     effects = apply_challenge_dispositions(
         existing_challenges=existing_challenges,

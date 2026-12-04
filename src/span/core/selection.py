@@ -21,13 +21,25 @@ def status_distribution(
             state = conclusion.evaluation.state
             if state is not m.SupportState.CURRENT:
                 stale.append(
-                    m.StaleConclusionRef(conclusion.ref, qualification.version, state)
+                    m.StaleConclusionRef(
+                        conclusion.ref,
+                        qualification.version,
+                        state,
+                        conclusion.challenge_ids,
+                        conclusion.challenge_target_versions,
+                    )
                 )
-            elif conclusion.ref in curated:
+            elif conclusion.ref in curated and not conclusion.challenge_ids:
                 current += 1
             else:
                 pending.append(
-                    m.PendingConclusionRef(conclusion.ref, qualification.version)
+                    m.PendingConclusionRef(
+                        conclusion.ref,
+                        qualification.version,
+                        conclusion.ref in curated,
+                        conclusion.challenge_ids,
+                        conclusion.challenge_target_versions,
+                    )
                 )
     return m.SurfaceStatus(
         subject=subject,
@@ -40,6 +52,7 @@ def status_distribution(
         unexamined=None if coverage is None else coverage[0],
         unexamined_limited=None if coverage is None else coverage[1],
         descendants=descendants,
+        disputed=sum(bool(item.challenge_ids) for item in (*pending, *stale)),
     )
 
 
@@ -54,6 +67,7 @@ def summarize_surface(status: m.SurfaceStatus) -> m.SurfaceStatusSummary:
         unassessed=status.unassessed,
         unexamined=status.unexamined,
         unexamined_limited=status.unexamined_limited,
+        disputed=status.disputed,
     )
 
 

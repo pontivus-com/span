@@ -15,6 +15,43 @@ from span.core import model as _m
 from span.core.model import support as _s
 
 
+def unsettled_challenges(
+    ref: _m.ConclusionRevisionRef,
+    challenges: tuple[_m.Challenge, ...],
+    revisions: tuple[_m.ConclusionRevision, ...],
+) -> tuple[_m.Challenge, ...]:
+    """Keep disputes attached to exact targets and unchanged meaning in a lineage."""
+    content = {(item.conclusion_id, item.revision): item.content for item in revisions}
+    selected = content.get((ref.conclusion_id, ref.revision))
+
+    def matches(target: _m.ConclusionRevisionRef) -> bool:
+        if target == ref:
+            return True
+        if (
+            target.understanding_id != ref.understanding_id
+            or target.conclusion_id != ref.conclusion_id
+            or target.revision.value >= ref.revision.value
+        ):
+            return False
+        prior = content.get((target.conclusion_id, target.revision))
+        if prior is None or selected is None:
+            raise ValueError("retained challenge revision is missing")
+        return (
+            isinstance(prior, _m.SupportedConclusion)
+            and isinstance(selected, _m.SupportedConclusion)
+            and prior.statement == selected.statement
+            and prior.assertion_nature == selected.assertion_nature
+            and prior.scope == selected.scope
+        )
+
+    return tuple(
+        challenge
+        for challenge in challenges
+        if challenge.facts.state is not _m.ChallengeState.RESOLVED
+        and any(matches(target) for target in challenge.target_conclusions)
+    )
+
+
 def unvisited_premises(
     dependents: tuple[_m.ConclusionRevisionRef, ...],
     visited: set[_m.ConclusionRevisionRef],

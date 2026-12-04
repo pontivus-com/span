@@ -13,6 +13,7 @@ from dataclasses import field as _field
 
 from span.core.schema import constraints as _constraints
 from span.core.model.primitives import (
+    ChallengeId,
     ConclusionRevisionRef,
     SupportState,
     UnderstandingId,
@@ -192,10 +193,19 @@ class Surface:
 
 @_dataclass(frozen=True)
 class PendingConclusionRef:
-    """One CURRENT-support captured conclusion awaiting curation."""
+    """One CURRENT-support conclusion awaiting curation or dispute settlement."""
 
     ref: ConclusionRevisionRef
     understanding_version: UnderstandingVersionNumber
+    curated: bool = False
+    challenge_ids: tuple[ChallengeId, ...] = ()
+    challenge_target_versions: tuple[UnderstandingVersionNumber, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.curated and not self.challenge_ids:
+            raise ValueError("curated pending knowledge must have an unsettled challenge")
+        if bool(self.challenge_ids) != bool(self.challenge_target_versions):
+            raise ValueError("challenge identity and target coordinates must agree")
 
 
 @_dataclass(frozen=True)
@@ -211,6 +221,8 @@ class StaleConclusionRef:
     ref: ConclusionRevisionRef
     understanding_version: UnderstandingVersionNumber
     state: SupportState
+    challenge_ids: tuple[ChallengeId, ...] = ()
+    challenge_target_versions: tuple[UnderstandingVersionNumber, ...] = ()
 
     def __post_init__(self) -> None:
         if self.state is SupportState.CURRENT:
@@ -218,6 +230,8 @@ class StaleConclusionRef:
                 "StaleConclusionRef.state must be non-current; a current "
                 "conclusion is counted, not referenced as stale"
             )
+        if bool(self.challenge_ids) != bool(self.challenge_target_versions):
+            raise ValueError("challenge identity and target coordinates must agree")
 
 
 @_dataclass(frozen=True)
@@ -257,11 +271,19 @@ class SurfaceStatusSummary:
     unassessed: int
     unexamined: int
     unexamined_limited: bool
+    disputed: int = 0
 
     def __post_init__(self) -> None:
         _validate_counts(
-            self.current, self.pending, self.stale, self.unassessed, self.unexamined
+            self.current,
+            self.pending,
+            self.stale,
+            self.unassessed,
+            self.unexamined,
+            self.disputed,
         )
+        if self.disputed > self.pending + self.stale:
+            raise ValueError("disputed conclusions cannot be counted as reusable")
 
 
 def _validate_counts(*values: int) -> None:
@@ -287,13 +309,23 @@ class SurfaceStatus:
     unexamined_limited: bool | None = None
     descendants: tuple[SurfaceStatusSummary, ...] = ()
     partial: bool = False
+    disputed: int = 0
 
     @property
     def surface(self) -> SurfaceKey:
         return self.subject.surface
 
     def __post_init__(self) -> None:
-        _validate_counts(self.current, self.pending, self.stale, self.unassessed)
+        _validate_counts(
+            self.current, self.pending, self.stale, self.unassessed, self.disputed
+        )
+        visible_disputed = sum(
+            bool(item.challenge_ids) for item in self.pending_refs + self.stale_refs
+        )
+        if not visible_disputed <= self.disputed <= self.pending + self.stale or (
+            not self.partial and visible_disputed != self.disputed
+        ):
+            raise ValueError("disputed count must match the selected status references")
         if isinstance(self.subject, SurfaceStatusSubject):
             if self.unexamined is None or self.unexamined_limited is None:
                 raise ValueError("ordinary surface status requires boundary coverage")
