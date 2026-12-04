@@ -50,7 +50,9 @@ act.
 `ask(PendingCurationSelector)` discovers current captures awaiting review.
 `record(actions.curate)` records the immutable curation disposition without
 changing semantic content, support, or Functional Pyramid authority. Span runs
-no background curator and exposes no fourth curation tool.
+no background curator and exposes no fourth curation tool. For the next pending
+page, pass the returned `next_after` revision reference object unchanged as
+`selector.after` (not a string).
 
 `record` carries `kind` (`understanding`, `verification`, `surface`,
 or `functional_pyramid`). An understanding create carries one conclusion with
@@ -264,9 +266,14 @@ When targets are omitted Span uses the challenge's target lineages. The caller
 never sends a resulting understanding/version/revision; Span derives those
 coordinates from the same atomic update, including a same-request replacement.
 
-A create may supply the canonical `context` reference returned by explicit evidence admission or `reconsider`.
-The context's bound target/scope are used where applicable; do not also send a conflicting explicit target — that conflict is rejected. Without a context, a create requires
-`question` and issues its own evidence-only operational context. That context does not become a question-bound target: the create's explicit question and semantic scope remain authoritative.
+A create may supply the canonical `context` reference returned by explicit
+evidence admission. Omit top-level `repository_id`: the context binds the owner.
+Admission is evidence-only, so supply `question` and semantic scope explicitly,
+for example `scope_paths` with an admitted `observation_id`. Only a persisted
+question-origin context binds the semantic target; omit conflicting question
+and scope inputs in that case. A reconsideration context supports updates.
+Without a context, a create requires `question` and explicit or derived semantic
+scope; Span issues its own evidence-only operational context.
 
 Semantic scope describes what the conclusion is about; support identifies what
 established it. Multiple support files do not create multiple owning surfaces.

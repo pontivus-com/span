@@ -187,76 +187,79 @@ class StoreProbeTest(unittest.TestCase):
             data = pathlib.Path(tmp) / "data"
             data.mkdir()
             root = pathlib.Path(tmp) / "repo"
-            (root / ".span").mkdir(parents=True)
+            generated = root / ".span/functional-pyramid"
+            generated.mkdir(parents=True)
             (root / "docs").mkdir()
-            (root / ".span" / "functional-pyramid.json").write_text(
+            paths = ["docs/functional-pyramid.json"] + [
+                f".span/functional-pyramid/{index}.json" for index in range(4)
+            ]
+            (root / ".span/functional-pyramid.json").write_text(
                 json.dumps(
                     {
                         "version": 2,
                         "declaration_sources": [
-                            {
-                                "locator": "docs/functional-pyramid.json",
-                                "ranges": [],
-                            }
+                            {"locator": path, "ranges": []} for path in paths
                         ],
                     }
                 )
             )
-            (root / "docs" / "functional-pyramid.json").write_text(
-                json.dumps(
+            document = {"repository_id": "repo", "document_ref": "docs/foundation.md"}
+            declaration = {
+                "version": 4,
+                "source_id": "repo:repository",
+                "kind": "repository",
+                "scope": ".",
+                "documents": [document],
+                "placements": [
                     {
-                        "version": 4,
-                        "source_id": "repo:repository",
-                        "kind": "repository",
+                        "document": {**document, "layer": "P0"},
                         "scope": ".",
-                        "documents": [
-                            {
-                                "repository_id": "repo",
-                                "document_ref": "docs/foundation.md",
-                            }
-                        ],
-                        "placements": [
-                            {
-                                "document": {
-                                    "repository_id": "repo",
-                                    "document_ref": "docs/foundation.md",
-                                    "layer": "P0",
-                                },
-                                "scope": ".",
-                                "excluded_subtrees": [],
-                                "governing_placements": ["ROOT"],
-                            }
-                        ],
+                        "excluded_subtrees": [],
+                        "governing_placements": ["ROOT"],
                     }
-                )
-            )
+                ],
+            }
+            (root / paths[0]).write_text(json.dumps(declaration))
             (root / "docs" / "foundation.md").write_text("# Foundation\n")
-
+            for index, path in enumerate(paths[1:]):
+                (root / path).write_text(
+                    json.dumps({**declaration, "source_id": f"repo:generated-{index}"})
+                )
             report = probe_functional_pyramid_repository(data, "repo", root)
-
             self.assertEqual(report["declarations"]["status"], "ready")
             self.assertTrue(report["declarations"]["valid"])
-            self.assertEqual(report["declarations"]["sources"][0]["status"], "valid")
+            self.assertEqual(
+                report["declarations"]["sources"],
+                [
+                    {"locator": coordinate, "status": "valid", "findings": []}
+                    for coordinate in (paths[0], "repo")
+                ],
+            )
 
-            (root / "docs" / "functional-pyramid.json").write_text(
+            (root / paths[0]).write_text(
                 json.dumps(
                     {
-                        "version": 4,
-                        "source_id": "repo:repository",
-                        "kind": "repository",
-                        "scope": ".",
+                        **declaration,
                         "documents": [],
                         "placements": [],
                         "unexpected": True,
                     }
                 )
             )
+            (root / paths[-1]).write_text("invalid")
             invalid = probe_functional_pyramid_repository(data, "repo", root)
             self.assertEqual(invalid["declarations"]["status"], "invalid")
             self.assertFalse(invalid["declarations"]["valid"])
             self.assertEqual(
                 invalid["declarations"]["sources"][0]["locator"],
                 "docs/functional-pyramid.json",
+            )
+            self.assertEqual(
+                [
+                    (item["locator"], item["status"])
+                    for item in invalid["declarations"]["sources"]
+                ],
+                [(paths[0], "invalid"), ("repo", "valid"), ("repo", "invalid")],
             )
 
     def test_functional_pyramid_probe_reads_participation_without_activation(self):

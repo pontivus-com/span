@@ -146,8 +146,8 @@ def _span_owned_skill(path: Path) -> bool:
     )
 
 
-def deploy_skills(span_repo, dry_run=False):
-    """Copy span skills into each detected host's skills directory.
+def deploy_skills(span_repo, dry_run=False, *, codex: bool = True, claude: bool = True):
+    """Copy Span skills into enabled, existing host directories.
 
     Skill directories are copied whole as opaque artifacts; content
     is never parsed or used for decisions here (implementation
@@ -169,11 +169,11 @@ def deploy_skills(span_repo, dry_run=False):
     # a fresh host has no skills directory yet, and skipping there would
     # silently deploy nothing for the host that was just detected. The
     # host root always pre-exists, so this never fabricates a host.
-    destinations = [
-        home / ".config" / "opencode",
-        home / ".codex",
-        home / ".claude",
-    ]
+    destinations = [home / ".config" / "opencode"]
+    if codex:
+        destinations.append(home / ".codex")
+    if claude:
+        destinations.append(home / ".claude")
     mode = install_mode(span_repo)
     version = distribution_version() if mode == "distribution" else None
     deployed = []

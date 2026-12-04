@@ -411,12 +411,21 @@ in §3B; this register records disposition and acceptance ownership only.
 
 | Finding group | Existing task / disposition |
 | --- | --- |
-| Host aliases, read/search mismatch, invocation-based wildcard and new path | PUB-06 host interface parity; external PY-R4. New governed paths are not exempt. |
+| Host aliases, read/search mismatch, invocation-based wildcard and new path; 2026-12-04 F1/F2/F7 | PUB-06 host interface parity; external PY-R4. New governed paths are not exempt. Apply resolved host enablement to registration, hooks and skills, preserving disabled host bytes on install/reinstall. Adopter reconciles stale runtime and skills from one canonical revision; exact native execution remains OPEN. |
 | Exact-current selector unavailability | PUB-05: proven unnecessary inventory and discarded Gap verification dependencies; exact-result correction and failure controls. Historical incident cause remains unverified; PUB-06/07A only for attributable defects. |
 | Record failure and known postcommit handoff inconsistency | PUB-07B/08: current committed-state delivery correction; original failure attribution separate. |
-| Reported overhead and oversized pending curation | PY-03/PUB-04/05/06: exact compact selection, distinct payload/transport/host measurements and actual budget recovery correction. |
-| Gap recovery/reference and lifecycle guidance | PUB-05/06/09: concrete source-pointer producer and conditional recovery; no new intent flag, guessed evidence ranges, confirmation flags, context metadata or curation assignment schema. |
+| Reported overhead and oversized pending curation; 2026-12-04 F4/F6 | PY-03/PUB-04/05/06/09: exact compact selection, distinct payload/transport/host measurements and actual budget recovery correction. Readiness verifies every declaration and projects only distinct public diagnostics in both ordinary and ACTIVE reports. Keep the typed pending-curation keyset object; verify native schema parity, not a second cursor grammar. |
+| Gap recovery/reference and lifecycle guidance; 2026-12-04 F5 | PUB-05/06/09: concrete source-pointer producer and conditional recovery; evidence-only create explicitly supplies semantic question/scope and returns actionable validation at the producing owner. No new intent flag, guessed evidence ranges, confirmation flags, context metadata or curation assignment schema. |
 | Reconsideration breadth | PY-03/PUB-03: exact relevant route effects and disputed membership witnesses; shared root/declared-boundary change selection, live member-availability qualification and complete-or-Unavailable discovery; no materiality filter or removal of valid outstanding obligations. |
+
+The 2026-12-04 F3 challenge visibility finding requires an explicit governing
+reuse rule under F2/F13 and L1–L3/L10, with corresponding PUB-05/08/09
+projection and acceptance. Support currency, curation and unresolved dispute
+must remain independent; do not falsify evidence currency, revoke curation
+history or settle challenges implicitly. Ordinary shared reuse must not serve
+an unresolved disputed revision as unqualified knowledge. Exact-current and
+surface status, premise usability, bounded delivery and historical audit must
+agree. This design/implementation task remains OPEN.
 
 Historical attribution and current-candidate correction are distinct;
 §4 owns their execution and closure discipline. The field register is a

@@ -647,7 +647,7 @@ def _register_hosts(
         args.with_codex = detect_hosts()["codex"] and not args.no_codex
     elif args.no_codex:
         args.with_codex = False
-    if args.with_hooks is None:
+    if args.no_hooks or args.with_hooks is None:
         args.with_hooks = not args.no_hooks
     if args.with_codex:
         host_registration["codex"] = register_codex(codex_cmd, dry_run=env.dry)
@@ -679,7 +679,12 @@ def _register_hosts(
         }
     host_registration["hooks"] = _wire_hooks(env, scope)
     if not args.no_skills:
-        host_registration["skills"] = deploy_skills(env.span_repo, dry_run=env.dry)
+        host_registration["skills"] = deploy_skills(
+            env.span_repo,
+            dry_run=env.dry,
+            codex=args.with_codex,
+            claude=args.with_claude,
+        )
     else:
         print("skipping skill deployment (--no-skills).")
         host_registration["skills"] = []
@@ -703,7 +708,11 @@ def _wire_hooks(env: _Environment, scope: str | None) -> dict[str, object]:
             },
         }
     hook_bin = _hook_bin(env.venv_dir, env.bin_dir)
-    codex_hooks = wire_codex_hooks(hook_bin, env.data_dir, dry_run=env.dry)
+    codex_hooks = (
+        wire_codex_hooks(hook_bin, env.data_dir, dry_run=env.dry)
+        if args.with_codex
+        else {"status": "skipped", "reason": "codex integration not enabled"}
+    )
     claude_hooks = (
         wire_claude_hooks(hook_bin, env.data_dir, dry_run=env.dry)
         if args.with_claude

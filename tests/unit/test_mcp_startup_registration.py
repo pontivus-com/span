@@ -128,6 +128,11 @@ class StartupRegistrationTest(unittest.TestCase):
         descriptions = {spec["name"]: spec["description"] for spec in listed}
         for name in TOOL_NAMES:
             self.assertIn(REPO, descriptions[name])
+        ask = next(spec for spec in listed if spec["name"] == "ask")
+        defs = ask["inputSchema"]["$defs"]
+        after = defs["PendingCurationSelector__tag"]["properties"]["after"]
+        self.assertIn({"$ref": "#/$defs/ConclusionRevisionRef"}, after["anyOf"])
+        self.assertEqual(defs["ConclusionRevisionRef"]["type"], "object")
 
     def test_cs03_first_repository_request_opens_once(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -154,19 +159,19 @@ class StartupRegistrationTest(unittest.TestCase):
             adapter = McpAdapter(context_loader=loader)
             adapter.register_repository_locator(REPO, "/tmp/startup-svc")
 
-            result = adapter.dispatch(
-                "ask",
-                {
-                    "selector": {
-                        "$type": "PendingCurationSelector",
-                        "repository_id": REPO,
-                    }
-                },
-            )
-
-            self.assertFalse(result.is_error, result.content)
-            self.assertEqual(json.loads(result.content)["$type"], "PendingCuration")
+            selector = {"$type": "PendingCurationSelector", "repository_id": REPO}
+            after = {
+                "understanding_id": {"value": "u"},
+                "conclusion_id": {"value": "c"},
+                "revision": {"value": 1},
+            }
+            for fields in (selector, {**selector, "after": after}):
+                result = adapter.dispatch("ask", {"selector": fields})
+                self.assertFalse(result.is_error, result.content)
+                self.assertEqual(json.loads(result.content)["$type"], "PendingCuration")
             loader.assert_called_once_with("/tmp/startup-svc")
+            invalid = adapter.dispatch("ask", {"selector": {**selector, "after": "c"}})
+            self.assertEqual(json.loads(invalid.content)["$type"], "Rejected")
 
     def test_cs04_initialize_repository_is_not_public(self):
         with tempfile.TemporaryDirectory() as tmp:

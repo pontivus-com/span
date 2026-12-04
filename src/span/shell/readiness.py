@@ -314,17 +314,7 @@ def _functional_pyramid_declaration_report(
         FunctionalPyramidDeclarationInvalid,
         FunctionalPyramidRepositoryUnavailable,
     )
-    from span.shell.functional_pyramid import FilesystemFunctionalPyramidDeclarations
-
-    declarations = FilesystemFunctionalPyramidDeclarations(
-        lambda requested: (
-            canonical_root
-            if requested == repository_id
-            else (_ for _ in ()).throw(
-                ValueError(f"unexpected repository identity: {requested}")
-            )
-        )
-    )
+    declarations = _declaration_store(repository_id, canonical_root)
     try:
         bootstrap_result = declarations.read_bootstrap(repository_id)
     except FunctionalPyramidRepositoryUnavailable:
@@ -353,81 +343,9 @@ def _functional_pyramid_declaration_report(
         }
 
     _, bootstrap = bootstrap_result
-    source_reports: list[dict[str, object]] = []
-    valid = True
-    for request in bootstrap.declaration_sources:
-        coordinate = _public_declaration_coordinate(repository_id, request.locator)
-        if request.ranges:
-            source_reports.append(
-                {
-                    "locator": coordinate,
-                    "status": "invalid",
-                    "reason": "declaration source must be a whole document",
-                }
-            )
-            valid = False
-            continue
-        try:
-            result = declarations.read_declaration(repository_id, request)
-        except FunctionalPyramidRepositoryUnavailable:
-            source_reports.append(
-                {
-                    "locator": coordinate,
-                    "status": "unavailable",
-                    "reason": "repository cannot be read",
-                }
-            )
-            valid = False
-            continue
-        except FunctionalPyramidDeclarationInvalid:
-            source_reports.append(
-                {
-                    "locator": coordinate,
-                    "status": "invalid",
-                    "reason": "declaration violates the Version-4 contract",
-                }
-            )
-            valid = False
-            continue
-        if isinstance(result, m.EvidenceSourceFailure):
-            source_reports.append(
-                {
-                    "locator": coordinate,
-                    "status": result.kind.value.lower(),
-                    "reason": "the governing document cannot be read",
-                }
-            )
-            valid = False
-            continue
-        _, declaration, graph_findings = result
-        source_reports.append(
-            {
-                "locator": coordinate,
-                "status": "valid" if not graph_findings else "invalid",
-                "findings": [
-                    m.public_pyramid_finding(
-                        finding,
-                        {repository_id: canonical_root},
-                        {entry.placement: entry for entry in declaration.placements},
-                    ).reason.value
-                    for finding in graph_findings
-                ],
-            }
-        )
-        if graph_findings:
-            valid = False
-
-    return {
-        "status": "ready" if valid else "invalid",
-        "configured": True,
-        "valid": valid,
-        "sources": source_reports,
-        "action": (
-            None
-            if valid
-            else "correct the classification and rerun governed installation"
-        ),
-    }
+    return _declaration_report(
+        repository_id, canonical_root, bootstrap.declaration_sources
+    )
 
 
 def _active_member_declaration_refs(
@@ -486,61 +404,81 @@ def _active_declaration_report(
     refs: tuple[_m.EvidenceRef, ...],
 ) -> dict[str, object]:
     from span.core import model as m
+
+    report = _declaration_report(
+        repository_id,
+        canonical_root,
+        tuple(m.EvidenceRequest(ref.locator) for ref in refs),
+    )
+    report["selection"] = "active-members"
+    return report
+
+
+def _declaration_report(
+    repository_id: str,
+    canonical_root: str,
+    requests: tuple[_m.EvidenceRequest, ...],
+) -> dict[str, object]:
+    """Check every source; retain each distinct public diagnostic once."""
+    from span.core import model as m
     from span.ports.functional_pyramid import (
         FunctionalPyramidDeclarationInvalid,
         FunctionalPyramidRepositoryUnavailable,
     )
 
     store = _declaration_store(repository_id, canonical_root)
-    sources: list[dict[str, object]] = []
+    sources: dict[str, dict[str, object]] = {}
     valid = True
-    for ref in refs:
-        locator = ref.locator
-        coordinate = _public_declaration_coordinate(repository_id, locator)
-        request = m.EvidenceRequest(locator)
-        try:
-            result = store.read_declaration(repository_id, request)
-        except FunctionalPyramidRepositoryUnavailable:
-            sources.append({"locator": coordinate, "status": "unavailable"})
-            valid = False
-            continue
-        except FunctionalPyramidDeclarationInvalid:
-            sources.append({"locator": coordinate, "status": "invalid"})
-            valid = False
-            continue
-        if isinstance(result, m.EvidenceSourceFailure):
-            sources.append(
-                {
-                    "locator": coordinate,
-                    "status": result.kind.value.lower(),
-                    "reason": "the governing document cannot be read",
-                }
-            )
-            valid = False
-            continue
-        _, declaration, findings = result
-        sources.append(
-            {
-                "locator": coordinate,
-                "status": "valid" if not findings else "invalid",
-                "findings": [
-                    m.public_pyramid_finding(
-                        finding,
-                        {repository_id: canonical_root},
-                        {entry.placement: entry for entry in declaration.placements},
-                    ).reason.value
-                    for finding in findings
-                ],
-            }
-        )
-        if findings:
-            valid = False
+    for request in requests:
+        coordinate = _public_declaration_coordinate(repository_id, request.locator)
+        if request.ranges:
+            status, reason = "invalid", "declaration source must be a whole document"
+            findings: tuple[str, ...] = ()
+        else:
+            try:
+                result = store.read_declaration(repository_id, request)
+            except FunctionalPyramidRepositoryUnavailable:
+                status, reason = "unavailable", "repository cannot be read"
+                findings = ()
+            except FunctionalPyramidDeclarationInvalid:
+                status = "invalid"
+                reason = "declaration violates the Version-4 contract"
+                findings = ()
+            else:
+                if isinstance(result, m.EvidenceSourceFailure):
+                    status, reason = (
+                        result.kind.value.lower(),
+                        "the governing document cannot be read",
+                    )
+                    findings = ()
+                else:
+                    _, declaration, graph_findings = result
+                    status, reason = ("invalid" if graph_findings else "valid"), ""
+                    index = {
+                        entry.placement: entry for entry in declaration.placements
+                    }
+                    findings = tuple(
+                        sorted(
+                            {
+                                m.public_pyramid_finding(
+                                    finding, {repository_id: canonical_root}, index
+                                ).reason.value
+                                for finding in graph_findings
+                            }
+                        )
+                    )
+        item: dict[str, object] = {"locator": coordinate, "status": status}
+        if reason:
+            item["reason"] = reason
+        else:
+            item["findings"] = list(findings)
+        sources.setdefault(_json.dumps(item, sort_keys=True), item)
+        valid = valid and status == "valid"
     return {
         "status": "ready" if valid else "invalid",
         "configured": True,
-        "selection": "active-members",
         "valid": valid,
-        "sources": sources,
+        "sources": list(sources.values()),
         "action": (
             None
             if valid

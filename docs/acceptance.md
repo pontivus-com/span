@@ -74,8 +74,22 @@ accounts for a smaller omission envelope at a collection transition: the
 shared fitter searches exact monotone segments after bounding the candidate
 range with a byte lower bound. A completed-change regression selects the
 larger fitting prefix across a long parent coordinate rather than refusing
-the result. These corrections and controls are implemented; exact
-accumulated-candidate execution and complete task-specific acceptance remain open.
+the result. The 2026-12-04 field evaluation installed and verified
+`b0cfb08` in isolation but exercised MCP against a different dirty runtime.
+Its functional passes are historical evidence, not exact-candidate acceptance.
+Current source confirms host exclusion was ignored by Codex hook wiring and
+skill deployment; apply the resolved host enablement to both. Evidence-only
+creation now rejects missing question/scope with their public corrective
+coordinates, and bundled guidance distinguishes evidence admission from
+question-bound targeting. Both administrative declaration reports share a
+complete source check and retain each distinct public diagnostic once.
+Pending-curation pagination retains its canonical revision-reference keyset
+object; server schema/ingress controls and guidance are reconciled, while
+native-host schema parity remains unverified. F3 challenge-aware reuse
+requires the governing lifecycle correction before acceptance. The stale
+runtime and skills require adopter-side coordinated installation. These
+corrections and controls are implemented; exact accumulated-candidate
+execution and complete task-specific acceptance remain open.
 
 The accumulated candidate demonstrates:
 

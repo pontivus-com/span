@@ -589,13 +589,15 @@ class OpencodeScopeTest(unittest.TestCase):
 
                 with (
                     mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config_home)}),
-                    mock.patch.object(cli_module, "wire_codex_hooks", return_value={}),
+                    mock.patch.object(cli_module, "wire_codex_hooks") as codex,
                     mock.patch.object(
                         cli_module, "_hook_bin", return_value="/bin/hooks"
                     ),
                 ):
                     registration = cli_module._register_hosts(env, "global")
 
+                codex.assert_not_called()
+                self.assertEqual(registration["hooks"]["codex"]["status"], "skipped")
                 config_path = config_home / "opencode" / "opencode.json"
                 config = json.loads(config_path.read_text())
                 self.assertEqual(registration["opencode"]["config"], str(config_path))
@@ -2304,8 +2306,11 @@ class SkillDeployTest(unittest.TestCase):
                 (home / ".codex" / "skills").mkdir(parents=True)
                 (home / ".claude").mkdir(parents=True)
                 deployed = install.deploy_skills(span_repo, dry_run=False)
-                # Both skill dirs land on both hosts (whole-dir copy).
                 self.assertEqual(len(deployed), 6)
+                codex_skill = home / ".codex" / "skills" / "span" / "SKILL.md"
+                codex_skill.write_text("untouched")
+                self.assertEqual(len(install.deploy_skills(span_repo, codex=False)), 4)
+                self.assertEqual(codex_skill.read_text(), "untouched")
                 opencode_span = home / ".config" / "opencode" / "skills" / "span"
                 self.assertEqual((opencode_span / "SKILL.md").read_text(), "# Span\n")
                 origin = json.loads((opencode_span / ".span-origin.json").read_text())

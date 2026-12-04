@@ -139,11 +139,12 @@ A resolved disposition supplies `challenge_id`, `expected_challenge_revision`,
 send the resulting understanding/version/revision; Span derives those from the
 same atomic update.
 
-A create may supply the `context` reference returned by explicit evidence admission or `reconsider` instead of the question and
-scope; do not send both — the conflict is rejected. Without a context, a create
-issues its own evidence-only operational context from the scope and cited
-locators. That internal context does not replace the create's explicit semantic
-question/scope.
+A create may supply the evidence-only `context` returned by explicit evidence
+admission; omit top-level `repository_id`, but supply `question` and semantic
+scope. Only a persisted question-origin context binds the target; omit question
+and scope inputs for that context. A reconsideration context supports updates.
+Without a context, Span derives an operational context from the create's
+explicit semantic target and cited evidence.
 
 Semantic scope describes what the conclusion is about; support identifies what
 established it. Multiple support files do not create multiple owning surfaces.

@@ -386,72 +386,55 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         result = await self._session(journey)
         self.assertEqual(result["surface"]["locator"], "src/app.py")
 
+    async def _admission_create(self, session: ClientSession, key: str) -> dict:
+        gap = await self._call(
+            session,
+            "ask",
+            {
+                "repository_id": REPOSITORY_ID,
+                "request_id": f"req-{key}",
+                "reference": "src/app.py",
+                "evidence": [{"locator": "src/app.py"}],
+            },
+        )
+        self.assertEqual(gap["$type"], "Gap")
+        admission = gap["admission"]
+        return {
+            "request_id": f"sub-{key}",
+            "context": admission["context"],
+            "kind": "understanding",
+            "surface": {"kind": "FILE", "locator": "src/app.py"},
+            "question": "What happens in the app?",
+            "scope_paths": ["src/app.py"],
+            "conclusion": "The app emits line1.",
+            "observation_id": admission["outcomes"][0]["observation_id"]["value"],
+        }
+
     async def test_cold_gap_context_is_accepted_by_record(self) -> None:
         async def journey(session: ClientSession) -> dict:
-            gap = await self._call(
-                session,
-                "ask",
-                {
-                    "repository_id": REPOSITORY_ID,
-                    "request_id": "req-context-bound",
-                    "reference": "src/app.py",
-                    "evidence": [{"locator": "src/app.py"}],
-                },
-            )
-            self.assertEqual(gap["$type"], "Gap")
-            admission = gap["admission"]
-            context = admission["context"]
-            observation_id = admission["outcomes"][0]["observation_id"]["value"]
-            recorded = await self._call(
-                session,
-                "record",
-                {
-                    "request_id": "sub-context-bound",
-                    "context": context,
-                    "kind": "understanding",
-                    "surface": {"kind": "FILE", "locator": "src/app.py"},
-                    "question": "What happens in the app?",
-                    "scope_paths": ["src/app.py"],
-                    "conclusion": "The app emits line1.",
-                    "observation_id": observation_id,
-                },
-            )
+            request = await self._admission_create(session, "context-bound")
+            for field, omitted in (
+                ("question", ("question",)),
+                ("scope_paths", ("scope_paths", "surface")),
+            ):
+                invalid = {k: v for k, v in request.items() if k not in omitted}
+                rejected = await self._call(session, "record", invalid)
+                self.assertEqual(rejected["$type"], "Rejected")
+                self.assertIn(field, rejected["cause"])
+                self.assertIn(field, rejected["required_action"])
+            recorded = await self._call(session, "record", request)
             self.assertEqual(recorded["$type"], "UnderstandingRecorded")
             return recorded
 
         recorded = await self._session(journey)
-        self.assertEqual(
-            recorded["understanding_id"]["value"],
-            "u:sub-context-bound",
-        )
+        self.assertEqual(recorded["understanding_id"]["value"], "u:sub-context-bound")
 
     async def test_evidence_context_accepts_an_explicit_target(self) -> None:
         async def journey(session: ClientSession) -> dict:
-            gap = await self._call(
-                session,
-                "ask",
-                {
-                    "repository_id": REPOSITORY_ID,
-                    "request_id": "req-context-conflict",
-                    "reference": "src/app.py",
-                    "evidence": [{"locator": "src/app.py"}],
-                },
-            )
-            context = gap["admission"]["context"]
-            recorded = await self._call(
-                session,
-                "record",
-                {
-                    "request_id": "sub-context-conflict",
-                    "context": context,
-                    "kind": "understanding",
-                    "surface": {"kind": "FILE", "locator": "src/app.py"},
-                    "question": "What happens in the app?",
-                    "scope_paths": ["src/app.py"],
-                    "conclusion": "The app emits line1.",
-                    "locator": "src/app.py",
-                },
-            )
+            request = await self._admission_create(session, "context-conflict")
+            del request["observation_id"]
+            request["locator"] = "src/app.py"
+            recorded = await self._call(session, "record", request)
             self.assertEqual(recorded["$type"], "UnderstandingRecorded")
             return recorded
 

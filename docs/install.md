@@ -316,7 +316,9 @@ OpenCode MCP configuration selection follows this precedence:
    path.
 
 `--no-hooks` skips lifecycle hook/plugin wiring only. It does not skip MCP
-server registration.
+server registration. `--no-codex` and `--no-claude` exclude all integration for
+the named host, including registration, hooks and skills; other enabled hosts
+remain unaffected.
 
 Selected paths are stored as absolute receipt identities. A later bare install
 therefore reuses the recorded MCP file. An explicit path changes the selection;

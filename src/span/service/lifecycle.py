@@ -383,6 +383,12 @@ class LifecycleService:
                     cause_kind=RejectionCauseKind.CONTEXT_TARGET_CONFLICT,
                 )
             return context.scope
+        if not wire.question:
+            raise Rejection(
+                "an evidence-only context cannot bind the semantic question",
+                public_cause="question is required for an evidence-only create",
+                required_action="supply question and semantic scope, then retry",
+            )
         if wire.scope_paths:
             return m.EvidenceScope(paths=wire.scope_paths)
         if wire.locator is not None:
@@ -390,8 +396,9 @@ class LifecycleService:
         if wire.surface is not None and wire.surface.kind is m.SurfaceKind.FILE:
             return m.EvidenceScope(paths=(wire.surface.locator,))
         raise Rejection(
-            "a create requires scope_paths, a locator, a FILE surface, or a question context",
-            cause_kind=RejectionCauseKind.VALIDATION,
+            "a create requires an explicit semantic scope",
+            public_cause="missing semantic scope: scope_paths, locator or FILE surface",
+            required_action="supply scope_paths, locator or a FILE surface, then retry",
         )
 
     def _resolve_create_surface(
