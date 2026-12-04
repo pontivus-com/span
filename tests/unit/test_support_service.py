@@ -662,9 +662,12 @@ class SupportServiceTest(unittest.TestCase):
             revision=m.ConclusionRevisionNumber(1),
         )
         self._create("u-b", "sub-b", (m.PremiseSupport(premise=premise),))
-        self.assertEqual(
-            self.service.evaluate_version("u-b").state, m.SupportState.CURRENT
-        )
+        second = self.store.get_version("u-b", 1).conclusions[0]
+        self._create("u-c", "sub-c", (m.PremiseSupport(premise=second),))
+        for owner in ("u-b", "u-c"):
+            self.assertEqual(
+                self.service.evaluate_version(owner).state, m.SupportState.CURRENT
+            )
         self.store.create_challenge(
             create_challenge(
                 challenge_id=m.ChallengeId("ch-premise"),
@@ -680,9 +683,10 @@ class SupportServiceTest(unittest.TestCase):
         self.assertIs(
             self.service.evaluate_revision(premise).state, m.SupportState.CURRENT
         )
-        dependent = self.service.evaluate_version("u-b").conclusions[0].evaluation
-        self.assertIs(dependent.state, m.SupportState.CURRENT)
-        self.assertIn("ch-premise", " ".join(dependent.limitations))
+        for owner in ("u-b", "u-c"):
+            dependent = self.service.evaluate_version(owner).conclusions[0].evaluation
+            self.assertIs(dependent.state, m.SupportState.CURRENT)
+            self.assertIn("ch-premise", " ".join(dependent.limitations))
         self.store.record_understanding(
             m.UpdateUnderstandingCommand(
                 identity=m.RecordingIdentity(
@@ -706,10 +710,11 @@ class SupportServiceTest(unittest.TestCase):
                 ),
             )
         )
-        self.assertEqual(
-            self.service.evaluate_version("u-b").state,
-            m.SupportState.REASSESSMENT_REQUIRED,
-        )
+        for owner in ("u-b", "u-c"):
+            self.assertEqual(
+                self.service.evaluate_version(owner).state,
+                m.SupportState.REASSESSMENT_REQUIRED,
+            )
 
     def test_discovery_membership_change(self) -> None:
         pairs, _ = self.evidence.list_inventory_entries(

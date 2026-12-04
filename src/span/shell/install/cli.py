@@ -136,7 +136,6 @@ class _Environment:
 class _RuntimeState:
     """What provisioning produced, carried into the receipt."""
 
-    initializations: tuple[m.InitializeRepositoryResult, ...]
     preflight: dict[str, object]
     venv_python: Path
     data_backup: str | None
@@ -392,10 +391,10 @@ def _initialize_repositories(
     *,
     pending: dict[str, object] | None = None,
     registered_roots: RegisteredRepositoryRoots | None = None,
-) -> tuple[m.InitializeRepositoryResult, ...]:
+) -> None:
     """Initialize selected repositories through the canonical setup owner."""
     if env.dry:
-        return ()
+        return
 
     from span.shell.context import (
         close_repository_runtime,
@@ -403,7 +402,6 @@ def _initialize_repositories(
     )
     from span.shell.repository_identity import repository_id_from_config
 
-    results: list[m.InitializeRepositoryResult] = []
     for request in requests:
         repository_id = repository_id_from_config(request.repository_locator)
         try:
@@ -411,14 +409,14 @@ def _initialize_repositories(
                 from functools import partial
                 from span.shell.install.governed_recovery import prepare_store
 
-                runtime, result = provision_repository_runtime(
+                runtime, _ = provision_repository_runtime(
                     env.data_dir,
                     request,
                     prepare_store=partial(prepare_store, env.data_dir, pending),
                     registered_roots=registered_roots,
                 )
             else:
-                runtime, result = provision_repository_runtime(
+                runtime, _ = provision_repository_runtime(
                     env.data_dir, request, registered_roots=registered_roots
                 )
         except (OSError, ValueError) as exc:
@@ -426,11 +424,7 @@ def _initialize_repositories(
                 exc,
                 action=f"Repository initialization failed for {repository_id!r}; check repository access and configuration before retrying.",
             ) from None
-        try:
-            results.append(result)
-        finally:
-            close_repository_runtime(runtime)
-    return tuple(results)
+        close_repository_runtime(runtime)
 
 
 def _sync_runtime_distribution(
@@ -612,9 +606,7 @@ def _provision_runtime(
 
     if pending is not None and not env.dry:
         governed.publish(pending, artifacts, bootstrap=False)
-    initializations = _initialize_repositories(
-        env, requests, pending=effects, registered_roots=registry
-    )
+    _initialize_repositories(env, requests, pending=effects, registered_roots=registry)
     if pending is not None and not env.dry:
         governed.establish(env.data_dir, pending)
         governed.publish(pending, artifacts, bootstrap=True)
@@ -626,7 +618,6 @@ def _provision_runtime(
         recovering=pending_effects(prior) is not None,
     )
     return _RuntimeState(
-        initializations=initializations,
         preflight=preflight,
         venv_python=venv_python,
         data_backup=data_backup,
@@ -1342,18 +1333,6 @@ def _build_receipt(
         "verify": report,
         "host_registration": host_registration,
         "data_backup": state.data_backup,
-        "repository_initialization": [
-            {
-                "repository_id": result.repository_id,
-                "canonical_root": result.canonical_root,
-                "schema_version": result.schema_version,
-                "store_ready": result.store_ready,
-                "authority_seed_count": len(result.authority_seeds),
-                "authority_binding_count": len(result.authority_bindings),
-                "warnings": list(result.warnings),
-            }
-            for result in state.initializations
-        ],
         "preflight_facts": state.preflight,
         # Deterministic installer performs no host exchange (A1 only).
         "a2": "not_run",

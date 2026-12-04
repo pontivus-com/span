@@ -63,7 +63,17 @@ passed 1,114 tests, 1,161 subtests and 85% coverage; focused
 [retrieval 47327970842](https://github.com/pontivus-com/span/actions/runs/47327970842)
 passed 95 tests/13 subtests, and
 [acceptance 47327970800](https://github.com/pontivus-com/span/actions/runs/47327970800)
-passed 228 tests/64 subtests. Complete failure-family and native-host parity
+passed 228 tests/64 subtests. Documentation-only revision `1e7a1f7` passed
+Actions 47328831878 and 47328831840. At `546d9eb`, Actions 47331719325 passed
+1,113 functional tests/1,161 subtests but failed formatting and the unchanged
+39,399 test-line budget (39,412 lines); focused administration 47331719259
+passed. Revision `00deaf8` corrected both failures without raising the budget,
+validated retained input custody against exact repository/root coordinates,
+rejected missing, excluded and wrong-path required repository guidance, and
+reconciled active lifecycle guidance. Actions 47332538702 passed 1,114 tests,
+1,161 subtests, 86% coverage, typing and architecture checks. Field-scale
+Actions 47332538551 reproduced the previous 1,105-binding receipt, verify-only
+and MCP measurements. Complete failure-family and native-host parity
 acceptance remain open.
 
 **Prior integrated engineering verification — 2026-12-03.**
@@ -750,7 +760,7 @@ explicit unresolved custody. These are design decisions, not executed proof.
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
 - PUB-02–10/PY-01–05: last fully green repository engineering CI passed at
-  `0eee196`. Verify subsequent increments and complete remaining task-specific
+  `00deaf8`. Verify subsequent increments and complete remaining task-specific
   acceptance discriminators,
   actual consumer measurements and independent conformance under the plan;
 

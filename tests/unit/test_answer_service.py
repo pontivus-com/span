@@ -304,7 +304,13 @@ class AnswerServiceTest(unittest.TestCase):
         observation_id: str = "obs-a",
         statement: str | None = None,
         request_id: str | None = None,
+        premise: m.ConclusionRevisionRef | None = None,
     ) -> None:
+        dependency = (
+            m.PremiseSupport(premise=premise)
+            if premise is not None
+            else m.SourceSupport(observation_id=m.SourceObservationId(observation_id))
+        )
         self.store.record_understanding(
             m.CreateUnderstandingCommand(
                 identity=m.RecordingIdentity(
@@ -327,11 +333,7 @@ class AnswerServiceTest(unittest.TestCase):
                         statement=statement or f"A does X number {index}.",
                         assertion_nature=m.AssertionNature.DESCRIPTIVE,
                         scope=m.EvidenceScope(paths=(locator,)),
-                        support=(
-                            m.SourceSupport(
-                                observation_id=m.SourceObservationId(observation_id)
-                            ),
-                        ),
+                        support=(dependency,),
                         basis=_basis(),
                     )
                     for index in range(1, conclusions + 1)
@@ -863,6 +865,28 @@ class AnswerServiceTest(unittest.TestCase):
             owner, locator, question, conclusions=3, observation_id="obs-review"
         )
         target, sibling, eligible = self.store.get_version(owner, 2).conclusions
+        premise = sibling
+        dependent_refs = set()
+        for name in ("u-direct-premise", "u-transitive-premise"):
+            self._create(name, "src/a.py", name, premise=premise)
+            premise = self.store.get_version(name, 2).conclusions[0]
+            dependent_refs.add(premise)
+
+        def check_premises(disputed: bool) -> None:
+            answer = self._ask("src/a.py", None)
+            assert isinstance(answer, m.Answer)
+            views = [view for group in answer.groups for view in group.conclusions]
+            self.assertEqual({view.ref for view in views}, dependent_refs)
+            for view in views:
+                self.assertIs(view.support.state, m.SupportState.CURRENT)
+                if disputed:
+                    self.assertIn(
+                        "challenge first;", " ".join(view.support.limitations)
+                    )
+                else:
+                    self.assertEqual(view.support.limitations, ())
+
+        check_premises(False)
         for identity, version, refs in (
             ("first", 1, (target, sibling)),
             ("second", 2, (target,)),
@@ -914,6 +938,7 @@ class AnswerServiceTest(unittest.TestCase):
                 item.ref for group in answer.groups for item in group.conclusions
             )
             self.assertEqual(refs, {eligible})
+        check_premises(True)
         self.store.record_understanding(
             m.UpdateUnderstandingCommand(
                 identity=m.RecordingIdentity(
@@ -941,6 +966,7 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertEqual(
             self.store.get_version(owner, 3).conclusions, (target, sibling, eligible)
         )
+        check_premises(False)
 
     def test_noncurrent_capture_is_stale_not_pending(self) -> None:
         path = self.root / "src/stale-capture.py"

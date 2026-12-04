@@ -16,7 +16,8 @@ from unittest.mock import patch
 from span.core import model as m
 from span.shell import install_verify
 from span.shell.install.constants import INSTALL_VERSION
-from span.shell.install.receipt import write_receipt
+from span.shell.install.preflight import preflight_facts
+from span.shell.install.receipt import read_receipt, write_receipt
 from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
 from span.shell.readiness import (
     probe_active_functional_pyramid,
@@ -689,8 +690,6 @@ class FunctionalPyramidProvenanceTest(unittest.TestCase):
             result = probe_governed_provenance(data, "repo", root)
             self.assertEqual(result["state"], "PROVENANCE_MATCH")
             self.assertEqual(result["mismatches"], [])
-            from span.shell.install.preflight import preflight_facts
-            from span.shell.install.receipt import read_receipt
 
             receipt = read_receipt(data)
             entry = receipt["preflight_facts"][str(root)]
@@ -716,8 +715,6 @@ class FunctionalPyramidProvenanceTest(unittest.TestCase):
             declaration.write_text(
                 declaration.read_text(encoding="utf-8") + "\n", encoding="utf-8"
             )
-            from span.shell.install.preflight import preflight_facts
-            from span.shell.install.receipt import read_receipt
             from span.shell.install.uninstall import _finish_uninstall_receipt
 
             receipt = read_receipt(data)

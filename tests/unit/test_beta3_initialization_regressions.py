@@ -617,29 +617,8 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 ],
             )
             receipt = write_receipt.call_args.args[1]
-            self.assertEqual(
-                receipt["repository_initialization"],
-                [
-                    {
-                        "repository_id": "repo-a",
-                        "canonical_root": str(repo_a.resolve()),
-                        "schema_version": 14,
-                        "store_ready": True,
-                        "authority_seed_count": 0,
-                        "authority_binding_count": 0,
-                        "warnings": [],
-                    },
-                    {
-                        "repository_id": "repo-b",
-                        "canonical_root": str(repo_b.resolve()),
-                        "schema_version": 14,
-                        "store_ready": True,
-                        "authority_seed_count": 0,
-                        "authority_binding_count": 1,
-                        "warnings": [],
-                    },
-                ],
-            )
+            self.assertEqual(receipt["repos"], [str(repo_a), str(repo_b)])
+            self.assertNotIn("repository_initialization", receipt)
             self.assertNotIn("seeds_resolved_and_active", receipt)
 
     def test_repository_initialization_failure_names_repository_and_stops_hosts(self):
