@@ -249,15 +249,8 @@ def prepare_opencode_registration(
             or saved["config"] != str(path)
             or saved["command"] != span_cmd
             or type(saved["owned"]) is not bool
-            or (
-                saved["owned"]
-                and before is not None
-                and before != owned_command
-            )
-            or (
-                not saved["owned"]
-                and (before != span_cmd or actual != desired)
-            )
+            or (saved["owned"] and before is not None and before != owned_command)
+            or (not saved["owned"] and (before != span_cmd or actual != desired))
             or (
                 saved["owned"]
                 and actual not in (previous if before is not None else None, desired)

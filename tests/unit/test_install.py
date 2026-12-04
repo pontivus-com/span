@@ -6,15 +6,20 @@ platform logic, config merge, and dry-run planning only.
 """
 
 import ast
+import contextlib
 import importlib
+import io
 import json
+import os
 import pathlib
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "src"))
 
@@ -22,6 +27,10 @@ from span.shell import install
 from scripts.sync_assets import sync_assets
 
 INSTALL_PACKAGE = pathlib.Path(install.__file__).parent
+
+
+def _expanduser(home):
+    return lambda p: str(home) + p[1:] if p.startswith("~") else p
 
 
 def install_source() -> str:
@@ -129,8 +138,6 @@ class OpencodeInstallGuidanceTest(unittest.TestCase):
 
 class OpencodeMergeTest(unittest.TestCase):
     def test_merge_preserves_flat_foreign_entry(self):
-        import tempfile
-
         original = {
             "mcp": {
                 "span": {
@@ -153,8 +160,6 @@ class OpencodeMergeTest(unittest.TestCase):
             self.assertIn("span", config["mcp"]["servers"])
 
     def test_merge_preserves_unrelated_entries(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             config_path = pathlib.Path(tmp) / "opencode.json"
             config_path.write_text(
@@ -183,8 +188,6 @@ class OpencodeMergeTest(unittest.TestCase):
             self.assertNotIn("removed_obsolete_entries", result)
 
     def test_merge_creates_missing_nested_entry(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             config_path = pathlib.Path(tmp) / "opencode.json"
             config_path.write_text(json.dumps({"mcp": {}}))
@@ -206,8 +209,6 @@ class OpencodeMergeTest(unittest.TestCase):
             self.assertEqual(config["mcp"]["servers"]["span"]["command"], ["span-mcp"])
 
     def test_merge_keeps_correct_nested_entry(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             config_path = pathlib.Path(tmp) / "opencode.json"
             config_path.write_text(
@@ -234,8 +235,6 @@ class OpencodeMergeTest(unittest.TestCase):
             self.assertNotIn("enabled", nested)
 
     def test_merge_preserves_disabled_unowned_entry(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             config_path = pathlib.Path(tmp) / "opencode.json"
             config_path.write_text(
@@ -260,8 +259,6 @@ class OpencodeMergeTest(unittest.TestCase):
             self.assertEqual(config_path.read_bytes(), before)
 
     def test_merge_preserves_flat_entry_alongside_current_registration(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             config_path = pathlib.Path(tmp) / "opencode.json"
             config_path.write_text(
@@ -293,8 +290,6 @@ class OpencodeMergeTest(unittest.TestCase):
             self.assertIn("span", config["mcp"]["servers"])
 
     def test_dry_run_writes_nothing(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             config_path = pathlib.Path(tmp) / "opencode.json"
             config_path.write_text(json.dumps({"mcp": {}}))
@@ -304,8 +299,6 @@ class OpencodeMergeTest(unittest.TestCase):
 
 class OpencodePluginTest(unittest.TestCase):
     def test_deploy_copies_plugin_and_wrapper_and_preserves_config(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             source = root / "span-hooks.js"
@@ -347,8 +340,6 @@ class OpencodePluginTest(unittest.TestCase):
             )
 
     def test_remove_opencode_plugin_preserves_foreign_entries(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             plugin_dir = root / "opencode-plugin"
@@ -377,8 +368,6 @@ class OpencodePluginTest(unittest.TestCase):
             self.assertEqual(config.read_bytes(), untouched)
 
     def test_deploy_removes_duplicate_span_plugin_registrations(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             source = root / "span-hooks.js"
@@ -418,6 +407,28 @@ class OpencodePluginTest(unittest.TestCase):
 
 
 class OpencodeScopeTest(unittest.TestCase):
+    @staticmethod
+    def _environment(root, targets=(), config=None, *, hosts=False, hooks=False):
+        args = SimpleNamespace(
+            opencode_config=config,
+            with_codex=hosts,
+            no_codex=not hosts,
+            with_claude=hosts,
+            no_claude=not hosts,
+            with_hooks=hooks,
+            no_hooks=not hooks,
+            no_skills=True,
+        )
+        return SimpleNamespace(
+            args=args,
+            bin_dir=root / "bin",
+            data_dir=root / "data",
+            venv_dir=root / "venv",
+            span_repo=pathlib.Path(__file__).resolve().parents[2],
+            targets=targets,
+            dry=False,
+        )
+
     def _register_hosts(self, env, scope, selection, prior=None):
         cli = importlib.import_module("span.shell.install.cli")
         prior = prior or {}
@@ -425,9 +436,6 @@ class OpencodeScopeTest(unittest.TestCase):
         return cli._register_hosts(env, scope, selection, prior, plan)
 
     def test_upgrade_rewrites_stale_global_command_with_repository_bindings(self):
-        import os
-        from types import SimpleNamespace
-
         cli_module = importlib.import_module("span.shell.install.cli")
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -455,32 +463,13 @@ class OpencodeScopeTest(unittest.TestCase):
                     }
                 )
             )
-            args = SimpleNamespace(
-                opencode_config=None,
-                with_codex=True,
-                no_codex=False,
-                with_claude=True,
-                no_claude=False,
-                with_hooks=True,
-                no_hooks=False,
-                no_skills=True,
-            )
-            env = SimpleNamespace(
-                args=args,
-                bin_dir=root / "bin",
-                data_dir=root / "data",
-                venv_dir=root / "venv",
-                span_repo=pathlib.Path(__file__).resolve().parents[2],
-                targets=(target,),
-                dry=False,
-            )
+            env = self._environment(root, targets=(target,), hosts=True, hooks=True)
+            args = env.args
             foreign = root / "foreign-bin" / "span-mcp"
             foreign.parent.mkdir()
             foreign.write_text("#!/bin/sh\nexit 97\n")
             foreign.chmod(0o755)
-            previous = os.getcwd()
-            os.chdir(root)
-            try:
+            with contextlib.chdir(root):
                 with (
                     mock.patch.dict(
                         os.environ,
@@ -512,7 +501,9 @@ class OpencodeScopeTest(unittest.TestCase):
                             "opencode": {
                                 "config": str(config_path),
                                 "owned_command": [
-                                    "/old/span-mcp", "--data-dir", str(root / "data")
+                                    "/old/span-mcp",
+                                    "--data-dir",
+                                    str(root / "data"),
                                 ],
                             }
                         }
@@ -520,11 +511,11 @@ class OpencodeScopeTest(unittest.TestCase):
                     registration = self._register_hosts(
                         env,
                         "global",
-                        cli_module._select_opencode_install_config(args, "global", prior),
+                        cli_module._select_opencode_install_config(
+                            args, "global", prior
+                        ),
                         prior,
                     )
-            finally:
-                os.chdir(previous)
 
             command = json.loads(config_path.read_text())["mcp"]["servers"]["span"][
                 "command"
@@ -537,37 +528,15 @@ class OpencodeScopeTest(unittest.TestCase):
             self.assertIn(str(target), command)
 
     def test_no_hooks_still_rewrites_global_mcp_registration(self):
-        import os
-        from types import SimpleNamespace
-
         cli_module = importlib.import_module("span.shell.install.cli")
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             config_home = root / "config"
             target = root / "target"
             target.mkdir()
-            args = SimpleNamespace(
-                opencode_config=None,
-                with_codex=False,
-                no_codex=True,
-                with_claude=False,
-                no_claude=True,
-                with_hooks=False,
-                no_hooks=True,
-                no_skills=True,
-            )
-            env = SimpleNamespace(
-                args=args,
-                bin_dir=root / "bin",
-                data_dir=root / "data",
-                venv_dir=root / "venv",
-                span_repo=pathlib.Path(__file__).resolve().parents[2],
-                targets=(target,),
-                dry=False,
-            )
-            previous = os.getcwd()
-            os.chdir(root)
-            try:
+            env = self._environment(root, targets=(target,))
+            args = env.args
+            with contextlib.chdir(root):
                 with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config_home)}):
                     self._register_hosts(
                         env,
@@ -576,8 +545,6 @@ class OpencodeScopeTest(unittest.TestCase):
                             args, "global", None
                         ),
                     )
-            finally:
-                os.chdir(previous)
 
             command = json.loads(
                 (config_home / "opencode" / "opencode.json").read_text()
@@ -586,35 +553,13 @@ class OpencodeScopeTest(unittest.TestCase):
             self.assertIn(str(target), command)
 
     def test_default_global_install_shares_plugin_and_mcp_config(self):
-        import os
-        from types import SimpleNamespace
-
         cli_module = importlib.import_module("span.shell.install.cli")
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             config_home = root / "config"
-            previous = os.getcwd()
-            os.chdir(root)
-            try:
-                args = SimpleNamespace(
-                    opencode_config=None,
-                    with_codex=False,
-                    no_codex=True,
-                    with_claude=False,
-                    no_claude=True,
-                    with_hooks=True,
-                    no_hooks=False,
-                    no_skills=True,
-                )
-                env = SimpleNamespace(
-                    args=args,
-                    bin_dir=root / "bin",
-                    data_dir=root / "data",
-                    venv_dir=root / "venv",
-                    span_repo=pathlib.Path(__file__).resolve().parents[2],
-                    targets=(),
-                    dry=False,
-                )
+            with contextlib.chdir(root):
+                env = self._environment(root, hooks=True)
+                args = env.args
 
                 with (
                     mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config_home)}),
@@ -642,18 +587,12 @@ class OpencodeScopeTest(unittest.TestCase):
                 )
                 self.assertIn("span", config["mcp"]["servers"])
                 self.assertTrue(config["plugins"])
-            finally:
-                os.chdir(previous)
 
     def test_mcp_selection_uses_explicit_local_global_precedence(self):
-        import os
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             global_config = root / "global" / "opencode.json"
-            previous = os.getcwd()
-            os.chdir(root)
-            try:
+            with contextlib.chdir(root):
                 self.assertEqual(
                     install.select_opencode_mcp_config(
                         "/explicit.json", "global", global_config
@@ -672,17 +611,11 @@ class OpencodeScopeTest(unittest.TestCase):
                     install.select_opencode_mcp_config(None, "global", global_config),
                     str((root / "opencode.json").absolute()),
                 )
-            finally:
-                os.chdir(previous)
 
     def test_mcp_selection_preserves_receipt_before_local_or_global(self):
-        import os
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            previous = os.getcwd()
-            os.chdir(root)
-            try:
+            with contextlib.chdir(root):
                 receipt_config = root / "custom" / "opencode.json"
                 (root / "opencode.json").write_text("{}")
                 self.assertEqual(
@@ -694,13 +627,8 @@ class OpencodeScopeTest(unittest.TestCase):
                     ),
                     str(receipt_config),
                 )
-            finally:
-                os.chdir(previous)
 
     def test_explicit_mcp_relocation_removes_previous_registration(self):
-        import os
-        from types import SimpleNamespace
-
         cli_module = importlib.import_module("span.shell.install.cli")
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -711,42 +639,19 @@ class OpencodeScopeTest(unittest.TestCase):
             install.merge_opencode_config(old_config, command)
             prior = {
                 "host_registration": {
-                    "opencode": {
-                        "config": str(old_config), "owned_command": command
-                    }
+                    "opencode": {"config": str(old_config), "owned_command": command}
                 }
             }
             (root / "opencode.json").write_text("{}")
-            args = SimpleNamespace(
-                opencode_config=str(new_config),
-                with_codex=False,
-                no_codex=True,
-                with_claude=False,
-                no_claude=True,
-                with_hooks=False,
-                no_hooks=True,
-                no_skills=True,
-            )
-            env = SimpleNamespace(
-                args=args,
-                bin_dir=root / "bin",
-                data_dir=root / "data",
-                venv_dir=root / "venv",
-                span_repo=pathlib.Path(__file__).resolve().parents[2],
-                targets=(),
-                dry=False,
-            )
-            previous = os.getcwd()
-            os.chdir(root)
-            try:
+            env = self._environment(root, config=str(new_config))
+            args = env.args
+            with contextlib.chdir(root):
                 registration = self._register_hosts(
                     env,
                     "global",
                     cli_module._select_opencode_install_config(args, "global", prior),
                     prior,
                 )
-            finally:
-                os.chdir(previous)
             self.assertEqual(
                 registration["opencode_transition"]["removal"]["status"], "removed"
             )
@@ -759,9 +664,6 @@ class OpencodeScopeTest(unittest.TestCase):
             )
 
     def test_repeat_install_keeps_recorded_mcp_path_over_local_candidate(self):
-        import os
-        from types import SimpleNamespace
-
         cli_module = importlib.import_module("span.shell.install.cli")
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -770,28 +672,9 @@ class OpencodeScopeTest(unittest.TestCase):
             recorded.write_text(json.dumps({"mcp": {"servers": {}}}))
             local = root / "opencode.json"
             local.write_text(json.dumps({"mcp": {"servers": {"foreign": {}}}}))
-            args = SimpleNamespace(
-                opencode_config=None,
-                with_codex=False,
-                no_codex=True,
-                with_claude=False,
-                no_claude=True,
-                with_hooks=False,
-                no_hooks=True,
-                no_skills=True,
-            )
-            env = SimpleNamespace(
-                args=args,
-                bin_dir=root / "bin",
-                data_dir=root / "data",
-                venv_dir=root / "venv",
-                span_repo=pathlib.Path(__file__).resolve().parents[2],
-                targets=(),
-                dry=False,
-            )
-            previous = os.getcwd()
-            os.chdir(root)
-            try:
+            env = self._environment(root)
+            args = env.args
+            with contextlib.chdir(root):
                 registration = self._register_hosts(
                     env,
                     "global",
@@ -801,8 +684,6 @@ class OpencodeScopeTest(unittest.TestCase):
                         {"host_registration": {"opencode": {"config": str(recorded)}}},
                     ),
                 )
-            finally:
-                os.chdir(previous)
             self.assertEqual(registration["opencode"]["config"], str(recorded))
             self.assertIn(
                 "span",
@@ -814,8 +695,6 @@ class OpencodeScopeTest(unittest.TestCase):
             )
 
     def test_relocation_validates_old_config_before_writing_new_config(self):
-        from types import SimpleNamespace
-
         cli_module = importlib.import_module("span.shell.install.cli")
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -823,25 +702,8 @@ class OpencodeScopeTest(unittest.TestCase):
             new_config = root / "new" / "opencode.json"
             old_config.parent.mkdir()
             old_config.write_text("{not json")
-            args = SimpleNamespace(
-                opencode_config=str(new_config),
-                with_codex=False,
-                no_codex=True,
-                with_claude=False,
-                no_claude=True,
-                with_hooks=False,
-                no_hooks=True,
-                no_skills=True,
-            )
-            env = SimpleNamespace(
-                args=args,
-                bin_dir=root / "bin",
-                data_dir=root / "data",
-                venv_dir=root / "venv",
-                span_repo=pathlib.Path(__file__).resolve().parents[2],
-                targets=(),
-                dry=False,
-            )
+            env = self._environment(root, config=str(new_config))
+            args = env.args
             with self.assertRaises(SystemExit) as ctx:
                 self._register_hosts(
                     env,
@@ -860,8 +722,6 @@ class OpencodeScopeTest(unittest.TestCase):
             self.assertFalse(new_config.exists())
 
     def test_relocation_rejects_unwritable_old_config_before_new_write(self):
-        from types import SimpleNamespace
-
         cli_module = importlib.import_module("span.shell.install.cli")
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -872,25 +732,8 @@ class OpencodeScopeTest(unittest.TestCase):
             old_config.write_text(json.dumps(old_payload))
             old_bytes = old_config.read_bytes()
             old_config.chmod(0o444)
-            args = SimpleNamespace(
-                opencode_config=str(new_config),
-                with_codex=False,
-                no_codex=True,
-                with_claude=False,
-                no_claude=True,
-                with_hooks=False,
-                no_hooks=True,
-                no_skills=True,
-            )
-            env = SimpleNamespace(
-                args=args,
-                bin_dir=root / "bin",
-                data_dir=root / "data",
-                venv_dir=root / "venv",
-                span_repo=pathlib.Path(__file__).resolve().parents[2],
-                targets=(),
-                dry=False,
-            )
+            env = self._environment(root, config=str(new_config))
+            args = env.args
             try:
                 with self.assertRaises(SystemExit) as ctx:
                     self._register_hosts(
@@ -947,8 +790,6 @@ class OpencodeScopeTest(unittest.TestCase):
         )
 
     def test_install_selection_is_independent_of_hook_execution(self):
-        from types import SimpleNamespace
-
         cli_module = importlib.import_module("span.shell.install.cli")
         for no_hooks in (False, True):
             for scope in ("global", "local", "none"):
@@ -974,8 +815,6 @@ class OpencodeScopeTest(unittest.TestCase):
                     )
 
     def test_pending_selection_is_reused_and_conflicting_flags_are_rejected(self):
-        from types import SimpleNamespace
-
         cli_module = importlib.import_module("span.shell.install.cli")
         args = SimpleNamespace(
             no_hooks=True, opencode_plugin_scope=None, opencode_config=None
@@ -1042,8 +881,6 @@ class OpencodeScopeTest(unittest.TestCase):
         )
 
     def test_deploy_reports_user_managed_span_copy_as_conflict(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             span_root = root / "span"
@@ -1071,8 +908,6 @@ class OpencodeScopeTest(unittest.TestCase):
             self.assertTrue(user.is_file())
 
     def test_remove_opencode_plugin_keeps_user_managed_entries(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             span_root = root / "span"
@@ -1122,8 +957,6 @@ class ScopeApplicationTest(unittest.TestCase):
         )
 
     def test_upgrade_without_a_recorded_scope_stops_before_provisioning(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             data = root / "data"
@@ -1156,8 +989,6 @@ class ScopeApplicationTest(unittest.TestCase):
             self.assertFalse((root / "venv").exists())
 
     def test_global_reports_selected_and_receipt_only_conflicts(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             selected = root / "selected"
@@ -1188,8 +1019,6 @@ class ScopeApplicationTest(unittest.TestCase):
             )
 
     def test_global_does_not_scan_an_unregistered_target(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             selected = root / "selected"
@@ -1205,8 +1034,6 @@ class ScopeApplicationTest(unittest.TestCase):
             self.assertTrue((plugins / "span-hooks.js").is_file())
 
     def test_global_move_failure_is_a_conflict(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             selected = root / "selected"
@@ -1221,23 +1048,17 @@ class ScopeApplicationTest(unittest.TestCase):
             self.assertTrue(plugin["conflicts"])
 
     def test_local_without_a_copy_is_absent(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             plugin, _ = self._apply("local", pathlib.Path(tmp))
             self.assertEqual(plugin["status"], "absent")
             self.assertEqual(plugin["scope"], "local")
 
     def test_none_without_a_copy_is_disabled(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             plugin, _ = self._apply("none", pathlib.Path(tmp))
             self.assertEqual(plugin["status"], "disabled")
 
     def test_local_with_one_target_copy_is_external_and_untouched(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             target = root / "target"
@@ -1252,8 +1073,6 @@ class ScopeApplicationTest(unittest.TestCase):
             self.assertTrue((plugins / "span-hooks.js").is_file())
 
     def test_none_with_two_copies_is_a_conflict(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             first = root / "first"
@@ -1447,8 +1266,6 @@ class ReceiptScopeTest(unittest.TestCase):
             self.assertEqual(tuple(root.glob(".install-*.tmp")), ())
 
     def test_write_receipt_persists_scope_list(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = str(pathlib.Path(tmp) / "data")
             payload = {
@@ -1464,16 +1281,12 @@ class ReceiptScopeTest(unittest.TestCase):
             self.assertEqual(stored["repos"], ["/r/alpha", "/r/beta"])
 
     def test_write_receipt_dry_run_writes_nothing(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = str(pathlib.Path(tmp) / "data")
             install.write_receipt(data_dir, {"repos": []}, dry_run=True)
             self.assertFalse(pathlib.Path(data_dir).exists())
 
     def test_read_receipt_fails_closed_for_invalid_present_receipts(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = pathlib.Path(tmp) / "data"
             data_dir.mkdir()
@@ -1505,8 +1318,6 @@ class ReceiptScopeTest(unittest.TestCase):
                     install.read_receipt(data_dir)
 
     def test_read_receipt_accepts_current_shape(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = pathlib.Path(tmp) / "data"
             install.write_receipt(
@@ -1528,8 +1339,6 @@ class ReceiptScopeTest(unittest.TestCase):
             self.assertIsNotNone(install.read_receipt(data_dir))
 
     def test_read_receipt_ignores_unknown_fields(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = pathlib.Path(tmp) / "data"
             install.write_receipt(
@@ -1549,11 +1358,6 @@ class ReceiptScopeTest(unittest.TestCase):
 
 class PlanningTest(unittest.TestCase):
     def test_verifier_does_not_expose_failed_process_diagnostics(self):
-        import contextlib
-        import io
-        import subprocess
-        from unittest.mock import patch
-
         from span.shell.install.verify import verify_installation
 
         output = io.StringIO()
@@ -1571,9 +1375,6 @@ class PlanningTest(unittest.TestCase):
         self.assertIn("verify again", str(error.exception))
 
     def test_classification_help_advertises_current_version(self):
-        import contextlib
-        import io
-
         from span.shell.install.arguments import parse_args
 
         output = io.StringIO()
@@ -1585,10 +1386,6 @@ class PlanningTest(unittest.TestCase):
         self.assertNotIn("Version-1 classification", help_text)
 
     def test_classification_conflicts_before_installation_state_access(self):
-        import contextlib
-        import io
-        from unittest.mock import patch
-
         from span.shell.install import cli
 
         for flags in (
@@ -1617,9 +1414,6 @@ class PlanningTest(unittest.TestCase):
                 ownership.assert_not_called()
 
     def test_pip_install_reinstalls_same_version_checkout(self):
-        import tempfile
-        from unittest.mock import patch
-
         with tempfile.TemporaryDirectory() as tmp:
             repo = pathlib.Path(tmp) / "span"
             (repo / "src" / "span").mkdir(parents=True)
@@ -1644,9 +1438,6 @@ class PlanningTest(unittest.TestCase):
             )
 
     def test_pip_install_installs_distribution_when_not_a_checkout(self):
-        import tempfile
-        from unittest.mock import patch
-
         with tempfile.TemporaryDirectory() as tmp:
             with (
                 patch("span.shell.install.venv._has_venv_pip", return_value=False),
@@ -1672,8 +1463,6 @@ class PlanningTest(unittest.TestCase):
             )
 
     def test_install_mode_resolves_assets_by_mode(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             repo = pathlib.Path(tmp) / "span"
             (repo / "src" / "span").mkdir(parents=True)
@@ -1722,9 +1511,6 @@ class PlanningTest(unittest.TestCase):
             )
 
     def test_main_returns_success_for_console_entrypoint(self):
-        import tempfile
-        from unittest.mock import patch
-
         with tempfile.TemporaryDirectory() as tmp:
             with patch("span.shell.install.cli.check_prereqs"):
                 result = install.main(
@@ -1752,8 +1538,6 @@ class PlanningTest(unittest.TestCase):
         self.assertEqual(args.data_dir, "/r/data")
 
     def test_expose_binary_dry_run(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             dst = install.expose_binary(
                 str(pathlib.Path(tmp) / "venv"),
@@ -1763,8 +1547,6 @@ class PlanningTest(unittest.TestCase):
             self.assertFalse(dst.exists())
 
     def test_expose_binary_links_all_console_scripts(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             venv = pathlib.Path(tmp) / "venv" / "bin"
             venv.mkdir(parents=True)
@@ -1778,8 +1560,6 @@ class PlanningTest(unittest.TestCase):
                 self.assertEqual(link.resolve(), (venv / name).resolve())
 
     def test_check_prereqs_requires_no_indexer_or_node(self):
-        from unittest.mock import patch
-
         with patch.object(shutil, "which", side_effect=AssertionError("tool lookup")):
             install.check_prereqs()
 
@@ -1788,8 +1568,6 @@ class PlanningTest(unittest.TestCase):
                 install.check_prereqs()
 
     def test_target_census_is_read_only(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             graph = root / "graft" / ".graph"
@@ -1842,7 +1620,6 @@ class Tier1MechanismTest(unittest.TestCase):
             target.write_text(content)
         venv = pathlib.Path(tmp) / "venv"
         site = venv / "lib" / "python3.12" / "site-packages" / "span"
-        from unittest.mock import patch
 
         identity = {"source_revision": "a" * 40, "source_digest": "b" * 64}
         expected = patch(
@@ -1854,8 +1631,6 @@ class Tier1MechanismTest(unittest.TestCase):
         return repo, venv / "bin" / "python", site
 
     def test_sync_check_passes_on_identical_tree(self):
-        import tempfile
-
         files = {"core/model.py": "X = 1\n", "shell/mcp.py": "Y = 2\n"}
         with tempfile.TemporaryDirectory() as tmp:
             repo, python, site = self._tree(tmp, files)
@@ -1871,8 +1646,6 @@ class Tier1MechanismTest(unittest.TestCase):
             self.assertEqual(extra, ())
 
     def test_sync_check_fails_on_drift_and_missing_tree(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             repo, python, site = self._tree(tmp, {"a.py": "1\n"})
             in_sync, _, extra = install.source_venv_in_sync(repo, python)
@@ -1890,8 +1663,6 @@ class Tier1MechanismTest(unittest.TestCase):
             self.assertEqual(extra, ("stale.py",))
 
     def test_verify_installed(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             repo, python, site = self._tree(tmp, {"a.py": "1\n"})
             ok, _ = install.verify_installed(repo, python)
@@ -1911,10 +1682,6 @@ class Tier1MechanismTest(unittest.TestCase):
             self.assertIn("obsolete runtime files", detail)
 
     def test_distribution_sync_requires_same_build_at_same_version(self):
-        import subprocess
-        import tempfile
-        from unittest.mock import patch
-
         expected = {"source_revision": "a" * 40, "source_digest": "b" * 64}
         with tempfile.TemporaryDirectory() as tmp:
             with (
@@ -1946,8 +1713,6 @@ class Tier1MechanismTest(unittest.TestCase):
                             self.assertEqual(in_sync, succeeds)
 
     def test_checkout_sync_rejects_missing_or_stale_build_identity(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             repo, python, site = self._tree(tmp, {"a.py": "1\n"})
             site.mkdir(parents=True)
@@ -1976,8 +1741,6 @@ class Tier1MechanismTest(unittest.TestCase):
                 )
 
     def test_clean_build_staging(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             repo = pathlib.Path(tmp)
             build_lib = repo / "build" / "lib" / "span"
@@ -2001,7 +1764,6 @@ class Tier1MechanismTest(unittest.TestCase):
 
     def test_backup_copies_consistent_snapshot(self):
         import sqlite3
-        import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
             data = pathlib.Path(tmp) / "data"
@@ -2026,9 +1788,6 @@ class Tier1MechanismTest(unittest.TestCase):
             self.assertFalse((data / "repo.db.bak").exists())
 
     def test_snapshot_and_compare_round_trip(self):
-        import json
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             graph = root / "graft" / ".graph"
@@ -2045,9 +1804,6 @@ class Tier1MechanismTest(unittest.TestCase):
             self.assertEqual(install.compare_census(snap, after), [tmp])
 
     def test_load_seeds_round_trip_and_failure(self):
-        import json
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             path = str(pathlib.Path(tmp) / "seeds.json")
             self.assertEqual(install.load_seeds(None, dry_run=False), [])
@@ -2079,9 +1835,6 @@ class Tier1MechanismTest(unittest.TestCase):
                 install.load_seeds(path, dry_run=False)
 
     def test_load_seeds_shape_failure_names_item_index(self):
-        import json
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             path = str(pathlib.Path(tmp) / "seeds.json")
             pathlib.Path(path).write_text(json.dumps([{"evidence_id": "ev-a"}]))
@@ -2093,10 +1846,6 @@ class Tier1MechanismTest(unittest.TestCase):
                 self.fail("expected SystemExit")
 
     def test_load_seeds_decoder_unavailable_fails_closed(self):
-        import json
-        import tempfile
-        from unittest.mock import patch
-
         with tempfile.TemporaryDirectory() as tmp:
             path = str(pathlib.Path(tmp) / "seeds.json")
             pathlib.Path(path).write_text(json.dumps([]))
@@ -2118,20 +1867,12 @@ class Tier1MechanismTest(unittest.TestCase):
 
 class HookWiringTest(unittest.TestCase):
     def test_codex_merge_adds_entries_and_dedupes(self):
-        import json
-        import os
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp)
             hooks_path = home / ".codex" / "hooks.json"
             hooks_path.parent.mkdir(parents=True)
             hooks_path.write_text(json.dumps({"hooks": {}}))
-            real_expanduser = os.path.expanduser
-            os.path.expanduser = lambda p: (
-                str(home) + p[1:] if p.startswith("~") else p
-            )
-            try:
+            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 install.wire_codex_hooks(
                     "/bin/span-hooks", "/isolated/data", dry_run=False
                 )
@@ -2164,29 +1905,15 @@ class HookWiringTest(unittest.TestCase):
                 )
                 second = json.loads(hooks_path.read_text())
                 self.assertEqual(first, second)
-            finally:
-                os.path.expanduser = real_expanduser
 
     def test_codex_merge_missing_file_skips(self):
-        import os
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
-            real_expanduser = os.path.expanduser
-            os.path.expanduser = lambda p: (
-                str(pathlib.Path(tmp)) + p[1:] if p.startswith("~") else p
-            )
-            try:
+            with mock.patch.object(os.path, "expanduser", _expanduser(tmp)):
                 install.wire_codex_hooks(
                     "/bin/span-hooks", "/isolated/data", dry_run=False
                 )
-            finally:
-                os.path.expanduser = real_expanduser
 
     def test_codex_merge_replaces_span_entry_with_changed_path(self):
-        import os
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp)
             hooks_path = home / ".codex" / "hooks.json"
@@ -2214,16 +1941,10 @@ class HookWiringTest(unittest.TestCase):
                     }
                 )
             )
-            real_expanduser = os.path.expanduser
-            os.path.expanduser = lambda p: (
-                str(home) + p[1:] if p.startswith("~") else p
-            )
-            try:
+            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 result = install.wire_codex_hooks(
                     "/new/bin/span-hooks", "/isolated/data", dry_run=False
                 )
-            finally:
-                os.path.expanduser = real_expanduser
             self.assertEqual(result["replaced"], 1)
             config = json.loads(hooks_path.read_text())
             commands = [
@@ -2240,8 +1961,6 @@ class HookWiringTest(unittest.TestCase):
             self.assertEqual(sum("span-hooks" in command for command in commands), 2)
 
     def test_claude_merge_preserves_foreign_hooks_and_converges(self):
-        import os
-
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             settings_path = home / ".claude" / "settings.json"
@@ -2270,19 +1989,13 @@ class HookWiringTest(unittest.TestCase):
                     }
                 )
             )
-            real_expanduser = os.path.expanduser
-            os.path.expanduser = lambda p: (
-                str(home) + p[1:] if p.startswith("~") else p
-            )
-            try:
+            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 first = install.wire_claude_hooks(
                     "/new/span-hooks", "/isolated/data", dry_run=False
                 )
                 second = install.wire_claude_hooks(
                     "/new/span-hooks", "/isolated/data", dry_run=False
                 )
-            finally:
-                os.path.expanduser = real_expanduser
             config = json.loads(settings_path.read_text())
             commands = [
                 hook["command"]
@@ -2312,43 +2025,25 @@ class HookWiringTest(unittest.TestCase):
             self.assertTrue((settings_path.with_suffix(".json.bak-span")).is_file())
 
     def test_claude_missing_settings_skips(self):
-        import os
-
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
-            real_expanduser = os.path.expanduser
-            os.path.expanduser = lambda p: (
-                str(home) + p[1:] if p.startswith("~") else p
-            )
-            try:
+            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 result = install.wire_claude_hooks("/bin/span-hooks", "/d")
-            finally:
-                os.path.expanduser = real_expanduser
         self.assertEqual(result["status"], "skipped")
 
     def test_claude_malformed_settings_fails_without_rewrite(self):
-        import os
-
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             settings_path = home / ".claude" / "settings.json"
             settings_path.parent.mkdir(parents=True)
             settings_path.write_text("[]")
             before = settings_path.read_bytes()
-            real_expanduser = os.path.expanduser
-            os.path.expanduser = lambda p: (
-                str(home) + p[1:] if p.startswith("~") else p
-            )
-            try:
+            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 with self.assertRaises(SystemExit):
                     install.wire_claude_hooks("/bin/span-hooks", "/d")
-            finally:
-                os.path.expanduser = real_expanduser
             self.assertEqual(settings_path.read_bytes(), before)
 
     def test_claude_hook_removal_preserves_foreign_state_and_is_idempotent(self):
-        import os
-
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             settings_path = home / ".claude" / "settings.json"
@@ -2390,15 +2085,9 @@ class HookWiringTest(unittest.TestCase):
             )
             backup = settings_path.with_suffix(".json.bak-span")
             backup.write_text("backup")
-            real_expanduser = os.path.expanduser
-            os.path.expanduser = lambda p: (
-                str(home) + p[1:] if p.startswith("~") else p
-            )
-            try:
+            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 first = install.remove_claude_hooks(dry_run=False)
                 second = install.remove_claude_hooks(dry_run=False)
-            finally:
-                os.path.expanduser = real_expanduser
 
             config = json.loads(settings_path.read_text())
             self.assertEqual(first["status"], "removed")
@@ -2434,9 +2123,6 @@ class HookWiringTest(unittest.TestCase):
 
 class SkillDeployTest(unittest.TestCase):
     def test_skills_deploy_verbatim_with_origin(self):
-        import os
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             span_repo = pathlib.Path(tmp) / "span"
@@ -2444,11 +2130,7 @@ class SkillDeployTest(unittest.TestCase):
             (span_repo / "skills" / "span").mkdir(parents=True)
             (span_repo / "skills" / "span" / "SKILL.md").write_text("# Span\n")
             (span_repo / "skills" / "empty").mkdir(parents=True)
-            real_expanduser = os.path.expanduser
-            os.path.expanduser = lambda p: (
-                str(home) + p[1:] if p.startswith("~") else p
-            )
-            try:
+            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 (home / ".config" / "opencode" / "skills").mkdir(parents=True)
                 (home / ".codex" / "skills").mkdir(parents=True)
                 (home / ".claude").mkdir(parents=True)
@@ -2462,23 +2144,15 @@ class SkillDeployTest(unittest.TestCase):
                 self.assertEqual((opencode_span / "SKILL.md").read_text(), "# Span\n")
                 origin = json.loads((opencode_span / ".span-origin.json").read_text())
                 self.assertEqual(origin["skill"], "span")
-            finally:
-                os.path.expanduser = real_expanduser
 
     def test_skills_deploy_reconciles_only_owned_stale_directories(self):
-        import os
-
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             span_repo = pathlib.Path(tmp) / "span"
             (span_repo / "src" / "span").mkdir(parents=True)
             (span_repo / "skills" / "span-router").mkdir(parents=True)
             (span_repo / "skills" / "span-router" / "SKILL.md").write_text("# Router\n")
-            real_expanduser = os.path.expanduser
-            os.path.expanduser = lambda p: (
-                str(home) + p[1:] if p.startswith("~") else p
-            )
-            try:
+            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 for host in (".config/opencode", ".codex", ".claude"):
                     root = home / host / "skills"
                     owned = root / "arbitrary-stale"
@@ -2519,19 +2193,11 @@ class SkillDeployTest(unittest.TestCase):
                     self.assertTrue((root / "foreign").is_dir(), host)
                     self.assertTrue((root / "span").is_dir(), host)
                     self.assertTrue((root / "span-router" / "SKILL.md").is_file(), host)
-            finally:
-                os.path.expanduser = real_expanduser
 
     def test_skill_uninstall_removes_only_current_owned_markers(self):
-        import os
-
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
-            real_expanduser = os.path.expanduser
-            os.path.expanduser = lambda p: (
-                str(home) + p[1:] if p.startswith("~") else p
-            )
-            try:
+            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 for host in (".config/opencode", ".codex", ".claude"):
                     root = home / host / "skills"
                     owned = root / "owned"
@@ -2569,46 +2235,29 @@ class SkillDeployTest(unittest.TestCase):
                     self.assertFalse((root / "owned").exists(), host)
                     self.assertTrue((root / "mismatched").is_dir(), host)
                     self.assertTrue((root / "malformed").is_dir(), host)
-            finally:
-                os.path.expanduser = real_expanduser
 
     def test_skills_dry_run_writes_nothing(self):
-        import os
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             span_repo = pathlib.Path(tmp) / "span"
             (span_repo / "src" / "span").mkdir(parents=True)
             (span_repo / "skills" / "span").mkdir(parents=True)
             (span_repo / "skills" / "span" / "SKILL.md").write_text("x")
-            real_expanduser = os.path.expanduser
-            os.path.expanduser = lambda p: (
-                str(home) + p[1:] if p.startswith("~") else p
-            )
-            try:
+            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 (home / ".config" / "opencode" / "skills").mkdir(parents=True)
                 install.deploy_skills(span_repo, dry_run=True)
                 self.assertFalse(
                     (home / ".config" / "opencode" / "skills" / "span").exists()
                 )
-            finally:
-                os.path.expanduser = real_expanduser
 
     def test_skills_deploy_from_generated_assets_in_distribution_mode(self):
-        import os
-
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             assets = pathlib.Path(tmp) / "_assets"
             sync_assets(assets)
             not_a_checkout = pathlib.Path(tmp) / "cwd"
             not_a_checkout.mkdir()
-            real_expanduser = os.path.expanduser
-            os.path.expanduser = lambda p: (
-                str(home) + p[1:] if p.startswith("~") else p
-            )
-            try:
+            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 (home / ".config" / "opencode" / "skills").mkdir(parents=True)
                 install_paths = importlib.import_module("span.shell.install.paths")
                 with mock.patch.object(
@@ -2641,8 +2290,6 @@ class SkillDeployTest(unittest.TestCase):
                 self.assertEqual(
                     origin["distribution_version"], install.distribution_version()
                 )
-            finally:
-                os.path.expanduser = real_expanduser
 
     def test_detect_hosts(self):
         hosts = install.detect_hosts()
@@ -2693,8 +2340,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         return path
 
     def test_matching_command_is_matched(self):
-        import tempfile
-
         expected = ["/bin/span-mcp", "--data-dir", "/d", "--repo", "/r"]
         with tempfile.TemporaryDirectory() as tmp:
             path = self._config(tmp, expected)
@@ -2702,18 +2347,12 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         self.assertEqual(result["status"], "matched")
 
     def test_claude_inspection_reports_matched_mismatched_missing_and_unreadable(self):
-        import os
-
         expected = ["/bin/span-mcp", "--data-dir", "/d"]
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             home.mkdir()
             config_path = home / ".claude.json"
-            real_expanduser = os.path.expanduser
-            os.path.expanduser = lambda p: (
-                str(home) + p[1:] if p.startswith("~") else p
-            )
-            try:
+            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 self.assertEqual(
                     install.inspect_claude_registration(expected)["status"],
                     "missing",
@@ -2749,8 +2388,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
                 )
                 self.assertEqual(config_path.read_bytes(), json.dumps(payload).encode())
                 self.assertNotEqual(before, config_path.read_bytes())
-            finally:
-                os.path.expanduser = real_expanduser
 
     def test_claude_registration_uses_user_scope_stdio_command(self):
         hosts_module = importlib.import_module("span.shell.install.hosts")
@@ -2796,8 +2433,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         )
 
     def test_wrong_data_dir_is_mismatched(self):
-        import tempfile
-
         expected = ["/bin/span-mcp", "--data-dir", "/d", "--repo", "/r"]
         with tempfile.TemporaryDirectory() as tmp:
             path = self._config(
@@ -2814,8 +2449,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         self.assertEqual(result["status"], "mismatched")
 
     def test_codemode_entry_is_mismatched(self):
-        import tempfile
-
         expected = ["/bin/span-mcp", "--data-dir", "/d"]
         with tempfile.TemporaryDirectory() as tmp:
             path = self._config(tmp, expected, codemode=True)
@@ -2824,8 +2457,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         self.assertIn("Code Mode", result["reason"])
 
     def test_wrong_or_missing_repo_is_mismatched(self):
-        import tempfile
-
         expected = ["/bin/span-mcp", "--data-dir", "/d", "--repo", "/r"]
         with tempfile.TemporaryDirectory() as tmp:
             wrong = self._config(
@@ -2852,8 +2483,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
             self.assertEqual(result["status"], "mismatched")
 
     def test_disabled_entry_is_mismatched(self):
-        import tempfile
-
         expected = ["/bin/span-mcp", "--data-dir", "/d"]
         with tempfile.TemporaryDirectory() as tmp:
             path = self._config(tmp, expected, enabled=False)
@@ -2862,8 +2491,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         self.assertIn("disabled", result["reason"])
 
     def test_missing_span_entry_is_missing(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "opencode.json"
             path.write_text(json.dumps({"mcp": {}}))
@@ -2871,8 +2498,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         self.assertEqual(result["status"], "missing")
 
     def test_flat_entry_is_unrelated_to_current_registration(self):
-        import tempfile
-
         expected = ["/bin/span-mcp"]
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "opencode.json"
@@ -2893,8 +2518,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         self.assertEqual(result["status"], "missing")
 
     def test_current_entry_wins_over_unrelated_flat_key(self):
-        import tempfile
-
         expected = ["/bin/span-mcp"]
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "opencode.json"
@@ -2935,8 +2558,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         self.assertIn(str(path), result["reason"])
 
     def test_invalid_json_is_unreadable(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "opencode.json"
             path.write_text("{not json")
@@ -2955,9 +2576,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         self.assertEqual(codex[-1], "62589")
 
     def test_doctor_inspection_leaves_config_bytes_unchanged(self):
-        import tempfile
-        from unittest.mock import patch
-
         expected = install.expected_span_command(
             str(self.span_mcp), "/d", [], host="opencode"
         )
@@ -2982,10 +2600,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         self.assertEqual(report["opencode_registration"]["status"], "matched")
 
     def test_doctor_reuses_receipt_mcp_config(self):
-        import tempfile
-        import os
-        from unittest.mock import patch
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             data_dir = root / "data"
@@ -3007,9 +2621,7 @@ class HostRegistrationInspectionTest(unittest.TestCase):
             )
             other_cwd = root / "other-cwd"
             other_cwd.mkdir()
-            previous = os.getcwd()
-            os.chdir(other_cwd)
-            try:
+            with contextlib.chdir(other_cwd):
                 with (
                     patch(
                         "span.shell.install.verify.verify_installation",
@@ -3027,8 +2639,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
                         None,
                         bin_dir=self.bin_dir,
                     )
-            finally:
-                os.chdir(previous)
         self.assertEqual(report["opencode_registration"]["status"], "matched")
         self.assertEqual(verify_installation.call_args.args[2], (repo,))
         self.assertEqual(
@@ -3037,10 +2647,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         )
 
     def test_doctor_does_not_inspect_unrecorded_global_mcp_config(self):
-        import os
-        import tempfile
-        from unittest.mock import patch
-
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             config_home = root / "config" / "opencode"
@@ -3058,9 +2664,7 @@ class HostRegistrationInspectionTest(unittest.TestCase):
             )
             data_dir = root / "data"
             data_dir.mkdir()
-            previous = os.getcwd()
-            os.chdir(root)
-            try:
+            with contextlib.chdir(root):
                 with (
                     patch.dict(os.environ, {"XDG_CONFIG_HOME": str(root / "config")}),
                     patch(
@@ -3076,8 +2680,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
                         None,
                         bin_dir=self.bin_dir,
                     )
-            finally:
-                os.chdir(previous)
         self.assertEqual(report["opencode_registration"]["status"], "unselected")
 
     def test_doctor_fails_closed_for_relative_receipt_path(self):
@@ -3104,8 +2706,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
                 )
 
     def test_codex_present_reports_manual_without_registry_query(self):
-        from unittest.mock import patch
-
         with (
             patch(
                 "span.shell.install.verify.verify_installation",
@@ -3136,8 +2736,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         )
 
     def test_codex_absent_reports_skipped(self):
-        from unittest.mock import patch
-
         with (
             patch(
                 "span.shell.install.verify.verify_installation",
@@ -3191,8 +2789,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
 
 class UninstallLifecycleTest(unittest.TestCase):
     def test_uninstall_removes_mcp_and_plugin_from_recorded_configs(self):
-        import os
-
         uninstall_module = importlib.import_module("span.shell.install.uninstall")
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -3249,9 +2845,7 @@ class UninstallLifecycleTest(unittest.TestCase):
             )
             other_cwd = root / "other-cwd"
             other_cwd.mkdir()
-            previous = os.getcwd()
-            os.chdir(other_cwd)
-            try:
+            with contextlib.chdir(other_cwd):
                 with (
                     mock.patch.object(
                         uninstall_module,
@@ -3280,8 +2874,6 @@ class UninstallLifecycleTest(unittest.TestCase):
                     ),
                 ):
                     report = install.uninstall(str(data_dir), [], None)
-            finally:
-                os.chdir(previous)
 
             mcp = json.loads(mcp_config.read_text())
             plugins = json.loads(plugin_config.read_text())["plugins"]

@@ -10,6 +10,7 @@ span markers and never parses it for decisions.
 import pathlib
 import re
 import sys
+import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -137,8 +138,6 @@ class AgentsRuleDeployTest(unittest.TestCase):
         return install.ensure_agents_rule(span_repo, target, plan=plan)
 
     def test_deploys_verbatim_and_converges(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()
@@ -161,8 +160,6 @@ class AgentsRuleDeployTest(unittest.TestCase):
             self.assertEqual(dst.read_text(encoding="utf-8"), content)
 
     def test_unowned_file_requires_owner_preparation_without_artifacts(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()
@@ -190,8 +187,6 @@ class AgentsRuleDeployTest(unittest.TestCase):
             )
 
     def test_unowned_stale_block_is_preserved(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()
@@ -210,8 +205,6 @@ class AgentsRuleDeployTest(unittest.TestCase):
             self.assertEqual(dst.read_bytes(), before)
 
     def test_duplicate_markers_fail_closed_without_artifacts(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()
@@ -235,8 +228,6 @@ class AgentsRuleDeployTest(unittest.TestCase):
             self.assertFalse(dst.with_name("AGENTS.md.bak-span").exists())
 
     def test_malformed_markers_fail_closed_without_writing(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()
@@ -251,8 +242,6 @@ class AgentsRuleDeployTest(unittest.TestCase):
             self.assertFalse(dst.with_name("AGENTS.md.bak-span").exists())
 
     def test_dry_run_writes_nothing(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()
@@ -261,8 +250,6 @@ class AgentsRuleDeployTest(unittest.TestCase):
             self.assertFalse((target / "AGENTS.md").exists())
 
     def test_missing_source_fails_closed(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()

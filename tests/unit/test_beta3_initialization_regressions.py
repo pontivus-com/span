@@ -6,6 +6,7 @@ post-release use exposed the installer and acceptance composition defects.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import pathlib
 import tempfile
@@ -19,6 +20,30 @@ from span.shell.install import cli
 
 
 class Beta3InitializationRegressionTest(unittest.TestCase):
+    @contextlib.contextmanager
+    def _mock_runtime(self, venv_dir):
+        with (
+            mock.patch.object(cli, "check_prereqs"),
+            mock.patch.object(cli, "target_artifact_snapshot", return_value={}),
+            mock.patch.object(cli, "preflight_facts", return_value={}),
+            mock.patch.object(
+                cli, "ensure_venv", return_value=venv_dir / "bin" / "python"
+            ),
+            mock.patch.object(cli, "install_mode", return_value="checkout"),
+            mock.patch.object(
+                cli,
+                "requested_build_identity",
+                return_value={
+                    "source_revision": "a" * 40,
+                    "source_digest": "b" * 64,
+                },
+            ),
+            mock.patch.object(cli, "source_venv_in_sync", return_value=(True, 1, ())),
+            mock.patch.object(cli, "expose_binary"),
+            mock.patch.object(cli, "read_receipt", return_value=None),
+        ):
+            yield
+
     def _evidence(self, repository_id="repo-a"):
         return m.EvidenceRef(
             evidence_id=m.EvidenceId("authority-a"),
@@ -278,29 +303,8 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 return runtime, result
 
             with (
-                mock.patch.object(cli, "check_prereqs"),
-                mock.patch.object(cli, "target_artifact_snapshot", return_value={}),
+                self._mock_runtime(venv_dir),
                 mock.patch.object(cli, "load_authority_files", return_value=({}, {})),
-                mock.patch.object(cli, "preflight_facts", return_value={}),
-                mock.patch.object(
-                    cli, "ensure_venv", return_value=venv_dir / "bin" / "python"
-                ),
-                mock.patch.object(cli, "install_mode", return_value="checkout"),
-                mock.patch.object(
-                    cli,
-                    "requested_build_identity",
-                    return_value={
-                        "source_revision": "a" * 40,
-                        "source_digest": "b" * 64,
-                    },
-                ),
-                mock.patch.object(
-                    cli,
-                    "source_venv_in_sync",
-                    return_value=(True, 1, ()),
-                ),
-                mock.patch.object(cli, "expose_binary"),
-                mock.patch.object(cli, "read_receipt", return_value=None),
                 mock.patch.object(cli, "_register_hosts", return_value={}),
                 mock.patch.object(
                     cli,
@@ -524,29 +528,8 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 return {}
 
             with (
-                mock.patch.object(cli, "check_prereqs"),
-                mock.patch.object(cli, "target_artifact_snapshot", return_value={}),
-                mock.patch.object(cli, "preflight_facts", return_value={}),
-                mock.patch.object(
-                    cli, "ensure_venv", return_value=venv_dir / "bin" / "python"
-                ),
-                mock.patch.object(cli, "install_mode", return_value="checkout"),
-                mock.patch.object(
-                    cli,
-                    "requested_build_identity",
-                    return_value={
-                        "source_revision": "a" * 40,
-                        "source_digest": "b" * 64,
-                    },
-                ),
-                mock.patch.object(
-                    cli,
-                    "source_venv_in_sync",
-                    return_value=(True, 1, ()),
-                ),
-                mock.patch.object(cli, "expose_binary"),
+                self._mock_runtime(venv_dir),
                 mock.patch.object(cli, "backup_data_dir", side_effect=backup),
-                mock.patch.object(cli, "read_receipt", return_value=None),
                 mock.patch.object(cli, "_register_hosts", side_effect=hosts),
                 mock.patch.object(
                     cli,
@@ -652,30 +635,9 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             repo.mkdir()
             venv_dir = root / "venv"
             with (
-                mock.patch.object(cli, "check_prereqs"),
-                mock.patch.object(cli, "target_artifact_snapshot", return_value={}),
+                self._mock_runtime(venv_dir),
                 mock.patch.object(cli, "load_authority_files", return_value=({}, {})),
-                mock.patch.object(cli, "preflight_facts", return_value={}),
-                mock.patch.object(
-                    cli, "ensure_venv", return_value=venv_dir / "bin" / "python"
-                ),
-                mock.patch.object(cli, "install_mode", return_value="checkout"),
-                mock.patch.object(
-                    cli,
-                    "requested_build_identity",
-                    return_value={
-                        "source_revision": "a" * 40,
-                        "source_digest": "b" * 64,
-                    },
-                ),
-                mock.patch.object(
-                    cli,
-                    "source_venv_in_sync",
-                    return_value=(True, 1, ()),
-                ),
-                mock.patch.object(cli, "expose_binary"),
                 mock.patch.object(cli, "backup_data_dir", return_value="/backup"),
-                mock.patch.object(cli, "read_receipt", return_value=None),
                 mock.patch.object(cli, "_register_hosts") as register_hosts,
                 mock.patch.object(cli, "write_receipt") as write_receipt,
                 mock.patch(
@@ -711,31 +673,8 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             repo = root / "repo-a"
             repo.mkdir()
             with (
-                mock.patch.object(cli, "check_prereqs"),
-                mock.patch.object(cli, "target_artifact_snapshot", return_value={}),
+                self._mock_runtime(root / "venv"),
                 mock.patch.object(cli, "load_authority_files", return_value=({}, {})),
-                mock.patch.object(cli, "preflight_facts", return_value={}),
-                mock.patch.object(
-                    cli,
-                    "ensure_venv",
-                    return_value=root / "venv" / "bin" / "python",
-                ),
-                mock.patch.object(cli, "install_mode", return_value="checkout"),
-                mock.patch.object(
-                    cli,
-                    "requested_build_identity",
-                    return_value={
-                        "source_revision": "a" * 40,
-                        "source_digest": "b" * 64,
-                    },
-                ),
-                mock.patch.object(
-                    cli,
-                    "source_venv_in_sync",
-                    return_value=(True, 1, ()),
-                ),
-                mock.patch.object(cli, "expose_binary"),
-                mock.patch.object(cli, "read_receipt", return_value=None),
                 mock.patch.object(cli, "_register_hosts", return_value={}),
                 mock.patch.object(
                     cli,
