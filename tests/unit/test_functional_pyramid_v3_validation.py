@@ -170,34 +170,29 @@ class FunctionalPyramidSourceSetTest(unittest.TestCase):
         self.assertIn("INVALID_DECLARATION", _reasons(findings))
 
     def test_duplicate_source_identity_and_scope_are_invalid(self) -> None:
-        first = _source(
-            "repo-a",
-            ".",
-            m.FunctionalPyramidSourceKind.REPOSITORY,
-            (),
-            (),
-            source_id="repo-a:same",
-        )
-        second = _source(
-            "repo-a",
-            "src",
-            m.FunctionalPyramidSourceKind.AREA,
-            (),
-            (),
-            source_id="repo-a:same",
-        )
-        third = _source(
-            "repo-a",
-            "src",
-            m.FunctionalPyramidSourceKind.AREA,
-            (),
-            (),
-            source_id="repo-a:other",
+        sources = tuple(
+            _source(
+                "repo-a",
+                scope,
+                kind,
+                (),
+                (),
+                source_id=identity,
+            )
+            for scope, kind, identity in (
+                (".", m.FunctionalPyramidSourceKind.REPOSITORY, "same"),
+                ("src", m.FunctionalPyramidSourceKind.AREA, "same"),
+                ("src", m.FunctionalPyramidSourceKind.AREA, "other"),
+            )
         )
         findings = fp.evaluate_functional_pyramid_source_structure(
-            (first, second, third), roots=_ROOTS
+            sources, roots=_ROOTS
         )
-        self.assertIn("INVALID_DECLARATION", _reasons(findings))
+        reason = m.FunctionalPyramidFindingReason.INVALID_DECLARATION
+        self.assertEqual(
+            {item.directory for item in findings if item.reason is reason},
+            {".", "src"},
+        )
 
 
 class FunctionalPyramidMembershipTest(unittest.TestCase):
@@ -428,46 +423,49 @@ class FunctionalPyramidRouteRelevanceTest(unittest.TestCase):
                 ),
             ),
         )
-        declarations = (self._root(), missing, ui)
-        affected = self._resolve(declarations, "src")
-        unrelated = self._resolve(declarations, "ui")
-        self.assertEqual(affected.status, m.FunctionalPyramidRouteStatus.UNRESOLVED)
-        self.assertIn(
-            "DOCUMENT_SET_INCOMPLETE",
-            {item.reason.value for item in affected.unresolved},
+        collision = _source(
+            "repo-a",
+            "other",
+            m.FunctionalPyramidSourceKind.AREA,
+            (),
+            (),
+            source_id="repo-a:src",
         )
-        self.assertEqual(unrelated.status, m.FunctionalPyramidRouteStatus.RESOLVED)
+        declarations = (self._root(), missing, ui, collision)
+        for path, reasons in (
+            ("src", {"DOCUMENT_SET_INCOMPLETE", "DECLARATION_INVALID"}),
+            ("other", {"DECLARATION_INVALID"}),
+            ("ui", set()),
+            (".", set()),
+        ):
+            with self.subTest(path=path):
+                view = self._resolve(declarations, path)
+                self.assertEqual(
+                    {item.reason.value for item in view.unresolved}, reasons
+                )
+                self.assertEqual(
+                    view.status is m.FunctionalPyramidRouteStatus.UNRESOLVED,
+                    bool(reasons),
+                )
 
     def test_disjoint_cross_source_reuse_resolves_each_affected_route(self) -> None:
-        src = _source(
-            "repo-a",
-            "src",
-            m.FunctionalPyramidSourceKind.AREA,
-            (_identity("repo-a", "docs/shared.md"),),
-            (
-                _entry(
-                    _placement(
-                        "repo-a", "docs/shared.md", m.FunctionalPyramidLayer.P3, "src"
+        layer = m.FunctionalPyramidLayer.P3
+        areas = tuple(
+            _source(
+                "repo-a",
+                path,
+                m.FunctionalPyramidSourceKind.AREA,
+                (_identity("repo-a", "docs/shared.md"),),
+                (
+                    _entry(
+                        _placement("repo-a", "docs/shared.md", layer, path),
+                        _root_placement(),
                     ),
-                    _root_placement(),
                 ),
-            ),
+            )
+            for path in ("src", "ui")
         )
-        ui = _source(
-            "repo-a",
-            "ui",
-            m.FunctionalPyramidSourceKind.AREA,
-            (_identity("repo-a", "docs/shared.md"),),
-            (
-                _entry(
-                    _placement(
-                        "repo-a", "docs/shared.md", m.FunctionalPyramidLayer.P3, "ui"
-                    ),
-                    _root_placement(),
-                ),
-            ),
-        )
-        declarations = (self._root(), src, ui)
+        declarations = (self._root(), *areas)
         for directory in ("src", "ui"):
             with self.subTest(directory=directory):
                 view = self._resolve(declarations, directory)

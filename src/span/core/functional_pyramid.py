@@ -1342,15 +1342,16 @@ def _source_set_findings(
     source_ids = _collections.Counter(
         declaration.source_id for declaration in declarations
     )
-    for source_id, count in sorted(source_ids.items()):
-        if count > 1:
+    for declaration in declarations:
+        if (count := source_ids[declaration.source_id]) > 1:
             findings.append(
                 _finding(
                     FunctionalPyramidFindingReason.INVALID_DECLARATION,
-                    f"declaration source identity {source_id!r} is declared "
-                    f"{count} times in one declaring repository",
+                    f"declaration source identity {declaration.source_id!r} "
+                    f"is declared {count} times in one declaring repository",
                     "retain one source identity per declaring repository",
                     repository_id=repository_id,
+                    directory=declaration.scope,
                 )
             )
     source_scopes = _collections.Counter(

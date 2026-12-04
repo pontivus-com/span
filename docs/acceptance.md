@@ -42,8 +42,16 @@ the selection. The correction removes ambiguous identities from the
 canonical placement index and qualifies the finding against every decoded
 claim, leaving genuinely unrelated extents unaffected. FA-17 now includes
 both declaration orders, each conflicting extent and unrelated/excluded
-negative controls. The amended candidate requires its own executed CI;
-the earlier pass does not establish this correction's acceptance.
+negative controls. The amended candidate passed
+[Actions 47235182345](https://github.com/pontivus-com/span/actions/runs/47235182345)
+at `6f6b8da980769dd77e60a634d631029e6bd35d9c`: 1,110 tests, 1,102
+subtests, 85% coverage, both jobs successful. Focused Actions 47234854017
+passed 104 tests and 74 subtests at `7aefc7ad`; the subsequent Black-only
+correction passed integrated CI. Further FD-66/68 review found that repeated
+area source identities were reported without scope, incorrectly degrading
+unaffected routes. Qualify each duplicate identity finding at its actual
+source scope; the FA-17 route-relevance control exercises both affected
+areas and unrelated root/area selections. This increment requires its own CI.
 
 The accumulated candidate demonstrates:
 
@@ -653,11 +661,10 @@ explicit unresolved custody. These are design decisions, not executed proof.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
-- PUB-02–10/PY-01–05: repository engineering CI is green at `4040622`.
-  Preserve its passing evidence; complete any remaining task-specific
-  acceptance discriminators, actual consumer measurements and independent
-  conformance under the governing plan. The documentation HEAD must pass
-  ordinary CI;
+- PUB-02–10/PY-01–05: repository engineering CI passed at `6f6b8da`.
+  Verify the scoped source-identity increment and complete any remaining
+  task-specific acceptance discriminators, actual consumer measurements and
+  independent conformance under the governing plan;
 
 - task 14: adopter-owned approved classification input and isolated governed cutover
   rehearsal outside the Span repository;
