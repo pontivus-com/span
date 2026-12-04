@@ -39,6 +39,8 @@ from span.shell.install.hosts import (
     inspect_target_opencode_plugins,
     merge_opencode_config,
     opencode_global_config_path,
+    prepare_opencode_registration,
+    receipt_opencode_owned_command,
     register_claude,
     register_codex,
     remove_opencode_plugin,
@@ -656,10 +658,36 @@ def _resolve_opencode_install_selection(
     return scope, (prior_config, config, relocating)
 
 
+def _prepare_opencode_install_registration(
+    env: _Environment,
+    selection: tuple[str | None, str | None, bool],
+    prior: dict[str, object],
+) -> dict[str, object] | None:
+    """Preflight destination and any authorized relocation before setup."""
+    prior_path, path, relocating = selection
+    if path is None or env.dry:
+        return None
+    owned = receipt_opencode_owned_command(prior, env.data_dir)
+    if relocating:
+        validate_opencode_registration_removal(prior_path, owned_command=owned)
+    pending = prior.get(governed.PENDING)
+    saved = pending.get("opencode_registration") if isinstance(pending, dict) else None
+    if governed.PENDING in prior and not isinstance(saved, dict):
+        raise SystemExit("OpenCode recovery conflict: missing registration decision")
+    return prepare_opencode_registration(
+        path,
+        _host_command(_span_command(env), "opencode"),
+        owned_command=owned if prior_path == path else None,
+        saved=saved,
+    )
+
+
 def _register_hosts(
     env: _Environment,
     scope: str,
     selection: tuple[str | None, str | None, bool],
+    prior: dict[str, object],
+    opencode_plan: dict[str, object] | None,
 ) -> dict[str, object]:
     """Register hosts and deploy skills; each host's refusal stays typed."""
     args = env.args
@@ -670,10 +698,17 @@ def _register_hosts(
     prior_mcp_config, opencode_config, relocating = selection
     if opencode_config is not None:
         try:
-            if relocating:
-                validate_opencode_registration_removal(prior_mcp_config)
+            owned = receipt_opencode_owned_command(prior, env.data_dir)
+            if relocating and not env.dry:
+                validate_opencode_registration_removal(
+                    prior_mcp_config, owned_command=owned
+                )
             host_registration["opencode"] = merge_opencode_config(
-                opencode_config, opencode_cmd, dry_run=env.dry
+                opencode_config,
+                opencode_cmd,
+                dry_run=env.dry,
+                plan=opencode_plan,
+                recovering=governed.PENDING in prior,
             )
         except SystemExit as exc:
             host_registration["opencode"] = {
@@ -686,7 +721,7 @@ def _register_hosts(
                 "from": prior_mcp_config,
                 "to": opencode_config,
                 "removal": remove_opencode_registration(
-                    prior_mcp_config, dry_run=env.dry
+                    prior_mcp_config, dry_run=env.dry, owned_command=owned
                 ),
             }
     else:
@@ -1071,6 +1106,7 @@ def _execute(env: _Environment) -> None:
     if _run_one_shot(env):
         return
     scope, selection = _resolve_opencode_install_selection(args, prior_receipt)
+    opencode_plan = _prepare_opencode_install_registration(env, selection, prior)
     pending = None
     artifacts: dict[tuple[str, str], bytes] = {}
     if mappings:
@@ -1082,6 +1118,7 @@ def _execute(env: _Environment) -> None:
                 "scope": scope,
                 "mcp_config": selection[1],
             }
+            pending["opencode_registration"] = opencode_plan
         except (OSError, ValueError, KeyError) as exc:
             raise administrative_failure(
                 exc,
@@ -1096,7 +1133,7 @@ def _execute(env: _Environment) -> None:
             exc,
             action="Installation could not complete; verify the current installation and follow the reported recovery action.",
         ) from None
-    host_registration = _register_hosts(env, scope, selection)
+    host_registration = _register_hosts(env, scope, selection, prior, opencode_plan)
     prior_hosts = prior.get("host_registration", {})
     prior_agents = (
         prior_hosts.get("agents", {}) if isinstance(prior_hosts, dict) else {}

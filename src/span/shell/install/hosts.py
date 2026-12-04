@@ -184,64 +184,149 @@ def _span_plugin_file(candidate) -> Path | None:
     return path if _SPAN_PLUGIN_ID_PATTERN.search(text) else None
 
 
-def merge_opencode_config(config_path, span_cmd, dry_run=False):
-    """Write the one supported OpenCode V2 Span registration.
+def _opencode_entry(command: list[str]) -> dict[str, object]:
+    return {"type": "local", "command": command, "codemode": False}
 
-    The only supported contract is ``mcp.servers.span`` with
-    ``type: local``, the installed command, ``codemode: false``, and
-    ``disabled`` absent or false. Unknown MCP entries are left untouched: Span owns only
-    its own registration and performs no cross-server cleanup.
-    """
-    print(f"+ merge opencode config: {config_path}")
+
+def _read_opencode_config(path: Path) -> tuple[dict, dict]:
+    """Read native registration without replacing malformed host state."""
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise SystemExit(f"cannot read opencode config {path}: not a regular file")
+    try:
+        config = json.loads(path.read_text())
+    except FileNotFoundError:
+        config = {}
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"cannot read opencode config {path}: {exc}") from exc
+    if not isinstance(config, dict):
+        raise SystemExit(f"cannot read opencode config {path}: expected object")
+    mcp = config.setdefault("mcp", {})
+    if not isinstance(mcp, dict):
+        raise SystemExit(f"cannot read opencode config {path}: invalid mcp object")
+    servers = mcp.setdefault("servers", {})
+    if not isinstance(servers, dict):
+        raise SystemExit(f"cannot read opencode config {path}: invalid servers object")
+    if "span" in servers and not isinstance(servers["span"], dict):
+        raise SystemExit(f"OpenCode registration ownership conflict: {path}")
+    return config, servers
+
+
+def receipt_opencode_owned_command(
+    receipt: dict[str, object], data_dir: Path
+) -> list[str] | None:
+    """Return only the retained command bound to this installation's data root."""
+    registration = receipt.get("host_registration")
+    entry = registration.get("opencode") if isinstance(registration, dict) else None
+    command = entry.get("owned_command") if isinstance(entry, dict) else None
+    if (
+        isinstance(command, list)
+        and len(command) >= 3
+        and all(isinstance(part, str) for part in command)
+        and Path(command[0]).is_absolute()
+        and command[1:3] == ["--data-dir", str(data_dir.resolve())]
+    ):
+        return command
+    return None
+
+
+def prepare_opencode_registration(
+    config_path,
+    span_cmd: list[str],
+    *,
+    owned_command: list[str] | None = None,
+    saved: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Authorize the exact native registration before installation effects."""
+    path = Path(_absolute_path(config_path))
+    _, servers = _read_opencode_config(path)
+    actual = servers.get("span")
+    desired = _opencode_entry(span_cmd)
+    previous = None if owned_command is None else _opencode_entry(owned_command)
+    if saved is not None:
+        before = saved.get("before")
+        if (
+            set(saved) != {"config", "command", "before", "owned"}
+            or saved["config"] != str(path)
+            or saved["command"] != span_cmd
+            or type(saved["owned"]) is not bool
+            or (
+                saved["owned"]
+                and before is not None
+                and before != owned_command
+            )
+            or (
+                not saved["owned"]
+                and (before != span_cmd or actual != desired)
+            )
+            or (
+                saved["owned"]
+                and actual not in (previous if before is not None else None, desired)
+            )
+        ):
+            raise SystemExit(f"OpenCode registration recovery conflict: {path}")
+        return saved
+    if actual is None:
+        before = None
+        owned = True
+    elif actual == desired:
+        before = span_cmd
+        owned = actual == previous
+    elif actual == previous:
+        before = owned_command
+        owned = True
+    else:
+        raise SystemExit(
+            f"OpenCode registration ownership conflict: {path}; "
+            "reconcile the existing span entry before retrying"
+        )
+    return {
+        "config": str(path),
+        "command": span_cmd,
+        "before": before,
+        "owned": owned,
+    }
+
+
+def merge_opencode_config(
+    config_path, span_cmd, dry_run=False, *, plan=None, recovering=False
+):
+    """Apply a preflighted entry; leave exact unowned entries unchanged."""
     if dry_run:
         return {"status": "skipped", "reason": "dry-run"}
     path = Path(_absolute_path(config_path))
-    try:
-        text = path.read_text()
-    except FileNotFoundError:
-        config = {}
-    except OSError as exc:
-        raise SystemExit(f"cannot read opencode config {config_path}: {exc}")
-    else:
-        try:
-            config = json.loads(text)
-        except ValueError as exc:
-            raise SystemExit(f"cannot read opencode config {config_path}: {exc}")
-    mcp = config.setdefault("mcp", {})
-    servers = mcp.get("servers")
-    if not isinstance(servers, dict):
-        servers = {}
-    servers["span"] = {
-        "type": "local",
-        "command": list(span_cmd),
-        "codemode": False,
-    }
-    mcp["servers"] = servers
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(config, indent=2) + "\n")
-    print(f"opencode config updated: {config_path}")
-    return {
-        "status": "merged",
-        "config": str(path),
-    }
+    if plan is None:
+        plan = prepare_opencode_registration(path, list(span_cmd))
+    config, servers = _read_opencode_config(path)
+    actual = servers.get("span")
+    desired = _opencode_entry(list(span_cmd))
+    before = plan["before"]
+    predecessor = _opencode_entry(before) if isinstance(before, list) else None
+    if (
+        plan["config"] != str(path)
+        or plan["command"] != list(span_cmd)
+        or (actual != predecessor and not (recovering and actual == desired))
+        or (actual != desired and not plan["owned"])
+    ):
+        raise SystemExit(f"OpenCode registration changed after preflight: {path}")
+    status = "converged"
+    if actual != desired:
+        servers["span"] = desired
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(config, indent=2) + "\n")
+        status = "merged"
+    result: dict[str, object] = {"status": status, "config": str(path)}
+    if plan["owned"]:
+        result["owned_command"] = list(span_cmd)
+    return result
 
 
-def validate_opencode_registration_removal(config_path) -> dict[str, object]:
-    """Validate that an old MCP config can be safely removed before a move."""
+def validate_opencode_registration_removal(
+    config_path, *, owned_command: list[str] | None = None
+) -> dict[str, object]:
+    """Validate native ownership and write access before a move."""
     path = Path(_absolute_path(config_path))
-    if not path.is_file():
-        return {"status": "absent", "config": str(path)}
-    try:
-        config = json.loads(path.read_text())
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"cannot read opencode config {config_path}: {exc}")
-    if not isinstance(config, dict):
-        raise SystemExit(
-            f"cannot read opencode config {config_path}: " "top level is not an object"
-        )
-    mcp = config.get("mcp")
-    servers = mcp.get("servers") if isinstance(mcp, dict) else None
-    if not isinstance(servers, dict) or "span" not in servers:
+    _, servers = _read_opencode_config(path)
+    if "span" not in servers:
         return {"status": "absent", "config": str(path)}
     if not (path.stat().st_mode & 0o222) or not os.access(path, os.W_OK):
         raise SystemExit(
@@ -253,6 +338,8 @@ def validate_opencode_registration_removal(config_path) -> dict[str, object]:
             f"cannot modify opencode config {config_path}: "
             "parent directory is not writable"
         )
+    if owned_command is None or servers["span"] != _opencode_entry(owned_command):
+        raise SystemExit(f"OpenCode registration ownership conflict: {path}")
     return {"status": "ready", "config": str(path)}
 
 
@@ -430,30 +517,24 @@ def remove_opencode_plugin(config_path, plugin_dir, dry_run=False, span_root=Non
     }
 
 
-def remove_opencode_registration(config_path, dry_run=False):
-    """Remove only Span's own ``mcp.servers.span`` registration.
-
-    Foreign servers and every other key are preserved. A file without the
-    entry is already uninstalled, so the operation is idempotent and never
-    rewrites unrelated configuration.
-    """
-    print(f"+ remove opencode registration: {config_path}")
+def remove_opencode_registration(
+    config_path, dry_run=False, *, owned_command: list[str] | None = None
+):
+    """Remove only a registration proven to belong to this installation."""
     path = Path(_absolute_path(config_path))
     if dry_run:
         return {"status": "skipped", "reason": "dry-run"}
-    if not path.is_file():
+    if owned_command is not None:
+        validate_opencode_registration_removal(path, owned_command=owned_command)
+    config, servers = _read_opencode_config(path)
+    if "span" not in servers:
         return {"status": "absent", "config": str(path)}
-    try:
-        config = json.loads(path.read_text())
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"cannot read opencode config {config_path}: {exc}")
-    mcp = config.get("mcp")
-    servers = mcp.get("servers") if isinstance(mcp, dict) else None
-    if not isinstance(servers, dict) or "span" not in servers:
-        return {"status": "absent", "config": str(path)}
+    if owned_command is None:
+        return {"status": "preserved", "config": str(path), "reason": "unowned"}
+    if servers["span"] != _opencode_entry(owned_command):
+        raise SystemExit(f"OpenCode registration changed before removal: {path}")
     servers.pop("span")
     path.write_text(json.dumps(config, indent=2) + "\n")
-    print(f"opencode registration removed: {path}")
     return {"status": "removed", "config": str(path)}
 
 

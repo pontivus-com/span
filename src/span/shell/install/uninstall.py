@@ -8,6 +8,7 @@ from pathlib import Path
 
 from span.shell.install.hosts import (
     receipt_opencode_mcp_config,
+    receipt_opencode_owned_command,
     receipt_opencode_plugin_config,
     remove_claude_hooks,
     remove_claude_registration,
@@ -15,6 +16,7 @@ from span.shell.install.hosts import (
     remove_codex_registration,
     remove_opencode_plugin,
     remove_opencode_registration,
+    validate_opencode_registration_removal,
 )
 from span.shell.install.receipt import (
     read_receipt,
@@ -62,11 +64,20 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
         raise SystemExit(
             "guidance ownership unavailable; verify installation first"
         ) from exc
-    mcp_config = opencode_config or receipt_opencode_mcp_config(receipt)
+    mcp_config = receipt_opencode_mcp_config(receipt)
+    owned_command = receipt_opencode_owned_command(receipt, Path(data_dir))
+    if opencode_config is not None and (
+        mcp_config is None or Path(opencode_config).absolute() != Path(mcp_config)
+    ):
+        raise SystemExit("OpenCode removal path differs from retained installation")
+    if owned_command is not None and mcp_config is not None and not dry_run:
+        validate_opencode_registration_removal(mcp_config, owned_command=owned_command)
     plugin_config = receipt_opencode_plugin_config(receipt)
     report = {
         "opencode": (
-            remove_opencode_registration(mcp_config, dry_run=dry_run)
+            remove_opencode_registration(
+                mcp_config, dry_run=dry_run, owned_command=owned_command
+            )
             if mcp_config is not None
             else {"status": "absent", "reason": "no opencode config known"}
         ),

@@ -225,12 +225,15 @@ class OpencodeMergeTest(unittest.TestCase):
                     }
                 )
             )
-            install.merge_opencode_config(str(config_path), ["span-mcp"], dry_run=False)
+            before = config_path.read_bytes()
+            result = install.merge_opencode_config(str(config_path), ["span-mcp"])
+            self.assertEqual(config_path.read_bytes(), before)
+            self.assertNotIn("owned_command", result)
             nested = json.loads(config_path.read_text())["mcp"]["servers"]["span"]
             self.assertEqual(nested["command"], ["span-mcp"])
             self.assertNotIn("enabled", nested)
 
-    def test_merge_reenables_disabled_nested_entry(self):
+    def test_merge_preserves_disabled_unowned_entry(self):
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -251,9 +254,10 @@ class OpencodeMergeTest(unittest.TestCase):
                     }
                 )
             )
-            install.merge_opencode_config(str(config_path), ["span-mcp"], dry_run=False)
-            nested = json.loads(config_path.read_text())["mcp"]["servers"]["span"]
-            self.assertNotIn("disabled", nested)
+            before = config_path.read_bytes()
+            with self.assertRaisesRegex(SystemExit, "ownership conflict"):
+                install.merge_opencode_config(str(config_path), ["span-mcp"])
+            self.assertEqual(config_path.read_bytes(), before)
 
     def test_merge_preserves_flat_entry_alongside_current_registration(self):
         import tempfile
@@ -280,7 +284,10 @@ class OpencodeMergeTest(unittest.TestCase):
                     }
                 )
             )
-            install.merge_opencode_config(str(config_path), ["span-mcp"], dry_run=False)
+            before = config_path.read_bytes()
+            with self.assertRaisesRegex(SystemExit, "ownership conflict"):
+                install.merge_opencode_config(str(config_path), ["span-mcp"])
+            self.assertEqual(config_path.read_bytes(), before)
             config = json.loads(config_path.read_text())
             self.assertIn("span", config["mcp"])
             self.assertIn("span", config["mcp"]["servers"])
@@ -411,6 +418,12 @@ class OpencodePluginTest(unittest.TestCase):
 
 
 class OpencodeScopeTest(unittest.TestCase):
+    def _register_hosts(self, env, scope, selection, prior=None):
+        cli = importlib.import_module("span.shell.install.cli")
+        prior = prior or {}
+        plan = cli._prepare_opencode_install_registration(env, selection, prior)
+        return cli._register_hosts(env, scope, selection, prior, plan)
+
     def test_upgrade_rewrites_stale_global_command_with_repository_bindings(self):
         import os
         from types import SimpleNamespace
@@ -433,8 +446,9 @@ class OpencodeScopeTest(unittest.TestCase):
                                     "command": [
                                         "/old/span-mcp",
                                         "--data-dir",
-                                        "/tmp/stale/data",
+                                        str(root / "data"),
                                     ],
+                                    "codemode": False,
                                 }
                             }
                         }
@@ -486,26 +500,28 @@ class OpencodeScopeTest(unittest.TestCase):
                     ),
                 ):
                     self.assertEqual(shutil.which("span-mcp"), str(foreign))
-                    registration = cli_module._register_hosts(
+                    selection = cli_module._select_opencode_install_config(
+                        args, "global", None
+                    )
+                    before = config_path.read_bytes()
+                    with self.assertRaisesRegex(SystemExit, "ownership conflict"):
+                        self._register_hosts(env, "global", selection)
+                    self.assertEqual(config_path.read_bytes(), before)
+                    prior = {
+                        "host_registration": {
+                            "opencode": {
+                                "config": str(config_path),
+                                "owned_command": [
+                                    "/old/span-mcp", "--data-dir", str(root / "data")
+                                ],
+                            }
+                        }
+                    }
+                    registration = self._register_hosts(
                         env,
                         "global",
-                        cli_module._select_opencode_install_config(
-                            args,
-                            "global",
-                            {
-                                "host_registration": {
-                                    "opencode": {
-                                        "status": "skipped",
-                                        "reason": "no opencode.json found",
-                                    },
-                                    "hooks": {
-                                        "opencode_plugin": {
-                                            "scope": "global",
-                                        }
-                                    },
-                                }
-                            },
-                        ),
+                        cli_module._select_opencode_install_config(args, "global", prior),
+                        prior,
                     )
             finally:
                 os.chdir(previous)
@@ -553,7 +569,7 @@ class OpencodeScopeTest(unittest.TestCase):
             os.chdir(root)
             try:
                 with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config_home)}):
-                    cli_module._register_hosts(
+                    self._register_hosts(
                         env,
                         "global",
                         cli_module._select_opencode_install_config(
@@ -607,7 +623,7 @@ class OpencodeScopeTest(unittest.TestCase):
                         cli_module, "_hook_bin", return_value="/bin/hooks"
                     ),
                 ):
-                    registration = cli_module._register_hosts(
+                    registration = self._register_hosts(
                         env,
                         "global",
                         cli_module._select_opencode_install_config(
@@ -691,9 +707,15 @@ class OpencodeScopeTest(unittest.TestCase):
             old_config = root / "old" / "opencode.json"
             new_config = root / "new" / "opencode.json"
             old_config.parent.mkdir()
-            old_config.write_text(
-                json.dumps({"mcp": {"servers": {"span": {"type": "local"}}}})
-            )
+            command = ["/old/span-mcp", "--data-dir", str(root / "data")]
+            install.merge_opencode_config(old_config, command)
+            prior = {
+                "host_registration": {
+                    "opencode": {
+                        "config": str(old_config), "owned_command": command
+                    }
+                }
+            }
             (root / "opencode.json").write_text("{}")
             args = SimpleNamespace(
                 opencode_config=str(new_config),
@@ -717,18 +739,11 @@ class OpencodeScopeTest(unittest.TestCase):
             previous = os.getcwd()
             os.chdir(root)
             try:
-                registration = cli_module._register_hosts(
+                registration = self._register_hosts(
                     env,
                     "global",
-                    cli_module._select_opencode_install_config(
-                        args,
-                        "global",
-                        {
-                            "host_registration": {
-                                "opencode": {"config": str(old_config)}
-                            }
-                        },
-                    ),
+                    cli_module._select_opencode_install_config(args, "global", prior),
+                    prior,
                 )
             finally:
                 os.chdir(previous)
@@ -777,7 +792,7 @@ class OpencodeScopeTest(unittest.TestCase):
             previous = os.getcwd()
             os.chdir(root)
             try:
-                registration = cli_module._register_hosts(
+                registration = self._register_hosts(
                     env,
                     "global",
                     cli_module._select_opencode_install_config(
@@ -828,7 +843,7 @@ class OpencodeScopeTest(unittest.TestCase):
                 dry=False,
             )
             with self.assertRaises(SystemExit) as ctx:
-                cli_module._register_hosts(
+                self._register_hosts(
                     env,
                     "global",
                     cli_module._select_opencode_install_config(
@@ -878,7 +893,7 @@ class OpencodeScopeTest(unittest.TestCase):
             )
             try:
                 with self.assertRaises(SystemExit) as ctx:
-                    cli_module._register_hosts(
+                    self._register_hosts(
                         env,
                         "global",
                         cli_module._select_opencode_install_config(
@@ -3184,13 +3199,18 @@ class UninstallLifecycleTest(unittest.TestCase):
             data_dir = root / "data"
             data_dir.mkdir()
             mcp_config = root / "mcp-opencode.json"
+            command = ["/old/span-mcp", "--data-dir", str(data_dir)]
             mcp_config.write_text(
                 json.dumps(
                     {
                         "theme": "dark",
                         "mcp": {
                             "servers": {
-                                "span": {"type": "local"},
+                                "span": {
+                                    "type": "local",
+                                    "command": command,
+                                    "codemode": False,
+                                },
                                 "foreign": {"type": "local"},
                             }
                         },
@@ -3216,7 +3236,10 @@ class UninstallLifecycleTest(unittest.TestCase):
                         "install_version": install.INSTALL_VERSION,
                         "repos": [],
                         "host_registration": {
-                            "opencode": {"config": str(mcp_config)},
+                            "opencode": {
+                                "config": str(mcp_config),
+                                "owned_command": command,
+                            },
                             "hooks": {
                                 "opencode_plugin": {"config": str(plugin_config)}
                             },
