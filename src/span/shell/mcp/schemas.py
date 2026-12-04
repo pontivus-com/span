@@ -134,7 +134,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         "settlement may be included atomically "
         "in challenge_dispositions: a resolved disposition supplies challenge_id, "
         "expected_challenge_revision, reasoning, optional target_conclusion_ids, "
-        "and optional context-bound evidence_refs. Span derives resulting "
+        "and optional context-bound evidence_refs. Omit targets or supply the complete "
+        "original challenged lineage set; use an unresolved disposition for partial "
+        "settlement. Span follows accepted successor relationships and derives resulting "
         "understanding/version/revision coordinates; never send them. "
         "FUNCTIONAL PYRAMID TEMPLATE (explicit exclusion): "
         '{"request_id":"<new id>","kind":"functional_pyramid",'

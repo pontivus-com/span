@@ -248,6 +248,7 @@ class SkillLifecycleConsistencyTest(unittest.TestCase):
             "withdraw",
             "challenge_dispositions",
             "challenge_id",
+            "target_version",
             "expected_challenge_revision",
             "target_conclusion_ids",
             "evidence_refs",

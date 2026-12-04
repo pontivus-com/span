@@ -813,6 +813,14 @@ def installed_authority_seeds(
     return _installed_authority_configuration(data_dir, repository_id, seeds=True)
 
 
+def _distinct_diagnostics(
+    diagnostics: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    return list(
+        {_json.dumps(item, sort_keys=True): item for item in diagnostics}.values()
+    )
+
+
 def _initialization_provenance(
     data_dir: str | _pathlib.Path,
     repository_id: str,
@@ -914,7 +922,7 @@ def _initialization_provenance(
     return {
         "state": "PROVENANCE_MISMATCH" if mismatches else "PROVENANCE_MATCH",
         "inputs": len(inputs),
-        "mismatches": mismatches,
+        "mismatches": _distinct_diagnostics(mismatches),
     }
 
 
@@ -1082,7 +1090,7 @@ def _recorded_input_provenance(
     return {
         "state": ("PROVENANCE_MATCH" if not mismatches else "PROVENANCE_MISMATCH"),
         "inputs": len(inputs),
-        "mismatches": mismatches,
+        "mismatches": _distinct_diagnostics(mismatches),
     }
 
 

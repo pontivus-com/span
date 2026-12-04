@@ -2899,15 +2899,20 @@ class UninstallLifecycleTest(unittest.TestCase):
             )
             other_cwd = root / "other-cwd"
             other_cwd.mkdir()
-            with contextlib.chdir(other_cwd), mock.patch.multiple(
-                uninstall_module,
-                remove_codex_registration=mock.Mock(return_value={"status": "absent"}),
-                remove_codex_hooks=mock.Mock(return_value={"status": "absent"}),
-                remove_claude_registration=mock.Mock(
-                    return_value={"status": "removed"}
+            with (
+                contextlib.chdir(other_cwd),
+                mock.patch.multiple(
+                    uninstall_module,
+                    remove_codex_registration=mock.Mock(
+                        return_value={"status": "absent"}
+                    ),
+                    remove_codex_hooks=mock.Mock(return_value={"status": "absent"}),
+                    remove_claude_registration=mock.Mock(
+                        return_value={"status": "removed"}
+                    ),
+                    remove_claude_hooks=mock.Mock(return_value={"status": "removed"}),
+                    remove_deployed_skills=mock.Mock(return_value=[]),
                 ),
-                remove_claude_hooks=mock.Mock(return_value={"status": "removed"}),
-                remove_deployed_skills=mock.Mock(return_value=[]),
             ):
                 report = install.uninstall(str(data_dir), [], None)
 
