@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import datetime
 import hashlib
 import json
 import os
 import shutil
-import subprocess
+import tempfile
 from pathlib import Path
 
 from span.shell.install.constants import (
@@ -18,6 +17,7 @@ from span.shell.install.paths import (
     agents_snippet_path,
     canonical_skills_dir,
     distribution_version,
+    git_rev,
     install_mode,
 )
 
@@ -219,122 +219,221 @@ def remove_agents_block(
     return {**status, "status": "removed", "deleted": True}
 
 
-def _span_owned_skill(path: Path) -> bool:
-    """Prove ownership from the current marker before removing a skill."""
-    marker = path / ".span-origin.json"
-    if not marker.is_file():
-        return False
-    try:
-        record = json.loads(marker.read_text())
-    except (OSError, ValueError):
-        return False
-    if not isinstance(record, dict):
-        return False
-    if record.get("skill") != path.name:
-        return False
-    if record.get("install_mode") not in {"checkout", "distribution"}:
-        return False
-    if not isinstance(record.get("span_rev"), str) or not record["span_rev"]:
-        return False
-    if record["install_mode"] == "checkout":
-        return isinstance(record.get("span_repo"), str) and bool(record["span_repo"])
-    return isinstance(record.get("distribution_version"), str) and bool(
-        record["distribution_version"]
-    )
+def _skill_roots(*, codex: bool = True, claude: bool = True) -> tuple[Path, ...]:
+    from span.shell.install.hosts import _codex_home, opencode_global_config_path
 
-
-def deploy_skills(span_repo, dry_run=False, *, codex: bool = True, claude: bool = True):
-    """Copy Span skills into enabled, existing host directories.
-
-    Skill directories are copied whole as opaque artifacts; content
-    is never parsed or used for decisions here (implementation
-    ignores skills as semantic authority). A `.span-origin.json`
-    beside each skill records the source rev so doctor can detect
-    drift. Nothing is merged into host-owned files.
-    """
-
-    skills_dir = canonical_skills_dir(span_repo)
-    if not skills_dir.is_dir():
-        print(f"no skills directory for {span_repo}; skipping.")
-        return []
-    names = sorted(p.name for p in skills_dir.iterdir() if p.is_dir())
-    if not names:
-        print("no skills found; skipping.")
-        return []
-    home = Path(os.path.expanduser("~"))
-    # Readiness is the host's own directory, not the skills subdirectory:
-    # a fresh host has no skills directory yet, and skipping there would
-    # silently deploy nothing for the host that was just detected. The
-    # host root always pre-exists, so this never fabricates a host.
-    destinations = [home / ".config" / "opencode"]
+    roots = [opencode_global_config_path().parent]
     if codex:
-        destinations.append(home / ".codex")
+        roots.append(_codex_home())
     if claude:
-        destinations.append(home / ".claude")
+        roots.append(Path(os.path.expanduser("~")) / ".claude")
+    return tuple(root.absolute() / "skills" for root in roots)
+
+
+def _skill_inventory(path: Path) -> dict[str, str] | None:
+    """Fingerprint exact relative directory/file identities without following links."""
+    if path.resolve() != path:
+        raise SystemExit(f"skill ownership conflict: {path}")
+    if not path.exists():
+        return None
+    if not path.is_dir():
+        raise SystemExit(f"skill ownership conflict: {path}")
+    inventory: dict[str, str] = {}
+    for child in sorted(path.rglob("*")):
+        key = child.relative_to(path).as_posix()
+        if child.is_symlink():
+            raise SystemExit(f"skill ownership conflict: {child}")
+        if child.is_dir():
+            inventory[key] = "directory"
+        elif child.is_file():
+            inventory[key] = hashlib.sha256(child.read_bytes()).hexdigest()
+        else:
+            raise SystemExit(f"skill ownership conflict: {child}")
+    return inventory
+
+
+def _skill_digest(inventory: dict[str, str] | None) -> str | None:
+    if inventory is None:
+        return None
+    return hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest()
+
+
+def _skill_origin(span_repo: Path, data_dir: Path, name: str) -> bytes:
     mode = install_mode(span_repo)
-    version = distribution_version() if mode == "distribution" else None
-    deployed = []
     try:
-        rev_proc = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=str(span_repo),
-            capture_output=True,
-            text=True,
-        )
-        rev = rev_proc.stdout.strip() if rev_proc.returncode == 0 else "unknown"
+        revision = git_rev(span_repo)
     except OSError:
-        rev = "unknown"
-    for host_root in destinations:
-        if not host_root.is_dir():
-            print(f"host directory absent, skipping: {host_root}")
+        revision = "unknown"
+    return (
+        json.dumps(
+            {
+                "skill": name,
+                "install_mode": mode,
+                "span_repo": str(span_repo) if mode == "checkout" else None,
+                "distribution_version": distribution_version()
+                if mode == "distribution"
+                else None,
+                "span_rev": revision,
+                "data_dir": str(data_dir),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n"
+    ).encode()
+
+
+def _skill_desired(span_repo: Path, data_dir: Path, name: str) -> tuple[str, bytes]:
+    source = canonical_skills_dir(span_repo) / name
+    inventory = _skill_inventory(source.absolute())
+    if inventory is None or ".span-origin.json" in inventory:
+        raise SystemExit(f"invalid canonical skill: {source}")
+    marker = _skill_origin(span_repo, data_dir, name)
+    inventory[".span-origin.json"] = hashlib.sha256(marker).hexdigest()
+    digest = _skill_digest(inventory)
+    assert digest is not None
+    return digest, marker
+
+
+def receipt_skills(prior: dict[str, object]) -> dict[str, object]:
+    hosts = prior.get("host_registration")
+    entries = hosts.get("skills") if isinstance(hosts, dict) else None
+    return dict(entries) if isinstance(entries, dict) else {}
+
+
+def _owned_skill(prior: dict[str, object], path: Path, data_dir: Path) -> str | None:
+    entry = receipt_skills(prior).get(str(path))
+    if not isinstance(entry, dict):
+        return None
+    digest = entry.get("owned_digest")
+    if entry.get("data_dir") == str(data_dir) and isinstance(digest, str):
+        return digest
+    return None
+
+
+def prepare_skills(
+    span_repo: Path,
+    data_dir: Path,
+    prior: dict[str, object],
+    *,
+    codex: bool,
+    claude: bool,
+    saved: dict[str, dict[str, object]] | None = None,
+) -> dict[str, dict[str, object]]:
+    """Preflight every selected effect; a product marker is not ownership."""
+    span_repo = span_repo.absolute()
+    data_dir = data_dir.resolve()
+    roots = _skill_roots(codex=codex, claude=claude)
+    source = canonical_skills_dir(span_repo)
+    if not source.is_dir():
+        raise SystemExit(f"canonical skill directory unavailable: {source}")
+    names = sorted(p.name for p in source.iterdir() if p.is_dir())
+    digests = {
+        name: _skill_desired(span_repo, data_dir, name)[0] for name in names
+    }
+    desired = {
+        str(root / name): digest
+        for root in roots
+        if root.parent.is_dir()
+        for name, digest in digests.items()
+    }
+    stale = {
+        key
+        for key in receipt_skills(prior)
+        if Path(key).parent in roots
+        and key not in desired
+        and _owned_skill(prior, Path(key), data_dir) is not None
+    }
+    plan: dict[str, dict[str, object]] = {}
+    for key in sorted(set(desired) | stale):
+        path = Path(key)
+        actual = _skill_digest(_skill_inventory(path))
+        owned = _owned_skill(prior, path, data_dir)
+        target = desired.get(key)
+        if saved is not None:
+            entry = saved.get(key)
+            if (
+                not isinstance(entry, dict)
+                or set(entry) != {"before", "digest", "owned"}
+                or entry["digest"] != target
+                or type(entry["owned"]) is not bool
+                or (entry["owned"] and entry["before"] not in (None, owned))
+                or (not entry["owned"] and actual != target)
+                or actual not in (entry["before"], target, None)
+            ):
+                raise SystemExit(f"skill recovery conflict: {path}")
+            plan[key] = entry
             continue
-        dest_root = host_root / "skills"
-        if not dry_run:
-            dest_root.mkdir(exist_ok=True)
-            for stale in sorted(dest_root.iterdir()):
-                if (
-                    stale.is_dir()
-                    and stale.name not in names
-                    and _span_owned_skill(stale)
-                ):
-                    print(f"- remove stale Span-owned skill {stale}")
-                    shutil.rmtree(stale)
-        for name in names:
-            src = skills_dir / name
-            dst_dir = dest_root / name
-            print(f"+ deploy skill {name} -> {dst_dir}")
-            if dry_run:
+        if actual is not None and actual != target and actual != owned:
+            raise SystemExit(f"skill ownership conflict: {path}")
+        plan[key] = {
+            "before": actual,
+            "digest": target,
+            "owned": actual is None or actual == owned,
+        }
+    if saved is not None and saved != plan:
+        raise SystemExit("skill recovery conflict: selected effects changed")
+    return plan
+
+
+def deploy_skills(
+    span_repo,
+    dry_run=False,
+    *,
+    data_dir: Path,
+    plan: dict[str, dict[str, object]],
+    recovering: bool = False,
+) -> dict[str, object]:
+    """Publish only preflighted skill effects, without merging foreign bytes."""
+    if dry_run:
+        return {}
+    span_repo = Path(span_repo).absolute()
+    data_dir = data_dir.resolve()
+    results: dict[str, object] = {}
+    for key, effect in plan.items():
+        path = Path(key)
+        current = _skill_digest(_skill_inventory(path))
+        target = effect["digest"]
+        if current != effect["before"] and not (
+            recovering and effect["owned"] and current in (target, None)
+        ):
+            raise SystemExit(f"skill changed after preflight: {path}")
+        if current != target:
+            if not effect["owned"]:
+                raise SystemExit(f"skill ownership conflict: {path}")
+            if target is None:
+                shutil.rmtree(path)
                 continue
-            shutil.copytree(src, dst_dir, dirs_exist_ok=True)
-            (dst_dir / ".span-origin.json").write_text(
-                json.dumps(
-                    {
-                        "skill": name,
-                        "install_mode": mode,
-                        "span_repo": str(span_repo) if mode == "checkout" else None,
-                        "distribution_version": version,
-                        "span_rev": rev,
-                        "installed_at": datetime.datetime.now(
-                            datetime.timezone.utc
-                        ).isoformat(),
-                    },
-                    indent=2,
-                    sort_keys=True,
-                )
-                + "\n"
-            )
-            deployed.append(str(dst_dir))
-    return deployed
+            expected, marker = _skill_desired(span_repo, data_dir, path.name)
+            if expected != target:
+                raise SystemExit(f"canonical skill changed: {path.name}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+                staged = Path(temp) / path.name
+                shutil.copytree(canonical_skills_dir(span_repo) / path.name, staged)
+                (staged / ".span-origin.json").write_bytes(marker)
+                if (
+                    _skill_digest(_skill_inventory(staged)) != target
+                    or _skill_digest(_skill_inventory(path)) != current
+                ):
+                    raise SystemExit(f"skill changed during staging: {path}")
+                if current is not None:
+                    shutil.rmtree(path)
+                staged.rename(path)
+        if target is not None:
+            if _skill_digest(_skill_inventory(path)) != target:
+                raise SystemExit(f"skill verification failed: {path}")
+            results[key] = {
+                "status": "converged" if current == target else "wired",
+                "data_dir": str(data_dir),
+                **({"owned_digest": target} if effect["owned"] else {}),
+            }
+    return results
 
 
 def check_skills(dry_run=False):
     """Doctor helper: report deployed skills and origin drift."""
-    home = Path(os.path.expanduser("~"))
-    for dest_root in (
-        home / ".config" / "opencode" / "skills",
-        home / ".codex" / "skills",
-        home / ".claude" / "skills",
-    ):
+    for dest_root in _skill_roots():
         if not dest_root.is_dir():
             continue
         for skill_dir in sorted(dest_root.iterdir()):
@@ -352,37 +451,38 @@ def check_skills(dry_run=False):
             print(f"skills: {skill_dir} from {source} rev {record.get('span_rev')}")
 
 
-def remove_deployed_skills(dry_run=False):
-    """Remove host skill directories Span deployed, marked by its origin file.
-
-    Only directories carrying Span's own ``.span-origin.json`` marker are
-    removed; a user-authored skill of the same name is never touched.
-    """
-    home = Path(os.path.expanduser("~"))
-    removed = []
-    for host_root in (
-        home / ".config" / "opencode",
-        home / ".codex",
-        home / ".claude",
-    ):
-        dest_root = host_root / "skills"
-        if not dest_root.is_dir():
+def prepare_skill_removal(
+    data_dir: Path, prior: dict[str, object]
+) -> dict[str, str]:
+    """Prove the complete removal set before any host-side mutation."""
+    data_dir = data_dir.resolve()
+    plan: dict[str, str] = {}
+    for key in receipt_skills(prior):
+        path = Path(key)
+        owned = _owned_skill(prior, path, data_dir)
+        if owned is None:
             continue
-        removed_here = 0
-        for candidate in sorted(dest_root.iterdir()):
-            if not candidate.is_dir() or not _span_owned_skill(candidate):
-                continue
-            print(f"+ remove skill {candidate}")
-            if not dry_run:
-                shutil.rmtree(candidate)
-            removed.append(str(candidate))
-            removed_here += 1
-        if removed_here and not dry_run:
-            # Install created this directory when it was absent. Leave a
-            # pre-existing one alone, but do not leave an empty artifact.
-            try:
-                if not any(dest_root.iterdir()):
-                    dest_root.rmdir()
-            except OSError:
-                pass
+        if path.parent not in _skill_roots():
+            raise SystemExit(f"skill removal scope changed: {path}")
+        current = _skill_digest(_skill_inventory(path))
+        if current is None:
+            continue
+        if current != owned:
+            raise SystemExit(f"skill ownership conflict: {path}")
+        plan[key] = owned
+    return plan
+
+
+def remove_deployed_skills(
+    dry_run=False, *, plan: dict[str, str] | None = None
+) -> dict[str, object]:
+    """Remove only exact receipt-proven artifacts; preserve host directories."""
+    removed: list[str] = []
+    for key, digest in (plan or {}).items():
+        path = Path(key)
+        if _skill_digest(_skill_inventory(path)) != digest:
+            raise SystemExit(f"skill changed before removal: {path}")
+        if not dry_run:
+            shutil.rmtree(path)
+        removed.append(key)
     return {"status": "removed" if removed else "absent", "removed": removed}

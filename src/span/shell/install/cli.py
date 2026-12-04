@@ -94,6 +94,8 @@ from span.shell.install.skills import (
     deploy_agents_rules,
     deploy_skills,
     prepare_agents_rules,
+    prepare_skills,
+    receipt_skills,
 )
 from span.shell.install.uninstall import list_orphans, purge_repository, uninstall
 from span.shell.install.venv import (
@@ -739,7 +741,9 @@ def _prepare_native_registrations(
     pending = prior.get(governed.PENDING)
     saved = pending.get("native_registrations") if isinstance(pending, dict) else None
     if governed.PENDING in prior and not isinstance(saved, dict):
-        raise SystemExit("native registration recovery conflict: missing effect decision")
+        raise SystemExit(
+            "native registration recovery conflict: missing effect decision"
+        )
     command = _span_command(env)
     for host, enabled, host_command in (
         ("codex", env.args.with_codex, _host_command(command, "codex")),
@@ -758,6 +762,29 @@ def _prepare_native_registrations(
     return plans
 
 
+def _prepare_host_skills(
+    env: _Environment, prior: dict[str, object]
+) -> dict[str, dict[str, object]]:
+    if env.dry:
+        return {}
+    pending = prior.get(governed.PENDING)
+    saved = pending.get("skills") if isinstance(pending, dict) else None
+    if governed.PENDING in prior and not isinstance(saved, dict):
+        raise SystemExit("skill recovery conflict: missing effect decision")
+    if env.args.no_skills:
+        if saved:
+            raise SystemExit("skill recovery conflict: requested effects changed")
+        return {}
+    return prepare_skills(
+        env.span_repo,
+        env.data_dir,
+        prior,
+        codex=env.args.with_codex,
+        claude=env.args.with_claude,
+        saved=saved,
+    )
+
+
 def _register_hosts(
     env: _Environment,
     scope: str,
@@ -766,6 +793,7 @@ def _register_hosts(
     opencode_plan: dict[str, object] | None,
     hook_plans: dict[str, dict[str, object]],
     native_plans: dict[str, dict[str, object]],
+    skill_plan: dict[str, dict[str, object]],
 ) -> dict[str, object]:
     """Register hosts and deploy skills; each host's refusal stays typed."""
     args = env.args
@@ -857,16 +885,21 @@ def _register_hosts(
             "reason": _claude_reason,
         }
     host_registration["hooks"] = _wire_hooks(env, scope, prior, hook_plans)
+    skills = receipt_skills(prior)
     if not args.no_skills:
-        host_registration["skills"] = deploy_skills(
+        deployed = deploy_skills(
             env.span_repo,
             dry_run=env.dry,
-            codex=args.with_codex,
-            claude=args.with_claude,
+            data_dir=env.data_dir,
+            plan=skill_plan,
+            recovering=governed.PENDING in prior,
         )
+        for key in skill_plan:
+            skills.pop(key, None)
+        skills.update(deployed)
     else:
         print("skipping skill deployment (--no-skills).")
-        host_registration["skills"] = []
+    host_registration["skills"] = skills
     return host_registration
 
 
@@ -1228,6 +1261,7 @@ def _execute(env: _Environment) -> None:
     opencode_plan = _prepare_opencode_install_registration(env, selection, prior)
     hook_plans = _prepare_host_hooks(env, prior)
     native_plans = _prepare_native_registrations(env, prior)
+    skill_plan = _prepare_host_skills(env, prior)
     pending = None
     artifacts: dict[tuple[str, str], bytes] = {}
     if mappings:
@@ -1242,6 +1276,7 @@ def _execute(env: _Environment) -> None:
             pending["opencode_registration"] = opencode_plan
             pending["host_hooks"] = hook_plans
             pending["native_registrations"] = native_plans
+            pending["skills"] = skill_plan
         except (OSError, ValueError, KeyError) as exc:
             raise administrative_failure(
                 exc,
@@ -1257,7 +1292,14 @@ def _execute(env: _Environment) -> None:
             action="Installation could not complete; verify the current installation and follow the reported recovery action.",
         ) from None
     host_registration = _register_hosts(
-        env, scope, selection, prior, opencode_plan, hook_plans, native_plans
+        env,
+        scope,
+        selection,
+        prior,
+        opencode_plan,
+        hook_plans,
+        native_plans,
+        skill_plan,
     )
     prior_hosts = prior.get("host_registration", {})
     prior_agents = (

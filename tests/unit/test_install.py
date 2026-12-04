@@ -67,6 +67,8 @@ class NoSpanImportTest(unittest.TestCase):
             "stat",
             "subprocess",
             "sys",
+            "tempfile",
+            "tomllib",
             "pathlib",
             "re",
             "shlex",
@@ -435,7 +437,10 @@ class OpencodeScopeTest(unittest.TestCase):
         plan = cli._prepare_opencode_install_registration(env, selection, prior)
         hooks = cli._prepare_host_hooks(env, prior)
         native = cli._prepare_native_registrations(env, prior)
-        return cli._register_hosts(env, scope, selection, prior, plan, hooks, native)
+        skills = cli._prepare_host_skills(env, prior)
+        return cli._register_hosts(
+            env, scope, selection, prior, plan, hooks, native, skills
+        )
 
     def test_upgrade_rewrites_stale_global_command_with_repository_bindings(self):
         cli_module = importlib.import_module("span.shell.install.cli")
@@ -2065,6 +2070,20 @@ class HookWiringTest(unittest.TestCase):
 
 
 class SkillDeployTest(unittest.TestCase):
+    def _deploy(self, span_repo, *, prior=None, codex=True, claude=True, dry_run=False):
+        skills = importlib.import_module("span.shell.install.skills")
+        data = span_repo.parent / "data"
+        plan = (
+            {}
+            if dry_run
+            else skills.prepare_skills(
+                span_repo, data, prior or {}, codex=codex, claude=claude
+            )
+        )
+        return install.deploy_skills(
+            span_repo, dry_run=dry_run, data_dir=data, plan=plan
+        )
+
     def test_skills_deploy_verbatim_with_origin(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
@@ -2077,107 +2096,107 @@ class SkillDeployTest(unittest.TestCase):
                 (home / ".config" / "opencode" / "skills").mkdir(parents=True)
                 (home / ".codex" / "skills").mkdir(parents=True)
                 (home / ".claude").mkdir(parents=True)
-                deployed = install.deploy_skills(span_repo, dry_run=False)
+                deployed = self._deploy(span_repo)
                 self.assertEqual(len(deployed), 6)
                 codex_skill = home / ".codex" / "skills" / "span" / "SKILL.md"
                 codex_skill.write_text("untouched")
-                self.assertEqual(len(install.deploy_skills(span_repo, codex=False)), 4)
+                prior = {"host_registration": {"skills": deployed}}
+                self.assertEqual(
+                    len(self._deploy(span_repo, prior=prior, codex=False)), 4
+                )
                 self.assertEqual(codex_skill.read_text(), "untouched")
                 opencode_span = home / ".config" / "opencode" / "skills" / "span"
                 self.assertEqual((opencode_span / "SKILL.md").read_text(), "# Span\n")
                 origin = json.loads((opencode_span / ".span-origin.json").read_text())
                 self.assertEqual(origin["skill"], "span")
+                before = (opencode_span / ".span-origin.json").read_bytes()
+                self._deploy(span_repo, prior=prior, codex=False)
+                self.assertEqual((opencode_span / ".span-origin.json").read_bytes(), before)
 
     def test_skills_deploy_reconciles_only_owned_stale_directories(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             span_repo = pathlib.Path(tmp) / "span"
             (span_repo / "src" / "span").mkdir(parents=True)
-            (span_repo / "skills" / "span-router").mkdir(parents=True)
-            (span_repo / "skills" / "span-router" / "SKILL.md").write_text("# Router\n")
+            source = span_repo / "skills" / "old"
+            source.mkdir(parents=True)
+            (source / "SKILL.md").write_text("# Old\n")
             with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 for host in (".config/opencode", ".codex", ".claude"):
-                    root = home / host / "skills"
-                    owned = root / "arbitrary-stale"
-                    owned.mkdir(parents=True)
-                    (owned / ".span-origin.json").write_text(
-                        json.dumps(
-                            {
-                                "skill": "arbitrary-stale",
-                                "install_mode": "checkout",
-                                "span_repo": str(span_repo),
-                                "span_rev": "abc",
-                            }
-                        )
-                    )
-                    mismatched = root / "mismatched"
-                    mismatched.mkdir()
-                    (mismatched / ".span-origin.json").write_text(
-                        json.dumps(
-                            {
-                                "skill": "different-name",
-                                "install_mode": "checkout",
-                                "span_repo": str(span_repo),
-                                "span_rev": "abc",
-                            }
-                        )
-                    )
-                    malformed = root / "malformed"
-                    malformed.mkdir()
-                    (malformed / ".span-origin.json").write_text("{not json")
-                    (root / "foreign").mkdir()
-                    (root / "span").mkdir()
-                install.deploy_skills(span_repo, dry_run=False)
+                    (home / host).mkdir(parents=True)
+                deployed = self._deploy(span_repo)
+                prior = {"host_registration": {"skills": deployed}}
+                source.rename(source.with_name("new"))
                 for host in (".config/opencode", ".codex", ".claude"):
                     root = home / host / "skills"
-                    self.assertFalse((root / "arbitrary-stale").exists(), host)
-                    self.assertTrue((root / "mismatched").is_dir(), host)
-                    self.assertTrue((root / "malformed").is_dir(), host)
+                    foreign = root / "foreign"
+                    foreign.mkdir()
+                    shutil.copyfile(
+                        root / "old" / ".span-origin.json", foreign / ".span-origin.json"
+                    )
+                    (root / "malformed").mkdir()
+                    (root / "malformed" / ".span-origin.json").write_text("[]")
+                self._deploy(span_repo, prior=prior)
+                for host in (".config/opencode", ".codex", ".claude"):
+                    root = home / host / "skills"
+                    self.assertFalse((root / "old").exists(), host)
                     self.assertTrue((root / "foreign").is_dir(), host)
-                    self.assertTrue((root / "span").is_dir(), host)
-                    self.assertTrue((root / "span-router" / "SKILL.md").is_file(), host)
+                    self.assertTrue((root / "malformed").is_dir(), host)
+                    self.assertEqual((root / "new" / "SKILL.md").read_text(), "# Old\n")
 
     def test_skill_uninstall_removes_only_current_owned_markers(self):
         with tempfile.TemporaryDirectory() as tmp:
-            home = pathlib.Path(tmp) / "home"
+            root = pathlib.Path(tmp)
+            home = root / "home"
+            span_repo = root / "span"
+            (span_repo / "src" / "span").mkdir(parents=True)
+            source = span_repo / "skills" / "owned"
+            source.mkdir(parents=True)
+            (source / "SKILL.md").write_text("# Owned\n")
+            skills = importlib.import_module("span.shell.install.skills")
             with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 for host in (".config/opencode", ".codex", ".claude"):
-                    root = home / host / "skills"
-                    owned = root / "owned"
-                    owned.mkdir(parents=True)
-                    (owned / ".span-origin.json").write_text(
-                        json.dumps(
-                            {
-                                "skill": "owned",
-                                "install_mode": "checkout",
-                                "span_repo": str(home / "span"),
-                                "span_rev": "abc",
-                            }
-                        )
-                    )
-                    mismatched = root / "mismatched"
-                    mismatched.mkdir()
-                    (mismatched / ".span-origin.json").write_text(
-                        json.dumps(
-                            {
-                                "skill": "owned",
-                                "install_mode": "checkout",
-                                "span_repo": str(home / "span"),
-                                "span_rev": "abc",
-                            }
-                        )
-                    )
-                    malformed = root / "malformed"
-                    malformed.mkdir()
-                    (malformed / ".span-origin.json").write_text("[]")
-                report = install.remove_deployed_skills()
+                    (home / host).mkdir(parents=True)
+                deployed = self._deploy(span_repo)
+                prior = {"host_registration": {"skills": deployed}}
+                for host in (".config/opencode", ".codex", ".claude"):
+                    target = home / host / "skills"
+                    shutil.copytree(target / "owned", target / "foreign")
+                self.assertEqual(install.remove_deployed_skills()["status"], "absent")
+                changed = home / ".codex" / "skills" / "owned" / "SKILL.md"
+                changed.write_text("owner change")
+                with self.assertRaisesRegex(SystemExit, "ownership conflict"):
+                    skills.prepare_skill_removal(root / "data", prior)
+                self.assertEqual(changed.read_text(), "owner change")
+                changed.write_text("# Owned\n")
+                plan = skills.prepare_skill_removal(root / "data", prior)
+                report = install.remove_deployed_skills(plan=plan)
                 self.assertEqual(report["status"], "removed")
                 self.assertEqual(len(report["removed"]), 3)
                 for host in (".config/opencode", ".codex", ".claude"):
-                    root = home / host / "skills"
-                    self.assertFalse((root / "owned").exists(), host)
-                    self.assertTrue((root / "mismatched").is_dir(), host)
-                    self.assertTrue((root / "malformed").is_dir(), host)
+                    target = home / host / "skills"
+                    self.assertFalse((target / "owned").exists(), host)
+                    self.assertTrue((target / "foreign").is_dir(), host)
+                self.assertFalse(skills.prepare_skill_removal(root / "data", prior))
+
+    def test_skill_collision_preflights_all_hosts_without_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            home = root / "home"
+            span_repo = root / "span"
+            (span_repo / "src" / "span").mkdir(parents=True)
+            source = span_repo / "skills" / "span"
+            source.mkdir(parents=True)
+            (source / "SKILL.md").write_text("canonical")
+            with mock.patch.object(os.path, "expanduser", _expanduser(home)):
+                (home / ".config" / "opencode").mkdir(parents=True)
+                foreign = home / ".codex" / "skills" / "span"
+                foreign.mkdir(parents=True)
+                (foreign / "SKILL.md").write_text("foreign")
+                with self.assertRaisesRegex(SystemExit, "ownership conflict"):
+                    self._deploy(span_repo)
+                self.assertEqual((foreign / "SKILL.md").read_text(), "foreign")
+                self.assertFalse((home / ".config" / "opencode" / "skills").exists())
 
     def test_skills_dry_run_writes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2188,7 +2207,7 @@ class SkillDeployTest(unittest.TestCase):
             (span_repo / "skills" / "span" / "SKILL.md").write_text("x")
             with mock.patch.object(os.path, "expanduser", _expanduser(home)):
                 (home / ".config" / "opencode" / "skills").mkdir(parents=True)
-                install.deploy_skills(span_repo, dry_run=True)
+                self._deploy(span_repo, dry_run=True)
                 self.assertFalse(
                     (home / ".config" / "opencode" / "skills" / "span").exists()
                 )
@@ -2206,7 +2225,7 @@ class SkillDeployTest(unittest.TestCase):
                 with mock.patch.object(
                     install_paths, "bundled_assets_root", return_value=assets
                 ):
-                    deployed = install.deploy_skills(not_a_checkout, dry_run=False)
+                    deployed = self._deploy(not_a_checkout)
                 self.assertTrue(deployed)
                 bundled = assets / "skills" / "span-router" / "SKILL.md"
                 installed = (
@@ -2388,7 +2407,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
                     install.register_claude(["/other/span-mcp", "--data-dir", "/other"])
                 self.assertEqual(path.read_bytes(), before)
                 self.assertEqual(run.call_count, 1)
-
 
     def test_wrong_data_dir_is_mismatched(self):
         expected = ["/bin/span-mcp", "--data-dir", "/d", "--repo", "/r"]
@@ -2705,7 +2723,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
                     install.inspect_codex_registration(expected)["status"],
                     "unreadable",
                 )
-
 
     def test_codex_absent_reports_skipped(self):
         with (

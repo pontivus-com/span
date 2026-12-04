@@ -8,7 +8,6 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
 import tomllib
 from pathlib import Path
 
@@ -646,7 +645,9 @@ def prepare_native_registration(
         or not Path(command[0]).is_absolute()
         or command[1:3] != ["--data-dir", str(data_dir.resolve())]
     ):
-        raise SystemExit(f"{host} registration requires the configured runtime and data root")
+        raise SystemExit(
+            f"{host} registration requires the configured runtime and data root"
+        )
     if shutil.which(host) is None:
         raise SystemExit(
             f"{host} CLI unavailable; install it or explicitly exclude that integration"

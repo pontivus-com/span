@@ -24,6 +24,7 @@ from span.shell.install.receipt import (
     read_receipt,
 )
 from span.shell.install.skills import (
+    prepare_skill_removal,
     remove_agents_block,
     remove_deployed_skills,
 )
@@ -91,6 +92,7 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
         if not dry_run
         else {}
     )
+    skill_plan = prepare_skill_removal(Path(data_dir), receipt)
     report = {
         "opencode": (
             remove_opencode_registration(
@@ -135,7 +137,7 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
                 plan=hook_plans.get("claude"),
             ),
         },
-        "skills": remove_deployed_skills(dry_run=dry_run),
+        "skills": remove_deployed_skills(dry_run=dry_run, plan=skill_plan),
         "agents": {
             str(target): remove_agents_block(
                 target, dry_run=dry_run, protected=protected, prior=receipt

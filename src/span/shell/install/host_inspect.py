@@ -154,9 +154,7 @@ def inspect_opencode_plugin_state(
     }
 
 
-def _inspect_native_registration(
-    host: str, span_cmd: list[str]
-) -> dict[str, object]:
+def _inspect_native_registration(host: str, span_cmd: list[str]) -> dict[str, object]:
     """Observe native configured identity without contacting the connected process."""
     try:
         path, entry = read_native_registration(host)
