@@ -293,7 +293,12 @@ def _scopes_compatible(left: EvidenceScope, right: EvidenceScope) -> bool:
 
 def _require_live_context(context: InvestigationContext, repository_id: str) -> None:
     if context.state is not ContextState.LIVE:
-        raise RecordingValidationError("the investigation context is not live")
+        raise RecordingValidationError(
+            "the investigation context is not live",
+            public_identity="context",
+            public_cause="the investigation context is no longer live",
+            required_action="obtain a live context or provide direct scope and evidence",
+        )
     if context.repository_id != repository_id:
         raise RecordingValidationError("the context belongs to another repository")
 
@@ -308,7 +313,9 @@ def resolve_create_target(
     if isinstance(target, ExplicitTarget):
         if context.origin is ContextOrigin.QUESTION:
             raise RecordingValidationError(
-                "a question context already binds its target; do not re-author it"
+                "a question context already binds its target; do not re-author it",
+                cause_kind=RejectionCauseKind.CONTEXT_TARGET_CONFLICT,
+                public_identity="question/scope_paths",
             )
         if context.origin is not ContextOrigin.EVIDENCE_ONLY:
             raise RecordingValidationError(
@@ -316,13 +323,19 @@ def resolve_create_target(
             )
         if not _scopes_compatible(context.scope, target.scope):
             raise RecordingValidationError(
-                "the explicit target is incompatible with the context evidence scope"
+                "the explicit target is incompatible with the context evidence scope",
+                cause_kind=RejectionCauseKind.CONTEXT_SCOPE_CONFLICT,
+                public_identity="scope_paths",
+                public_cause="semantic scope is incompatible with the admitted context",
             )
         return target
     # Context-bound target.
     if context.origin is not ContextOrigin.QUESTION:
         raise RecordingValidationError(
-            "only a question context supplies a bound semantic target"
+            "only a question context supplies a bound semantic target",
+            public_identity="question/scope_paths",
+            public_cause="this context does not bind a semantic target",
+            required_action="supply question and explicit semantic scope",
         )
     if not context.question:
         raise RecordingValidationError("the question context has no bound question")
@@ -482,7 +495,10 @@ def _require_current(
     ref = by_lineage.get(conclusion_id)
     if ref is None:
         raise RecordingValidationError(
-            f"conclusion is not in the current version: {conclusion_id.value}"
+            f"conclusion is not in the current version: {conclusion_id.value}",
+            public_identity=conclusion_id.value,
+            public_cause="conclusion_id does not identify a current conclusion",
+            required_action="retrieve the current understanding and select an exact conclusion_id",
         )
     return ref
 
@@ -790,7 +806,10 @@ def _unchanged_confirmations(
             or content.scope != action.scope
         ):
             raise RecordingValidationError(
-                "changed conclusion content requires correct"
+                "changed conclusion content requires correct",
+                public_identity=action.conclusion_id.value,
+                public_cause="confirm cannot change the conclusion content",
+                required_action="use actions.correct for changed content or confirm unchanged content",
             )
         if ref in current and content.support == action.support:
             unchanged.add(ref)

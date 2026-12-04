@@ -422,6 +422,11 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         async def journey(session: ClientSession) -> dict:
             request = await self._admission_create(session, "context-conflict")
             del request["observation_id"]
+            request["locator"] = "outside.py"
+            rejected = await self._call(session, "record", request)
+            self.assertEqual(rejected["$type"], "Rejected")
+            self.assertEqual(rejected["identity"], f"{REPOSITORY_ID}/outside.py")
+            self.assertIn("outside the admitted context scope", rejected["cause"])
             request["locator"] = "src/app.py"
             recorded = await self._call(session, "record", request)
             self.assertEqual(recorded["$type"], "UnderstandingRecorded")

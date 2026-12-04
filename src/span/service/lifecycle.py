@@ -352,7 +352,10 @@ class LifecycleService:
                     )
                 if observation.repository_id != wire.identity.repository_id:
                     raise RecordingValidationError(
-                        "the observation belongs to another repository"
+                        "the observation belongs to another repository",
+                        public_identity=wire.observation_id,
+                        public_cause="observation_id belongs to another repository",
+                        required_action="use an observation admitted for the selected repository",
                     )
                 locator = observation.evidence.locator
                 default = m.SourceSupport(
@@ -443,7 +446,10 @@ class LifecycleService:
         )
         if owner is None:
             raise RecordingValidationError(
-                "an understanding create against a declared surface requires that surface to exist"
+                "an understanding create against a declared surface requires that surface to exist",
+                public_identity=f"{surface.repository_id}/{surface.locator}",
+                public_cause="surface locator does not identify a declared surface",
+                required_action="select an existing declared surface or declare it before recording",
             )
         members = containment.scope_surfaces(surface.repository_id, scope)
         for member in members:
@@ -451,6 +457,8 @@ class LifecycleService:
                 raise Rejection(
                     f"semantic member {member.locator!r} lies outside {surface.kind.value} surface {surface.locator!r}",
                     cause_kind=RejectionCauseKind.SURFACE_MISMATCH,
+                    public_identity=f"{member.repository_id}/{member.locator}",
+                    public_cause=f"scope member lies outside surface {surface.locator!r}",
                 )
 
     def _require_valid_parent(self, surface: m.Surface) -> None:
@@ -466,7 +474,10 @@ class LifecycleService:
             parent_surface = self._store.find_surface(parent)
             if parent_surface is None:
                 raise RecordingValidationError(
-                    f"unknown parent surface: {parent.locator}"
+                    f"unknown parent surface: {parent.locator}",
+                    public_identity=f"{parent.repository_id}/{parent.locator}",
+                    public_cause="parent does not identify a declared surface",
+                    required_action="select an existing declared parent or omit parent",
                 )
             if not parent_surface.key.kind.is_declared:
                 raise RecordingValidationError(
@@ -1130,7 +1141,10 @@ class LifecycleService:
                 )
             if resolved.repository_id != repository_id:
                 raise RecordingValidationError(
-                    f"evidence reference {value!r} belongs to another repository"
+                    f"evidence reference {value!r} belongs to another repository",
+                    public_identity=value,
+                    public_cause="evidence reference belongs to another repository",
+                    required_action="use an evidence reference admitted for the selected repository",
                 )
             return resolved
 
@@ -1149,11 +1163,17 @@ class LifecycleService:
             observation = self._store.find_source_observation(observation_id)
             if observation is None:
                 raise RecordingValidationError(
-                    f"unknown source observation: {observation_id!r}"
+                    f"unknown source observation: {observation_id!r}",
+                    public_identity=observation_id,
+                    public_cause="observation_id does not identify a retained observation",
+                    required_action="use an observation returned by admission or cite a direct locator",
                 )
             if observation.repository_id != repository_id:
                 raise RecordingValidationError(
-                    f"observation {observation_id!r} belongs to another repository"
+                    f"observation {observation_id!r} belongs to another repository",
+                    public_identity=observation_id,
+                    public_cause="observation_id belongs to another repository",
+                    required_action="use an observation admitted for the selected repository",
                 )
             return observation.evidence.locator
 
@@ -1185,6 +1205,8 @@ class LifecycleService:
             raise RecordingValidationError(
                 f"source {locator!r} lies outside context {context_id!r} scope {context.scope!r}",
                 cause_kind=RejectionCauseKind.CONTEXT_SCOPE_CONFLICT,
+                public_identity=f"{repository_id}/{locator}",
+                public_cause="source locator lies outside the admitted context scope",
             )
         result = self._evidence.admit(
             context,
@@ -1218,6 +1240,8 @@ class LifecycleService:
             raise RecordingValidationError(
                 f"discovery scope {scope!r} lies outside context {context_id!r} scope {context.scope!r}",
                 cause_kind=RejectionCauseKind.CONTEXT_SCOPE_CONFLICT,
+                public_identity="support.scope",
+                public_cause="discovery scope lies outside the admitted context scope",
             )
         pairs = self._evidence.inventory_entries(repository_id, scope)
         fingerprint = support_rules.discovery_membership_fingerprint(pairs)

@@ -165,7 +165,10 @@ class ReconsiderService:
             raise _unknown_exact("understanding", challenge.understanding_id)
         if understanding.repository_id != repository_id:
             raise RecordingValidationError(
-                "challenge target belongs to another repository"
+                "challenge target belongs to another repository",
+                public_identity=challenge.understanding_id,
+                public_cause="understanding_id belongs to another repository",
+                required_action="select the understanding in its owning repository",
             )
         version = self._store.find_version(
             challenge.understanding_id, challenge.target_version

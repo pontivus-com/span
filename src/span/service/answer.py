@@ -427,7 +427,12 @@ class AnswerService:
             return m.EvidenceScope(paths=(path,))
         declared = self._store.find_surface(surface)
         if declared is None:
-            raise RecordingValidationError("selected declared surface does not exist")
+            raise RecordingValidationError(
+                "selected declared surface does not exist",
+                public_identity=f"{surface.repository_id}/{surface.locator}",
+                public_cause="surface locator does not identify a declared surface",
+                required_action="select an existing declared surface or obtain a file reference",
+            )
         semantic_members = (
             *declared.boundary.paths,
             *declared.boundary.symbols,
