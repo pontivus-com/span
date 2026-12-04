@@ -412,8 +412,9 @@ def remove_opencode_plugin(config_path, plugin_dir, dry_run=False, span_root=Non
                 if _span_plugin_file(item) is not None:
                     user_managed.append(item)
                 cleaned.append(item)
-            config["plugins"] = cleaned
-            path.write_text(json.dumps(config, indent=2) + "\n")
+            if removed_entries:
+                config["plugins"] = cleaned
+                path.write_text(json.dumps(config, indent=2) + "\n")
     directory = Path(plugin_dir)
     removed_dir = False
     if directory.is_dir():

@@ -181,7 +181,7 @@ def _add_authority_arguments(parser) -> None:
         default=[],
         metavar=("REPOSITORY_ID", "PATH"),
         help="The sole Functional Pyramid initialization input (repeatable, one "
-        "Version-1 classification per selected governed member). Span derives "
+        "Version-2 classification per selected governed member). Span derives "
         "all internal metadata, provisions authority and establishes participation.",
     )
 

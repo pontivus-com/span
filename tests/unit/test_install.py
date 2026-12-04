@@ -359,12 +359,15 @@ class OpencodePluginTest(unittest.TestCase):
             self.assertEqual(
                 json.loads(config.read_text())["plugins"], ["/other/plugin"]
             )
+            untouched = b'{ "plugins": ["/other/plugin"], "foreign": true }\n'
+            config.write_bytes(untouched)
             self.assertEqual(
                 install.remove_opencode_plugin(
                     str(config), str(plugin_dir), dry_run=False
                 )["status"],
                 "absent",
             )
+            self.assertEqual(config.read_bytes(), untouched)
 
     def test_deploy_removes_duplicate_span_plugin_registrations(self):
         import tempfile
@@ -1436,6 +1439,20 @@ class PlanningTest(unittest.TestCase):
         self.assertNotIn("PRIVATE_DIAGNOSTIC_SENTINEL", str(error.exception))
         self.assertNotIn("PRIVATE_DIAGNOSTIC_SENTINEL", output.getvalue())
         self.assertIn("verify again", str(error.exception))
+
+    def test_classification_help_advertises_current_version(self):
+        import contextlib
+        import io
+
+        from span.shell.install.arguments import parse_args
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as error:
+            parse_args(["--help"])
+        self.assertEqual(error.exception.code, 0)
+        help_text = " ".join(output.getvalue().split())
+        self.assertIn("Version-2 classification", help_text)
+        self.assertNotIn("Version-1 classification", help_text)
 
     def test_classification_conflicts_before_installation_state_access(self):
         import contextlib
