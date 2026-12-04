@@ -505,8 +505,21 @@ class OpencodeScopeTest(unittest.TestCase):
                     ),
                     mock.patch.object(cli_module, "wire_codex_hooks", return_value={}),
                     mock.patch.object(cli_module, "wire_claude_hooks", return_value={}),
-                    mock.patch.object(cli_module, "register_codex") as codex,
-                    mock.patch.object(cli_module, "register_claude") as claude,
+                    mock.patch.object(
+                        cli_module,
+                        "register_codex",
+                        return_value={"status": "registered"},
+                    ) as codex,
+                    mock.patch.object(
+                        cli_module,
+                        "register_claude",
+                        return_value={"status": "registered"},
+                    ) as claude,
+                    mock.patch.object(
+                        cli_module,
+                        "_prepare_host_hooks",
+                        return_value={"codex": {}, "claude": {}},
+                    ),
                     mock.patch.object(
                         cli_module,
                         "_prepare_native_registrations",
@@ -1127,7 +1140,16 @@ class DoctorPluginReportTest(unittest.TestCase):
         self.assertEqual(self._report(None)["status"], "scope_unknown")
 
     def test_global_clean_is_wired(self):
-        self.assertEqual(self._report("global")["status"], "wired")
+        entry = {"artifact": "global-managed", "path": "/span/opencode-plugin"}
+        self.assertEqual(self._report("global")["status"], "missing")
+        self.assertEqual(self._report("global", [entry])["status"], "missing")
+        self.assertEqual(
+            self._report("global", [entry], canonical_exists=True)["status"], "wired"
+        )
+        self.assertNotEqual(
+            self._report("global", [entry, entry], canonical_exists=True)["status"],
+            "wired",
+        )
 
     def test_global_user_managed_copy_is_a_conflict(self):
         report = self._report(
@@ -2326,6 +2348,54 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         )
         return path
 
+    def test_required_effect_acceptance_observes_configuration(self):
+        from span.shell.install.verify import verify_integration_effects
+
+        data = self.bin_dir.parent / "data"
+        excluded = {"required": False}
+        registration = {
+            "codex": excluded,
+            "claude": excluded,
+            "opencode": excluded,
+            "hooks": {
+                "codex": excluded,
+                "claude": excluded,
+                "opencode_plugin": excluded,
+            },
+            "agents": {},
+            "skills": {},
+        }
+
+        def observe():
+            return verify_integration_effects(
+                registration, data, self.bin_dir, (), venv_python=self.venv_python
+            )
+
+        self.assertTrue(observe()["acceptance_ok"])
+        self.assertEqual(observe()["native_connection"], "not_observed")
+        from span.shell.install.paths import expected_span_command
+
+        config = self._config(
+            self.bin_dir.parent,
+            expected_span_command(self.span_mcp, data, (), host="opencode"),
+        )
+        registration["opencode"] = {
+            "required": True,
+            "status": "merged",
+            "config": str(config),
+        }
+        self.assertTrue(observe()["acceptance_ok"])
+        before = config.read_bytes()
+        config.write_text("{}")
+        self.assertFalse(observe()["acceptance_ok"])
+        self.assertEqual(config.read_text(), "{}")
+        config.write_bytes(before)
+        registration["opencode"]["status"] = "failed"
+        self.assertFalse(observe()["acceptance_ok"])
+        registration["opencode"] = excluded
+        registration["hooks"]["codex"] = {"required": True, "status": "skipped"}
+        self.assertFalse(observe()["acceptance_ok"])
+
     def test_matching_command_is_matched(self):
         expected = ["/bin/span-mcp", "--data-dir", "/d", "--repo", "/r"]
         with tempfile.TemporaryDirectory() as tmp:
@@ -2898,6 +2968,30 @@ class UninstallLifecycleTest(unittest.TestCase):
             self.assertIn("foreign", mcp["mcp"]["servers"])
             self.assertEqual(plugins, ["/foreign/plugin"])
             self.assertFalse(plugin_dir.exists())
+
+    def test_uninstall_preserves_required_custody(self):
+        from span.shell.install import governed
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = pathlib.Path(tmp)
+            receipt = data / "install.json"
+            base = {
+                "install_version": install.INSTALL_VERSION,
+                "repos": [],
+                "host_registration": {},
+            }
+            for key in (governed.PENDING, governed.ACCEPTED, "structural_indexer"):
+                with self.subTest(key=key):
+                    receipt.write_text(json.dumps({**base, key: {"retained": True}}))
+                    original = receipt.read_bytes()
+                    if key == governed.PENDING:
+                        with self.assertRaisesRegex(SystemExit, "Incomplete governed"):
+                            install.uninstall(str(data), [], None)
+                    else:
+                        for _ in range(2):
+                            report = install.uninstall(str(data), [], None)
+                            self.assertEqual(report["receipt"]["status"], "preserved")
+                    self.assertEqual(receipt.read_bytes(), original)
 
 
 if __name__ == "__main__":

@@ -593,8 +593,8 @@ def _apply_plugin_plan(
         "user_managed": foreign,
         "conflicts": foreign,
     }
-    if target is not None and plan["owned"]:
-        result["owned_digest"] = target
+    if target is not None:
+        result["owned_digest" if plan["owned"] else "digest"] = target
     return result
 
 
@@ -1077,6 +1077,39 @@ def _reconcile_hook_blocks(
     return remaining, added, replaced
 
 
+def inspect_hook_wiring(
+    host: str, hook_bin: str, data_dir: Path, config_path: str
+) -> bool:
+    """Observe the exact required native blocks without modifying foreign hooks."""
+    path = _hook_path(host)
+    if str(path) != config_path:
+        return False
+    try:
+        raw, config = _read_hooks(path)
+        if raw is None:
+            return False
+        _, added, replaced = _reconcile_hook_blocks(
+            config, _hook_blocks(host, hook_bin, data_dir.resolve()), {}, path
+        )
+    except (OSError, SystemExit):
+        return False
+    return not (added or replaced)
+
+
+def inspect_plugin_identity(effect: dict[str, object]) -> bool:
+    """Compare the selected global artifact and actual registered path."""
+    directory, config = effect.get("plugin"), effect.get("config")
+    digest = effect.get("owned_digest", effect.get("digest"))
+    if not all(isinstance(value, str) for value in (directory, config, digest)):
+        return False
+    path, plugin = Path(str(config)), Path(str(directory))
+    try:
+        count, foreign = _plugin_entries(_plugin_config(path)[1], plugin)
+        return count == 1 and not foreign and _observed_plugin_digest(plugin) == digest
+    except (OSError, SystemExit):
+        return False
+
+
 def _hook_change(
     host: str,
     hook_bin: str | None,
@@ -1189,7 +1222,11 @@ def _apply_hook_change(
         current, _ = _read_hooks(path)
         if current != raw:
             raise SystemExit(f"hooks changed after preflight: {path}")
-        path.write_bytes(encoded)
+        from span.shell.install.receipt import publish_install_bytes
+
+        publish_install_bytes(path, encoded, replace=raw is not None)
+    if _hook_digest(_read_hooks(path)[0]) != plan["digest"]:
+        raise SystemExit(f"hook wiring could not be verified: {path}")
     return result
 
 

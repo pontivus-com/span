@@ -190,7 +190,6 @@ from span.core.model.support import (  # noqa: F401
     ObservationSupport,
     ObservationQualification,
     VerificationSupport,
-    VerificationSupportRequest,
     PremiseSupport,
     SourceSupport,
     DependencyFinding,

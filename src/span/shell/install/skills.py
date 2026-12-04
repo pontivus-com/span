@@ -182,7 +182,14 @@ def deploy_agents_rules(
             )
         ):
             raise SystemExit(f"guidance changed after preflight: {path}")
-        result: dict[str, object] = {"status": status, "path": str(path)}
+        observed = _guidance_bytes(path)
+        if _guidance_digest(observed) != expected:
+            raise SystemExit(f"guidance verification failed: {path}")
+        result: dict[str, object] = {
+            "status": status,
+            "path": str(path),
+            "guidance_digest": _guidance_digest(desired.rstrip(b"\n")),
+        }
         if entry["owned"]:
             result["owned_digest"] = expected
         results[str(target)] = result
@@ -424,9 +431,40 @@ def deploy_skills(
             results[key] = {
                 "status": "converged" if current == target else "wired",
                 "data_dir": str(data_dir),
-                **({"owned_digest": target} if effect["owned"] else {}),
+                ("owned_digest" if effect["owned"] else "digest"): target,
             }
     return results
+
+
+def inspect_guidance_identity(effect: dict[str, object]) -> bool:
+    path = effect.get("path")
+    expected = effect.get("guidance_digest")
+    if not isinstance(path, str) or not isinstance(expected, str):
+        return False
+    try:
+        content = _guidance_bytes(Path(path))
+    except (OSError, SystemExit):
+        return False
+    if content is None:
+        return False
+    start, end = AGENTS_START.encode(), AGENTS_END.encode()
+    if content.count(start) != 1 or content.count(end) != 1:
+        return False
+    first = content.index(start)
+    last = content.index(end)
+    if last < first:
+        return False
+    return _guidance_digest(content[first : last + len(end)]) == expected
+
+
+def inspect_skill_identity(path: str, effect: dict[str, object]) -> bool:
+    digest = effect.get("owned_digest", effect.get("digest"))
+    if not isinstance(digest, str):
+        return False
+    try:
+        return _skill_digest(_skill_inventory(Path(path))) == digest
+    except (OSError, SystemExit):
+        return False
 
 
 def check_skills(dry_run=False):

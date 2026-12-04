@@ -40,6 +40,11 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             ),
             mock.patch.object(cli, "source_venv_in_sync", return_value=(True, 1, ())),
             mock.patch.object(cli, "expose_binary"),
+            mock.patch.object(
+                cli,
+                "verify_integration_effects",
+                return_value={"acceptance_ok": True, "issues": []},
+            ),
             mock.patch.object(cli, "read_receipt", return_value=None),
         ):
             yield

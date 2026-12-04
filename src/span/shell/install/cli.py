@@ -108,7 +108,11 @@ from span.shell.install.venv import (
     source_venv_in_sync,
     verify_installed,
 )
-from span.shell.install.verify import doctor, verify_installation
+from span.shell.install.verify import (
+    doctor,
+    verify_installation,
+    verify_integration_effects,
+)
 
 __all__ = ["main"]
 
@@ -362,7 +366,7 @@ def _run_one_shot(env: _Environment) -> bool:
         return True
     if args.verify_only:
         venv_python = env.venv_dir / "bin" / "python"
-        doctor(
+        observation = doctor(
             venv_python,
             env.data_dir,
             env.targets,
@@ -370,6 +374,9 @@ def _run_one_shot(env: _Environment) -> bool:
             env.dry,
             bin_dir=env.bin_dir,
         )
+        integration = observation.get("integration_verification", {})
+        if not env.dry and integration.get("acceptance_ok") is False:
+            raise SystemExit("Required installation effects could not be verified.")
         return True
     if args.snapshot_census is not None:
         snapshot_census(env.targets, args.snapshot_census, dry_run=env.dry)
@@ -732,7 +739,13 @@ def _prepare_host_hooks(
         retained = saved.get(host) if isinstance(saved, dict) else None
         if saved is not None and not isinstance(retained, dict):
             raise SystemExit("hook recovery conflict: requested host effects changed")
-        plans[host] = prepare_hook_wiring(host, hook_bin, env.data_dir, prior, retained)
+        plan = prepare_hook_wiring(host, hook_bin, env.data_dir, prior, retained)
+        if plan.get("status") == "skipped":
+            raise SystemExit(
+                f"{host} required hooks unavailable: {plan.get('config')}; "
+                "prepare the host configuration or explicitly exclude hook wiring"
+            )
+        plans[host] = plan
     if saved is not None and saved != plans:
         raise SystemExit("hook recovery conflict: requested host effects changed")
     return plans
@@ -787,7 +800,9 @@ def _prepare_opencode_plugin_effect(
         raise SystemExit("plugin recovery conflict: requested effects changed")
     if scope == "global":
         repos = prior.get("repos", [])
-        if not isinstance(repos, list) or not all(isinstance(repo, str) for repo in repos):
+        if not isinstance(repos, list) or not all(
+            isinstance(repo, str) for repo in repos
+        ):
             raise SystemExit("retained repository identities unavailable")
         targets = tuple(dict.fromkeys((*env.targets, *(Path(repo) for repo in repos))))
         found, unreadable = inspect_target_opencode_plugins(targets)
@@ -858,13 +873,16 @@ def _register_hosts(
                 validate_opencode_registration_removal(
                     prior_mcp_config, owned_command=owned
                 )
-            host_registration["opencode"] = merge_opencode_config(
-                opencode_config,
-                opencode_cmd,
-                dry_run=env.dry,
-                plan=opencode_plan,
-                recovering=governed.PENDING in prior,
-            )
+            host_registration["opencode"] = {
+                **merge_opencode_config(
+                    opencode_config,
+                    opencode_cmd,
+                    dry_run=env.dry,
+                    plan=opencode_plan,
+                    recovering=governed.PENDING in prior,
+                ),
+                "required": True,
+            }
         except SystemExit as exc:
             host_registration["opencode"] = {
                 "status": "failed",
@@ -885,6 +903,7 @@ def _register_hosts(
             "(pass --opencode-config PATH or create ./opencode.json)."
         )
         host_registration["opencode"] = {
+            "required": False,
             "status": "skipped",
             "reason": (
                 "no OpenCode MCP config selected (pass --opencode-config PATH "
@@ -894,13 +913,16 @@ def _register_hosts(
     if args.with_codex:
         if not env.dry and "codex" not in native_plans:
             raise SystemExit("required Codex ownership preflight missing")
-        host_registration["codex"] = register_codex(
-            codex_cmd,
-            env.dry,
-            prior=prior,
-            plan=native_plans.get("codex"),
-            recovering=governed.PENDING in prior,
-        )
+        host_registration["codex"] = {
+            **register_codex(
+                codex_cmd,
+                env.dry,
+                prior=prior,
+                plan=native_plans.get("codex"),
+                recovering=governed.PENDING in prior,
+            ),
+            "required": True,
+        }
     else:
         _codex_reason = (
             "codex disabled (--no-codex)" if args.no_codex else "codex CLI not detected"
@@ -908,19 +930,23 @@ def _register_hosts(
         print(f"skipping codex registration ({_codex_reason}).")
         host_registration["codex"] = {
             **receipt_native_effect(prior, "codex"),
+            "required": False,
             "status": "skipped",
             "reason": _codex_reason,
         }
     if args.with_claude:
         if not env.dry and "claude" not in native_plans:
             raise SystemExit("required Claude ownership preflight missing")
-        host_registration["claude"] = register_claude(
-            span_cmd,
-            env.dry,
-            prior=prior,
-            plan=native_plans.get("claude"),
-            recovering=governed.PENDING in prior,
-        )
+        host_registration["claude"] = {
+            **register_claude(
+                span_cmd,
+                env.dry,
+                prior=prior,
+                plan=native_plans.get("claude"),
+                recovering=governed.PENDING in prior,
+            ),
+            "required": True,
+        }
     else:
         _claude_reason = (
             "claude disabled (--no-claude)"
@@ -930,11 +956,16 @@ def _register_hosts(
         print(f"skipping claude registration ({_claude_reason}).")
         host_registration["claude"] = {
             **receipt_native_effect(prior, "claude"),
+            "required": False,
             "status": "skipped",
             "reason": _claude_reason,
         }
     host_registration["hooks"] = _wire_hooks(env, scope, prior, hook_plans, plugin_plan)
-    skills = receipt_skills(prior)
+    skills = {
+        path: {**entry, "required": False}
+        for path, entry in receipt_skills(prior).items()
+        if isinstance(entry, dict)
+    }
     if not args.no_skills:
         deployed = deploy_skills(
             env.span_repo,
@@ -945,7 +976,13 @@ def _register_hosts(
         )
         for key in skill_plan:
             skills.pop(key, None)
-        skills.update(deployed)
+        skills.update(
+            {
+                path: {**entry, "required": True}
+                for path, entry in deployed.items()
+                if isinstance(entry, dict)
+            }
+        )
     else:
         print("skipping skill deployment (--no-skills).")
     host_registration["skills"] = skills
@@ -964,6 +1001,7 @@ def _wire_hooks(
     def excluded(host: str, reason: str) -> dict[str, object]:
         return {
             **receipt_hook_effect(prior, host),
+            "required": False,
             "status": "skipped",
             "reason": reason,
         }
@@ -975,6 +1013,7 @@ def _wire_hooks(
             "claude": excluded("claude", "hooks disabled (--no-hooks)"),
             "opencode_plugin": {
                 **receipt_hook_effect(prior, "opencode_plugin"),
+                "required": False,
                 "scope": scope,
                 "status": "skipped",
                 "reason": "hooks disabled (--no-hooks)",
@@ -1034,9 +1073,9 @@ def _wire_hooks(
         plan=plugin_plan,
     )
     return {
-        "codex": codex_hooks,
-        "claude": claude_hooks,
-        "opencode_plugin": plugin,
+        "codex": {**codex_hooks, "required": bool(args.with_codex)},
+        "claude": {**claude_hooks, "required": bool(args.with_claude)},
+        "opencode_plugin": {**plugin, "required": True},
         "opencode_target_plugins": target_plugins,
     }
 
@@ -1264,6 +1303,7 @@ def _build_receipt(
         "span_repo": str(env.span_repo),
         "span_rev": git_rev(env.span_repo) if not env.dry else "dry-run",
         "venv_dir": str(env.venv_dir),
+        "bin_dir": str(env.bin_dir),
         "data_dir": str(env.data_dir),
         "repos": [str(target) for target in env.targets],
         "verify": report,
@@ -1393,8 +1433,16 @@ def _execute(env: _Environment) -> None:
         prior_hosts.get("agents", {}) if isinstance(prior_hosts, dict) else {}
     )
     host_registration["agents"] = {
-        **(prior_agents if isinstance(prior_agents, dict) else {}),
-        **state.agents,
+        **{
+            path: {**entry, "required": False}
+            for path, entry in (prior_agents.items() if isinstance(prior_agents, dict) else ())
+            if isinstance(entry, dict)
+        },
+        **{
+            path: {**entry, "required": True}
+            for path, entry in state.agents.items()
+            if isinstance(entry, dict)
+        },
     }
     report = verify_installation(
         state.venv_python,
@@ -1416,6 +1464,25 @@ def _execute(env: _Environment) -> None:
             raise SystemExit(
                 "The requested Span build changed or could not be verified. Reinstall the intended revision."
             )
+    integration_ok = True
+    if not env.dry:
+        integration = verify_integration_effects(
+            host_registration,
+            env.data_dir,
+            env.bin_dir,
+            env.targets,
+            venv_python=state.venv_python,
+        )
+        report["integration_verification"] = integration
+        integration_ok = integration["acceptance_ok"] is True
+        if not integration_ok:
+            for issue in _typing.cast(list[str], integration["issues"]):
+                print(issue)
+            if pending is not None:
+                raise SystemExit(
+                    "Governed participation retained; required integration is incomplete. "
+                    "Resolve the reported effects and resume the original installation."
+                )
     receipt = _build_receipt(env, state, host_registration, report)
     # Retain pre-existing ownership evidence until authorized legacy retirement.
     if "structural_indexer" in prior:
@@ -1425,7 +1492,14 @@ def _execute(env: _Environment) -> None:
         from span.shell.install_verify import project_final_receipt
 
         project_final_receipt(env.data_dir, report, receipt, strict=pending is not None)
+        report["acceptance_ok"] = (
+            report.get("acceptance_ok") is not False and integration_ok
+        )
     write_receipt(env.data_dir, receipt, dry_run=env.dry)
+    if not integration_ok:
+        raise SystemExit(
+            "Installation incomplete; resolve the required integration effects and retry."
+        )
     print("install plan only." if env.dry else "install complete.")
 
 

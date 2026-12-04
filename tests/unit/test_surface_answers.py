@@ -135,7 +135,9 @@ class SurfaceCarrierTest(unittest.TestCase):
                 self.assertEqual(
                     m.from_canonical(type(refs[0]), m.to_canonical(refs[0])), refs[0]
                 )
-                with self.assertRaisesRegex(ValueError, "distinct challenge identities"):
+                with self.assertRaisesRegex(
+                    ValueError, "distinct challenge identities"
+                ):
                     m.ConclusionSupport(
                         REF, support.evaluation, challenges + (challenges[0],)
                     )

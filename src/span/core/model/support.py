@@ -176,20 +176,6 @@ class VerificationSupport:
 
 
 @_dataclass(frozen=True)
-class VerificationSupportRequest:
-    """Select one verification run for support qualification."""
-
-    repository_id: str
-    run_id: str
-
-    def __post_init__(self) -> None:
-        _require_non_empty(
-            "VerificationSupportRequest.repository_id", self.repository_id
-        )
-        _require_non_empty("VerificationSupportRequest.run_id", self.run_id)
-
-
-@_dataclass(frozen=True)
 class SourceSupportBasis:
     evidence: EvidenceRef
     observation_id: SourceObservationId

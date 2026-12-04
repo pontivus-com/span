@@ -22,6 +22,7 @@ from span.shell.install.hosts import (
     validate_opencode_registration_removal,
 )
 from span.shell.install.receipt import (
+    durable_unlink,
     read_receipt,
 )
 from span.shell.install.skills import (
@@ -34,16 +35,19 @@ from span.shell.install.skills import (
 def uninstall(data_dir, targets, opencode_config, dry_run=False):
     """Reverse every host-side write install performs.
 
-    Registration, hook entries, the managed ``AGENTS.md`` block, deployed
-    skills, and the receipt are removed. Repository data — stores and
-    structural indexes — is never touched; ``--purge`` owns that, one
-    explicit ID at a time. Each step tolerates an already-absent artifact,
-    so a second run is a no-op.
+    Remove only proved owned integration effects. Preserve repository stores,
+    structural indexes and required participation/retirement custody.
+    Each step tolerates an already-absent owned artifact.
     """
     receipt = read_receipt(data_dir) or {}
     registered = [Path(repo) for repo in receipt.get("repos", [])]
     from span.shell.install import governed
 
+    if governed.PENDING in receipt:
+        raise SystemExit(
+            "Incomplete governed initialization; resume or restore the verified backup "
+            "before uninstall."
+        )
     registration = receipt.get("host_registration", {})
     agents = registration.get("agents", {}) if isinstance(registration, dict) else {}
     retained = (
@@ -164,11 +168,22 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
     }
     receipt_path = Path(data_dir) / "install.json"
     if receipt_path.is_file():
-        print(f"+ remove receipt: {receipt_path}")
-        if not dry_run:
-            receipt_path.unlink()
-        report["receipt"] = {"status": "removed", "path": str(receipt_path)}
-    print("uninstall complete.")
+        if governed.ACCEPTED in receipt or "structural_indexer" in receipt:
+            report["receipt"] = {
+                "status": "preserved",
+                "path": str(receipt_path),
+                "reason": "participation or provider-retirement custody",
+            }
+            print(f"preserve required custody: {receipt_path}")
+        else:
+            print(f"+ remove receipt: {receipt_path}")
+            if not dry_run:
+                durable_unlink(receipt_path)
+            report["receipt"] = {
+                "status": "planned" if dry_run else "removed",
+                "path": str(receipt_path),
+            }
+    print("uninstall plan only." if dry_run else "uninstall complete.")
     return report
 
 

@@ -14,8 +14,11 @@ from span.shell.install.host_inspect import (
 )
 from span.shell.install.hosts import (
     _same_path,
+    inspect_hook_wiring,
+    inspect_plugin_identity,
     opencode_global_config_path,
     receipt_opencode_mcp_config,
+    receipt_opencode_plugin_config,
     receipt_opencode_scope,
 )
 from span.shell.install.paths import (
@@ -27,6 +30,8 @@ from span.shell.install.receipt import (
 )
 from span.shell.install.skills import (
     check_skills,
+    inspect_guidance_identity,
+    inspect_skill_identity,
 )
 
 
@@ -91,6 +96,132 @@ def verify_installation(
     return report
 
 
+def _requested_effect(entry: object) -> bool:
+    return isinstance(entry, dict) and entry.get("required") is True
+
+
+def verify_integration_effects(
+    registration: dict[str, object],
+    data_dir: Path,
+    bin_dir: Path,
+    repos: tuple[Path, ...],
+    *,
+    venv_python: Path,
+) -> dict[str, object]:
+    """Compose observed requested effects, not native connection claims."""
+    issues: list[str] = []
+    span_mcp = exposed_console_script(bin_dir, "span-mcp")
+    hook_bin = str(exposed_console_script(bin_dir, "span-hooks"))
+    if not span_mcp.is_file() or span_mcp.resolve() != (
+        venv_python.parent / "span-mcp"
+    ).resolve():
+        issues.append("Span MCP executable: configured runtime not verified")
+    hooks = registration.get("hooks")
+    if isinstance(hooks, dict) and any(
+        _requested_effect(hooks.get(host)) for host in ("codex", "claude", "opencode_plugin")
+    ):
+        hook_path = Path(hook_bin)
+        if not hook_path.is_file() or hook_path.resolve() != (
+            venv_python.parent / "span-hooks"
+        ).resolve():
+            issues.append("Span hooks executable: configured runtime not verified")
+    for host, inspect in (
+        ("codex", inspect_codex_registration),
+        ("claude", inspect_claude_registration),
+    ):
+        effect = registration.get(host)
+        if not isinstance(effect, dict) or type(effect.get("required")) is not bool:
+            issues.append(f"{host}: requested integration decision unavailable")
+        if not _requested_effect(effect):
+            continue
+        expected = expected_span_command(
+            span_mcp, data_dir, repos, host="codex" if host == "codex" else None
+        )
+        observed = inspect(expected)
+        if (
+            not isinstance(effect, dict)
+            or effect.get("status") not in ("registered", "converged")
+            or observed.get("status") != "matched"
+            or observed.get("config") != effect.get("config")
+        ):
+            issues.append(f"{host} registration: configured command not verified")
+    opencode = registration.get("opencode")
+    if not isinstance(opencode, dict) or type(opencode.get("required")) is not bool:
+        issues.append("OpenCode: requested registration decision unavailable")
+    if _requested_effect(opencode) and isinstance(opencode, dict):
+        observed = inspect_opencode_registration(
+            opencode.get("config"),
+            expected_span_command(span_mcp, data_dir, repos, host="opencode"),
+        )
+        if (
+            opencode.get("status") not in ("merged", "converged")
+            or observed.get("status") != "matched"
+        ):
+            issues.append("OpenCode registration: configured command not verified")
+    if isinstance(hooks, dict):
+        for host in ("codex", "claude"):
+            effect = hooks.get(host)
+            if not isinstance(effect, dict) or type(effect.get("required")) is not bool:
+                issues.append(f"{host}: requested hook decision unavailable")
+            if _requested_effect(effect) and isinstance(effect, dict):
+                if (
+                    effect.get("status") not in ("wired", "converged")
+                    or effect.get("hook_bin") != hook_bin
+                    or effect.get("data_dir") != str(data_dir)
+                    or not inspect_hook_wiring(
+                        host, hook_bin, data_dir, str(effect.get("config"))
+                    )
+                ):
+                    issues.append(f"{host} hooks: required wiring not verified")
+        plugin = hooks.get("opencode_plugin")
+        if not isinstance(plugin, dict) or type(plugin.get("required")) is not bool:
+            issues.append("OpenCode: requested plugin decision unavailable")
+        if _requested_effect(plugin) and isinstance(plugin, dict):
+            scope = plugin.get("scope")
+            config = plugin.get("config")
+            directory = plugin.get("plugin")
+            if not isinstance(config, str) or not isinstance(directory, str):
+                issues.append("OpenCode plugin: selected scope identity unavailable")
+            else:
+                observed = inspect_opencode_plugin_state(
+                    config, data_dir.parent, directory, repos
+                )
+                verdict = _opencode_plugin_report(scope, observed, directory)
+                if scope == "global":
+                    if (
+                        plugin.get("status") != "wired"
+                        or verdict["status"] != "wired"
+                        or plugin.get("data_dir") != str(data_dir)
+                        or Path(directory) != data_dir.parent / "opencode-plugin"
+                        or not inspect_plugin_identity(plugin)
+                    ):
+                        issues.append(
+                            "OpenCode plugin: global integration not verified"
+                        )
+                elif verdict["status"] not in ("absent", "external", "disabled"):
+                    issues.append("OpenCode plugin: selected scope not verified")
+    else:
+        issues.append("Lifecycle hooks: requested decisions unavailable")
+    for family, inspector in (
+        ("agents", lambda _path, entry: inspect_guidance_identity(entry)),
+        ("skills", inspect_skill_identity),
+    ):
+        entries = registration.get(family)
+        if not isinstance(entries, dict):
+            issues.append(f"{family}: requested artifact decisions unavailable")
+            continue
+        for path, entry in entries.items():
+            if _requested_effect(entry) and (
+                not isinstance(entry, dict) or not inspector(path, entry)
+            ):
+                issues.append(f"{family}: required artifact not verified at {path}")
+    return {
+        "acceptance_ok": not issues,
+        "issues": issues,
+        "native_connection": "not_observed",
+    }
+
+
 def _opencode_plugin_report(scope, state, canonical_dir) -> dict[str, object]:
     """The doctor's limited plugin verdict: duplicate, mismatch, unknown, absent."""
     entries = state["entries"]
@@ -129,6 +260,13 @@ def _opencode_plugin_report(scope, state, canonical_dir) -> dict[str, object]:
                     "Span-owned plugin outside the canonical global registration"
                 ),
                 "observed": [item["path"] for item in duplicates],
+            }
+        if len(managed) != 1 or not state.get("canonical_exists"):
+            return {
+                "scope": scope,
+                "status": "missing",
+                "reason": "required global registration or plugin directory not verified",
+                "observed": [item["path"] for item in managed],
             }
         return {"scope": scope, "status": "wired", "observed": []}
     global_present = bool(managed) or bool(state.get("canonical_exists"))
@@ -226,7 +364,9 @@ def doctor(venv_python, data_dir, repos, opencode_config, dry_run=False, *, bin_
     inspection_targets = tuple(dict.fromkeys([*effective_repos, *receipt_targets]))
     span_root = Path(data_dir).parent
     canonical_dir = span_root / "opencode-plugin"
-    plugin_config = opencode_global_config_path()
+    plugin_config = (
+        receipt_opencode_plugin_config(receipt) or opencode_global_config_path()
+    )
     configs = tuple(
         dict.fromkeys(
             str(path) for path in (selected_config, plugin_config) if path is not None
@@ -234,9 +374,9 @@ def doctor(venv_python, data_dir, repos, opencode_config, dry_run=False, *, bin_
     )
     states = [
         inspect_opencode_plugin_state(
-            path, span_root, canonical_dir, inspection_targets
+            path, span_root, canonical_dir, inspection_targets if index == 0 else ()
         )
-        for path in configs
+        for index, path in enumerate(configs)
     ]
     plugin_state = {
         "entries": [item for state in states for item in state["entries"]],
@@ -258,7 +398,30 @@ def doctor(venv_python, data_dir, repos, opencode_config, dry_run=False, *, bin_
         print(f"installed Span revision: {identity.get('source_revision', 'unknown')}")
     readiness = report.get("repos", []) if isinstance(report, dict) else []
     print(f"repository store_readiness: {readiness}")
+    registration = receipt.get("host_registration", {})
+    integrations = (
+        verify_integration_effects(
+            registration,
+            Path(data_dir).resolve(),
+            Path(bin_dir),
+            tuple(Path(repo) for repo in (receipt_targets or effective_repos)),
+            venv_python=Path(venv_python),
+        )
+        if isinstance(registration, dict) and not dry_run
+        else {"acceptance_ok": False, "issues": [], "native_connection": "not_observed"}
+    )
+    print("native host connection: not observed; reconnect after configuration changes")
+    if not dry_run:
+        print(
+            "required integration verification: "
+            + ("verified" if integrations["acceptance_ok"] else "incomplete")
+        )
+    issues = integrations.get("issues")
+    if isinstance(issues, list):
+        for issue in issues:
+            print(issue)
     return {
+        "integration_verification": integrations,
         "runtime_verification": {
             "span_mcp": resolved,
             "dry_run": bool(dry_run),

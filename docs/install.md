@@ -112,8 +112,10 @@ fresh session. Registration alone is not proof of live tool availability.
 
 Verification reports the observed runtime, repository/governance readiness and
 requested integration assets separately. A failed required integration is an
-outstanding operational action even if participation was accepted. Excluded
-integrations are not required. Native reconnection remains a separate check.
+outstanding operational action even if participation was accepted. Required
+effect failure prevents successful completion and makes verification exit
+unsuccessfully. Excluded integrations are not required. Native reconnection
+remains a separate check.
 Successful verification does not mean Span already understands the repository.
 
 The `activation_readiness` diagnostic distinguishes healthy participation or
@@ -178,8 +180,9 @@ claude mcp add --scope user --transport stdio span -- \
 `span-install` selects Claude automatically when its CLI or host footprint is
 present. Use `--with-claude` or `--no-claude` to make that choice explicit.
 
-Report-only lifecycle hooks are written only to an existing
-`~/.claude/settings.json`. Foreign settings and hooks are preserved. Existing
+Report-only lifecycle hooks require an existing
+`~/.claude/settings.json` when selected; prepare that configuration or explicitly
+exclude hook wiring before installation. Foreign settings and hooks are preserved. Existing
 `~/.claude` roots can receive the canonical Span skills.
 
 `--uninstall` removes only the selected installation's proved owned user-scope
@@ -430,7 +433,8 @@ span-install --uninstall
 installation: MCP registration, hooks and authorized managed guidance/skills.
 It preserves canonical governing files, repository data stores, participation
 and unrelated installations. Receipt/recovery facts remain while removal or
-accepted obligations are unresolved. Repeating a completed removal is a
+accepted obligations are unresolved, including retained participation and
+provider-retirement custody after host integration removal. Repeating a completed removal is a
 no-op. Unknown ownership or malformed markers require review, not guessing.
 
 To remove one repository's stored runtime data:
