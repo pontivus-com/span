@@ -1566,7 +1566,18 @@ class PlanningTest(unittest.TestCase):
             for name in ("span-mcp", "span-install", "span-hooks"):
                 (venv / name).write_text("#!/bin/sh\n")
             bin_dir = pathlib.Path(tmp) / "bin"
-            install.expose_binary(str(venv.parent), str(bin_dir), dry_run=False)
+            foreign = bin_dir / "span-hooks"
+            bin_dir.mkdir()
+            foreign.write_text("foreign")
+            with self.assertRaisesRegex(SystemExit, "ownership conflict"):
+                install.expose_binary(venv.parent, bin_dir)
+            self.assertEqual(foreign.read_text(), "foreign")
+            self.assertFalse((bin_dir / "span-mcp").exists())
+            foreign.unlink()
+            install.expose_binary(venv.parent, bin_dir)
+            inode = (bin_dir / "span-mcp").lstat().st_ino
+            install.expose_binary(venv.parent, bin_dir)
+            self.assertEqual((bin_dir / "span-mcp").lstat().st_ino, inode)
             for name in ("span-mcp", "span-install", "span-hooks"):
                 link = bin_dir / name
                 self.assertTrue(link.is_symlink(), name)

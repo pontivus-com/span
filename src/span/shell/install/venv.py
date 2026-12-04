@@ -237,19 +237,34 @@ def verify_installed(
     return True, f"{checked} files match source and build identity"
 
 
+def preflight_binary_exposure(
+    venv_dir: str | Path, bin_dir: str | Path
+) -> tuple[tuple[Path, Path], ...]:
+    """Only absent destinations or exact existing links are safe to use."""
+    links = tuple(
+        (
+            Path(venv_dir).absolute() / "bin" / name,
+            exposed_console_script(bin_dir, name),
+        )
+        for name in ("span-mcp", "span-install", "span-hooks")
+    )
+    for src, dst in links:
+        if dst.is_symlink() and dst.readlink() == src:
+            continue
+        if dst.is_symlink() or dst.exists():
+            raise SystemExit(f"executable ownership conflict: {dst}")
+    return links
+
+
 def expose_binary(venv_dir, bin_dir, dry_run=False):
-    # span-install is linked too: a checkout install is verified with
-    # `span-install --verify-only`, so the command has to be on PATH
-    # afterwards, exactly as it is after a package install.
-    for name in ("span-mcp", "span-install", "span-hooks"):
-        src = Path(venv_dir).absolute() / "bin" / name
-        dst = exposed_console_script(bin_dir, name)
+    for src, dst in preflight_binary_exposure(venv_dir, bin_dir):
+        if dst.is_symlink() and dst.readlink() == src:
+            continue
         print(f"+ link {dst} -> {src}")
         if dry_run:
             continue
-        Path(bin_dir).mkdir(parents=True, exist_ok=True)
-        if dst.is_symlink() or dst.exists():
-            dst.unlink()
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        # Exclusive creation also refuses a destination that appeared after preflight.
         dst.symlink_to(src)
     exposed = exposed_console_script(bin_dir, "span-mcp")
     print(f"configured Span executable: {exposed}")

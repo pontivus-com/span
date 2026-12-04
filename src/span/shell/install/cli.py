@@ -104,6 +104,7 @@ from span.shell.install.venv import (
     ensure_venv,
     expose_binary,
     pip_install,
+    preflight_binary_exposure,
     requested_build_identity,
     source_venv_in_sync,
     verify_installed,
@@ -501,6 +502,7 @@ def _provision_runtime(
     """Install/reuse runtime, then execute explicit repository initialization."""
     args = env.args
     check_prereqs()
+    preflight_binary_exposure(env.venv_dir, env.bin_dir)
     target_census: dict[str, object] = {
         str(target): target_artifact_snapshot(target) for target in env.targets
     }
