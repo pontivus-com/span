@@ -679,9 +679,11 @@ def _active_instance_report(
         "status": status,
         "members": member_reports,
         "findings": [
-            finding.reason.value
-            for finding in _fp.project_functional_pyramid_findings(
-                structural, tuple(declarations), roots
+            m.to_canonical(finding)
+            for finding in dict.fromkeys(
+                _fp.project_functional_pyramid_findings(
+                    structural, tuple(declarations), roots
+                )
             )
         ],
         "action": (
@@ -706,8 +708,6 @@ def probe_active_functional_pyramid(
         return {
             "status": "unavailable",
             "instances": [],
-            "members": [],
-            "findings": [],
             "action": installation.get("action"),
         }
     ids = tuple(sorted(roots_by_repository))
@@ -735,8 +735,6 @@ def probe_active_functional_pyramid(
         return {
             "status": "unavailable",
             "instances": [],
-            "members": [],
-            "findings": [],
             "action": "restore access to the participating repositories and verify again",
         }
     status = next(
@@ -750,16 +748,6 @@ def probe_active_functional_pyramid(
     return {
         "status": status,
         "instances": instances,
-        "members": [
-            member
-            for instance in instances
-            for member in _typing.cast(list[dict[str, object]], instance["members"])
-        ],
-        "findings": [
-            finding
-            for instance in instances
-            for finding in _typing.cast(list[str], instance["findings"])
-        ],
         "action": next(
             (
                 instance["action"]
@@ -1238,8 +1226,11 @@ def observe_repositories(
 ) -> list[dict[str, object]]:
     """Expand selected roots to retained peers and compose one diagnostic report."""
     expanded = dict(roots)
-    for member in _typing.cast(list[dict[str, object]], active.get("members", [])):
-        expanded.setdefault(str(member["repository_id"]), str(member["canonical_root"]))
+    for instance in _typing.cast(list[dict[str, object]], active.get("instances", [])):
+        for member in _typing.cast(list[dict[str, object]], instance["members"]):
+            expanded.setdefault(
+                str(member["repository_id"]), str(member["canonical_root"])
+            )
     reports: list[dict[str, object]] = []
     for repository_id, root in expanded.items():
         canonical_root = str(_pathlib.Path(root).resolve())

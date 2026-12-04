@@ -20,6 +20,15 @@ from span.shell.install import cli
 
 
 class Beta3InitializationRegressionTest(unittest.TestCase):
+    def _mock_verification(self, *, dry_run=False):
+        report = {"repos": [], "build_identity": self._build_identity()}
+        if not dry_run:
+            report["acceptance_ok"] = True
+        return mock.patch.object(cli, "verify_installation", return_value=report)
+
+    def _build_identity(self):
+        return {"source_revision": "a" * 40, "source_digest": "b" * 64}
+
     @contextlib.contextmanager
     def _mock_runtime(self, venv_dir):
         with (
@@ -31,12 +40,7 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             ),
             mock.patch.object(cli, "install_mode", return_value="checkout"),
             mock.patch.object(
-                cli,
-                "requested_build_identity",
-                return_value={
-                    "source_revision": "a" * 40,
-                    "source_digest": "b" * 64,
-                },
+                cli, "requested_build_identity", return_value=self._build_identity()
             ),
             mock.patch.object(cli, "source_venv_in_sync", return_value=(True, 1, ())),
             mock.patch.object(cli, "expose_binary"),
@@ -309,7 +313,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
 
             from span.shell import context
 
-            initialize = context.initialize_repository
             with (
                 self._mock_runtime(venv_dir),
                 mock.patch.object(cli, "load_authority_files", return_value=({}, {})),
@@ -317,25 +320,16 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                     cli, "_register_hosts", side_effect=[SystemExit("interrupted"), {}]
                 ),
                 mock.patch.object(cli, "read_receipt", wraps=install.read_receipt),
-                mock.patch.object(
-                    cli,
-                    "verify_installation",
-                    return_value={
-                        "repos": [],
-                        "acceptance_ok": True,
-                        "build_identity": {
-                            "source_revision": "a" * 40,
-                            "source_digest": "b" * 64,
-                        },
-                    },
-                ),
+                self._mock_verification(),
                 mock.patch.object(cli, "git_rev", return_value="test"),
                 mock.patch(
                     "span.shell.context.provision_repository_runtime",
                     wraps=context.provision_repository_runtime,
                 ) as provision_repository,
                 mock.patch.object(
-                    context, "initialize_repository", wraps=initialize
+                    context,
+                    "initialize_repository",
+                    wraps=context.initialize_repository,
                 ) as init,
             ):
                 command = [
@@ -539,21 +533,11 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             with (
                 self._mock_runtime(venv_dir),
                 mock.patch(
-                    "span.shell.install.governed_recovery.protect_setup", side_effect=backup
+                    "span.shell.install.governed_recovery.protect_setup",
+                    side_effect=backup,
                 ),
                 mock.patch.object(cli, "_register_hosts", side_effect=hosts),
-                mock.patch.object(
-                    cli,
-                    "verify_installation",
-                    return_value={
-                        "repos": [],
-                        "acceptance_ok": True,
-                        "build_identity": {
-                            "source_revision": "a" * 40,
-                            "source_digest": "b" * 64,
-                        },
-                    },
-                ),
+                self._mock_verification(),
                 mock.patch.object(cli, "write_receipt") as write_receipt,
                 mock.patch.object(cli, "git_rev", return_value="test"),
                 mock.patch(
@@ -650,7 +634,8 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 self._mock_runtime(venv_dir),
                 mock.patch.object(cli, "load_authority_files", return_value=({}, {})),
                 mock.patch(
-                    "span.shell.install.governed_recovery.protect_setup", return_value="/backup"
+                    "span.shell.install.governed_recovery.protect_setup",
+                    return_value="/backup",
                 ),
                 mock.patch.object(cli, "_register_hosts") as register_hosts,
                 mock.patch.object(cli, "write_receipt") as write_receipt,
@@ -691,17 +676,7 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 self._mock_runtime(root / "venv"),
                 mock.patch.object(cli, "load_authority_files", return_value=({}, {})),
                 mock.patch.object(cli, "_register_hosts", return_value={}),
-                mock.patch.object(
-                    cli,
-                    "verify_installation",
-                    return_value={
-                        "repos": [],
-                        "build_identity": {
-                            "source_revision": "a" * 40,
-                            "source_digest": "b" * 64,
-                        },
-                    },
-                ),
+                self._mock_verification(dry_run=True),
                 mock.patch.object(cli, "write_receipt"),
                 mock.patch.object(cli, "git_rev", return_value="test"),
                 mock.patch(

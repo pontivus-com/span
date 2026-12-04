@@ -408,7 +408,11 @@ def doctor(venv_python, data_dir, repos, opencode_config, dry_run=False, *, bin_
     if isinstance(identity, dict):
         print(f"installed Span revision: {identity.get('source_revision', 'unknown')}")
     readiness = report.get("repos", []) if isinstance(report, dict) else []
-    print(f"repository store_readiness: {readiness}")
+    for repo in readiness:
+        print(
+            f"verified repository: {repo['canonical_root']} "
+            f"({repo['functional_pyramid']['participation']['state']})"
+        )
     registration = receipt.get("host_registration", {})
     integrations = (
         verify_integration_effects(

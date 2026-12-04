@@ -498,6 +498,8 @@ class ActivationGuidanceTest(unittest.TestCase):
             selected = {"a": roots["a"], "c": roots["c"]}
             graph = probe_active_functional_pyramid(data, selected)
             self.assertEqual(graph["status"], "valid", graph)
+            self.assertNotIn("members", graph)
+            self.assertNotIn("findings", graph)
             self.assertEqual(
                 {
                     frozenset(member["repository_id"] for member in instance["members"])
@@ -511,6 +513,12 @@ class ActivationGuidanceTest(unittest.TestCase):
                 {"status": "not_required", "action": None},
             )
             (roots["b"] / "declaration.json").write_text("{invalid")
+            graph = probe_active_functional_pyramid(data, selected)
+            findings = [
+                item for instance in graph["instances"] for item in instance["findings"]
+            ]
+            self.assertTrue(findings)
+            self.assertTrue(all(item["detail"] and item["recovery"] for item in findings))
             report = probe_functional_pyramid_repository(data, "a", roots["a"])
             self.assertEqual(
                 report["activation_readiness"]["status"], "requires_repair"
