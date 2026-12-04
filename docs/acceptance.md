@@ -69,8 +69,13 @@ The nested totality and addressing controls additionally exercise inherited
 and missing foundation across an intermediate registered nonmember,
 unaffected parent-owned extent, and exact UNCONFIGURED/EXCLUDED/distinct
 ACTIVE directory outcomes; retired declaration versions 1–3 remain refused
-or DEGRADED at their respective owners. These corrections and controls are implemented; exact accumulated-candidate
-execution and complete task-specific acceptance remain open.
+or DEGRADED at their respective owners. FD-55 bounded delivery also
+accounts for a smaller omission envelope at a collection transition: the
+shared fitter searches exact monotone segments after bounding the candidate
+range with a byte lower bound. A completed-change regression selects the
+larger fitting prefix across a long parent coordinate rather than refusing
+the result. These corrections and controls are implemented; exact
+accumulated-candidate execution and complete task-specific acceptance remain open.
 
 The accumulated candidate demonstrates:
 

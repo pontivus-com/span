@@ -151,6 +151,38 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertIsNone(page.continuation)
         self.assertEqual(page.parts[0].items, resolved.surfaces)
 
+        from dataclasses import replace
+        from span.service.ids import server_cursor_id, server_selection_id
+
+        surfaces = []
+        for label, surface, count in (
+            ("short", resolved.surfaces[0], 4),
+            ("large", result.surfaces[0], 3),
+        ):
+            item = surface.conclusions[0]
+            conclusions = tuple(
+                replace(
+                    item, ref=replace(ref, conclusion_id=m.ConclusionId(f"{label}-{i}"))
+                )
+                for i in range(count)
+            )
+            surfaces.append(replace(surface, conclusions=conclusions))
+        first, second = surfaces
+        first = replace(first, surface=replace(key, locator="src/" + "p" * 4000))
+        complete = replace(result, surfaces=(first, second))
+        expected = m.Changed(
+            surfaces=(first,),
+            selection_id=server_selection_id(),
+            continuation=server_cursor_id(),
+            omitted=("affected_surfaces: 3 remaining selected items",),
+            truncated=True,
+        )
+        fitted = service.initial_completed(complete, encoded_size(expected))
+        assert isinstance(fitted, m.Changed)
+        self.assertEqual(fitted.surfaces, expected.surfaces)
+        self.assertEqual(fitted.omitted, expected.omitted)
+        self.assertLessEqual(encoded_size(fitted), encoded_size(expected))
+
     def test_blocker_identity_larger_than_budget_preserves_exact_cursor(self) -> None:
         from span.service.bounds import encoded_size
 
@@ -557,16 +589,8 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertEqual(result.status.descendants[0].surface, child)
         self.assertEqual(result.status.current, 1)
         self.assertEqual(result.status.descendants[0].current, 1)
-        exact = self.service.ask(
-            m.AskRequest(
-                selector=m.RecordedQuestionSelector(
-                    repository_id="repo-1",
-                    surface=m.SurfaceReference(
-                        kind=m.SurfaceKind.DOMAIN, locator="domain"
-                    ),
-                    question="What does domain do?",
-                )
-            )
+        exact = self._ask_exact_question(
+            "What does domain do?", m.SurfaceReference(m.SurfaceKind.DOMAIN, "domain")
         )
         assert isinstance(exact, m.Answer)
         self.assertEqual(exact.status.current, 1)
@@ -936,10 +960,7 @@ class AnswerServiceTest(unittest.TestCase):
 
         result = self.service.ask(
             m.AskRequest(
-                selector=m.CurrentUnderstandingSelector(
-                    repository_id="repo-1",
-                    understanding_id="u-stale-capture",
-                )
+                selector=m.CurrentUnderstandingSelector("repo-1", "u-stale-capture")
             )
         )
         self.assertIsInstance(result, m.Gap)
@@ -1260,16 +1281,9 @@ class AnswerServiceTest(unittest.TestCase):
             with self.subTest(boundary=boundary):
                 key = m.SurfaceKey("repo-1", m.SurfaceKind.SERVICE, name)
                 self.store.put_surface(m.Surface(key=key, boundary=boundary))
-                result = self.service.ask(
-                    m.AskRequest(
-                        selector=m.RecordedQuestionSelector(
-                            repository_id="repo-1",
-                            surface=m.SurfaceReference(
-                                kind=key.kind, locator=key.locator
-                            ),
-                            question="What does the service do?",
-                        )
-                    )
+                result = self._ask_exact_question(
+                    "What does the service do?",
+                    m.SurfaceReference(key.kind, key.locator),
                 )
                 assert isinstance(result, m.Gap)
                 self.assertEqual(
@@ -1278,23 +1292,20 @@ class AnswerServiceTest(unittest.TestCase):
                 )
 
     def test_unknown_current_understanding_selector_is_rejected(self) -> None:
+        selector = m.CurrentUnderstandingSelector("repo-1", "u:missing")
         with self.assertRaises(RecordingValidationError):
-            self.service.ask(
-                m.AskRequest(
-                    selector=m.CurrentUnderstandingSelector(
-                        repository_id="repo-1",
-                        understanding_id="u:missing",
-                    )
-                )
-            )
+            self.service.ask(m.AskRequest(selector=selector))
 
-    def _ask_exact_question(self, question: str) -> m.AskResult:
+    def _ask_exact_question(
+        self,
+        question: str,
+        surface: m.SurfaceReference | None = None,
+    ) -> m.AskResult:
+        reference = surface or m.SurfaceReference(m.SurfaceKind.FILE, "src/a.py")
         return self.service.ask(
             m.AskRequest(
                 selector=m.RecordedQuestionSelector(
-                    repository_id="repo-1",
-                    surface=m.SurfaceReference(m.SurfaceKind.FILE, "src/a.py"),
-                    question=question,
+                    repository_id="repo-1", surface=reference, question=question
                 )
             )
         )
@@ -1743,14 +1754,21 @@ class AnswerServiceTest(unittest.TestCase):
         assert isinstance(result, m.Answer)
         self.assertEqual(len(result.verification), 1)
 
-    def test_repeated_verification_is_selected_by_relevance(self) -> None:
-        for age, request in enumerate(("repeated-a", "repeated-b")):
+    def _repeat_verifications(
+        self, requests: tuple[str, ...], description: str = "Repeated scope"
+    ) -> None:
+        for age, request in enumerate(requests):
             self._record_verification_paths(
                 request,
                 ("src/a.py",),
-                description="Same verification scope",
+                description=description,
                 observed_at=NOW - datetime.timedelta(minutes=age),
             )
+
+    def test_repeated_verification_is_selected_by_relevance(self) -> None:
+        self._repeat_verifications(
+            ("repeated-a", "repeated-b"), "Same verification scope"
+        )
         result = self._ask("src/a.py", None)
         assert isinstance(result, m.Answer)
         self.assertEqual(len(result.verification), 1)
@@ -1760,13 +1778,9 @@ class AnswerServiceTest(unittest.TestCase):
         self,
     ) -> None:
         """FD-28 history is delivered, not discarded, through one ResultPage."""
-        for age, request in enumerate(("history-a", "history-b")):
-            self._record_verification_paths(
-                request,
-                ("src/a.py",),
-                description="Same verification scope",
-                observed_at=NOW - datetime.timedelta(minutes=age),
-            )
+        self._repeat_verifications(
+            ("history-a", "history-b"), "Same verification scope"
+        )
         answer = self._ask("src/a.py", None)
         assert isinstance(answer, m.Answer)
         self.assertEqual(len(answer.verification), 1)
@@ -1794,13 +1808,7 @@ class AnswerServiceTest(unittest.TestCase):
             token = following.continuation
 
     def test_verification_history_later_position_delivers_only_suffix(self) -> None:
-        for age in range(4):
-            self._record_verification_paths(
-                f"suffix-{age}",
-                ("src/a.py",),
-                description="Repeated scope",
-                observed_at=NOW - datetime.timedelta(minutes=age),
-            )
+        self._repeat_verifications(tuple(f"suffix-{age}" for age in range(4)))
         answer = self._ask("src/a.py", None)
         assert isinstance(answer, m.Answer)
         assert answer.continuation is not None
@@ -1825,13 +1833,7 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertEqual(page.omitted, ())
 
     def test_verification_history_rejects_changed_selection(self) -> None:
-        for age in range(2):
-            self._record_verification_paths(
-                f"original-{age}",
-                ("src/a.py",),
-                description="Repeated scope",
-                observed_at=NOW - datetime.timedelta(minutes=age),
-            )
+        self._repeat_verifications(("original-0", "original-1"))
         answer = self._ask("src/a.py", None)
         assert isinstance(answer, m.Answer)
         assert answer.continuation is not None
@@ -1849,13 +1851,7 @@ class AnswerServiceTest(unittest.TestCase):
     ) -> None:
         from unittest.mock import Mock, patch
 
-        for age in range(2):
-            self._record_verification_paths(
-                f"addressed-history-{age}",
-                ("src/a.py",),
-                description="Repeated scope",
-                observed_at=NOW - datetime.timedelta(minutes=age),
-            )
+        self._repeat_verifications(("addressed-history-0", "addressed-history-1"))
         origin = m.AskRequest(repository_id="parent", reference="child/src/a.py")
         normalized = m.AskRequest(
             repository_id="repo-1",
@@ -1880,13 +1876,7 @@ class AnswerServiceTest(unittest.TestCase):
                 self.service.ask(request)
 
     def test_verification_history_ignores_unrelated_growth_and_live_clock(self) -> None:
-        for age in range(2):
-            self._record_verification_paths(
-                f"stable-history-{age}",
-                ("src/a.py",),
-                description="Repeated scope",
-                observed_at=NOW - datetime.timedelta(minutes=age),
-            )
+        self._repeat_verifications(("stable-history-0", "stable-history-1"))
         answer = self._ask("src/a.py", None)
         assert isinstance(answer, m.Answer)
         assert answer.continuation is not None
@@ -2359,15 +2349,14 @@ class AnswerServiceTest(unittest.TestCase):
             key = m.SurfaceKey("repo-1", kind.SERVICE, name)
             self.store.put_surface(m.Surface(key, boundary))
         requests = tuple(map(m.EvidenceRequest, paths))
+        invalid = m.AskRequest(
+            repository_id="repo-1",
+            request_id="no-source-scope",
+            evidence=requests,
+            surface=m.SurfaceReference(kind.SYMBOL, "unresolved-symbol"),
+        )
         with self.assertRaises(RecordingValidationError):
-            self.service.ask(
-                m.AskRequest(
-                    repository_id="repo-1",
-                    request_id="no-source-scope",
-                    evidence=requests,
-                    surface=m.SurfaceReference(kind.SYMBOL, "unresolved-symbol"),
-                )
-            )
+            self.service.ask(invalid)
         self.assertIsNone(
             self.store.find_context_by_request("repo-1", m.RequestId("no-source-scope"))
         )

@@ -73,9 +73,28 @@ DEFAULT_SERVICE_BOUNDS_POLICY = ServiceBoundsPolicy(
 )
 
 
+def _payload_size(payload: dict[str, object]) -> int:
+    return len(encode_result_payload(payload).encode("utf-8"))
+
+
 def encoded_size(value: object) -> int:
     """The exact MCP wire size: the budget is measured on delivered bytes."""
-    return len(encode_result_payload(canonical_result_payload(value)).encode("utf-8"))
+    return _payload_size(canonical_result_payload(value))
+
+
+def prefix_sizes(value: object) -> tuple[int, int]:
+    """Exact bytes and a monotone lower bound for nonterminal prefix fitting.
+
+    Only the root and embedded governance omission strings may disappear
+    across collection boundaries. Remove them from the transient measurement
+    projection, not from the result. The exact encoding still decides delivery.
+    """
+    payload = canonical_result_payload(value)
+    exact = _payload_size(payload)
+    for owner in (payload, payload.get("functional_pyramid")):
+        if isinstance(owner, dict) and "omitted" in owner:
+            owner["omitted"] = []
+    return exact, _payload_size(payload)
 
 
 def require_acceptance_capacity(

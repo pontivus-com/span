@@ -11,6 +11,8 @@ import dataclasses as _dataclasses
 import datetime as _datetime
 import logging as _logging
 import typing as _typing
+from functools import cache as _cache
+from itertools import accumulate as _accumulate
 
 from span.core import model as m
 from span.core.paging import largest_fitting_prefix
@@ -21,7 +23,7 @@ from span.ports.functional_pyramid import (
     FunctionalPyramidStatePort,
     FunctionalPyramidStateTransaction,
 )
-from span.service.bounds import encoded_size
+from span.service.bounds import encoded_size, prefix_sizes
 from span.service.ids import server_cursor_id, server_selection_id
 from span.service import ordinary_delivery as _ordinary
 
@@ -132,6 +134,32 @@ def _result_kind(binding: m.GovernanceReadBinding) -> m.ResultKind:
 
 def _total(selection: m.DeliverySelection) -> int:
     return sum(count for _, count in m.delivery_extents(selection.binding))
+
+
+def _initial_count(
+    selection: m.DeliverySelection,
+    minimum: int,
+    maximum: int,
+    build: _typing.Callable[[int], object],
+    limit: int,
+) -> int | None:
+    """Fit the exact prefix without assuming omission sizes grow across owners."""
+    if maximum < minimum:
+        return None
+    ends = _accumulate(count for _, count in m.delivery_extents(selection.binding))
+    transitions = tuple(end - minimum for end in ends if minimum < end < maximum)
+
+    @_cache
+    def measure(offset: int) -> tuple[int, int]:
+        return prefix_sizes(build(offset + minimum))
+
+    offset = largest_fitting_prefix(
+        maximum - minimum,
+        lambda n: measure(n)[0] <= limit,
+        transitions=transitions,
+        possible=lambda n: measure(n)[1] <= limit,
+    )
+    return None if offset is None else offset + minimum
 
 
 def _parent_coordinate(position: m.DeliveryPosition) -> str:
@@ -543,15 +571,9 @@ class ContinuationService:
             )
 
         maximum = min(maximum, _total(selection) - 1)
-        if maximum < minimum:
+        count = _initial_count(selection, minimum, maximum, candidate, limit)
+        if count is None:
             return _unavailable(selection, 0)
-        offset = largest_fitting_prefix(
-            maximum - minimum,
-            lambda n: encoded_size(candidate(n + minimum)) <= limit,
-        )
-        if offset is None:
-            return _unavailable(selection, 0)
-        count = offset + minimum
         position = m.delivery_position(selection, count)
         if position is None:
             return _unavailable(selection, count)
@@ -672,12 +694,9 @@ class ContinuationService:
                 _omission(selection, count),
             )
 
-        offset = largest_fitting_prefix(
-            maximum - 1, lambda n: encoded_size(candidate(n + 1)) <= limit
-        )
-        if offset is None:
+        count = _initial_count(selection, 1, maximum, candidate, limit)
+        if count is None:
             return self._blocked_initial_effect(selection, result, limit)
-        count = offset + 1
         position = m.delivery_position(selection, count)
         assert position is not None
         fitted = candidate(count)
@@ -782,12 +801,14 @@ class ContinuationService:
             binding=_binding(selector, result),
         )
         cursor_id = server_cursor_id()
-        count = largest_fitting_prefix(
+        count = _initial_count(
+            selection,
+            1,
             _total(selection),
-            lambda n: n > 0
-            and encoded_size(_initial_prefix(result, selection, n, cursor_id)) <= limit,
+            lambda n: _initial_prefix(result, selection, n, cursor_id),
+            limit,
         )
-        if not count:
+        if count is None:
             return _unavailable(selection, 0)
         position = m.delivery_position(selection, count)
         if position is None:
