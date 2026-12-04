@@ -281,7 +281,7 @@ def guidance_protected_paths(
         protect(ref.repository_id, ref.locator)
     entries = [_object(prior.get(ACCEPTED, {}))]
     if pending is not None:
-        entries.append(_object(pending["repositories"]))
+        entries.append(_object(pending.get("repositories", {})))
     for group in entries:
         for repository_id, raw_entry in group.items():
             entry = _object(raw_entry)

@@ -307,9 +307,9 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             venv_dir = root / "venv"
             bin_dir = root / "bin"
 
-            def provision(_data_dir, request, **_kwargs):
-                return self._provision(request)
+            from span.shell import context
 
+            initialize = context.initialize_repository
             with (
                 self._mock_runtime(venv_dir),
                 mock.patch.object(cli, "load_authority_files", return_value=({}, {})),
@@ -332,9 +332,11 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 mock.patch.object(cli, "git_rev", return_value="test"),
                 mock.patch(
                     "span.shell.context.provision_repository_runtime",
-                    side_effect=provision,
+                    wraps=context.provision_repository_runtime,
                 ) as provision_repository,
-                mock.patch("span.shell.context.close_repository_runtime"),
+                mock.patch.object(
+                    context, "initialize_repository", wraps=initialize
+                ) as init,
             ):
                 command = [
                     "--repo",
@@ -351,16 +353,23 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                     "--no-hooks",
                     "--no-skills",
                 ]
+                init.side_effect = SystemExit("store interrupted")
+                with self.assertRaisesRegex(SystemExit, "store interrupted"):
+                    cli.main(command)
+                store = data_dir / "repo-a.db"
+                identity = store.stat().st_ino
+                init.side_effect = None
                 with self.assertRaisesRegex(SystemExit, "interrupted"):
                     cli.main(command)
                 pending = install.read_receipt(data_dir)
                 self.assertIn(cli.PENDING_EFFECTS, pending)
                 guidance = (repo / "AGENTS.md").read_bytes()
                 cli.main(command)
+                self.assertEqual(store.stat().st_ino, identity)
                 self.assertNotIn(cli.PENDING_EFFECTS, install.read_receipt(data_dir))
                 self.assertEqual((repo / "AGENTS.md").read_bytes(), guidance)
 
-            self.assertEqual(provision_repository.call_count, 2)
+            self.assertEqual(provision_repository.call_count, 3)
             request = provision_repository.call_args.args[1]
             self.assertIsInstance(request, m.InitializeRepositoryRequest)
             self.assertEqual(
@@ -519,8 +528,7 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             def close(runtime):
                 events.append(f"close:{runtime.repository_id}")
 
-            def backup(_data_dir, dry_run=False):
-                self.assertFalse(dry_run)
+            def backup(*_args):
                 events.append("backup")
                 return str(root / "backup")
 
@@ -530,7 +538,9 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
 
             with (
                 self._mock_runtime(venv_dir),
-                mock.patch.object(cli, "backup_data_dir", side_effect=backup),
+                mock.patch(
+                    "span.shell.install.governed_recovery.protect_setup", side_effect=backup
+                ),
                 mock.patch.object(cli, "_register_hosts", side_effect=hosts),
                 mock.patch.object(
                     cli,
@@ -639,7 +649,9 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             with (
                 self._mock_runtime(venv_dir),
                 mock.patch.object(cli, "load_authority_files", return_value=({}, {})),
-                mock.patch.object(cli, "backup_data_dir", return_value="/backup"),
+                mock.patch(
+                    "span.shell.install.governed_recovery.protect_setup", return_value="/backup"
+                ),
                 mock.patch.object(cli, "_register_hosts") as register_hosts,
                 mock.patch.object(cli, "write_receipt") as write_receipt,
                 mock.patch(

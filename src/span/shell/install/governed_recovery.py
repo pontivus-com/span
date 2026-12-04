@@ -1,4 +1,4 @@
-"""Pending governed setup recovery through the existing backup/receipt owners."""
+"""Pending setup recovery through the existing backup/receipt owners."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from span.shell.install.backup_io import (
 )
 from span.shell.install.manifest import BackupArtifact, BackupManifest, RestoreResult
 from span.shell.install.receipt import (
+    PENDING_EFFECTS,
     durable_unlink,
     fsync_directory,
     publish_install_bytes,
@@ -103,7 +104,7 @@ def _generated_files(pending: dict[str, object]) -> dict[str, Path]:
         ):
             _conflict(f"registered root identity changed: {root}")
     result: dict[str, Path] = {}
-    for repository_id, raw in governed._object(pending["repositories"]).items():
+    for repository_id, raw in governed._object(pending.get("repositories", {})).items():
         entry = governed._object(raw)
         root = Path(governed._string(entry["root"]))
         if (
@@ -205,7 +206,9 @@ def protect_setup(
     from span.core import model as m
 
     canonical = m.to_canonical(requests)
-    if governed.PENDING in prior:
+    if governed.PENDING in prior or PENDING_EFFECTS in prior:
+        if PENDING_EFFECTS in prior and "backup_manifest_digest" not in pending:
+            _conflict("pending ordinary setup lacks verified store ownership")
         if "restore_intent" in pending:
             _conflict("restore is in progress; resume the authorized restore")
         if "pointer_digest" in pending:
@@ -273,9 +276,12 @@ def _retire_stage(stage: Path, identity: object) -> None:
 
 def _save_pending(data_dir: Path, pending: dict[str, object]) -> None:
     receipt = read_receipt(data_dir)
-    if receipt is None or governed.PENDING not in receipt:
+    if receipt is None:
         _conflict("pending receipt disappeared")
-    write_receipt(data_dir, {**receipt, governed.PENDING: pending})
+    keys = [key for key in (governed.PENDING, PENDING_EFFECTS) if key in receipt]
+    if len(keys) != 1:
+        _conflict("pending receipt identity is unavailable")
+    write_receipt(data_dir, {**receipt, keys[0]: pending})
 
 
 def _empty_store_digest(create: Callable[[Path], None]) -> str:
@@ -749,8 +755,6 @@ def pending_restore(
         raw = json.loads(receipt_path.read_text())
     except (OSError, ValueError):
         return None
-    from span.shell.install.receipt import PENDING_EFFECTS
-
     if isinstance(raw, dict) and PENDING_EFFECTS in raw:
         raise SystemExit(
             "Incomplete installation effects; resume ordinary setup before restoring data."

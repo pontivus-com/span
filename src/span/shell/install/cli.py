@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import hashlib
 import json
 import sys
 import typing as _typing
@@ -504,16 +503,13 @@ def _retain_ordinary_effects(
     expected_identity: dict[str, str],
 ) -> str | None:
     """Retain the same effect decisions before ordinary setup can mutate assets."""
-    from span.core import model as m
+    from span.shell.install.governed_recovery import protect_setup
 
     effects["setup_identity"] = {
         "build": expected_identity,
         "venv_dir": str(env.venv_dir.resolve()),
         "bin_dir": str(env.bin_dir.resolve()),
         "targets": [str(target) for target in env.targets],
-        "requests_digest": hashlib.sha256(
-            json.dumps(m.to_canonical(requests), sort_keys=True).encode()
-        ).hexdigest(),
         "hooks": bool(env.args.with_hooks),
         "skills": not env.args.no_skills,
         "codex": bool(env.args.with_codex),
@@ -521,15 +517,13 @@ def _retain_ordinary_effects(
     }
     saved = pending_effects(prior)
     if saved is not None:
-        backup = saved.get("backup")
-        effects["backup"] = backup
-        if saved != effects or (backup is not None and not isinstance(backup, str)):
+        if any(saved.get(key) != value for key, value in effects.items()):
             raise SystemExit(
                 "Installation recovery conflict: resume the original installation "
                 "with the same build, inputs and integration selection."
             )
-        return backup
-    backup = backup_data_dir(env.data_dir, dry_run=False)
+        effects.update(saved)
+    backup = protect_setup(env.data_dir, prior, effects, requests)
     effects["backup"] = backup
     write_receipt(
         env.data_dir,
@@ -574,7 +568,8 @@ def _provision_runtime(
     if not env.dry:
         from span.shell.filesystem_evidence import FilesystemRegisteredRoots
 
-        roots = governed.setup_roots(env.data_dir, env.targets, pending)
+        recovery = pending if pending is not None else pending_effects(prior)
+        roots = governed.setup_roots(env.data_dir, env.targets, recovery)
         registry = FilesystemRegisteredRoots(
             roots.__getitem__, lambda: tuple(sorted(roots))
         )
@@ -582,7 +577,7 @@ def _provision_runtime(
             env.targets, authority_seeds, authority_bindings, registered_roots=registry
         )
         protected = governed.guidance_protected_paths(
-            env.data_dir, env.targets, prior, pending, requests
+            env.data_dir, env.targets, prior, recovery, requests
         )
         protected |= frozenset(
             Path(path).resolve()
@@ -633,7 +628,7 @@ def _provision_runtime(
     if pending is not None and not env.dry:
         governed.publish(pending, artifacts, bootstrap=False)
     initializations = _initialize_repositories(
-        env, requests, pending=pending, registered_roots=registry
+        env, requests, pending=effects, registered_roots=registry
     )
     if pending is not None and not env.dry:
         governed.establish(env.data_dir, pending)
