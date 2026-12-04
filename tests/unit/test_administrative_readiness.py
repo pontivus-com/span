@@ -717,6 +717,17 @@ class FunctionalPyramidProvenanceTest(unittest.TestCase):
             declaration.write_text(
                 declaration.read_text(encoding="utf-8") + "\n", encoding="utf-8"
             )
+            from span.shell.install.preflight import preflight_facts
+            from span.shell.install.receipt import read_receipt
+            from span.shell.install.uninstall import _finish_uninstall_receipt
+
+            receipt = read_receipt(data)
+            prior = receipt["preflight_facts"]
+            for targets in ((), (root,)):
+                self.assertEqual(preflight_facts(targets, prior_facts=prior), prior)
+            self.assertEqual(
+                _finish_uninstall_receipt(data, receipt, False)["status"], "preserved"
+            )
             result = probe_governed_provenance(data, "repo", root)
             self.assertEqual(result["state"], "PROVENANCE_MISMATCH")
             self.assertIn(

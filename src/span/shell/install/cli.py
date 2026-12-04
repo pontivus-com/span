@@ -575,6 +575,7 @@ def _provision_runtime(
     preflight = preflight_facts(
         env.targets,
         binding_files=args.authority_bindings_file,
+        prior_facts=prior.get("preflight_facts"),
     )
     print("Repository configuration preflight complete.")
 
@@ -595,6 +596,7 @@ def _provision_runtime(
         )
         governed.retain_pending(env.data_dir, prior, pending, data_backup)
     elif not env.dry and expected_identity is not None:
+        effects["preflight_facts"] = preflight
         data_backup = _retain_ordinary_effects(
             env, prior, effects, requests, expected_identity
         )

@@ -183,12 +183,21 @@ def _finish_uninstall_receipt(
     receipt_path = data_dir / "install.json"
     if not receipt_path.is_file():
         return {"status": "absent"}
-    if governed.ACCEPTED in receipt or "structural_indexer" in receipt:
+    facts = receipt.get("preflight_facts")
+    ordinary_provenance = isinstance(facts, dict) and any(
+        isinstance(entry, dict) and entry.get("governed_inputs")
+        for entry in facts.values()
+    )
+    if (
+        governed.ACCEPTED in receipt
+        or "structural_indexer" in receipt
+        or ordinary_provenance
+    ):
         print(f"preserve required custody: {receipt_path}")
         return {
             "status": "preserved",
             "path": str(receipt_path),
-            "reason": "participation or provider-retirement custody",
+            "reason": "participation, input provenance or provider-retirement custody",
         }
     print(f"+ remove receipt: {receipt_path}")
     if not dry_run:

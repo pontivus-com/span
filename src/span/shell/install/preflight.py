@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
-import subprocess
 import sys
 import typing as _typing
 from pathlib import Path
@@ -333,16 +332,16 @@ def _governed_inputs(
 
 def preflight_facts(
     targets: _typing.Iterable[str | Path],
-    seeds_path: str | Path | None = None,
     *,
     bootstrap_files: _typing.Iterable[_typing.Sequence[str]] = (),
     binding_files: _typing.Iterable[_typing.Sequence[str]] = (),
+    prior_facts: object = None,
 ) -> dict[str, object]:
-    """Return read-only repository facts and governed-input provenance.
+    """Retain only verification input provenance, including omitted inputs.
 
-    Provenance is recorded inside this existing fact map. It is not a second
-    manifest authority; verification compares these exact bytes with current
-    installed source state.
+    Explicit input replacement changes its corresponding family. Ordinary
+    reinstall and selection changes must not erase or rebaseline accepted
+    inputs for the same repository or for an unselected repository.
     """
     try:
         from span.shell.repository_identity import repository_id_from_config
@@ -378,76 +377,49 @@ def preflight_facts(
     )
 
     facts: dict[str, object] = {}
+    if isinstance(prior_facts, dict):
+        for target, raw in prior_facts.items():
+            if (
+                isinstance(raw, dict)
+                and isinstance(raw.get("repository_id"), str)
+                and isinstance(raw.get("governed_inputs"), list)
+                and raw["governed_inputs"]
+            ):
+                facts[target] = {
+                    "repository_id": raw["repository_id"],
+                    "governed_inputs": raw["governed_inputs"],
+                }
     for target, root in target_paths.items():
         repository_id = identities.get(target, "")
-        entry: dict[str, object] = {"repository_id": repository_id}
-        governed_inputs = _governed_inputs(
+        observed = _governed_inputs(
             root,
             repository_id,
             bootstrap_map.get(repository_id),
             binding_map.get(repository_id),
         )
-        entry["governed_inputs"] = governed_inputs
-        try:
-            head = subprocess.run(
-                ["git", "-C", str(target), "rev-parse", "HEAD"],
-                capture_output=True,
-                text=True,
-                timeout=30,
+        retained = facts.get(target)
+        previous = (
+            _typing.cast(list[dict[str, object]], retained["governed_inputs"])
+            if isinstance(retained, dict)
+            else []
+        )
+        replaced = {
+            role
+            for mapping, roles in (
+                (bootstrap_map, ("bootstrap", "declaration_source")),
+                (binding_map, ("authority_binding",)),
             )
-            if head.returncode == 0:
-                entry["git_head"] = head.stdout.strip() or None
-                entry["repository_revision"] = head.stdout.strip() or None
-                status = subprocess.run(
-                    ["git", "-C", str(target), "status", "--short"],
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                )
-                entry["git_dirty"] = bool(status.stdout.strip())
-                log = subprocess.run(
-                    ["git", "-C", str(target), "log", "-1", "--format=%ct"],
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                )
-                try:
-                    entry["git_head_time"] = int(log.stdout.strip())
-                except (ValueError, AttributeError):
-                    entry["git_head_time"] = None
-            else:
-                entry["git_head"] = None
-                entry["repository_revision"] = None
-                entry["git_dirty"] = None
-                entry["git_head_time"] = None
-        except (OSError, subprocess.SubprocessError):
-            entry["git_head"] = None
-            entry["repository_revision"] = None
-            entry["git_dirty"] = None
-            entry["git_head_time"] = None
-        facts[target] = entry
-
-    if seeds_path is not None:
-        try:
-            parsed = json.loads(Path(seeds_path).read_text())
-            facts["seeds_file"] = {
-                "supplied": True,
-                "readable": True,
-                "shape_valid": isinstance(parsed, list),
-                "item_count": (len(parsed) if isinstance(parsed, list) else None),
-            }
-        except (OSError, ValueError):
-            facts["seeds_file"] = {
-                "supplied": True,
-                "readable": False,
-                "shape_valid": False,
-                "item_count": None,
-            }
-    else:
-        facts["seeds_file"] = {
-            "supplied": False,
-            "readable": False,
-            "shape_valid": False,
-            "item_count": 0,
+            if repository_id in mapping
+            for role in roles
         }
+        retained_roles = {item["role"] for item in previous} - replaced
+        inputs = [
+            *(item for item in previous if item["role"] in retained_roles),
+            *(item for item in observed if item["role"] not in retained_roles),
+        ]
+        if inputs:
+            facts[target] = {
+                "repository_id": repository_id,
+                "governed_inputs": inputs,
+            }
     return facts
