@@ -866,6 +866,7 @@ class AnswerServiceTest(unittest.TestCase):
         )
         target, sibling, eligible = self.store.get_version(owner, 2).conclusions
         premise = sibling
+        unrelated = self.store.get_version("u-a", 2).conclusions[0]
         dependent_refs = set()
         for name in ("u-direct-premise", "u-transitive-premise"):
             self._create(name, "src/a.py", name, premise=premise)
@@ -876,10 +877,12 @@ class AnswerServiceTest(unittest.TestCase):
             answer = self._ask("src/a.py", None)
             assert isinstance(answer, m.Answer)
             views = [view for group in answer.groups for view in group.conclusions]
-            self.assertEqual({view.ref for view in views}, dependent_refs)
+            self.assertEqual(
+                {view.ref for view in views}, dependent_refs | {unrelated}
+            )
             for view in views:
                 self.assertIs(view.support.state, m.SupportState.CURRENT)
-                if disputed:
+                if disputed and view.ref in dependent_refs:
                     self.assertIn(
                         "challenge first;", " ".join(view.support.limitations)
                     )

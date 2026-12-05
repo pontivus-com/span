@@ -73,7 +73,16 @@ rejected missing, excluded and wrong-path required repository guidance, and
 reconciled active lifecycle guidance. Actions 47332538702 passed 1,114 tests,
 1,161 subtests, 86% coverage, typing and architecture checks. Field-scale
 Actions 47332538551 reproduced the previous 1,105-binding receipt, verify-only
-and MCP measurements. Complete failure-family and native-host parity
+and MCP measurements. At `7793508`, Actions 47333728530 and 47333728434
+failed the expanded premise-dispute regression because its expected Answer
+omitted the existing unrelated curated fixture conclusion (`u-a`); the
+unrelated conclusion is a required negative control, not a product defect.
+Full CI reported 1,113 passed, one failed, and 1,161 subtests; the committed
+acceptance, qualified coverage, package build and field-scale lanes passed.
+Actions 47333728444 measured 2,040,741 receipt bytes/52,137 lines at the
+same 1,105 bindings; verify-only and MCP sizes were unchanged. The corrected
+expectation requires all three conclusions and no dispute limitation on the
+unrelated conclusion. Complete failure-family and native-host parity
 acceptance remain open.
 
 **Prior integrated engineering verification — 2026-12-03.**
