@@ -1120,7 +1120,7 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertEqual(self.store.get_curations(disputed), ())
         service = self._service(51_133, max_results=1)
 
-        request = m.AskRequest(selector=m.PendingCurationSelector(repository_id="repo-1"))
+        request = m.AskRequest(selector=m.PendingCurationSelector("repo-1"))
         first = service.ask(request)
         assert isinstance(first, m.PendingCuration)
         self.assertTrue(first.truncated)
@@ -2302,9 +2302,8 @@ class AnswerServiceTest(unittest.TestCase):
         receipt = self._record_verification_paths(
             "nested-receipt", ("src/a.py",), environment_limitations=limitations
         )
-        result = self._assert_audit_reassembly(
-            m.AskRequest(selector=m.ReceiptRetrievalSelector("repo-1", "nested-receipt"))
-        )
+        selector = m.ReceiptRetrievalSelector("repo-1", "nested-receipt")
+        result = self._assert_audit_reassembly(m.AskRequest(selector=selector))
         assert isinstance(result, m.RetrievedReceipt)
         effect = result.accepted_effect
         assert isinstance(effect, m.AcceptedVerificationReceipt)

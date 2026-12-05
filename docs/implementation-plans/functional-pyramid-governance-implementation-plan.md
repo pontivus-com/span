@@ -281,7 +281,10 @@ order below before advancing; integrate mutually dependent changes together. Do 
 poll, wait for, or debug full CI between implementation increments.
 The existing push-triggered workflow may run automatically; do not
 disable it or weaken any gate. At PUB-10, run the full GitHub Actions
-verification against the accumulated candidate, resolve failures at
+verification against the accumulated candidate. Changes to this governing
+implementation plan trigger every existing focused verification lane alongside
+full CI so that exact-candidate evidence includes the field-scale measurement.
+Resolve failures at
 their producing owners, and repeat only as needed to establish an
 exact green final candidate. Until then record implementation-complete
 separately from acceptance-complete; a source-complete task is not

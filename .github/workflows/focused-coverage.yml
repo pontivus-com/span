@@ -5,6 +5,7 @@ on:
     branches:
       - release/1.0.0-beta5
     paths:
+      - 'docs/implementation-plans/functional-pyramid-governance-implementation-plan.md'
       - 'src/span/core/functional_pyramid.py'
       - 'src/span/core/model/functional_pyramid.py'
       - 'src/span/core/model/classification.py'
