@@ -1081,7 +1081,9 @@ class LifecycleServiceTest(unittest.TestCase):
                 challenge_id=m.ChallengeId("ch-resolve"),
                 understanding_id=m.UnderstandingId("u:sub-create"),
                 target_version=m.UnderstandingVersionNumber(1),
-                target_conclusions=self.store.get_version("u:sub-create", 1).conclusions,
+                target_conclusions=self.store.get_version(
+                    "u:sub-create", 1
+                ).conclusions,
                 reason="the conclusion is disputed",
                 evidence=(),
                 provenance="test",

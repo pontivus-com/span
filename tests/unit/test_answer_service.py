@@ -2414,8 +2414,25 @@ class AnswerServiceTest(unittest.TestCase):
                 )
 
     def test_malformed_continuation_is_a_typed_rejection(self) -> None:
-        with self.assertRaises(RecordingValidationError) as raised:
-            self.service.ask(m.AskRequest(continuation="span1_not-base64"))
-        self.assertIs(
-            raised.exception.cause_kind, m.RejectionCauseKind.CONTINUATION_INVALID
-        )
+        for token in (
+            "span1_not-base64",
+            "bogus",
+            "pg:7",
+            "pg:-1",
+            "pg:",
+            "pgq:1:2:3",
+            "pgv:v:1",
+            "pgv:v:1:2:3",
+            "pgv:v:1:2:3:4",
+            "pgv:v:1:2:3:4:5",
+            "pgv:v:-1:0:0:0",
+            "pgv:v:1:x:0:0",
+            "trunc:c:3",
+        ):
+            with self.subTest(token=token), self.assertRaises(
+                RecordingValidationError
+            ) as raised:
+                self.service.ask(m.AskRequest(continuation=token))
+            self.assertIs(
+                raised.exception.cause_kind, m.RejectionCauseKind.CONTINUATION_INVALID
+            )
