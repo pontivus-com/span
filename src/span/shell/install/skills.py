@@ -238,7 +238,9 @@ def remove_agents_block(
 
     observed = prepare_agents_removal(target, protected=protected, prior=prior or {})
     if plan is not None and observed != plan:
-        raise SystemExit(f"guidance changed after removal preflight: {target}/AGENTS.md")
+        raise SystemExit(
+            f"guidance changed after removal preflight: {target}/AGENTS.md"
+        )
     if observed["status"] == "removed" and not dry_run:
         durable_unlink(Path(target) / "AGENTS.md")
     return observed
