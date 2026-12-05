@@ -1081,13 +1081,7 @@ class LifecycleServiceTest(unittest.TestCase):
                 challenge_id=m.ChallengeId("ch-resolve"),
                 understanding_id=m.UnderstandingId("u:sub-create"),
                 target_version=m.UnderstandingVersionNumber(1),
-                target_conclusions=(
-                    m.ConclusionRevisionRef(
-                        understanding_id=m.UnderstandingId("u:sub-create"),
-                        conclusion_id=m.ConclusionId(target_id),
-                        revision=m.ConclusionRevisionNumber(1),
-                    ),
-                ),
+                target_conclusions=self.store.get_version("u:sub-create", 1).conclusions,
                 reason="the conclusion is disputed",
                 evidence=(),
                 provenance="test",
@@ -1165,7 +1159,9 @@ class LifecycleServiceTest(unittest.TestCase):
             actions=w.RecordActionsWire(
                 correct=(
                     w.CorrectConclusionWire(
-                        conclusion_id=ids[0], conclusion="A changed.", locator="src/a.py"
+                        conclusion_id=ids[0],
+                        conclusion="A changed.",
+                        locator="src/a.py",
                     ),
                 )
             ),
