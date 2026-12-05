@@ -18,7 +18,7 @@ The [functional-acceptance matrix](functional-acceptance.md) maps live test
 owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
 owns the task scope and gates. Neither substitutes for actual verification.
 
-**Repository engineering verification — 2026-12-05 (latest verified executable candidate `2f61332`).**
+**Repository engineering verification — 2026-12-05 (latest fully verified executable candidate `db80642`).**
 [Actions 47311186435](https://github.com/pontivus-com/span/actions/runs/47311186435)
 at `8d147a7` passed all 1,114 tests and 1,160 subtests and both jobs.
 Ordinary setup now reuses verified pre-setup store ownership and recovery
@@ -158,6 +158,19 @@ use the existing internal failure envelope without exposing private details;
 actual malformed non-object input retains the ingress classification.
 The earlier focused failure was an obsolete untyped decoder mock, replaced
 by actual malformed ingress; both failure categories are tested.
+At `db80642`, [CI 47471998904](https://github.com/pontivus-com/span/actions/runs/47471998904)
+passed 1,114 tests/1,183 subtests and 86% coverage;
+[administration 47471998879](https://github.com/pontivus-com/span/actions/runs/47471998879)
+passed 239/69 administrative and 4/8 installed controls. Governed pending
+reviewed input custody now rejects changed bytes with actionable same-intent
+recovery. At `be3dd21`, [retrieval 47473047595](https://github.com/pontivus-com/span/actions/runs/47473047595)
+passed 95/26 and [committed acceptance 47473047521](https://github.com/pontivus-com/span/actions/runs/47473047521)
+passed 152/112 schema/guidance and 291/67 committed controls, including
+multi-target settlement rollback and rejection of retired cursor grammars.
+[CI 47473047509](https://github.com/pontivus-com/span/actions/runs/47473047509)
+passed 1,098 tests/1,199 subtests but failed one invariant-matrix test: I-39
+still named the retired PageTokenTest. Correct its evidence reference to the
+live bound-cursor rejection and maximal-prefix tests, without changing the gate.
 These are repository fixture results, not actual adopter custody or
 authenticated native-host observations. Remaining task-specific acceptance
 is tracked by the existing plan.
