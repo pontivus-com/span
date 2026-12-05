@@ -16,6 +16,7 @@ from span.service.understand import UnderstandService
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY, encoded_size
 from span.service.continuation import ContinuationService
 from span.service.evidence import EvidenceService
+from span.service.ordinary_delivery import collections, result_kind
 from span.service.support import SupportService
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
@@ -305,6 +306,7 @@ class AnswerServiceTest(unittest.TestCase):
         statement: str | None = None,
         request_id: str | None = None,
         premise: m.ConclusionRevisionRef | None = None,
+        surface: m.SurfaceKey | None = None,
     ) -> None:
         dependency = (
             m.PremiseSupport(premise=premise)
@@ -318,11 +320,7 @@ class AnswerServiceTest(unittest.TestCase):
                     request_id=m.RequestId(request_id or f"req-{understanding_id}"),
                     context_id=CONTEXT_ID,
                 ),
-                surface=m.SurfaceKey(
-                    repository_id="repo-1",
-                    kind=m.SurfaceKind.FILE,
-                    locator=locator,
-                ),
+                surface=surface or m.SurfaceKey("repo-1", m.SurfaceKind.FILE, locator),
                 target=m.ExplicitTarget(
                     question=question,
                     scope=m.EvidenceScope(paths=(locator,)),
@@ -1122,27 +1120,19 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertEqual(self.store.get_curations(disputed), ())
         service = self._service(51_133, max_results=1)
 
-        first = service.ask(
-            m.AskRequest(selector=m.PendingCurationSelector(repository_id="repo-1"))
-        )
+        request = m.AskRequest(selector=m.PendingCurationSelector(repository_id="repo-1"))
+        first = service.ask(request)
         assert isinstance(first, m.PendingCuration)
         self.assertTrue(first.truncated)
         self.assertEqual(len(first.items), 1)
         self.assertEqual(first.next_after, first.items[0].ref)
 
-        blocked = self._service(encoded_size(first) - 1, max_results=1).ask(
-            m.AskRequest(selector=m.PendingCurationSelector(repository_id="repo-1"))
-        )
+        blocked = self._service(encoded_size(first) - 1, max_results=1).ask(request)
         assert isinstance(blocked, m.Unavailable)
         self.assertIn(first.items[0].ref.label, blocked.failure)
         self.assertIn("do not advance", blocked.recovery)
         self.assertNotIn("configuration", blocked.recovery)
-        self.assertEqual(
-            first,
-            service.ask(
-                m.AskRequest(selector=m.PendingCurationSelector(repository_id="repo-1"))
-            ),
-        )
+        self.assertEqual(first, service.ask(request))
 
         second = service.ask(
             m.AskRequest(
@@ -1494,45 +1484,15 @@ class AnswerServiceTest(unittest.TestCase):
         )
 
     def _create_on_surface(
-        self,
-        understanding_id: str,
-        surface: m.SurfaceKey,
-        question: str,
-        *,
-        conclusion_id: str = "c-1",
-        curate: bool = True,
+        self, understanding_id: str, surface: m.SurfaceKey, question: str
     ) -> None:
-        self.store.record_understanding(
-            m.CreateUnderstandingCommand(
-                identity=m.RecordingIdentity(
-                    repository_id="repo-1",
-                    request_id=m.RequestId(f"req-{understanding_id}"),
-                    context_id=CONTEXT_ID,
-                ),
-                surface=surface,
-                target=m.ExplicitTarget(
-                    question=question,
-                    scope=m.EvidenceScope(paths=("src/a.py",)),
-                ),
-                conclusions=(
-                    m.ProposedConclusion(
-                        conclusion_id=m.ConclusionId(conclusion_id),
-                        statement="A does X.",
-                        assertion_nature=m.AssertionNature.DESCRIPTIVE,
-                        scope=m.EvidenceScope(paths=("src/a.py",)),
-                        support=(
-                            m.SourceSupport(
-                                observation_id=m.SourceObservationId("obs-a")
-                            ),
-                        ),
-                        basis=_basis(),
-                    ),
-                ),
-            ),
-            understanding_id=m.UnderstandingId(understanding_id),
+        self._create(
+            understanding_id,
+            "src/a.py",
+            question,
+            statement="A does X.",
+            surface=surface,
         )
-        if curate:
-            self._curate(understanding_id)
 
     def test_multi_file_run_is_visible_on_each_file(self) -> None:
         (self.root / "src/b.py").write_text("b\n", encoding="utf-8")
@@ -2221,22 +2181,84 @@ class AnswerServiceTest(unittest.TestCase):
 
     def test_snapshot_selector_returns_history_not_an_answer(self) -> None:
         result = self.service.ask(
-            m.AskRequest(
-                selector=m.UnderstandingSnapshotSelector(
-                    repository_id="repo-1", understanding_id="u-a", version=1
-                ),
-            )
+            m.AskRequest(selector=m.UnderstandingSnapshotSelector("repo-1", "u-a", 1))
         )
         self.assertIsInstance(result, m.RetrievedUnderstanding)
         self.assertNotIsInstance(result, m.Answer)
 
-    def test_receipt_selector_returns_history_not_an_answer(self) -> None:
-        result = self.service.ask(
-            m.AskRequest(
-                selector=m.ReceiptRetrievalSelector(
-                    repository_id="repo-1", request_id="req-u-a"
+    def test_nested_challenge_history_and_receipt_reassemble(self) -> None:
+        owner = "u-many-targets"
+        self._create(
+            owner, "src/a.py", "Review all targets?", conclusions=32, curate=False
+        )
+        refs = self.store.get_version(owner, 1).conclusions
+        self._challenge("many", 1, refs)
+        self.store.record_understanding(
+            m.UpdateUnderstandingCommand(
+                identity=m.RecordingIdentity(
+                    repository_id="repo-1",
+                    request_id=m.RequestId("settle-many"),
+                    context_id=CONTEXT_ID,
+                ),
+                understanding_id=m.UnderstandingId(owner),
+                expected_version=m.UnderstandingVersionNumber(1),
+                challenge_dispositions=(
+                    m.ResolvedChallengeDisposition(
+                        m.ChallengeId("many"), m.ChallengeRevision(1), "all reviewed"
+                    ),
                 ),
             )
+        )
+        resolution = self.store.get_challenge("many").resolution
+        assert resolution is not None
+        self.assertEqual(resolution.conclusions, refs)
+        for selector in (
+            m.UnderstandingSnapshotSelector("repo-1", owner, 2),
+            m.ReceiptRetrievalSelector("repo-1", "settle-many"),
+        ):
+            self._assert_audit_reassembly(m.AskRequest(selector=selector))
+
+    def _assert_audit_reassembly(
+        self, request: m.AskRequest
+    ) -> m.RetrievedUnderstanding | m.RetrievedReceipt:
+        full = self.service.ask(request)
+        assert isinstance(full, (m.RetrievedUnderstanding, m.RetrievedReceipt))
+        self.assertFalse(full.truncated)
+        expected = collections(full, ())
+        service = self._service(3500)
+        first = service.ask(request)
+        assert isinstance(first, (m.RetrievedUnderstanding, m.RetrievedReceipt))
+        self.assertTrue(first.truncated)
+
+        def key(part: m.ResultPart):
+            return type(part), getattr(part, "parent", None)
+
+        def coordinates(parts):
+            return [
+                (key(part), part.start + i, item)
+                for part in parts
+                for i, item in enumerate(part.items)
+            ]
+
+        totals = {key(part): part.total for part in expected}
+        parts = list(collections(first, ()))
+        token = first.continuation
+        while token is not None:
+            page = service.ask(m.AskRequest(continuation=token))
+            assert isinstance(page, m.ResultPage)
+            self.assertEqual(page.result_kind, result_kind(full))
+            self.assertEqual(page.selection_id, first.selection_id)
+            self.assertLessEqual(encoded_size(page), 3500)
+            for part in page.parts:
+                self.assertEqual(part.total, totals[key(part)])
+            parts.extend(page.parts)
+            token = page.continuation
+        self.assertEqual(coordinates(parts), coordinates(expected))
+        return full
+
+    def test_receipt_selector_returns_history_not_an_answer(self) -> None:
+        result = self.service.ask(
+            m.AskRequest(selector=m.ReceiptRetrievalSelector("repo-1", "req-u-a"))
         )
         self.assertIsInstance(result, m.RetrievedReceipt)
         self.assertNotIsInstance(result, m.Answer)
@@ -2262,11 +2284,7 @@ class AnswerServiceTest(unittest.TestCase):
         run = self.store.get_verification_run(receipt.verification_run_ids[0].value)
         (self.root / "src/a.py").write_text("changed\n", encoding="utf-8")
         result = self.service.ask(
-            m.AskRequest(
-                selector=m.ReceiptRetrievalSelector(
-                    repository_id="repo-1", request_id="receipt-run"
-                )
-            )
+            m.AskRequest(selector=m.ReceiptRetrievalSelector("repo-1", "receipt-run"))
         )
         assert isinstance(result, m.RetrievedReceipt)
         self.assertEqual(
@@ -2284,32 +2302,15 @@ class AnswerServiceTest(unittest.TestCase):
         receipt = self._record_verification_paths(
             "nested-receipt", ("src/a.py",), environment_limitations=limitations
         )
-        service = self._service(3500)
-        result = service.ask(
-            m.AskRequest(
-                selector=m.ReceiptRetrievalSelector(
-                    repository_id="repo-1", request_id="nested-receipt"
-                )
-            )
+        result = self._assert_audit_reassembly(
+            m.AskRequest(selector=m.ReceiptRetrievalSelector("repo-1", "nested-receipt"))
         )
         assert isinstance(result, m.RetrievedReceipt)
         effect = result.accepted_effect
         assert isinstance(effect, m.AcceptedVerificationReceipt)
         run = effect.verification_runs[0]
-        collected = list(run.environment_limitations)
-        token = result.continuation
-        assert token is not None
-        while token is not None:
-            page = service.ask(m.AskRequest(continuation=token))
-            assert isinstance(page, m.ResultPage)
-            for part in page.parts:
-                if isinstance(part, m.EnvironmentLimitationsPart):
-                    self.assertEqual(part.parent, receipt.verification_run_ids[0])
-                    self.assertEqual(part.start, len(collected))
-                    self.assertEqual(part.total, len(limitations))
-                    collected.extend(part.items)
-            token = page.continuation
-        self.assertEqual(tuple(collected), limitations)
+        self.assertEqual(run.facts.run_id, receipt.verification_run_ids[0])
+        self.assertEqual(run.environment_limitations, limitations)
         self.assertEqual(self.store.get_receipt(receipt.key), receipt)
 
     def test_receipt_read_failure_is_not_historical_loss(self) -> None:
