@@ -33,6 +33,16 @@ async def _call(session, name, arguments):
     return payload, bool(result.is_error)
 
 
+async def _select(session, kind, **fields):
+    return await _call(session, "ask", {"selector": {"$type": kind, **fields}})
+
+
+async def _reference(session, repository, locator):
+    return await _call(
+        session, "ask", {"repository_id": repository, "reference": locator}
+    )
+
+
 def _value(value):
     return value.get("value") if isinstance(value, dict) and "value" in value else value
 
@@ -124,6 +134,119 @@ def _install(command, data_dir, repository_id):
     return entry["participation_receipts"][-1]
 
 
+async def _curate(session, repository, request, uid, version, cid, reasoning):
+    return await _call(
+        session,
+        "record",
+        {
+            "repository_id": repository,
+            "request_id": request,
+            "kind": "understanding",
+            "understanding_id": uid,
+            "expected_version": version,
+            "actions": {"curate": [{"conclusion_id": cid, "reasoning": reasoning}]},
+            "provenance": "installed governed reviewer",
+        },
+    )
+
+
+async def _cross_repository_dispute(session, owner, dependent, answer, version):
+    reference = answer["conclusions"][0]["ref"]
+    premise = {
+        key: _value(reference[key])
+        for key in ("understanding_id", "conclusion_id", "revision")
+    }
+    created, error = await _call(
+        session,
+        "record",
+        {
+            "repository_id": dependent,
+            "request_id": "cross-premise-create",
+            "kind": "understanding",
+            "question": "What follows from the retained alpha conclusion?",
+            "scope_paths": ["README.md"],
+            "conclusion": "This repository relies on the established alpha meaning.",
+            "support": [
+                {"$type": "source", "locator": "README.md"},
+                {"$type": "premise", **premise},
+            ],
+        },
+    )
+    assert not error and created["$type"] == "UnderstandingRecorded", created
+    uid = _value(created["understanding_id"])
+    ref = created["revision_effects"][0]["effect"]["ref"]
+    curated, error = await _curate(
+        session,
+        dependent,
+        "cross-premise-curate",
+        uid,
+        _value(created["version"]),
+        _value(ref["conclusion_id"]),
+        "reviewed the premise and the local evidence",
+    )
+    assert not error and curated["$type"] == "UnderstandingRecorded", curated
+
+    async def observe(challenge_id=None):
+        result, failed = await _select(
+            session,
+            "CurrentUnderstandingSelector",
+            repository_id=dependent,
+            understanding_id=uid,
+        )
+        assert not failed and result["$type"] == "Answer", result
+        view = result["conclusions"][0]
+        assert view["ref"] == ref and view["support"]["state"] == "CURRENT", view
+        limits = view["support"]["limitations"]
+        if challenge_id is None:
+            assert not limits, limits
+        else:
+            assert any(
+                challenge_id in item and owner in item for item in limits
+            ), limits
+
+    await observe()
+    challenged, error = await _call(
+        session,
+        "reconsider",
+        {
+            "repository_id": owner,
+            "challenge": {
+                "request_id": "cross-premise-dispute",
+                "understanding_id": premise["understanding_id"],
+                "target_version": version,
+                "target_conclusions": [premise],
+                "reason": "The retained alpha meaning needs review.",
+                "evidence": [],
+            },
+        },
+    )
+    assert not error and challenged["$type"] == "Challenged", challenged
+    facts = challenged["challenge"]["facts"]
+    cid = _value(facts["challenge_id"])
+    await observe(cid)
+    settled, error = await _call(
+        session,
+        "record",
+        {
+            "repository_id": owner,
+            "request_id": "cross-premise-settle",
+            "kind": "understanding",
+            "understanding_id": premise["understanding_id"],
+            "expected_version": version,
+            "challenge_dispositions": [
+                {
+                    "$type": "resolved",
+                    "challenge_id": cid,
+                    "expected_challenge_revision": _value(facts["challenge_revision"]),
+                    "reasoning": "The evidence supports the unchanged meaning.",
+                }
+            ],
+        },
+    )
+    assert not error and settled["$type"] == "UnderstandingRecorded", settled
+    await observe()
+
+
 async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
     from mcp import ClientSession
     from mcp.client.stdio import StdioServerParameters, stdio_client
@@ -145,36 +268,19 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
         async with ClientSession(read, write) as session:
             await session.initialize()
 
-            unknown_repository, unknown_repository_error = await _call(
+            unknown_repository, unknown_repository_error = await _select(
                 session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "FunctionalPyramidSelector",
-                        "repository_id": "repo-not-registered",
-                    }
-                },
+                "FunctionalPyramidSelector",
+                repository_id="repo-not-registered",
             )
-            unknown_pyramid, unknown_pyramid_error = await _call(
+            unknown_pyramid, unknown_pyramid_error = await _select(
                 session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "FunctionalPyramidSelector",
-                        "pyramid_id": {"value": "fp-not-active"},
-                    }
-                },
+                "FunctionalPyramidSelector",
+                pyramid_id={"value": "fp-not-active"},
             )
 
-            pre_status, pre_status_error = await _call(
-                session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "FunctionalPyramidSelector",
-                        "repository_id": repo_a_id,
-                    }
-                },
+            pre_status, pre_status_error = await _select(
+                session, "FunctionalPyramidSelector", repository_id=repo_a_id
             )
 
             mixed_candidate, mixed_candidate_error = await _call(
@@ -255,15 +361,10 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
 
             accepted_selector = _install(command, data_dir, repo_a_id)
             activation_id = _value(accepted_selector["request_id"])
-            activation_receipt_before, activation_receipt_before_error = await _call(
+            activation_receipt_before, activation_receipt_before_error = await _select(
                 session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "FunctionalPyramidReceiptSelector",
-                        "request_id": {"value": activation_id},
-                    }
-                },
+                "FunctionalPyramidReceiptSelector",
+                request_id={"value": activation_id},
             )
             members = [
                 {
@@ -276,29 +377,23 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 }
                 for member in activation_receipt_before["member_repository_ids"]
             ]
-            candidate, candidate_error = await _call(
+            candidate, candidate_error = await _select(
                 session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "FunctionalPyramidCandidateSelector",
-                        "action": "revise",
-                        "members": members,
-                        "pyramid_id": activation_receipt_before["pyramid_id"],
-                        "expected_version": activation_receipt_before["version"],
-                    }
-                },
+                "FunctionalPyramidCandidateSelector",
+                action="revise",
+                members=members,
+                pyramid_id=activation_receipt_before["pyramid_id"],
+                expected_version=activation_receipt_before["version"],
             )
 
+            activation_args = {
+                "request_id": activation_id,
+                "kind": "functional_pyramid",
+                "action": "activate",
+                "members": members,
+            }
             activation_replay_before, activation_replay_before_error = await _call(
-                session,
-                "record",
-                {
-                    "request_id": activation_id,
-                    "kind": "functional_pyramid",
-                    "action": "activate",
-                    "members": members,
-                },
+                session, "record", activation_args
             )
             activated = activation_replay_before
             activated_error = activation_replay_before_error
@@ -322,65 +417,31 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                     },
                 },
             )
-            activation_receipt_after, activation_receipt_after_error = await _call(
+            activation_receipt_after, activation_receipt_after_error = await _select(
                 session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "FunctionalPyramidReceiptSelector",
-                        "request_id": {"value": activation_id},
-                    }
-                },
+                "FunctionalPyramidReceiptSelector",
+                request_id={"value": activation_id},
             )
             activation_replay_after, activation_replay_after_error = await _call(
-                session,
-                "record",
-                {
-                    "request_id": activation_id,
-                    "kind": "functional_pyramid",
-                    "action": "activate",
-                    "members": members,
-                },
+                session, "record", activation_args
             )
 
-            ask_a, ask_a_error = await _call(
-                session,
-                "ask",
-                {
-                    "repository_id": repo_a_id,
-                    "reference": "src/alpha.py",
-                },
-            )
-            owner_ask, owner_ask_error = await _call(
-                session,
-                "ask",
-                {
-                    "repository_id": repo_b_id,
-                    "reference": "rules/p2s.md",
-                },
+            ask_a, ask_a_error = await _reference(session, repo_a_id, "src/alpha.py")
+            owner_ask, owner_ask_error = await _reference(
+                session, repo_b_id, "rules/p2s.md"
             )
 
-            directory_src, directory_src_error = await _call(
+            directory_src, directory_src_error = await _select(
                 session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "FunctionalPyramidDirectorySelector",
-                        "repository_id": repo_a_id,
-                        "directory": "src",
-                    }
-                },
+                "FunctionalPyramidDirectorySelector",
+                repository_id=repo_a_id,
+                directory="src",
             )
-            directory_root, directory_root_error = await _call(
+            directory_root, directory_root_error = await _select(
                 session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "FunctionalPyramidDirectorySelector",
-                        "repository_id": repo_a_id,
-                        "directory": ".",
-                    }
-                },
+                "FunctionalPyramidDirectorySelector",
+                repository_id=repo_a_id,
+                directory=".",
             )
 
             created, created_error = await _call(
@@ -406,26 +467,14 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
             conclusion_id = (
                 _value(affected[0].get("conclusion_id")) if affected else None
             )
-            captured_ask, captured_ask_error = await _call(
+            captured_ask, captured_ask_error = await _select(
                 session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "CurrentUnderstandingSelector",
-                        "repository_id": repo_a_id,
-                        "understanding_id": understanding_id,
-                    }
-                },
+                "CurrentUnderstandingSelector",
+                repository_id=repo_a_id,
+                understanding_id=understanding_id,
             )
-            pending, pending_error = await _call(
-                session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "PendingCurationSelector",
-                        "repository_id": repo_a_id,
-                    }
-                },
+            pending, pending_error = await _select(
+                session, "PendingCurationSelector", repository_id=repo_a_id
             )
             pending_contains_created = any(
                 _value(item.get("ref", {}).get("understanding_id")) == understanding_id
@@ -433,53 +482,30 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 for item in pending.get("items", [])
             )
 
-            curated, curated_error = await _call(
+            curated, curated_error = await _curate(
                 session,
-                "record",
-                {
-                    "repository_id": repo_a_id,
-                    "request_id": "governed-normative-curate",
-                    "kind": "understanding",
-                    "understanding_id": understanding_id,
-                    "expected_version": version,
-                    "actions": {
-                        "curate": [
-                            {
-                                "conclusion_id": conclusion_id,
-                                "reasoning": (
-                                    "reviewed cross-repository normative conclusion"
-                                ),
-                            }
-                        ]
-                    },
-                    "provenance": "installed governed reviewer",
-                },
+                repo_a_id,
+                "governed-normative-curate",
+                understanding_id,
+                version,
+                conclusion_id,
+                "reviewed cross-repository normative conclusion",
             )
             version = _value(curated.get("version"))
             async with stdio_client(params) as (fresh_read, fresh_write):
                 async with ClientSession(fresh_read, fresh_write) as fresh_session:
                     await fresh_session.initialize()
-                    fresh_reuse, fresh_reuse_error = await _call(
+                    fresh_reuse, fresh_reuse_error = await _select(
                         fresh_session,
-                        "ask",
-                        {
-                            "selector": {
-                                "$type": "CurrentUnderstandingSelector",
-                                "repository_id": repo_a_id,
-                                "understanding_id": understanding_id,
-                            }
-                        },
+                        "CurrentUnderstandingSelector",
+                        repository_id=repo_a_id,
+                        understanding_id=understanding_id,
                     )
-            snapshot_before, snapshot_before_error = await _call(
+            snapshot_before, snapshot_before_error = await _select(
                 session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "UnderstandingSnapshotSelector",
-                        "repository_id": repo_a_id,
-                        "understanding_id": understanding_id,
-                    }
-                },
+                "UnderstandingSnapshotSelector",
+                repository_id=repo_a_id,
+                understanding_id=understanding_id,
             )
 
             # Change the repository-owned classification, never a generated source.
@@ -562,24 +588,14 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                     },
                 },
             )
-            snapshot_after, snapshot_after_error = await _call(
+            snapshot_after, snapshot_after_error = await _select(
                 session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "UnderstandingSnapshotSelector",
-                        "repository_id": repo_a_id,
-                        "understanding_id": understanding_id,
-                    }
-                },
+                "UnderstandingSnapshotSelector",
+                repository_id=repo_a_id,
+                understanding_id=understanding_id,
             )
-            ask_after, ask_after_error = await _call(
-                session,
-                "ask",
-                {
-                    "repository_id": repo_a_id,
-                    "reference": "src/alpha.py",
-                },
+            ask_after, ask_after_error = await _reference(
+                session, repo_a_id, "src/alpha.py"
             )
 
             version = _value(reestablished.get("version"))
@@ -616,26 +632,14 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 if corrected_affected
                 else conclusion_id
             )
-            corrected_ask, corrected_ask_error = await _call(
+            corrected_ask, corrected_ask_error = await _select(
                 session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "CurrentUnderstandingSelector",
-                        "repository_id": repo_a_id,
-                        "understanding_id": understanding_id,
-                    }
-                },
+                "CurrentUnderstandingSelector",
+                repository_id=repo_a_id,
+                understanding_id=understanding_id,
             )
-            corrected_pending, corrected_pending_error = await _call(
-                session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "PendingCurationSelector",
-                        "repository_id": repo_a_id,
-                    }
-                },
+            corrected_pending, corrected_pending_error = await _select(
+                session, "PendingCurationSelector", repository_id=repo_a_id
             )
             corrected_pending_contains_target = any(
                 _value(item.get("ref", {}).get("understanding_id")) == understanding_id
@@ -643,38 +647,26 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 == corrected_conclusion_id
                 for item in corrected_pending.get("items", [])
             )
-            recurated, recurated_error = await _call(
+            recurated, recurated_error = await _curate(
                 session,
-                "record",
-                {
-                    "repository_id": repo_a_id,
-                    "request_id": "governed-normative-recurate",
-                    "kind": "understanding",
-                    "understanding_id": understanding_id,
-                    "expected_version": corrected_version,
-                    "actions": {
-                        "curate": [
-                            {
-                                "conclusion_id": corrected_conclusion_id,
-                                "reasoning": "reviewed corrected governed meaning",
-                            }
-                        ]
-                    },
-                    "provenance": "installed governed reviewer",
-                },
+                repo_a_id,
+                "governed-normative-recurate",
+                understanding_id,
+                corrected_version,
+                corrected_conclusion_id,
+                "reviewed corrected governed meaning",
             )
-            final_ask, final_ask_error = await _call(
+            final_ask, final_ask_error = await _select(
                 session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "CurrentUnderstandingSelector",
-                        "repository_id": repo_a_id,
-                        "understanding_id": understanding_id,
-                    }
-                },
+                "CurrentUnderstandingSelector",
+                repository_id=repo_a_id,
+                understanding_id=understanding_id,
             )
 
+            assert not final_ask_error and final_ask["$type"] == "Answer", final_ask
+            await _cross_repository_dispute(
+                session, repo_a_id, repo_b_id, final_ask, _value(recurated["version"])
+            )
             fp_a = ask_a.get("functional_pyramid", {})
             owner_fp = owner_ask.get("functional_pyramid", {})
             read_exposes_internal = {

@@ -346,9 +346,7 @@ def prepare_skills(
     names = sorted(p.name for p in source.iterdir() if p.is_dir())
     digests = {name: _skill_desired(span_repo, data_dir, name)[0] for name in names}
     desired = {
-        str(root / name): digest
-        for root in roots
-        for name, digest in digests.items()
+        str(root / name): digest for root in roots for name, digest in digests.items()
     }
     stale = {
         key
