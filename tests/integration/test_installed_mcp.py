@@ -1016,9 +1016,7 @@ dispose();
             "changed reestablished snapshot_after ask_after corrected "
             "corrected_ask corrected_pending recurated final_ask"
         ).split()
-        self.assertFalse(
-            {key for key in error_keys if observed[f"{key}_error"]}
-        )
+        self.assertFalse({key for key in error_keys if observed[f"{key}_error"]})
 
         self.assertEqual(observed["unknown_repository_kind"], "Rejected")
         self.assertEqual(observed["unknown_pyramid_kind"], "Rejected")

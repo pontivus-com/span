@@ -72,11 +72,7 @@ def _authority_locators(value, repository_id):
 
 def _reasons(candidate, field):
     return sorted(
-        {
-            item.get("reason")
-            for item in candidate.get(field, [])
-            if item.get("reason")
-        }
+        {item.get("reason") for item in candidate.get(field, []) if item.get("reason")}
     )
 
 
@@ -413,9 +409,7 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 assert not failed, alias
                 assert alias["surface"] == ask_a["surface"], alias
                 assert alias["surface"]["repository_id"] == repo_a_id, alias
-                assert (
-                    alias["functional_pyramid"] == ask_a["functional_pyramid"]
-                ), alias
+                assert alias["functional_pyramid"] == ask_a["functional_pyramid"], alias
             owner_ask, owner_ask_error = await _reference(
                 session, repo_b_id, "rules/p2s.md"
             )
