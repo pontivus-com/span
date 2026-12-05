@@ -13,6 +13,7 @@ from span.shell.install.hosts import (
     receipt_opencode_mcp_config,
     receipt_opencode_owned_command,
     receipt_opencode_plugin_config,
+    receipt_opencode_scope,
     remove_claude_hooks,
     remove_claude_registration,
     remove_codex_hooks,
@@ -24,6 +25,7 @@ from span.shell.install.hosts import (
 from span.shell.install.receipt import (
     durable_unlink,
     read_receipt,
+    write_receipt,
 )
 from span.shell.install.skills import (
     prepare_agents_removal,
@@ -212,6 +214,20 @@ def _finish_uninstall_receipt(
         or "structural_indexer" in receipt
         or ordinary_provenance
     ):
+        # Removal completed: retain configuration selection, not ownership of
+        # artifacts that may subsequently be recreated by another operator.
+        selection: dict[str, object] = {}
+        config = receipt_opencode_mcp_config(receipt)
+        if config is not None:
+            selection["opencode"] = {"config": config}
+        scope = receipt_opencode_scope(receipt)
+        config = receipt_opencode_plugin_config(receipt)
+        if config is not None or scope is not None:
+            selection["hooks"] = {
+                "opencode_plugin": {"scope": scope, "config": config}
+            }
+        if not dry_run and receipt.get("host_registration") != selection:
+            write_receipt(data_dir, {**receipt, "host_registration": selection})
         print(f"preserve required custody: {receipt_path}")
         return {
             "status": "preserved",

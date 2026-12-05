@@ -440,8 +440,11 @@ installation: MCP registration, hooks and authorized managed guidance/skills.
 It preserves canonical governing files, repository data stores, participation
 and unrelated installations. Receipt/recovery facts remain while removal or
 accepted obligations are unresolved, including retained participation and
-provider-retirement custody after host integration removal. Repeating a completed removal is a
-no-op. Unknown ownership or malformed markers require review, not guessing.
+provider-retirement or ordinary-input custody after host integration removal.
+A retained receipt keeps the OpenCode configuration selection, not ownership
+of removed integrations. Independently recreated artifacts are not owned by
+that completed installation. Repeating a completed removal is a no-op.
+Unknown ownership or malformed markers require review, not guessing.
 
 To remove one repository's stored runtime data:
 

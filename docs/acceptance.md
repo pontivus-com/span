@@ -89,22 +89,35 @@ build. The installed cross-repository premise probe exercises capture, curation,
 challenge, CURRENT support with a dispute limitation and disposition-only
 settlement restoring unqualified reuse. The preceding failed probe omitted the
 required empty actions object; the corrected probe uses the existing grammar.
-Revision `9f667cd` reconciles the disposition-only schema and delivered record
-skill, and validates advertised examples against both schema and decoder.
+Revision `9f667cd` reconciled disposition-only schema/guidance and passed
 [CI 47454690664](https://github.com/pontivus-com/span/actions/runs/47454690664)
-passed 1,114 tests/1,161 subtests, 86% coverage, zero typing errors, lint,
-formatting, unchanged budgets, plugin notice and build. Focused
-[47454690720](https://github.com/pontivus-com/span/actions/runs/47454690720)
-passed public schema/guidance/challenge (152 tests/94 subtests) and committed
-acceptance (228/64); [47454690605](https://github.com/pontivus-com/span/actions/runs/47454690605)
-passed qualified coverage (102/102). [47454690653](https://github.com/pontivus-com/span/actions/runs/47454690653)
-passed administrative ownership/recovery/transition (239/69), installed
-governed setup and interrupted restore (2/4) and equivalent field-scale
-measurement: 1,105 bindings, 2,040,741 receipt bytes/52,137 lines, 912-byte
-verify-only output, 314-byte MCP payload and 753-byte transport response.
-These are exact candidate fixture results, not actual adopter custody or
-native-host observations. The additional task-specific failure-family,
-recovery and native parity obligations remain open.
+(1,114 tests/1,161 subtests, 86% coverage). Subsequent uninstall preflight,
+ownership recheck, scoped doctor verification and installed schema-drift
+controls passed integrated [CI 47456885177](https://github.com/pontivus-com/span/actions/runs/47456885177)
+at `eff84a8` (1,114/1,177, 86%, zero typing errors, unchanged budgets,
+plugin notices and build). The `55c8f06` increment exercises actual coordinated
+receipt reaping, independent unresolved challenge pins, withdrawn replacement
+successors, settlement replay and eventual receipt release; it fingerprints
+both advertised schema directions and independently compares the installed
+tools/list digest with the verified receipt. CI 47458434322 passed all
+1,114 tests/1,177 subtests and typing but failed Black formatting on two
+test calls. Revision `2d29f84` corrects that formatting and keeps the full
+retained host command scope when doctor observes explicitly selected
+repository readiness. Full [CI 47459073033](https://github.com/pontivus-com/span/actions/runs/47459073033) at `2d29f84` passed 1,114 tests/1,177 subtests, 86% coverage, zero typing errors, lint, format, architecture/test budgets, plugin notices and distribution build.
+Exact-candidate [focused acceptance 47459073043](https://github.com/pontivus-com/span/actions/runs/47459073043)
+passed schema/guidance/challenge (152/108) and committed producers/consumers
+(278/64, including the actual reaping controls and unchanged code budgets).
+[Qualified coverage 47459072974](https://github.com/pontivus-com/span/actions/runs/47459072974)
+passed 102/102. [Administration 47459073001](https://github.com/pontivus-com/span/actions/runs/47459073001)
+passed ownership/recovery/transition (239/69), installed governed setup,
+interrupted restore and cross-repository governance (3/6), and equivalent
+field-scale measurement (baseline `b226818`, candidate `2d29f84`): 1,105
+bindings, receipt 2,045,950 to 2,040,741 bytes and 52,318 to 52,137 lines;
+verify-only unchanged at 912 bytes/16 lines, canonical MCP payload 314 bytes
+and transport 753 bytes. These are exact candidate fixture results, not
+actual adopter custody or authenticated native-host observations. Additional
+task-specific failure-family, recovery, private consumer audit and native
+parity obligations remain open.
 
 **Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
@@ -789,11 +802,10 @@ explicit unresolved custody. These are design decisions, not executed proof.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
-- PUB-02–10/PY-01–05: fully green repository engineering CI and the targeted
-  schema, recovery and coverage lanes passed at `9f667cd`. Verify subsequent
-  increments and complete remaining task-specific
-  acceptance discriminators,
-  actual consumer measurements and independent conformance under the plan;
+- PUB-02–10/PY-01–05: fully green repository engineering CI at `2d29f84`; targeted
+  schema, receipt, recovery, installed and coverage lanes passed at `2d29f84`.
+  Complete remaining task-specific acceptance discriminators, actual consumer
+  measurements and independent conformance under the plan;
 
 - task 14: adopter-owned approved classification input and isolated governed cutover
   rehearsal outside the Span repository;

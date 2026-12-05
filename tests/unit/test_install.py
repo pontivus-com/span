@@ -213,21 +213,8 @@ class OpencodeMergeTest(unittest.TestCase):
     def test_merge_keeps_correct_nested_entry(self):
         with tempfile.TemporaryDirectory() as tmp:
             config_path = pathlib.Path(tmp) / "opencode.json"
-            config_path.write_text(
-                json.dumps(
-                    {
-                        "mcp": {
-                            "servers": {
-                                "span": {
-                                    "type": "local",
-                                    "command": ["span-mcp"],
-                                    "codemode": False,
-                                }
-                            }
-                        },
-                    }
-                )
-            )
+            entry = {"type": "local", "command": ["span-mcp"], "codemode": False}
+            config_path.write_text(json.dumps({"mcp": {"servers": {"span": entry}}}))
             before = config_path.read_bytes()
             result = install.merge_opencode_config(str(config_path), ["span-mcp"])
             self.assertEqual(config_path.read_bytes(), before)
@@ -239,22 +226,9 @@ class OpencodeMergeTest(unittest.TestCase):
     def test_merge_preserves_disabled_unowned_entry(self):
         with tempfile.TemporaryDirectory() as tmp:
             config_path = pathlib.Path(tmp) / "opencode.json"
-            config_path.write_text(
-                json.dumps(
-                    {
-                        "mcp": {
-                            "servers": {
-                                "span": {
-                                    "type": "local",
-                                    "command": ["span-mcp"],
-                                    "codemode": False,
-                                    "disabled": True,
-                                }
-                            }
-                        },
-                    }
-                )
-            )
+            entry = {"type": "local", "command": ["span-mcp"], "codemode": False}
+            entry["disabled"] = True
+            config_path.write_text(json.dumps({"mcp": {"servers": {"span": entry}}}))
             before = config_path.read_bytes()
             with self.assertRaisesRegex(SystemExit, "ownership conflict"):
                 install.merge_opencode_config(str(config_path), ["span-mcp"])
@@ -2872,59 +2846,66 @@ class UninstallLifecycleTest(unittest.TestCase):
             )
             hosts = {
                 "opencode": {"config": str(mcp_config), "owned_command": command},
-                "hooks": {"opencode_plugin": effect},
+                "hooks": {"opencode_plugin": {**effect, "scope": "global"}},
             }
             receipt_path = data_dir / "install.json"
-            receipt_path.write_text(
-                json.dumps(
-                    {
-                        "install_version": install.INSTALL_VERSION,
-                        "repos": [],
-                        "host_registration": hosts,
-                    }
-                )
-            )
-            target = root / "repo"
-            guidance = target / "AGENTS.md"
+            base = {
+                "install_version": install.INSTALL_VERSION,
+                "repos": [],
+                "structural_indexer": {"retained": True},
+            }
+            receipt_path.write_text(json.dumps({**base, "host_registration": hosts}))
+            guidance = root / "repo" / "AGENTS.md"
             guidance.mkdir(parents=True)
             before = {
                 p: p.read_bytes() for p in (mcp_config, plugin_config, receipt_path)
             }
             with self.assertRaisesRegex(SystemExit, "guidance ownership conflict"):
-                install.uninstall(str(data_dir), [target], None)
+                install.uninstall(str(data_dir), [guidance.parent], None)
             self.assertEqual({p: p.read_bytes() for p in before}, before)
             self.assertTrue(plugin_dir.is_dir())
             self.assertTrue(guidance.is_dir())
             guidance.rmdir()
-            other_cwd = root / "other-cwd"
-            other_cwd.mkdir()
-            with (
-                contextlib.chdir(other_cwd),
-                mock.patch.multiple(
-                    uninstall_module,
-                    remove_codex_registration=mock.Mock(
-                        return_value={"status": "absent"}
+            with contextlib.chdir(data_dir):
+                with (
+                    mock.patch.object(
+                        uninstall_module, "remove_opencode_plugin", side_effect=OSError
                     ),
-                    remove_codex_hooks=mock.Mock(return_value={"status": "absent"}),
-                    remove_claude_registration=mock.Mock(
-                        return_value={"status": "removed"}
-                    ),
-                    remove_claude_hooks=mock.Mock(return_value={"status": "removed"}),
-                    remove_deployed_skills=mock.Mock(return_value=[]),
-                ),
-            ):
+                    self.assertRaises(OSError),
+                ):
+                    install.uninstall(str(data_dir), [], None)
+                self.assertEqual(receipt_path.read_bytes(), before[receipt_path])
+                self.assertTrue(plugin_dir.is_dir())
                 report = install.uninstall(str(data_dir), [], None)
-
-            mcp = json.loads(mcp_config.read_text())
-            plugins = json.loads(plugin_config.read_text())["plugins"]
-            self.assertEqual(report["opencode"]["status"], "removed")
-            self.assertEqual(report["opencode_plugin"]["status"], "removed")
-            self.assertEqual(report["claude"]["status"], "removed")
-            self.assertEqual(report["hooks"]["claude"]["status"], "removed")
-            self.assertNotIn("span", mcp["mcp"]["servers"])
-            self.assertIn("foreign", mcp["mcp"]["servers"])
-            self.assertEqual(plugins, ["/foreign/plugin"])
-            self.assertFalse(plugin_dir.exists())
+                self.assertEqual(report["opencode"]["status"], "absent")
+                self.assertEqual(report["opencode_plugin"]["status"], "removed")
+                mcp = json.loads(mcp_config.read_text())
+                self.assertNotIn("span", mcp["mcp"]["servers"])
+                self.assertIn("foreign", mcp["mcp"]["servers"])
+                self.assertEqual(
+                    json.loads(plugin_config.read_text())["plugins"], ["/foreign/plugin"]
+                )
+                self.assertFalse(plugin_dir.exists())
+                plugin_selection = {"scope": "global", "config": str(plugin_config)}
+                selection = {
+                    "opencode": {"config": str(mcp_config)},
+                    "hooks": {"opencode_plugin": plugin_selection},
+                }
+                self.assertEqual(
+                    json.loads(receipt_path.read_text()),
+                    {**base, "host_registration": selection},
+                )
+                # Exact bytes may be recreated independently after verified removal.
+                mcp_config.write_bytes(before[mcp_config])
+                install.deploy_opencode_plugin(
+                    source, plugin_dir, plugin_config, "/bin/span-hooks", data_dir
+                )
+                retained = {p: p.read_bytes() for p in before}
+                report = install.uninstall(str(data_dir), [], None)
+                self.assertEqual(report["opencode"]["status"], "preserved")
+                self.assertEqual(report["opencode_plugin"]["status"], "preserved")
+                self.assertEqual({p: p.read_bytes() for p in retained}, retained)
+                self.assertTrue(plugin_dir.is_dir())
 
     def test_uninstall_preserves_required_custody(self):
         from span.shell.install import governed
