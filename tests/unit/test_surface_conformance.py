@@ -26,7 +26,7 @@ from span.shell.mcp import (
     TOOL_SCHEMAS,
     decode_request,
 )
-from span.shell.mcp.adapter import _call_functional_pyramid
+from span.shell.mcp.adapter import McpAdapter, _call_functional_pyramid
 
 CORE = {"ask", "record", "reconsider"}
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -271,9 +271,8 @@ class SurfaceConformanceTest(unittest.TestCase):
     def test_record_is_one_request_with_kind_and_actions(self):
         schema = TOOL_SCHEMAS["record"]
         text = json.dumps(schema)
-        self.assertIn('"kind"', text)
-        self.assertIn('"actions"', text)
-        self.assertIn('"conclusion"', text)
+        for field in ("kind", "actions", "conclusion"):
+            self.assertIn(f'"{field}"', text)
         self.assertNotIn("record_create", text)
         request = decode_request(
             "record",
@@ -297,10 +296,7 @@ class SurfaceConformanceTest(unittest.TestCase):
             self.assertIn(field, text)
 
     def test_directory_selector_dispatches_to_installation_service(self):
-        selector = m.FunctionalPyramidDirectorySelector(
-            repository_id="repo-1",
-            directory="src",
-        )
+        selector = m.FunctionalPyramidDirectorySelector("repo-1", "src")
         request = m.AskRequest(selector=selector)
         service = mock.Mock()
         expected = object()
@@ -316,12 +312,8 @@ class SurfaceConformanceTest(unittest.TestCase):
         self.assertIn("challenge", text)
 
     def test_result_unions_are_closed(self):
-        self.assertIn(
-            m.RetrievedUnderstanding, set(__import__("typing").get_args(m.AskResult))
-        )
-        self.assertIn(
-            m.SurfaceDeclared, set(__import__("typing").get_args(m.RecordResult))
-        )
+        self.assertIn(m.RetrievedUnderstanding, typing.get_args(m.AskResult))
+        self.assertIn(m.SurfaceDeclared, typing.get_args(m.RecordResult))
 
     def test_request_examples_decode(self):
         for name, examples in TOOL_EXAMPLES.items():
@@ -417,22 +409,10 @@ class SurfaceConformanceTest(unittest.TestCase):
             "expected_version": 1,
             "provenance": "reviewer",
         }
+        review = {"conclusion_id": "c-1", "reasoning": "reviewed"}
         for alias in ("publish", "approve"):
             with self.subTest(alias=alias), self.assertRaises(ValueError):
-                decode_request(
-                    "record",
-                    {
-                        **base,
-                        "actions": {
-                            alias: [
-                                {
-                                    "conclusion_id": "c-1",
-                                    "reasoning": "reviewed",
-                                }
-                            ]
-                        },
-                    },
-                )
+                decode_request("record", {**base, "actions": {alias: [review]}})
 
     def test_public_metadata_matches_the_release_identity(self):
         from scripts.release_identity import derive
@@ -463,6 +443,21 @@ class SurfaceConformanceTest(unittest.TestCase):
         self.assertEqual(errors, [])
         request = decode_request("ask", payload)
         self.assertIsInstance(request, m.AskRequest)
+        for producer in ("decode_request", "repository_route"):
+            for failure in (ValueError, RuntimeError):
+                with (
+                    self.subTest(producer=producer, failure=failure),
+                    mock.patch(
+                        f"span.shell.mcp.adapter.{producer}",
+                        side_effect=failure("private-boundary-sentinel"),
+                    ),
+                    self.assertLogs("span.shell.mcp.adapter", level="ERROR"),
+                ):
+                    result = McpAdapter().dispatch("ask", payload)
+                self.assertTrue(result.is_error)
+                self.assertEqual(json.loads(result.content), result.structured_content)
+                self.assertEqual(result.structured_content["kind"], "internal")
+                self.assertNotIn("private-boundary-sentinel", result.content)
 
     def test_schema_and_decoder_agree_on_conflicting_evidence_modes(self):
         payload = {

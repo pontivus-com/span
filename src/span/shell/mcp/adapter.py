@@ -162,6 +162,17 @@ class McpAdapter:
 
     def dispatch(self, tool_name: str, arguments: dict[str, object]) -> ToolResult:
         """Invoke one tool; every failure stays a typed envelope."""
+        try:
+            return self._dispatch(tool_name, arguments)
+        except Exception:  # noqa: BLE001 - lifecycle transport boundary
+            _LOGGER.exception("unexpected lifecycle operation failure")
+            return encode_error(
+                "internal",
+                "Span could not complete the operation",
+                "report the operation failure without internal diagnostics",
+            )
+
+    def _dispatch(self, tool_name: str, arguments: dict[str, object]) -> ToolResult:
         if tool_name not in TOOL_REQUEST_TYPES:
             return encode_error("unknown_tool", f"unknown tool: {tool_name}")
         encode = _partial(
@@ -174,7 +185,7 @@ class McpAdapter:
             _, route = strip_route(tool_name, arguments)
         except StructuralValidationError as exc:
             return encode(_structural_rejected(tool_name, arguments, exc))
-        except (RoutingError, ValueError) as exc:
+        except RoutingError as exc:
             return encode_error("ingress", str(exc))
         installation_scoped = _is_functional_pyramid_request(tool_name, request)
         bound_continuation = (
@@ -186,17 +197,7 @@ class McpAdapter:
         if not installation_scoped and not bound_continuation:
             try:
                 repository_id = repository_route(tool_name, request, route)
-            except (RoutingError, ValueError) as exc:
-                if (
-                    isinstance(request, m.AskRequest)
-                    and request.continuation is not None
-                ):
-                    continuation_rejection = (
-                        RecordingValidationError.continuation_invalid(
-                            "the continuation cannot be routed"
-                        )
-                    )
-                    return encode(_rejected(request, continuation_rejection))
+            except RoutingError as exc:
                 return encode_error("ingress", str(exc))
         try:
             if installation_scoped:
@@ -263,13 +264,6 @@ class McpAdapter:
             return encode(_unavailable(tool_name, exc))
         except Rejection as exc:
             return encode(_rejected(request, exc))
-        except Exception:  # noqa: BLE001 - lifecycle transport boundary
-            _LOGGER.exception("unexpected lifecycle operation failure")
-            return encode_error(
-                "internal",
-                "Span could not complete the operation",
-                "report the operation failure without internal diagnostics",
-            )
         return encode(outcome)
 
 
