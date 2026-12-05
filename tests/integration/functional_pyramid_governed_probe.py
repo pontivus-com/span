@@ -294,6 +294,7 @@ async def _real_source_journey(session, root, owner):
                 "scope_paths": [locator],
                 "evidence": [{"locator": locator, "ranges": []}],
                 "command": " ".join(command),
+                "scenario": "Beta prerelease registry serialization",
                 "outcome": "PASS",
                 "observed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "observer": "installed acceptance driver",

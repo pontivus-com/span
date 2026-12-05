@@ -18,7 +18,7 @@ The [functional-acceptance matrix](functional-acceptance.md) maps live test
 owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
 owns the task scope and gates. Neither substitutes for actual verification.
 
-**Repository engineering verification — 2026-12-05 (latest fully verified executable candidate `10e3b96`).**
+**Repository engineering verification — 2026-12-05 (latest fully verified executable candidate `cc13896`).**
 [Actions 47311186435](https://github.com/pontivus-com/span/actions/runs/47311186435)
 at `8d147a7` passed all 1,114 tests and 1,160 subtests and both jobs.
 Ordinary setup now reuses verified pre-setup store ownership and recovery
@@ -199,6 +199,21 @@ identical creation fixtures without changing assertions or the budget.
 at `7aa2cbc` passed 152/112 schema/guidance and 291/67 committed controls,
 including actionable multi-confirm rejection, unchanged precommit membership,
 postcommit failure handoff, exact receipt replay and the original code budget.
+At `cc13896` all six workflows passed against the same revision:
+[CI 47487587175](https://github.com/pontivus-com/span/actions/runs/47487587175)
+(1,100 tests/1,199 subtests, 86% coverage, 15 plugin controls and distribution);
+[coverage 47487587174](https://github.com/pontivus-com/span/actions/runs/47487587174),
+[effects 47487587148](https://github.com/pontivus-com/span/actions/runs/47487587148),
+[committed acceptance 47487587195](https://github.com/pontivus-com/span/actions/runs/47487587195),
+[administration 47487587156](https://github.com/pontivus-com/span/actions/runs/47487587156)
+and [retrieval 47487587181](https://github.com/pontivus-com/span/actions/runs/47487587181).
+The installed field-scale measurement job at `62a05a0` passed all 1,105
+placements through the public MCP cursor contract including restart recovery,
+wrong-selection and malformed-token refusal; the receipt, verify-only and MCP
+measurements remained unchanged from `cc13896`. The initial expanded
+real-source run at `1e28891` correctly rejected a verification probe missing
+the required scenario. The test input is corrected at its caller; no public
+grammar or production behavior changed.
 These are repository engineering results. Actual adopter custody, authenticated
 native-host observations, owner conformance and release authorization are
 separate from implementation/testing. Remaining unproved repository test
