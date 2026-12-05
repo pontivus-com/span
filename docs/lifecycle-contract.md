@@ -789,8 +789,10 @@ a first version is the flat create above. An update carries `actions`, an object
 whose keys are `add`, `confirm`, `correct`, `replace`, `withdraw`, `curate`.
 Semantic mutation keys may be combined under their existing atomic rules;
 `curate` is a separate reuse-qualification act and may not be combined with
-`add`, `confirm`, `correct`, `replace` or `withdraw` in the same update. The agent never selects a separate record tool, and
-`create` is not an action: the flat create form is the only first-version path.
+`add`, `confirm`, `correct`, `replace` or `withdraw` in the same update.
+A gap-only or disposition-only update carries an empty `actions` object and
+its `gaps` or non-empty `challenge_dispositions`. The agent never selects a
+separate record tool; `create` is not an action.
 
 **Functional Pyramid recording.** This record kind changes only Span's
 Functional Pyramid participation/binding state; it never edits repository
@@ -1194,8 +1196,8 @@ has its live qualification or explicit unavailability. The observation and
 environment-limitation collections are independently pageable. These are
 exact recorded execution facts, not a partially populated VerificationRun.
 Do not duplicate run facts inside qualification. `ConclusionView` carries
-exact ref, statement, assertion nature, scope, evidence and support; CURRENT
-+ CURATED eligibility is implicit. Missing evaluation is SupportUnavailable,
+exact ref, statement, assertion nature, scope, evidence and support; F2
+eligibility is implicit. Missing evaluation is SupportUnavailable,
 not a manufactured verdict.
 
 **Historical snapshot.** `RetrievedUnderstanding` carries repository and
@@ -1724,10 +1726,8 @@ Complete the applicable lifecycle before claiming the work complete. An accepted
 write is not sufficient when its returned qualification or dependent-effect
 projection still contains a required non-current disposition. Engineering-task
 completion does not imply that a newly captured conclusion has been curated;
-that separate review remains visible as pending knowledge. Reusing an applicable
-conclusion requires both CURRENT support and CURATED reuse state and needs no
-duplicate record. Preserve genuine
-uncertainty and disputes; report a named operational blocker when the lifecycle
+that separate review remains visible as pending knowledge. Reuse of an F2-eligible conclusion needs no duplicate record. Preserve genuine
+uncertainty and premise-dispute limitations; report a named operational blocker when the lifecycle
 cannot complete. A rejected call is not retained understanding. Acceptance with
 unavailable qualification preserves its receipt and requires explicit recovery.
 Direct `record` ingress remains supported; its API capability does not waive

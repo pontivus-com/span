@@ -298,26 +298,24 @@ class SkillLifecycleConsistencyTest(unittest.TestCase):
         """A skill example that the server would reject is a guidance defect."""
         import json as _json
 
+        from jsonschema import Draft202012Validator
+
+        from span.shell.mcp.schemas import TOOL_SCHEMAS
         from span.shell.mcp.wire import decode_request
 
         for path in SKILLS:
-            text = _text(path)
-            for block in re.findall(r"```json\n(.*?)```", text, re.S):
-                try:
+            for block in re.findall(r"```json\n(.*?)```", _text(path), re.S):
+                with self.subTest(path=path, block=block):
                     payload = _json.loads(block)
-                except ValueError as exc:
-                    self.fail(f"{path} has invalid JSON: {exc}")
-                keys = set(payload)
-                if {"changed_paths", "challenge"} & keys:
-                    tool = "reconsider"
-                elif "kind" in keys:
-                    tool = "record"
-                else:
-                    tool = "ask"
-                try:
+                    keys = set(payload)
+                    if {"changed_paths", "challenge"} & keys:
+                        tool = "reconsider"
+                    elif "kind" in keys:
+                        tool = "record"
+                    else:
+                        tool = "ask"
+                    Draft202012Validator(TOOL_SCHEMAS[tool]).validate(payload)
                     decode_request(tool, payload)
-                except ValueError as exc:
-                    self.fail(f"{path}: example does not decode as {tool}: {exc}")
 
 
 if __name__ == "__main__":

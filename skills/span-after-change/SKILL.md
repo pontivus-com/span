@@ -59,8 +59,8 @@ A semantic-preserving
 confirm can re-establish support while preserving inherited curation; a semantic
 correction/replacement becomes CAPTURED and requires separate curation for
 shared reuse. Settle a challenge through `record` with named
-`challenge_dispositions`. A resolved
-disposition supplies semantic intent (challenge/revision, reasoning, optional
+`challenge_dispositions` and `actions: {}` if no semantic action is needed.
+A resolved disposition supplies semantic intent (challenge/revision, reasoning, optional
 target lineage IDs and context-bound evidence refs). Omit targets or supply the
 complete original challenged lineage set; use an unresolved disposition for
 partial settlement. Span follows accepted successor relationships and derives the

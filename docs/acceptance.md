@@ -89,7 +89,22 @@ build. The installed cross-repository premise probe exercises capture, curation,
 challenge, CURRENT support with a dispute limitation and disposition-only
 settlement restoring unqualified reuse. The preceding failed probe omitted the
 required empty actions object; the corrected probe uses the existing grammar.
-Complete failure-family and native-host parity acceptance remain open.
+Revision `9f667cd` reconciles the disposition-only schema and delivered record
+skill, and validates advertised examples against both schema and decoder.
+[CI 47454690664](https://github.com/pontivus-com/span/actions/runs/47454690664)
+passed 1,114 tests/1,161 subtests, 86% coverage, zero typing errors, lint,
+formatting, unchanged budgets, plugin notice and build. Focused
+[47454690720](https://github.com/pontivus-com/span/actions/runs/47454690720)
+passed public schema/guidance/challenge (152 tests/94 subtests) and committed
+acceptance (228/64); [47454690605](https://github.com/pontivus-com/span/actions/runs/47454690605)
+passed qualified coverage (102/102). [47454690653](https://github.com/pontivus-com/span/actions/runs/47454690653)
+passed administrative ownership/recovery/transition (239/69), installed
+governed setup and interrupted restore (2/4) and equivalent field-scale
+measurement: 1,105 bindings, 2,040,741 receipt bytes/52,137 lines, 912-byte
+verify-only output, 314-byte MCP payload and 753-byte transport response.
+These are exact candidate fixture results, not actual adopter custody or
+native-host observations. The additional task-specific failure-family,
+recovery and native parity obligations remain open.
 
 **Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
@@ -774,8 +789,9 @@ explicit unresolved custody. These are design decisions, not executed proof.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
-- PUB-02–10/PY-01–05: fully green repository engineering CI passed at
-  `71882b4`. Verify subsequent increments and complete remaining task-specific
+- PUB-02–10/PY-01–05: fully green repository engineering CI and the targeted
+  schema, recovery and coverage lanes passed at `9f667cd`. Verify subsequent
+  increments and complete remaining task-specific
   acceptance discriminators,
   actual consumer measurements and independent conformance under the plan;
 
