@@ -197,6 +197,13 @@ async def _cross_repository_dispute(session, owner, dependent, answer, version):
     facts = challenged["challenge"]["facts"]
     cid = _value(facts["challenge_id"])
     await observe(cid)
+    direct, error = await _select(
+        session,
+        "CurrentUnderstandingSelector",
+        repository_id=owner,
+        understanding_id=premise["understanding_id"],
+    )
+    assert not error and direct["$type"] == "Gap" and direct["reason"] == "disputed"
     settled, error = await _call(
         session,
         "record",
@@ -219,6 +226,117 @@ async def _cross_repository_dispute(session, owner, dependent, answer, version):
     )
     assert not error and settled["$type"] == "UnderstandingRecorded", settled
     await observe()
+
+
+async def _real_source_journey(session, root, owner):
+    locator = "src/release_identity.py"
+    surface = {"repository_id": owner, "reference": locator}
+    cold, error = await _call(session, "ask", surface)
+    assert not error and cold["$type"] == "Gap", cold
+    assert cold["functional_pyramid"]["status"] == "RESOLVED", cold
+    source = root / locator
+    before = source.read_text()
+    command = [
+        sys.executable,
+        str(source),
+        "--package-version",
+        "1.0.0b5",
+        "--field",
+        "registry_version",
+    ]
+    assert subprocess.check_output(command, text=True).strip() == "1.0.0-beta.5"
+    request = {
+        **surface,
+        "request_id": "release-admit",
+        "evidence": [{"locator": locator, "ranges": []}],
+    }
+    admitted, error = await _call(session, "ask", request)
+    assert not error and "admission" in admitted, admitted
+    admission = admitted["admission"]
+    assert before not in json.dumps(admitted)
+    observation = admission["outcomes"][0]["observation_id"]
+    create = {
+        "context": admission["context"],
+        "request_id": "release-capture",
+        "kind": "understanding",
+        "question": "How is the prerelease registry version serialized?",
+        "scope_paths": [locator],
+        "conclusion": "The beta label and number are separated by a dot.",
+        "observation_id": _value(observation),
+    }
+    accepted, error = await _call(session, "record", create)
+    assert not error and accepted["$type"] == "UnderstandingRecorded", accepted
+    uid, version = _value(accepted["understanding_id"]), _value(accepted["version"])
+    ref = accepted["revision_effects"][0]["effect"]["ref"]
+    cid = _value(ref["conclusion_id"])
+    pending, error = await _call(session, "ask", surface)
+    assert not error and pending["reason"] == "pending_curation", pending
+    curated, error = await _curate(
+        session,
+        owner,
+        "release-review",
+        uid,
+        version,
+        cid,
+        "Reviewed actual serializer.",
+    )
+    assert not error and curated["$type"] == "UnderstandingRecorded", curated
+    warm, error = await _call(session, "ask", surface)
+    assert not error and warm["$type"] == "Answer", warm
+    anchor = 'registry_version += "-" + ".".join(semver_parts)'
+    assert before.count(anchor) == 1
+    source.write_text(before.replace(anchor, anchor.replace('"."', '"-"')))
+    assert subprocess.check_output(command, text=True).strip() == "1.0.0-beta-5"
+    changed, error = await _call(
+        session, "reconsider", {"repository_id": owner, "changed_paths": [locator]}
+    )
+    assert not error and changed["$type"] == "Changed", changed
+    effects = [
+        item for item in _dicts(changed) if item.get("$type") == "ChangedConclusion"
+    ]
+    assert {json.dumps(item["ref"], sort_keys=True) for item in effects} == {
+        json.dumps(ref, sort_keys=True)
+    }, effects
+    assert effects[0]["support"]["state"] == "REASSESSMENT_REQUIRED", effects
+    replay, error = await _call(session, "ask", request)
+    assert not error and replay["admission"] == admission, replay
+    correction = {
+        "context": _context_for(changed, owner),
+        "request_id": "release-correct",
+        "kind": "understanding",
+        "understanding_id": uid,
+        "expected_version": _value(curated["version"]),
+        "actions": {
+            "correct": [
+                {
+                    "conclusion_id": cid,
+                    "locator": locator,
+                    "conclusion": "The beta label and number are separated by a hyphen.",
+                }
+            ]
+        },
+    }
+    corrected, error = await _call(session, "record", correction)
+    assert not error and corrected["$type"] == "UnderstandingRecorded", corrected
+    repeated, error = await _call(session, "record", correction)
+    assert not error and repeated["receipt_selector"] == corrected["receipt_selector"]
+    pending, error = await _call(session, "ask", surface)
+    assert not error and pending["reason"] == "pending_curation", pending
+    reviewed, error = await _curate(
+        session,
+        owner,
+        "release-review-correction",
+        uid,
+        _value(corrected["version"]),
+        cid,
+        "Reviewed actual changed serialization.",
+    )
+    assert not error and reviewed["$type"] == "UnderstandingRecorded", reviewed
+    answer, error = await _call(session, "ask", surface)
+    assert not error and answer["$type"] == "Answer", answer
+    assert answer["groups"][0]["conclusions"][0]["statement"] == (
+        "The beta label and number are separated by a hyphen."
+    )
 
 
 async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
@@ -650,6 +768,7 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
             await _cross_repository_dispute(
                 session, repo_a_id, repo_b_id, final_ask, _value(recurated["version"])
             )
+            await _real_source_journey(session, pathlib.Path(repo_a), repo_a_id)
             fp_a = ask_a.get("functional_pyramid", {})
             owner_fp = owner_ask.get("functional_pyramid", {})
             read_exposes_internal = {
@@ -657,47 +776,39 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
             }
             directory_src_fp = directory_src
             directory_root_fp = directory_root
+            errors = {
+                key: value for key, value in locals().items() if key.endswith("_error")
+            }
             return {
-                "unknown_repository_error": unknown_repository_error,
+                **errors,
                 "unknown_repository_kind": unknown_repository.get("$type"),
-                "unknown_pyramid_error": unknown_pyramid_error,
                 "unknown_pyramid_kind": unknown_pyramid.get("$type"),
-                "pre_status_error": pre_status_error,
                 "pre_status_state": pre_status.get("state"),
-                "mixed_candidate_error": mixed_candidate_error,
                 "mixed_validation_reasons": _reasons(
                     mixed_candidate, "validation_findings"
                 ),
                 "mixed_graph_reasons": _reasons(mixed_candidate, "graph_findings"),
                 "manual_activation_kind": manual_activation.get("$type"),
-                "candidate_error": candidate_error,
                 "candidate_ready": candidate.get("activation_ready"),
-                "activated_error": activated_error,
                 "activated_kind": activated.get("$type"),
-                "pre_created_error": pre_created_error,
                 "pre_created_qualification": pre_created["revision_effects"][0][
                     "qualification"
                 ]["state"],
                 "activation_effect_repositories": _surface_repositories(
                     {"surfaces": activated.get("dependent_effects", [])}
                 ),
-                "activation_receipt_before_error": activation_receipt_before_error,
                 "activation_receipt_before_refs": activation_receipt_before.get(
                     "dependency_effects", {}
                 ).get("effects", []),
-                "activation_replay_before_error": activation_replay_before_error,
                 "activation_replay_before_effect_repositories": _surface_repositories(
                     {"surfaces": activation_replay_before.get("dependent_effects", [])}
                 ),
-                "pre_reestablished_error": pre_reestablished_error,
                 "pre_reestablished_qualification": pre_reestablished[
                     "revision_effects"
                 ][0]["qualification"]["state"],
-                "activation_receipt_after_error": activation_receipt_after_error,
                 "activation_receipt_after_refs": activation_receipt_after.get(
                     "dependency_effects", {}
                 ).get("effects", []),
-                "activation_replay_after_error": activation_replay_after_error,
                 "activation_replay_after_effect_count": sum(
                     item.get("$type") == "ChangedConclusion"
                     for surface in activation_replay_after.get("dependent_effects", [])
@@ -712,70 +823,51 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 "activation_replay_after_context_count": len(
                     activation_replay_after.get("reestablishment_contexts", [])
                 ),
-                "ask_a_error": ask_a_error,
                 "ask_a_route_status": fp_a.get("status"),
                 "ask_a_documents": [
                     placement.get("document", {}).get("path")
                     for placement in fp_a.get("placements", [])
                 ],
-                "directory_src_error": directory_src_error,
                 "directory_src_route_status": directory_src_fp.get("status"),
                 "directory_src_documents": [
                     placement.get("document", {}).get("path")
                     for placement in directory_src_fp.get("placements", [])
                 ],
                 "directory_src_placements": directory_src_fp.get("placements", []),
-                "directory_root_error": directory_root_error,
                 "directory_root_documents": [
                     placement.get("document", {}).get("path")
                     for placement in directory_root_fp.get("placements", [])
                 ],
                 "read_exposes_internal": read_exposes_internal,
-                "owner_ask_error": owner_ask_error,
                 "owner_route_status": owner_fp.get("status"),
-                "created_error": created_error,
                 "created_qualification": created["revision_effects"][0][
                     "qualification"
                 ]["state"],
-                "captured_ask_error": captured_ask_error,
                 "captured_ask_kind": captured_ask.get("$type"),
                 "captured_gap_reason": captured_ask.get("reason"),
-                "pending_error": pending_error,
                 "pending_kind": pending.get("$type"),
                 "pending_contains_created": pending_contains_created,
-                "curated_error": curated_error,
                 "curated_kind": curated.get("$type"),
-                "fresh_reuse_error": fresh_reuse_error,
                 "fresh_reuse_kind": fresh_reuse.get("$type"),
-                "snapshot_before_error": snapshot_before_error,
                 "snapshot_before_has_route": _has_route_support(snapshot_before),
                 "snapshot_before_authority_locators": _authority_locators(
                     snapshot_before, repo_b_id
                 ),
-                "changed_error": changed_error,
                 "changed_surface_repositories": _surface_repositories(changed),
                 "changed_context_repository": context_a.get("repository_id"),
-                "reestablished_error": reestablished_error,
                 "reestablished_qualification": reestablished["revision_effects"][0][
                     "qualification"
                 ]["state"],
-                "snapshot_after_error": snapshot_after_error,
                 "snapshot_after_has_route": _has_route_support(snapshot_after),
                 "snapshot_after_authority_locators": _authority_locators(
                     snapshot_after, repo_b_id
                 ),
-                "ask_after_error": ask_after_error,
                 "ask_after_kind": ask_after.get("$type"),
-                "corrected_error": corrected_error,
                 "corrected_kind": corrected.get("$type"),
-                "corrected_ask_error": corrected_ask_error,
                 "corrected_ask_kind": corrected_ask.get("$type"),
                 "corrected_gap_reason": corrected_ask.get("reason"),
-                "corrected_pending_error": corrected_pending_error,
                 "corrected_pending_contains_target": corrected_pending_contains_target,
-                "recurated_error": recurated_error,
                 "recurated_kind": recurated.get("$type"),
-                "final_ask_error": final_ask_error,
                 "final_ask_kind": final_ask.get("$type"),
             }
 

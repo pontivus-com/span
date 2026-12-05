@@ -120,15 +120,14 @@ async def _run(exe, repo, data_dir, repository_id):
                     {"locator": "docs/functional-pyramid.json", "ranges": []}
                 ],
             }
+            status_request = {
+                "selector": {
+                    "$type": "FunctionalPyramidSelector",
+                    "repository_id": repository_id,
+                }
+            }
             fp_status_before, fp_status_before_error = await _call(
-                session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "FunctionalPyramidSelector",
-                        "repository_id": repository_id,
-                    }
-                },
+                session, "ask", status_request
             )
             fp_candidate, fp_candidate_error = await _call(
                 session,
@@ -152,14 +151,7 @@ async def _run(exe, repo, data_dir, repository_id):
                 },
             )
             fp_status_after, fp_status_after_error = await _call(
-                session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "FunctionalPyramidSelector",
-                        "repository_id": repository_id,
-                    }
-                },
+                session, "ask", status_request
             )
             fp_receipt, fp_receipt_error = await _call(
                 session,

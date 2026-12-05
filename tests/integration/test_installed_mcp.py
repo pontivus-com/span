@@ -961,6 +961,10 @@ dispose();
         repo_b.mkdir(parents=True, exist_ok=True)
         _write_files(repo_a, _GOVERNED_A_FILES)
         _write_files(repo_b, _GOVERNED_B_FILES)
+        _shutil.copyfile(
+            _pathlib.Path(__file__).resolve().parents[2] / "scripts/release_identity.py",
+            repo_a / "src/release_identity.py",
+        )
         if nested:
             (repo_b / "docs/classification.json").write_text(
                 _classification_file("repo-b", "rules", ("repo-a",))
