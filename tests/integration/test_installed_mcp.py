@@ -192,13 +192,10 @@ def _ensure_isolated_exe(work):
 
 
 def _write_repo(work):
-    for rel, content in _REPO_FILES.items():
-        path = work / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            content.replace("__REPOSITORY_ID__", work.name),
-            encoding="utf-8",
-        )
+    _write_files(
+        work,
+        {k: v.replace("__REPOSITORY_ID__", work.name) for k, v in _REPO_FILES.items()},
+    )
 
 
 def _write_files(root, files):
@@ -221,25 +218,15 @@ class InstalledMcpDriverTest(_unittest.TestCase):
         return {k: v for k, v in _os.environ.items() if k != "PYTHONPATH"}
 
     def test_installed_entrypoint_resolved(self):
-        outside = _subprocess.run(
-            [
-                self.isolated_python,
-                "-c",
-                "import span; print(span.__file__)",
-            ],
-            capture_output=True,
-            text=True,
+        outside = self._run_process(
+            [self.isolated_python, "-c", "import span; print(span.__file__)"],
+            cwd=_pathlib.Path.cwd(),
             timeout=120,
-            env=self._env(),
         )
         self.assertEqual(outside.returncode, 0, outside.stderr[-2000:])
         self.assertIn("site-packages", outside.stdout)
-        help_result = _subprocess.run(
-            [self.exe, "--help"],
-            capture_output=True,
-            text=True,
-            timeout=120,
-            env=self._env(),
+        help_result = self._run_process(
+            [self.exe, "--help"], cwd=_pathlib.Path.cwd(), timeout=120
         )
         self.assertEqual(help_result.returncode, 0, help_result.stderr[-2000:])
 
@@ -280,13 +267,8 @@ class InstalledMcpDriverTest(_unittest.TestCase):
             "retention=DEFAULT_LIFECYCLE_RETENTION)\n"
             "fp.close()\n"
         )
-        created = _subprocess.run(
-            [self.isolated_python, "-c", code],
-            cwd=str(self.tmp),
-            capture_output=True,
-            text=True,
-            timeout=300,
-            env=self._env(),
+        created = self._run_process(
+            [self.isolated_python, "-c", code], timeout=300
         )
         self.assertEqual(created.returncode, 0, created.stderr[-2000:])
 
@@ -312,13 +294,8 @@ class InstalledMcpDriverTest(_unittest.TestCase):
             "path.write_text(json.dumps({'install_version': INSTALL_VERSION, "
             "'repos': repos, 'host_registration': {}}), encoding='utf-8')\n"
         )
-        receipt = _subprocess.run(
-            [self.isolated_python, "-c", receipt_code],
-            cwd=str(root),
-            capture_output=True,
-            text=True,
-            timeout=120,
-            env=self._env(),
+        receipt = self._run_process(
+            [self.isolated_python, "-c", receipt_code], cwd=root, timeout=120
         )
         self.assertEqual(receipt.returncode, 0, receipt.stderr[-2000:])
 
@@ -336,13 +313,8 @@ class InstalledMcpDriverTest(_unittest.TestCase):
             f"{str(config_path)!r}, {str(real_hook)!r}, {str(data_dir)!r}, "
             f"dry_run=False, span_root={str(root)!r})\n"
         )
-        deployed = _subprocess.run(
-            [self.isolated_python, "-c", deploy_code],
-            cwd=str(root),
-            capture_output=True,
-            text=True,
-            timeout=120,
-            env=self._env(),
+        deployed = self._run_process(
+            [self.isolated_python, "-c", deploy_code], cwd=root, timeout=120
         )
         self.assertEqual(deployed.returncode, 0, deployed.stderr[-4000:])
         self.assertTrue((plugin_dir / "index.js").is_file())
@@ -378,13 +350,10 @@ dispose();
 """.strip() + "\n",
             encoding="utf-8",
         )
-        proc = _subprocess.run(
+        proc = self._run_process(
             ["node", str(driver), str(plugin_dir / "index.js"), str(repo)],
-            cwd=str(root),
-            capture_output=True,
-            text=True,
+            cwd=root,
             timeout=120,
-            env=self._env(),
         )
         self.assertEqual(proc.returncode, 0, (proc.stderr or proc.stdout)[-4000:])
         observed = _json.loads(proc.stdout.strip().splitlines()[-1])
@@ -463,15 +432,18 @@ dispose();
             )
         return str(runtime_exe), command, env
 
-    def _run_installer(self, command, env):
+    def _run_process(self, command, env=None, *, cwd=None, timeout=900):
         return _subprocess.run(
             command,
-            cwd=str(self.tmp),
+            cwd=str(self.tmp if cwd is None else cwd),
             capture_output=True,
             text=True,
-            timeout=900,
-            env=env,
+            timeout=timeout,
+            env=self._env() if env is None else env,
         )
+
+    def _run_installer(self, command, env):
+        return self._run_process(command, env)
 
     def _execute_installer(self, command, env):
         installed = self._run_installer(command, env)
@@ -594,18 +566,14 @@ dispose();
             "patch.object(governed, 'finalize', side_effect=RuntimeError('injected interruption')).start(); "
             "cli.main(sys.argv[1:])"
         )
-        interrupted = _subprocess.run(
+        interrupted = self._run_process(
             [
                 str(_pathlib.Path(runtime_exe).with_name("python")),
                 "-c",
                 injected,
                 *command[1:],
             ],
-            cwd=str(self.tmp),
-            capture_output=True,
-            text=True,
-            timeout=900,
-            env=env,
+            env,
         )
         self.assertNotEqual(interrupted.returncode, 0)
         self.assertIn("injected interruption", interrupted.stderr)
@@ -962,7 +930,8 @@ dispose();
         _write_files(repo_a, _GOVERNED_A_FILES)
         _write_files(repo_b, _GOVERNED_B_FILES)
         _shutil.copyfile(
-            _pathlib.Path(__file__).resolve().parents[2] / "scripts/release_identity.py",
+            _pathlib.Path(__file__).resolve().parents[2]
+            / "scripts/release_identity.py",
             repo_a / "src/release_identity.py",
         )
         if nested:
@@ -996,7 +965,7 @@ dispose();
         probe = _pathlib.Path(__file__).with_name(
             "functional_pyramid_governed_probe.py"
         )
-        proc = _subprocess.run(
+        proc = self._run_process(
             [
                 self.isolated_python,
                 str(probe),
@@ -1008,11 +977,7 @@ dispose();
                 repo_b.name,
                 _json.dumps(command),
             ],
-            cwd=str(self.tmp),
-            capture_output=True,
-            text=True,
-            timeout=900,
-            env=env,
+            env,
         )
         self.assertEqual(proc.returncode, 0, (proc.stderr or proc.stdout)[-8000:])
         observed = _json.loads(proc.stdout.strip().splitlines()[-1])
@@ -1124,30 +1089,29 @@ dispose();
         self.assertEqual(observed["recurated_kind"], "UnderstandingRecorded")
         self.assertEqual(observed["final_ask_kind"], "Answer")
 
+    def _run_lifecycle_probe(self, work, data_dir):
+        probe = _pathlib.Path(__file__).with_name("lifecycle_probe.py")
+        proc = self._run_process(
+            [
+                self.isolated_python,
+                str(probe),
+                self.exe,
+                str(work),
+                str(data_dir),
+                work.name,
+            ],
+            timeout=300,
+        )
+        self.assertEqual(proc.returncode, 0, (proc.stderr or proc.stdout)[-4000:])
+        return _json.loads(proc.stdout.strip().splitlines()[-1])
+
     def test_installed_lifecycle_over_stdio(self):
         work = self.tmp / "synth"
         work.mkdir(parents=True, exist_ok=True)
         _write_repo(work)
         data_dir = self.tmp / "data"
         self._create_store(work, data_dir)
-        probe = _pathlib.Path(__file__).with_name("lifecycle_probe.py")
-        proc = _subprocess.run(
-            [
-                self.isolated_python,
-                str(probe),
-                str(self.exe),
-                str(work),
-                str(data_dir),
-                work.name,
-            ],
-            cwd=str(self.tmp),
-            capture_output=True,
-            text=True,
-            timeout=300,
-            env=self._env(),
-        )
-        self.assertEqual(proc.returncode, 0, (proc.stderr or proc.stdout)[-4000:])
-        observed = _json.loads(proc.stdout.strip().splitlines()[-1])
+        observed = self._run_lifecycle_probe(work, data_dir)
 
         self.assertEqual(set(observed["tools"]), _EXPECTED_TOOLS)
         self.assertFalse(_NON_CURRENT_TOOLS & set(observed["tools"]))
@@ -1188,40 +1152,8 @@ dispose();
         _write_repo(work)
         data_dir = self.tmp / "reuse-data"
         self._create_store(work, data_dir)
-        probe = _pathlib.Path(__file__).with_name("lifecycle_probe.py")
-        first = _subprocess.run(
-            [
-                self.isolated_python,
-                str(probe),
-                str(self.exe),
-                str(work),
-                str(data_dir),
-                work.name,
-            ],
-            cwd=str(self.tmp),
-            capture_output=True,
-            text=True,
-            timeout=300,
-            env=self._env(),
-        )
-        self.assertEqual(first.returncode, 0, (first.stderr or first.stdout)[-4000:])
-        second = _subprocess.run(
-            [
-                self.isolated_python,
-                str(probe),
-                str(self.exe),
-                str(work),
-                str(data_dir),
-                work.name,
-            ],
-            cwd=str(self.tmp),
-            capture_output=True,
-            text=True,
-            timeout=300,
-            env=self._env(),
-        )
-        self.assertEqual(second.returncode, 0, (second.stderr or second.stdout)[-4000:])
-        observed = _json.loads(second.stdout.strip().splitlines()[-1])
+        self._run_lifecycle_probe(work, data_dir)
+        observed = self._run_lifecycle_probe(work, data_dir)
         self.assertFalse(observed["created_error"])
         self.assertEqual(observed["statement"], "Alpha declares VALUE = 1.")
 

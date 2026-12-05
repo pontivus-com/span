@@ -253,7 +253,7 @@ async def _real_source_journey(session, root, owner):
     admitted, error = await _call(session, "ask", request)
     assert not error and "admission" in admitted, admitted
     admission = admitted["admission"]
-    assert before not in json.dumps(admitted)
+    assert "PEP440_RELEASE" in before and "PEP440_RELEASE" not in json.dumps(admitted)
     observation = admission["outcomes"][0]["observation_id"]
     create = {
         "context": admission["context"],
@@ -294,9 +294,7 @@ async def _real_source_journey(session, root, owner):
     effects = [
         item for item in _dicts(changed) if item.get("$type") == "ChangedConclusion"
     ]
-    assert {json.dumps(item["ref"], sort_keys=True) for item in effects} == {
-        json.dumps(ref, sort_keys=True)
-    }, effects
+    assert [item["ref"] for item in effects] == [ref], effects
     assert effects[0]["support"]["state"] == "REASSESSMENT_REQUIRED", effects
     replay, error = await _call(session, "ask", request)
     assert not error and replay["admission"] == admission, replay
