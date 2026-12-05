@@ -72,4 +72,4 @@ jobs:
             tests/unit/test_reconsider.py \
             tests/unit/test_mcp_startup_registration.py \
             tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_three_tool_journey_and_restart \
-            tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_structural_rejections_and_unknown_tool
+            tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_structural_rejections_and_unknown_tool_through_stdio
