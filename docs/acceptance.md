@@ -18,7 +18,7 @@ The [functional-acceptance matrix](functional-acceptance.md) maps live test
 owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
 owns the task scope and gates. Neither substitutes for actual verification.
 
-**Repository engineering verification — 2026-12-05 (latest fully verified executable candidate `cc13896`).**
+**Repository engineering verification — 2026-12-05 (general CI PASS at `2467ef26`; latest six-workflow PASS at `cc13896`).**
 [Actions 47311186435](https://github.com/pontivus-com/span/actions/runs/47311186435)
 at `8d147a7` passed all 1,114 tests and 1,160 subtests and both jobs.
 Ordinary setup now reuses verified pre-setup store ownership and recovery
@@ -212,8 +212,16 @@ placements through the public MCP cursor contract including restart recovery,
 wrong-selection and malformed-token refusal; the receipt, verify-only and MCP
 measurements remained unchanged from `cc13896`. The initial expanded
 real-source run at `1e28891` correctly rejected a verification probe missing
-the required scenario. The test input is corrected at its caller; no public
-grammar or production behavior changed.
+the required scenario. The test input was corrected at its caller in
+`dd6f505a`; [administration 47496574893](https://github.com/pontivus-com/span/actions/runs/47496574893)
+then passed the field-scale measurement and 239 administrative tests/69
+subtests but exposed a missing discriminator in a returned receipt selector
+when reused unchanged by the installed client. The fix at `2467ef26`
+preserves reusable selector discriminators in the canonical wire and schema
+owners. [CI 47497171763](https://github.com/pontivus-com/span/actions/runs/47497171763)
+passed 1,100 tests/1,199 subtests, including both installed governed journeys,
+typing, lint, formatting, unchanged budgets, plugin notices and distribution.
+The complete six-workflow rerun remains required on the final candidate.
 These are repository engineering results. Actual adopter custody, authenticated
 native-host observations, owner conformance and release authorization are
 separate from implementation/testing. Remaining unproved repository test

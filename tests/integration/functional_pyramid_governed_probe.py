@@ -595,10 +595,8 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                     },
                 },
             )
-            activation_receipt_after, activation_receipt_after_error = await _select(
-                session,
-                "FunctionalPyramidReceiptSelector",
-                request_id={"value": activation_id},
+            activation_receipt_after, activation_receipt_after_error = await _call(
+                session, "ask", {"selector": activated["receipt_selector"]}
             )
             activation_replay_after, activation_replay_after_error = await _call(
                 session, "record", activation_args
