@@ -18,7 +18,7 @@ The [functional-acceptance matrix](functional-acceptance.md) maps live test
 owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
 owns the task scope and gates. Neither substitutes for actual verification.
 
-**Repository engineering verification — 2026-12-05 (latest verified executable candidate `c4ed59f`).**
+**Repository engineering verification — 2026-12-05 (latest verified executable candidate `2f61332`).**
 [Actions 47311186435](https://github.com/pontivus-com/span/actions/runs/47311186435)
 at `8d147a7` passed all 1,114 tests and 1,160 subtests and both jobs.
 Ordinary setup now reuses verified pre-setup store ownership and recovery
@@ -139,9 +139,28 @@ passed 239/69 administrative and 4/8 installed controls and reproduced the
 1,105-binding measurements. The preceding qualified coverage lane
 [47467556524](https://github.com/pontivus-com/span/actions/runs/47467556524)
 passed at `e4affe7`; its successor corrected only probe formatting.
+At `dd9636d`, [CI 47469588345](https://github.com/pontivus-com/span/actions/runs/47469588345)
+passed 1,114 tests/1,179 subtests, 86% coverage, typing, unchanged budgets,
+plugin notices and build. [Administration 47469588393](https://github.com/pontivus-com/span/actions/runs/47469588393)
+passed 239/69 administrative and 4/8 installed controls. Ordinary seed
+and binding provenance now retains reviewed input coordinates and fingerprints,
+including explicit empty inputs, pending replacement, omitted-input reuse and
+seed-only removal custody. Governed generated inputs are not re-censused as
+ordinary preflight facts. The 1,105-binding fixture receipt measured 2,038,865
+bytes/52,090 lines against `b226818` (2,045,950 bytes/52,318 lines);
+verify-only stayed 912 bytes/16 lines and MCP payload/transport stayed 314/753
+bytes. The preceding administrative formatting failure was corrected without
+altering a gate. At `2f61332`, [focused acceptance 47470359834](https://github.com/pontivus-com/span/actions/runs/47470359834)
+passed 152/112 schema/guidance and 291/64 committed controls; [CI 47470359855](https://github.com/pontivus-com/span/actions/runs/47470359855)
+passed 1,114 tests/1,183 subtests, 86% coverage, typing, budgets, plugin
+notices and build. Unexpected decoder and route ValueError/RuntimeError now
+use the existing internal failure envelope without exposing private details;
+actual malformed non-object input retains the ingress classification.
+The earlier focused failure was an obsolete untyped decoder mock, replaced
+by actual malformed ingress; both failure categories are tested.
 These are repository fixture results, not actual adopter custody or
-authenticated native-host observations.
-Full task-specific and private consumer acceptance remain open.
+authenticated native-host observations. Remaining task-specific acceptance
+is tracked by the existing plan.
 
 **Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
@@ -827,7 +846,7 @@ explicit unresolved custody. These are design decisions, not executed proof.
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
 - PUB-02–10/PY-01–05: fully green repository engineering CI and administrative
-  recovery at `c4ed59f`; committed acceptance and effects at `27ee827`,
+  recovery at `dd9636d`; full CI and committed acceptance at `2f61332`, effects at `27ee827`,
   qualified coverage at `e4affe7`.
   Complete remaining task-specific acceptance discriminators, actual consumer
   measurements and independent conformance under the plan;
