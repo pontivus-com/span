@@ -488,36 +488,7 @@ class AnswerServiceTest(unittest.TestCase):
                 boundary=m.SurfaceBoundary(paths=("src",)),
             )
         )
-        self.store.record_understanding(
-            m.CreateUnderstandingCommand(
-                identity=m.RecordingIdentity(
-                    repository_id="repo-1",
-                    request_id=m.RequestId("req-svc"),
-                    context_id=CONTEXT_ID,
-                ),
-                surface=service_surface,
-                target=m.ExplicitTarget(
-                    question="What does the service do?",
-                    scope=m.EvidenceScope(paths=("src/a.py",)),
-                ),
-                conclusions=(
-                    m.ProposedConclusion(
-                        conclusion_id=m.ConclusionId("c-1"),
-                        statement="The service exposes A.",
-                        assertion_nature=m.AssertionNature.DESCRIPTIVE,
-                        scope=m.EvidenceScope(paths=("src/a.py",)),
-                        support=(
-                            m.SourceSupport(
-                                observation_id=m.SourceObservationId("obs-a")
-                            ),
-                        ),
-                        basis=_basis(),
-                    ),
-                ),
-            ),
-            understanding_id=m.UnderstandingId("u-svc"),
-        )
-        self._curate("u-svc")
+        self._create_on_surface("u-svc", service_surface, "What does the service do?")
         result = self._ask("svc", None)
         assert isinstance(result, m.Answer)
         self.assertEqual(result.status.unexamined, 1)
@@ -548,40 +519,10 @@ class AnswerServiceTest(unittest.TestCase):
                 parent=parent,
             )
         )
-        for key, understanding_id, request in (
-            (parent, "u-domain", "req-domain"),
-            (child, "u-child", "req-child"),
-        ):
-            self.store.record_understanding(
-                m.CreateUnderstandingCommand(
-                    identity=m.RecordingIdentity(
-                        repository_id="repo-1",
-                        request_id=m.RequestId(request),
-                        context_id=CONTEXT_ID,
-                    ),
-                    surface=key,
-                    target=m.ExplicitTarget(
-                        question=f"What does {key.locator} do?",
-                        scope=m.EvidenceScope(paths=("src/a.py",)),
-                    ),
-                    conclusions=(
-                        m.ProposedConclusion(
-                            conclusion_id=m.ConclusionId("c-1"),
-                            statement="It exposes A.",
-                            assertion_nature=m.AssertionNature.DESCRIPTIVE,
-                            scope=m.EvidenceScope(paths=("src/a.py",)),
-                            support=(
-                                m.SourceSupport(
-                                    observation_id=m.SourceObservationId("obs-a")
-                                ),
-                            ),
-                            basis=_basis(),
-                        ),
-                    ),
-                ),
-                understanding_id=m.UnderstandingId(understanding_id),
+        for key, understanding_id in ((parent, "u-domain"), (child, "u-child")):
+            self._create_on_surface(
+                understanding_id, key, f"What does {key.locator} do?"
             )
-            self._curate(understanding_id)
         result = self._ask("domain", None)
         assert isinstance(result, m.Answer)
         self.assertEqual(len(result.status.descendants), 1)
@@ -973,6 +914,102 @@ class AnswerServiceTest(unittest.TestCase):
             self.store.get_version(owner, 3).conclusions, (target, sibling, eligible)
         )
         check_premises(False)
+
+        # Captured and stale siblings coexist with eligible and disputed ones
+        # in the same selected understanding, not just in another group.
+        stale_path = self.root / "src/stale-support.py"
+        stale_path.write_text("before\n", encoding="utf-8")
+        self._observation("obs-stale-support", "src/stale-support.py")
+        self.store.record_understanding(
+            m.UpdateUnderstandingCommand(
+                identity=m.RecordingIdentity(
+                    repository_id="repo-1",
+                    context_id=CONTEXT_ID,
+                    request_id=m.RequestId("add-mixed-status"),
+                ),
+                understanding_id=target.understanding_id,
+                expected_version=m.UnderstandingVersionNumber(3),
+                add=tuple(
+                    m.ProposedConclusion(
+                        conclusion_id=m.ConclusionId(name),
+                        statement=f"{name} fixture conclusion",
+                        assertion_nature=m.AssertionNature.DESCRIPTIVE,
+                        scope=m.EvidenceScope(paths=(locator,)),
+                        support=(
+                            m.SourceSupport(
+                                observation_id=m.SourceObservationId(observation)
+                            ),
+                        ),
+                        basis=_basis(),
+                    )
+                    for name, observation in (
+                        ("captured", "obs-review"),
+                        ("stale", "obs-stale-support"),
+                    )
+                ),
+            )
+        )
+        captured, stale = self.store.get_version(owner, 4).conclusions[-2:]
+        self._challenge("stale-dispute", 4, (stale,))
+        stale_path.write_text("after\n", encoding="utf-8")
+        for answer in read():
+            status = answer.status
+            self.assertEqual(
+                (status.current, status.pending, status.stale, status.disputed),
+                (2, 2, 1, 2),
+            )
+            self.assertEqual(
+                {
+                    item.ref: (item.curated, set(item.challenges))
+                    for item in status.pending_refs
+                },
+                {target: (True, set(coordinates[1:])), captured: (False, set())},
+            )
+            (stale_item,) = status.stale_refs
+            self.assertEqual(stale_item.ref, stale)
+            self.assertEqual(
+                stale_item.challenges,
+                (
+                    m.ChallengeTargetRef(
+                        m.ChallengeId("stale-dispute"), m.UnderstandingVersionNumber(4)
+                    ),
+                ),
+            )
+            self.assertEqual(
+                {item.ref for item in answer.conclusions}
+                | {item.ref for group in answer.groups for item in group.conclusions},
+                {sibling, eligible},
+            )
+
+        request = m.AskRequest(
+            selector=m.CurrentUnderstandingSelector("repo-1", owner)
+        )
+        full = self.service.ask(request)
+        assert isinstance(full, m.Answer)
+        limit = encoded_size(full) - 1
+        bounded = self._service(limit)
+        first = bounded.ask(request)
+        assert isinstance(first, m.Answer) and first.continuation is not None
+        pending_refs = list(first.status.pending_refs)
+        stale_refs = list(first.status.stale_refs)
+        token = first.continuation
+        resumed = self._service(limit)
+        while token is not None:
+            page = resumed.ask(m.AskRequest(continuation=token))
+            assert isinstance(page, m.ResultPage)
+            self.assertLessEqual(encoded_size(page), limit)
+            for part in page.parts:
+                if isinstance(part, m.PendingRefsPart):
+                    self.assertEqual(part.parent, full.status.subject)
+                    self.assertEqual(part.start, len(pending_refs))
+                    pending_refs.extend(part.items)
+                elif isinstance(part, m.StaleRefsPart):
+                    self.assertEqual(part.parent, full.status.subject)
+                    self.assertEqual(part.start, len(stale_refs))
+                    stale_refs.extend(part.items)
+            token = page.continuation
+        self.assertEqual(tuple(pending_refs), full.status.pending_refs)
+        self.assertEqual(tuple(stale_refs), full.status.stale_refs)
 
     def test_noncurrent_capture_is_stale_not_pending(self) -> None:
         path = self.root / "src/stale-capture.py"
@@ -1989,41 +2026,14 @@ class AnswerServiceTest(unittest.TestCase):
     def test_oversized_answer_states_every_omission(self) -> None:
         (self.root / "src/b.py").write_text("b\n", encoding="utf-8")
         self._observation("obs-b", "src/b.py")
-        self.store.record_understanding(
-            m.CreateUnderstandingCommand(
-                identity=m.RecordingIdentity(
-                    repository_id="repo-1",
-                    request_id=m.RequestId("req-wide"),
-                    context_id=CONTEXT_ID,
-                ),
-                surface=m.SurfaceKey(
-                    repository_id="repo-1",
-                    kind=m.SurfaceKind.FILE,
-                    locator="src/b.py",
-                ),
-                target=m.ExplicitTarget(
-                    question="What does B do?",
-                    scope=m.EvidenceScope(paths=("src/b.py",)),
-                ),
-                conclusions=tuple(
-                    m.ProposedConclusion(
-                        conclusion_id=m.ConclusionId(f"x-{index}"),
-                        statement=f"Extra finding {index}.",
-                        assertion_nature=m.AssertionNature.DESCRIPTIVE,
-                        scope=m.EvidenceScope(paths=("src/b.py",)),
-                        support=(
-                            m.SourceSupport(
-                                observation_id=m.SourceObservationId("obs-b")
-                            ),
-                        ),
-                        basis=_basis(),
-                    )
-                    for index in range(1, 15)
-                ),
-            ),
-            understanding_id=m.UnderstandingId("u-wide"),
+        self._create(
+            "u-wide",
+            "src/b.py",
+            "What does B do?",
+            conclusions=14,
+            observation_id="obs-b",
+            request_id="req-wide",
         )
-        self._curate("u-wide")
         result = self._service(3_000).ask(
             m.AskRequest(
                 repository_id="repo-1",
