@@ -16,6 +16,7 @@ from span.core.recording import (
     RecordingValidationError,
     create_challenge,
 )
+from span.core.support_rules import RetainedChallengeHistoryUnavailable
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
     functional_pyramid_installation_path,
@@ -1545,6 +1546,22 @@ class LifecycleStoreTest(unittest.TestCase):
         self.assertEqual(store.get_receipt(replaced.key), replaced)
         effects = store.accepted_understanding_effects(owner)
         self.assertIn(replaced.accepted_effect, effects)
+        prior_challenge = store.get_challenge(challenge)
+        with (
+            mock.patch.object(store, "accepted_understanding_effects", return_value=()),
+            self.assertRaises(RetainedChallengeHistoryUnavailable) as missing,
+        ):
+            store.record_understanding(
+                update(3, "settle-3", challenge_dispositions=(_resolved(challenge, 1),))
+            )
+        self.assertEqual(missing.exception.challenge_id.value, challenge)
+        self.assertEqual(missing.exception.target, old)
+        self.assertEqual(store.get_understanding(owner.value).current_version.value, 3)
+        self.assertEqual(store.get_challenge(challenge), prior_challenge)
+        self.assertEqual(
+            store.get_version(owner.value, 3).conclusions,
+            (withdrawn.accepted_effect.revision_effects[0].ref,),
+        )
         for version, challenge_id in ((3, challenge), (4, "ch-independent")):
             command = update(
                 version,

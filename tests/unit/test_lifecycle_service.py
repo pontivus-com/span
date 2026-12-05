@@ -1190,6 +1190,28 @@ class LifecycleServiceTest(unittest.TestCase):
             self.assertEqual(self.store.get_challenge("ch-reject"), challenge)
             self.assertEqual(self.store.get_version(owner, 2).conclusions, targets)
 
+        accepted = dataclasses.replace(
+            wire,
+            request_id="sub-resolve-all",
+            challenge_dispositions=(
+                dataclasses.replace(disposition, target_conclusion_ids=ids),
+            ),
+        )
+        result = self.service.record(accepted)
+        assert isinstance(result, m.UnderstandingRecorded)
+        self.assertEqual(result.version.value, 3)
+        settled = self.store.get_challenge("ch-reject")
+        self.assertEqual(settled.facts.state, m.ChallengeState.RESOLVED)
+        assert settled.resolution is not None
+        self.assertEqual(
+            settled.resolution.conclusions,
+            self.store.get_version(owner, 3).conclusions,
+        )
+        self.assertEqual(settled.resolution.withdrawn, ())
+        self.assertEqual(settled.resolution.facts.resulting_version.value, 3)
+        self.assertEqual(self.service.record(accepted), result)
+        self.assertEqual(self.store.get_challenge("ch-reject"), settled)
+
     def test_verification_requires_admitted_observation(self) -> None:
         def wire(submission: str, observation: str) -> w.RecordRequestWire:
             return w.RecordRequestWire(

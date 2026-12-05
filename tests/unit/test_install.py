@@ -2047,6 +2047,13 @@ class HookWiringTest(unittest.TestCase):
                         self.assertEqual(remove()["status"], "preserved")
                         self.assertEqual(path.read_bytes(), before)
                         prior = {"host_registration": {host: result}}
+                        converged = register(command, prior=prior)
+                        self.assertEqual(converged["status"], "converged")
+                        self.assertEqual(
+                            converged["owned_digest"], result["owned_digest"]
+                        )
+                        self.assertEqual(path.read_bytes(), before)
+                        self.assertEqual(run.call_count, 1)
                         first = remove(data_dir="/d", prior=prior)
                         second = remove(data_dir="/d", prior=prior)
                         self.assertEqual(first["status"], "removed")
@@ -2110,7 +2117,12 @@ class SkillDeployTest(unittest.TestCase):
                 origin = json.loads((opencode_span / ".span-origin.json").read_text())
                 self.assertEqual(origin["skill"], "span")
                 before = (opencode_span / ".span-origin.json").read_bytes()
-                self._deploy(span_repo, prior=prior, codex=False)
+                with mock.patch.object(shutil, "copytree") as copy:
+                    result = self._deploy(span_repo, prior=prior, codex=False)
+                copy.assert_not_called()
+                self.assertEqual(
+                    {entry["status"] for entry in result.values()}, {"converged"}
+                )
                 self.assertEqual(
                     (opencode_span / ".span-origin.json").read_bytes(), before
                 )
