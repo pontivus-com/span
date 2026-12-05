@@ -18,7 +18,7 @@ The [functional-acceptance matrix](functional-acceptance.md) maps live test
 owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
 owns the task scope and gates. Neither substitutes for actual verification.
 
-**Repository engineering verification — 2026-12-05 (latest fully verified executable candidate `db80642`).**
+**Repository engineering verification — 2026-12-05 (latest fully verified executable candidate `10e3b96`).**
 [Actions 47311186435](https://github.com/pontivus-com/span/actions/runs/47311186435)
 at `8d147a7` passed all 1,114 tests and 1,160 subtests and both jobs.
 Ordinary setup now reuses verified pre-setup store ownership and recovery
@@ -169,11 +169,40 @@ passed 152/112 schema/guidance and 291/67 committed controls, including
 multi-target settlement rollback and rejection of retired cursor grammars.
 [CI 47473047509](https://github.com/pontivus-com/span/actions/runs/47473047509)
 passed 1,098 tests/1,199 subtests but failed one invariant-matrix test: I-39
-still named the retired PageTokenTest. Correct its evidence reference to the
-live bound-cursor rejection and maximal-prefix tests, without changing the gate.
-These are repository fixture results, not actual adopter custody or
-authenticated native-host observations. Remaining task-specific acceptance
-is tracked by the existing plan.
+still named the retired PageTokenTest. Its evidence reference was corrected to
+the live bound-cursor rejection and maximal-prefix tests, without changing the gate.
+At `c927bbe`, [CI 47473810415](https://github.com/pontivus-com/span/actions/runs/47473810415)
+passed 1,099 tests/1,199 subtests, 86% coverage, and the unchanged engineering
+gates; [administration 47473810434](https://github.com/pontivus-com/span/actions/runs/47473810434)
+passed 239/69 administrative and 4/8 installed controls, including native
+registration/skill no-op byte preservation. The field-scale fixture retained
+1,105 exact bindings; receipt 2,038,865 bytes/52,090 lines, verify-only 912
+bytes/16 lines, MCP payload/transport 314/753 bytes. Complete original-target
+settlement, prior replacement/withdrawal, missing retained history, independent
+challenge custody and exact replay passed.
+At `10e3b96`, [CI 47474753438](https://github.com/pontivus-com/span/actions/runs/47474753438)
+passed 1,099 tests/1,199 subtests with 86% coverage, typing, budgets, formatting,
+plugin notices and build. [Retrieval 47474753444](https://github.com/pontivus-com/span/actions/runs/47474753444)
+passed 95/26; [committed acceptance 47474753459](https://github.com/pontivus-com/span/actions/runs/47474753459)
+passed 152/112 schema/guidance and 291/67 committed controls. All ordinary
+selectors now exercise mixed eligible, captured, stale and disputed siblings,
+paired challenge coordinates, exact bounded reassembly and unchanged-meaning
+versus changed-meaning replacement successors.
+[Committed acceptance 47475341655](https://github.com/pontivus-com/span/actions/runs/47475341655)
+at `e5e80a7` exposed untyped invalid record-action target rejection.
+`5a91fa8` corrected membership, withdrawn-target and ambiguous add-scope
+validation at the record-wire producer, preserving the existing rejection
+family. The subsequent test failed on an incorrect effect-carrier accessor and
+14 excess test lines; `7aa2cbc` corrected the accessor and consolidated
+identical creation fixtures without changing assertions or the budget.
+[Committed acceptance 47475824764](https://github.com/pontivus-com/span/actions/runs/47475824764)
+at `7aa2cbc` passed 152/112 schema/guidance and 291/67 committed controls,
+including actionable multi-confirm rejection, unchanged precommit membership,
+postcommit failure handoff, exact receipt replay and the original code budget.
+These are repository engineering results. Actual adopter custody, authenticated
+native-host observations, owner conformance and release authorization are
+separate from implementation/testing. Remaining unproved repository test
+obligations are identified in the existing plan.
 
 **Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
