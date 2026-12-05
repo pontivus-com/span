@@ -2429,9 +2429,10 @@ class AnswerServiceTest(unittest.TestCase):
             "pgv:v:1:x:0:0",
             "trunc:c:3",
         ):
-            with self.subTest(token=token), self.assertRaises(
-                RecordingValidationError
-            ) as raised:
+            with (
+                self.subTest(token=token),
+                self.assertRaises(RecordingValidationError) as raised,
+            ):
                 self.service.ask(m.AskRequest(continuation=token))
             self.assertIs(
                 raised.exception.cause_kind, m.RejectionCauseKind.CONTINUATION_INVALID
