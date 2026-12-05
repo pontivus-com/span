@@ -267,9 +267,7 @@ class InstalledMcpDriverTest(_unittest.TestCase):
             "retention=DEFAULT_LIFECYCLE_RETENTION)\n"
             "fp.close()\n"
         )
-        created = self._run_process(
-            [self.isolated_python, "-c", code], timeout=300
-        )
+        created = self._run_process([self.isolated_python, "-c", code], timeout=300)
         self.assertEqual(created.returncode, 0, created.stderr[-2000:])
 
     def test_packaged_opencode_plugin_reaches_real_installed_hook_store(self):

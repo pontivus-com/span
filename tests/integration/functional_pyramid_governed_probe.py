@@ -9,6 +9,7 @@ physical repository databases and cross-repository rule authority.
 from __future__ import annotations
 
 import asyncio
+import datetime
 import hashlib
 import json
 import os
@@ -281,8 +282,32 @@ async def _real_source_journey(session, root, owner):
         "Reviewed actual serializer.",
     )
     assert not error and curated["$type"] == "UnderstandingRecorded", curated
+    verification, error = await _call(
+        session,
+        "record",
+        {
+            "repository_id": owner,
+            "request_id": "release-verification",
+            "kind": "verification",
+            "run": {
+                "scope_description": "Registry serialization",
+                "scope_paths": [locator],
+                "evidence": [{"locator": locator, "ranges": []}],
+                "command": " ".join(command),
+                "outcome": "PASS",
+                "observed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "observer": "installed acceptance driver",
+            },
+        },
+    )
+    assert not error and verification["$type"] == "VerificationRecorded", verification
+    assert verification["qualification"]["state"] == "CURRENT"
+    selector = {"selector": verification["receipt_selector"]}
+    receipt, error = await _call(session, "ask", selector)
+    assert not error and receipt["$type"] == "RetrievedReceipt", receipt
     warm, error = await _call(session, "ask", surface)
     assert not error and warm["$type"] == "Answer", warm
+    assert warm["verification"][0]["facts"]["run_id"] == verification["run_id"]
     anchor = 'registry_version += "-" + ".".join(semver_parts)'
     assert before.count(anchor) == 1
     source.write_text(before.replace(anchor, anchor.replace('"."', '"-"')))
@@ -335,6 +360,9 @@ async def _real_source_journey(session, root, owner):
     assert answer["groups"][0]["conclusions"][0]["statement"] == (
         "The beta label and number are separated by a hyphen."
     )
+    recovered, error = await _call(session, "ask", selector)
+    assert not error and recovered == receipt, recovered
+    assert answer["verification"][0]["qualification"]["state"] != "CURRENT"
 
 
 async def _field_scale(session, params, owner, expected):
@@ -829,9 +857,7 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 key: value for key, value in locals().items() if key.endswith("_error")
             }
             assert not any(errors.values()), errors
-            assert (
-                unknown_repository["$type"] == unknown_pyramid["$type"] == "Rejected"
-            )
+            assert unknown_repository["$type"] == unknown_pyramid["$type"] == "Rejected"
             assert {"UNREGISTERED_MEMBER", "DECLARATION_INVALID"}.issubset(
                 _reasons(mixed_candidate, "validation_findings")
             )
@@ -856,7 +882,9 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 for surface in activation_replay_after["dependent_effects"]
                 for item in surface["conclusions"]
             ]
-            assert not any(item["$type"] == "ChangedConclusion" for item in dispositions)
+            assert not any(
+                item["$type"] == "ChangedConclusion" for item in dispositions
+            )
             assert [
                 item["state"]
                 for item in dispositions
@@ -884,7 +912,9 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 assert placement["document"]["repository_id"] == repo_b_id
                 scope = "." if placement["document"]["path"] in root_docs else "src"
                 if nested:
-                    scope = (pathlib.Path(repo_a).relative_to(repo_b) / scope).as_posix()
+                    scope = (
+                        pathlib.Path(repo_a).relative_to(repo_b) / scope
+                    ).as_posix()
                 assert [
                     (
                         witness["declaring_repository_id"],
@@ -897,7 +927,9 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
             assert not {"routes", "provenance", "health"}.intersection(owner_fp)
 
             for gap in (captured_ask, corrected_ask):
-                assert gap["$type"] == "Gap" and gap["reason"] == "pending_curation", gap
+                assert (
+                    gap["$type"] == "Gap" and gap["reason"] == "pending_curation"
+                ), gap
             assert pending["$type"] == "PendingCuration" and pending_contains_created
             assert corrected_pending_contains_target
             for result in (curated, corrected, recurated):
