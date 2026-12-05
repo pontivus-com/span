@@ -2,37 +2,38 @@
 
 For a new repository:
 
-1. install the package;
-2. run `span-install` for the repository;
-3. verify the installation;
-4. reconnect your coding agent;
-5. resolve Functional Pyramid participation for governed use; and
-6. start a real task with [First investigation](onboarding-runbook.md).
+1. install the selected package or source build;
+2. run `span-install` for ordinary use, or use [governed installation](#governed-installation-beta-5)
+   with the approved classification for governed use;
+3. verify the installation and reconnect your coding agent;
+4. resolve any returned semantic obligations before governed work; and
+5. start a real task with [First investigation](onboarding-runbook.md).
 
-Functional Pyramid participation is separate from repository installation. A
-registered, ready repository starts UNCONFIGURED. Governed use proceeds after
-activation reaches ACTIVE + VALID; a repository intentionally outside project
-governance can be explicitly EXCLUDED.
+Ordinary registration leaves a new repository UNCONFIGURED. For the required
+participation state and next action, see [Using Span](usage.md#before-governed-work-resolve-functional-pyramid-participation).
 
 ## Requirements
 
-The previously verified installation path requires (the Beta 5 target removes
-provider-only prerequisites; Node/npm remain where host integration requires
-them):
-
-- Python 3.12 or newer;
-- Node.js plus npm; and
-- Linux.
+The verified runtime platform is Linux with Python 3.12 or newer. The
+installer no longer requires a structural indexing provider or Node/npm for
+ordinary Span setup. Supply any prerequisites required by your selected coding
+agent; Node and npm are also used by contributor verification lanes.
 
 macOS and Windows paths are reserved but are not currently verified.
 
 ## Install Span
 
-Install the package:
+Install the published package (use a source checkout below for an unreleased
+candidate):
 
 ```bash
 pipx install span-mcp        # or: pip install span-mcp
 ```
+
+For a published beta, select the exact package version from the
+[changelog](../CHANGELOG.md) instead of relying on default stable-version
+selection, for example `pipx install 'span-mcp==1.0.0b5'` once that version is
+published. For an existing pipx installation, upgrade to the selected version.
 
 Then register and provision the repository:
 
@@ -81,8 +82,9 @@ python3 scripts/install-span.py \
   --data-dir <DATA_DIR>
 ```
 
-A source checkout installs the runtime from that checkout. A package install
-uses the released package and its bundled lifecycle guidance. Verification
+A source checkout installs the runtime from that checkout. Select the intended
+commit or release tag before running the installer. A package install uses the
+released package and its bundled lifecycle guidance. Verification
 reports the revision observed in the installed build. Matching version numbers
 alone do not establish that two builds are identical. If the build cannot be
 verified, reinstall the requested revision and verify again.
@@ -245,7 +247,9 @@ For plugin scope, path selection, relocation, and upgrade rules, see
 Provide the repository-owned Functional Pyramid classification document described
 in [lifecycle §7.1](lifecycle-contract.md#71-functional-pyramid-initializationadoption-lifecycle)
 and [technical design §17.2](technical-design.md#172-functional-pyramid-initialization-import).
-The sole initialization command is:
+Use the approved Version-2 classification for each selected member. See the
+[worked domain-coverage example](functional-pyramid-example.md) before preparing
+that input. Run:
 
 ```bash
 span-install --repo /work/repo-a \
@@ -310,14 +314,10 @@ above; registration by itself is not governed initialization completion.
 
 ## What installation provisions
 
-The Beta 5 installer provisions Span's runtime environment,
-executable links, repository stores, lifecycle guidance and selected host
-integration. The managed structural indexer is removed from candidate provisioning
-(S-INIT-02/PUB-04/06); no Span-managed navigation index or provider
-prerequisite is permitted. Native
-host/source tools own navigation. Existing content-bearing provider caches
-require verified ownership and explicitly authorized retirement; do not delete
-host-owned indexes. See the implementation plan and technical design.
+The installer provisions Span's runtime environment, executable links,
+repository stores, lifecycle guidance and selected host integration. Navigation
+belongs to the host's normal source tools. For earlier managed index artifacts,
+follow [legacy index retirement](#legacy-index-retirement-beta-5-maintenance).
 
 `--verify-only` is observational and never initializes or rebuilds.
 
@@ -401,7 +401,9 @@ depend on those notices being delivered.
 
 ## Upgrade an existing installation
 
-Re-run `span-install` with the current package or source checkout.
+Upgrade the package or pin the intended source checkout, then check the
+[store transition requirements](#upgrade-an-existing-store) before re-running
+`span-install`. Preserve a verified backup before an offline transition.
 
 For OpenCode, the installer reuses the receipt's recorded MCP and plugin
 configuration paths. If an upgrade receipt has no unambiguous plugin scope,
@@ -466,14 +468,7 @@ are rejected.
 
 ### Legacy index retirement (Beta 5 maintenance)
 
-The installer supports `span-install --retire-legacy-index`
-with the existing `--data-dir`, `--venv-dir` and `--dry-run` options.
-Exact-candidate acceptance remains required. Stop Span processes and resolve pending setup first; use
-dry-run to review the exact ownership and scope, then explicitly invoke the
-option to authorize only verified legacy provider removal. It does not
-remove semantic stores or host integration. Unknown ownership or conflicting
-processes block retirement. See [Recovery](recovery.md#retire-legacy-managed-navigation-artifacts-beta-5-target)
-and TD §17.2. Do not use it until the corrected installed candidate is verified.
+Use the [legacy navigation artifact retirement procedure](recovery.md#retire-legacy-managed-navigation-artifacts-beta-5-target) to inspect and, after explicit authorization, remove only verified Span-managed legacy provider artifacts.
 
 To inspect unreceipted repository IDs without deleting anything:
 
@@ -486,16 +481,12 @@ receipt. It is not proof that the data is unused.
 
 ## Upgrade an existing store
 
-The amended Beta 5 target uses repository schema 16 and installation schema 2
+Beta 5 uses repository schema 16 and installation schema 2
 with `beta5-domain-coverage-v1`. Runtime open never performs an implicit
 store migration. A supported older store, including the prior
 `beta5-pub-contract-v1` format, fails closed with an explicit transition action.
 After conversion, governed revision with approved Version-2 classification
 is required for obsolete declarations; conversion itself does not infer authority.
-
-The separate installation Functional Pyramid store is installation schema 2.
-The coordinated apply below transitions the affected repository stores and the
-installation store together.
 
 Stop every process using the repository stores. When the installation
 Functional Pyramid store exists, run inspect/apply/verify once for the

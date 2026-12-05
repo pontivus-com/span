@@ -1,10 +1,10 @@
 # Functional Pyramid Version-4 worked example
 
-A neutral, installation-independent example of one domain implemented in
-several subtrees. The owner supplies Version-2 classification under
-[technical design §17.2](technical-design.md#172-functional-pyramid-initialization-import).
-Span derives Version-4 declaration sources and the navigation bootstrap;
-these are not additional authoring inputs.
+A domain can govern several implementation subtrees without copying its
+canonical document or replacing applicable broader guidance. The owner supplies
+the Version-2 classification described in [Initialization ingress](#initialization-ingress).
+The following Version-4 sources illustrate the derived output, not files the
+owner must author.
 
 The root source declares broad goals and foundations.
 
@@ -106,7 +106,7 @@ explicitly selected member, using the exact grammar in
 The examples above are produced by Span, not additional inputs. The existing
 Version-2 navigation bootstrap and direct member intent name the derived
 whole-document sources; initialization constructs both automatically. See
-[Install](install.md) for the governed initialization command and its status.
+[Install](install.md#governed-installation-beta-5) for the governed initialization command.
 
 ## Exact applicable hierarchy
 
@@ -128,5 +128,6 @@ declared in this example; absent layers are not manufactured.
 - Exact directory and multi-path selections match the table and deduplicate
   canonical authority without losing applicable witnesses.
 - Unsupported pre-Version-4 declarations are candidate validation failures.
-- The corrected source, installer and runtime acceptance remain open under
-  PY-01–05; this worked example is target design, not executed evidence.
+- See the [functional acceptance matrix](functional-acceptance.md) and
+  [executed verification](acceptance.md) for tested coverage. This example
+  illustrates expected behavior rather than recording a test execution.

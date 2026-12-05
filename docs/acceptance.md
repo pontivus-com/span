@@ -18,7 +18,7 @@ The [functional-acceptance matrix](functional-acceptance.md) maps live test
 owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
 owns the task scope and gates. Neither substitutes for actual verification.
 
-**Repository engineering verification — 2026-12-05/06 (all six workflows PASS at `2f60067c`, `a8abc27a` and release-preparation candidate `db19d524`; B5-13 CLOSED as an evaluation defect).**
+**Repository engineering verification — 2026-12-05/06.**
 [Actions 47311186435](https://github.com/pontivus-com/span/actions/runs/47311186435)
 at `8d147a7` passed all 1,114 tests and 1,160 subtests and both jobs.
 Ordinary setup now reuses verified pre-setup store ownership and recovery
@@ -283,6 +283,9 @@ errors and 15 passing plugin tests. The distribution job built and installed
 passed. Build logs include canonical skills, lifecycle guidance, OpenCode
 plugin, generated build identity, LICENSE and NOTICE. These are build/log
 observations, not a separate binary artifact inspection or publication attestation.
+The exact candidate had 307 tracked paths; a scoped scan of 77 documentation
+and fixture texts found no working artifacts or known private adopter markers.
+This does not establish complete content provenance or actual operational custody.
 Actual adopter custody, native-host and independent conformance evidence remain
 separate release gates; reconcile existing real-use evidence before repeating
 work.
@@ -970,11 +973,10 @@ explicit unresolved custody. These are design decisions, not executed proof.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
-- PUB-10/PY-05: six-workflow execution PASS at `db19d524`; B5-13 CLOSED as
-  evaluation defect. Do not repeat unrelated passing probes. Reconcile remaining
-  task-specific evidence, AP-01–12 and private field-consumer/output audits at
-  existing owners. Actual owner conformance, native-host/model-visible measurements
-  and G5/F8 evidence remain separate; use existing real-use evidence where sufficient;
+- Engineering dispositions and remaining task-specific evidence, including the
+  repository-backup pre-load format finding, are owned by the [implementation
+  plan §3C](implementation-plans/functional-pyramid-governance-implementation-plan.md#3c-development-handover--2026-11-28).
+  Use existing real-use evidence where sufficient; do not repeat unrelated passing probes;
 
 - task 14: adopter-owned approved classification input and isolated governed cutover
   rehearsal outside the Span repository;

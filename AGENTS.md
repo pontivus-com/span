@@ -80,6 +80,7 @@ not authority; it is debt, and it never decides what work may proceed.
 
 - Code is the source of truth for what the software does. Documents describe
   contracts; they do not replace code evidence.
+- Documentation changes must follow [requirements-pyramid §§5 and 7](docs/requirements-pyramid.md#5-no-restatement): read the current passages and their binding owners first; replace the exact, unique existing anchor in place; remove superseded statements and link to the single semantic owner rather than restating it. Preserve unrelated text and valid evidence. Audit the complete coordinated diff before committing. No corrective appendices, parallel plans or repeated status/evidence. Public guidance follows F14.
 - Normative claims (ownership, governance, policy) need a cited record or
   must remain explicitly unresolved. Do not infer authority from structure.
 - Keep missing, ambiguous, conflicted, stale, or unverifiable knowledge

@@ -27,18 +27,12 @@ supported action and [recovery guidance](recovery.md#interrupted-governed-instal
 
 ## 2. Resolve project guidance before governed work
 
-For governed work, supply the repository's Functional Pyramid classification
-and request governed initialization as specified in [Install](install.md).
-Span establishes and verifies participation automatically. The owner repairs
-only genuine input defects; the agent handles any returned semantic obligations
-through the existing lifecycle. No generated setup inputs or manual candidate/
-activation sequence are required. The Beta-5 governed command is a target until
-its installed acceptance passes.
+For governed work, follow [governed installation](install.md#governed-installation-beta-5).
+Supply the approved classification; repair any reported input defects and
+complete the returned semantic obligations before proceeding. The installed
+verification scope is recorded in [acceptance](acceptance.md).
 
-- **ACTIVE + VALID** — proceed when outstanding semantic obligations are disposed.
-- **ACTIVE + DEGRADED** — repair the reported governance/operational defect.
-- **UNCONFIGURED** — request governed initialization if intended.
-- **EXCLUDED** — descriptive lifecycle unless adoption is explicitly requested.
+Follow [the participation status and next action](usage.md#before-governed-work-resolve-functional-pyramid-participation) for the repository's observed state.
 
 ## 3. Pick a real engineering task
 

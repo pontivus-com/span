@@ -15,12 +15,13 @@ knowledge-factory problem framing.
 | I want to… | Start here |
 | --- | --- |
 | Try Span for the first time | [Install and connect](install.md) → [First investigation](onboarding-runbook.md) |
+| Adopt or revise project governance | [Governed installation](install.md#governed-installation-beta-5) → [Worked coverage example](functional-pyramid-example.md) |
 | Use Span during normal coding work | [Using Span](usage.md) |
 | Understand the knowledge lifecycle | [Agent lifecycle](lifecycle.md) |
 | Understand how Span keeps knowledge aligned with change | [Support currency and reassessment](freshness.md) |
 | Understand how project guidance applies to code | [Evidence, authority, and interpretation](authority-trust.md) |
 | Look up the exact MCP request/result grammar | [MCP reference](mcp.md) |
-| Back up, restore, or move Span state | [Backup and recovery](recovery.md) |
+| Upgrade, back up, restore, or move Span state | [Store transition](install.md#upgrade-an-existing-store) → [Backup and recovery](recovery.md) |
 | Troubleshoot a common product question | [FAQ](faq.md) |
 | Contribute to Span | [Architecture](architecture.md) → [Repository overview](overview.md) → [Contributing](contributing.md) |
 | Verify a product requirement or design decision | [Binding authority](#binding-authority) |

@@ -80,7 +80,8 @@ Span does not invoke Git.
 
 ## Deploy a repository with retained Span knowledge
 
-For a repository carrying a repository-portable backup:
+For a repository carrying a repository-portable backup, establish its current
+format compatibility before loading (see [Integrity and compatibility](#integrity-and-compatibility)):
 
 ```bash
 git clone <remote> repository-clone
@@ -93,8 +94,7 @@ span-install --verify-only
 The order matters:
 
 1. **Install first.** This establishes the runtime, receipt, host integration,
-   canonical repository root and store bindings. The corrected Beta 5 target
-does not provision a navigation index (S-INIT-02).
+   canonical repository root and store bindings.
 2. **Load the repository backup.** Span verifies the artifact, snapshots the
    current data directory, replaces that repository's lifecycle store, and
    rebinds the recorded repository root to the clone.
@@ -150,8 +150,7 @@ including:
 - any legacy managed indexer pointer only as historical recovery metadata; and
 - a manifest containing file digests and database facts.
 
-Legacy Span-managed `structural/` is excluded; the corrected target does not
-regenerate it. `transitions/` is excluded because transition rollback artifacts
+Legacy Span-managed `structural/` is excluded and is not regenerated. `transitions/` is excluded because transition rollback artifacts
 have their own lifecycle. The manifest records exclusions. Existing recovery
 artifacts may contain prohibited historical source excerpts; isolate from
 active knowledge and deployable backups, resolve verified custody/retention
@@ -192,8 +191,8 @@ on the assumption that they belong to a failed operation.
 
 ## Retire legacy managed navigation artifacts (Beta 5 target)
 
-The candidate implements the scoped maintenance procedure defined in TD §17.2.
-Use it only after exact-candidate verification. It is not repository purge or uninstall. Resolve
+Use the scoped maintenance procedure defined in TD §17.2 only after verifying
+the installed build. It is not repository purge or uninstall. Resolve
 pending setup first, stop all legacy/current Span processes and use the
 original installation paths. Review `span-install --retire-legacy-index
 --dry-run` before explicitly authorizing the same option without dry-run.
@@ -216,16 +215,14 @@ Both artifact classes verify:
 - recorded schema identity; and
 - the highest retained conclusion revision.
 
-For the Beta-3 line, the current repository lifecycle schema is **15**.
-A repository-portable artifact must contain schema 15 to load directly.
-
-Repository schemas 7 through 14 are supported as **offline transition sources**,
-not as direct Beta-3 repository-backup loads. Follow
-[Install and connect — Upgrade an existing store](install.md#upgrade-an-existing-store)
-before treating an older store as current.
-
-The installation Functional Pyramid database has its own schema identity and is
-verified independently from repository lifecycle databases.
+Direct runtime use requires the current repository schema and format identity
+specified in [Upgrade an existing store](install.md#upgrade-an-existing-store).
+A matching schema number alone does not establish format compatibility.
+Repository-backup verification checks the numeric schema; it does not by itself
+prove compatibility with the current format. Do not directly load an earlier
+format as a current store. Older supported formats require the explicit offline
+transition procedure. Verify installation-level Functional Pyramid state
+separately from repository lifecycle state.
 
 ## What verification proves
 

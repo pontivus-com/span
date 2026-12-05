@@ -98,8 +98,8 @@ semantic lifecycle without a governing projection.
 
 UNCONFIGURED is a real state, but it is not a completed governance setup.
 
-Start with [First investigation](onboarding-runbook.md). Exact Functional
-Pyramid operations are in the [MCP reference](mcp.md).
+Start with [governed installation](install.md#governed-installation-beta-5),
+then [First investigation](onboarding-runbook.md).
 
 ## What happens when project guidance changes in another repository?
 
@@ -171,10 +171,9 @@ See [Lifecycle hooks](hooks.md).
 
 ## What happens if a recording response is lost?
 
-Retry with the same recording identity and the same content. Span's replay
-contract is designed so a retained acceptance can be recovered safely.
-
-Do not guess that a missing response means the write failed.
+Recover a known acceptance using its returned receipt selector. If the response
+was lost, retry with the same recording identity and content; do not assume the
+write failed.
 
 See [MCP reference — Replay, identity, and retention](mcp.md#replay-identity-and-retention).
 

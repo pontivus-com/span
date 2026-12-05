@@ -53,10 +53,9 @@ Each registered repository has its own lifecycle store containing repository
 semantic/audit state: retained understanding, observations, challenges,
 verification, receipts, and repository-local support indexes.
 
-The existing Beta-3 schema-15 repository state is the migration source;
-[Technical Design §14](technical-design.md#14-offline-schema-transition)
-owns the Beta-5 repository and installation target. The diagram describes
-ownership, not evidence that the target has been implemented.
+[Technical Design §14](technical-design.md#14-offline-schema-transition) owns
+repository and installation schema/format identity and offline transition.
+The [acceptance record](acceptance.md) records implementation verification.
 
 ### Installation state
 
