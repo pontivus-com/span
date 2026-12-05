@@ -856,6 +856,22 @@ class AnswerServiceTest(unittest.TestCase):
             ("What is stable?",),
         )
 
+    def _challenge(
+        self, identity: str, version: int, refs: tuple[m.ConclusionRevisionRef, ...]
+    ) -> None:
+        self.store.create_challenge(
+            create_challenge(
+                challenge_id=m.ChallengeId(identity),
+                understanding_id=refs[0].understanding_id,
+                target_version=m.UnderstandingVersionNumber(version),
+                target_conclusions=refs,
+                reason="reviewed disagreement",
+                evidence=(),
+                provenance="reviewer",
+                now=NOW,
+            )
+        )
+
     def test_independent_challenges_across_selectors(self) -> None:
         locator = "src/disputed.py"
         question, owner = "What remains reusable?", "u-mixed"
@@ -893,18 +909,7 @@ class AnswerServiceTest(unittest.TestCase):
             ("second", 2, (target,)),
             ("third", 2, (target,)),
         ):
-            self.store.create_challenge(
-                create_challenge(
-                    challenge_id=m.ChallengeId(identity),
-                    understanding_id=target.understanding_id,
-                    target_version=m.UnderstandingVersionNumber(version),
-                    target_conclusions=refs,
-                    reason="reviewed disagreement",
-                    evidence=(),
-                    provenance="reviewer",
-                    now=NOW,
-                )
-            )
+            self._challenge(identity, version, refs)
 
         def read() -> tuple[m.Answer, ...]:
             results = (
@@ -1046,19 +1051,36 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertEqual(after.curations[0].ref.revision.value, 1)
         self.assertEqual(after.curations[0].accepted_in_version.value, 2)
 
-    def test_pending_curation_keyset_paging_has_no_skip_or_duplicate(self) -> None:
-        for suffix in ("a", "b"):
-            locator = f"src/page-{suffix}.py"
-            (self.root / locator).write_text(f"{suffix}\n", encoding="utf-8")
-            observation_id = f"obs-page-{suffix}"
+    def _capture_pages(self, names: tuple[str, ...]) -> None:
+        for name in names:
+            locator = f"src/{name}.py"
+            (self.root / locator).write_text(f"{name}\n", encoding="utf-8")
+            observation_id = f"obs-{name}"
             self._observation(observation_id, locator)
             self._create(
-                f"u-page-{suffix}",
+                f"u-{name}",
                 locator,
-                f"What does page {suffix} do?",
+                f"What does {name} do?",
                 curate=False,
                 observation_id=observation_id,
             )
+
+    def test_pending_curation_keyset_paging_has_no_skip_or_duplicate(self) -> None:
+        self._capture_pages(("page-a", "page-a-disputed", "page-a-stale", "page-b"))
+        disputed = "u-page-a-disputed"
+        refs = self.store.get_version(disputed, 1).conclusions
+        self._challenge("pending-dispute", 1, refs)
+        (self.root / "src/page-a-stale.py").write_text("changed\n")
+        gap = self._ask("src/page-a-disputed.py", None)
+        assert isinstance(gap, m.Gap)
+        self.assertIs(gap.reason, m.GapReason.DISPUTED)
+        self.assertEqual(gap.status.pending_refs[0].ref, refs[0])
+        with self.assertRaisesRegex(RecordingValidationError, "unsettled challenge"):
+            self._curate(disputed)
+        self.assertEqual(
+            self.store.get_understanding(disputed).current_version.value, 1
+        )
+        self.assertEqual(self.store.get_curations(disputed), ())
         service = self._service(51_133, max_results=1)
 
         first = service.ask(
@@ -1091,6 +1113,11 @@ class AnswerServiceTest(unittest.TestCase):
                 )
             )
         )
+        self._assert_pending_pages(first, second, {"u-page-a", "u-page-b"})
+
+    def _assert_pending_pages(
+        self, first: m.PendingCuration, second: m.AskResult, expected: set[str]
+    ) -> None:
         assert isinstance(second, m.PendingCuration)
         self.assertFalse(second.truncated)
         self.assertIsNone(second.next_after)
@@ -1101,23 +1128,11 @@ class AnswerServiceTest(unittest.TestCase):
                 first.items[0].ref.understanding_id.value,
                 second.items[0].ref.understanding_id.value,
             },
-            {"u-page-a", "u-page-b"},
+            expected,
         )
 
     def test_pending_curation_keyset_paging_resumes_after_restart(self) -> None:
-        for suffix in ("restart-a", "restart-b"):
-            locator = f"src/{suffix}.py"
-            (self.root / locator).write_text(f"{suffix}\n", encoding="utf-8")
-            observation_id = f"obs-{suffix}"
-            self._observation(observation_id, locator)
-            self._create(
-                f"u-{suffix}",
-                locator,
-                f"What does {suffix} do?",
-                curate=False,
-                observation_id=observation_id,
-            )
-
+        self._capture_pages(("restart-a", "restart-b"))
         first = self._service(51_133, max_results=1).ask(
             m.AskRequest(selector=m.PendingCurationSelector(repository_id="repo-1"))
         )
@@ -1153,18 +1168,7 @@ class AnswerServiceTest(unittest.TestCase):
                 )
             )
         )
-        assert isinstance(second, m.PendingCuration)
-        self.assertFalse(second.truncated)
-        self.assertIsNone(second.next_after)
-        self.assertEqual(len(second.items), 1)
-        self.assertNotEqual(first.items[0].ref, second.items[0].ref)
-        self.assertEqual(
-            {
-                first.items[0].ref.understanding_id.value,
-                second.items[0].ref.understanding_id.value,
-            },
-            {"u-restart-a", "u-restart-b"},
-        )
+        self._assert_pending_pages(first, second, {"u-restart-a", "u-restart-b"})
 
     def test_changed_source_is_an_invalidated_gap(self) -> None:
         (self.root / "src/a.py").write_text("changed\n", encoding="utf-8")
