@@ -70,21 +70,11 @@ def _authority_locators(value, repository_id):
     return sorted(found)
 
 
-def _validation_reasons(candidate):
+def _reasons(candidate, field):
     return sorted(
         {
             item.get("reason")
-            for item in candidate.get("validation_findings", [])
-            if item.get("reason")
-        }
-    )
-
-
-def _graph_reasons(candidate):
-    return sorted(
-        {
-            item.get("reason")
-            for item in candidate.get("graph_findings", [])
+            for item in candidate.get(field, [])
             if item.get("reason")
         }
     )
@@ -416,6 +406,16 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
             )
 
             ask_a, ask_a_error = await _reference(session, repo_a_id, "src/alpha.py")
+            if pathlib.Path(repo_a).parent == pathlib.Path(repo_b):
+                alias, failed = await _reference(
+                    session, repo_b_id, f"{repo_a_id}/src/alpha.py"
+                )
+                assert not failed, alias
+                assert alias["surface"] == ask_a["surface"], alias
+                assert alias["surface"]["repository_id"] == repo_a_id, alias
+                assert (
+                    alias["functional_pyramid"] == ask_a["functional_pyramid"]
+                ), alias
             owner_ask, owner_ask_error = await _reference(
                 session, repo_b_id, "rules/p2s.md"
             )
@@ -671,8 +671,10 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 "pre_status_error": pre_status_error,
                 "pre_status_state": pre_status.get("state"),
                 "mixed_candidate_error": mixed_candidate_error,
-                "mixed_validation_reasons": _validation_reasons(mixed_candidate),
-                "mixed_graph_reasons": _graph_reasons(mixed_candidate),
+                "mixed_validation_reasons": _reasons(
+                    mixed_candidate, "validation_findings"
+                ),
+                "mixed_graph_reasons": _reasons(mixed_candidate, "graph_findings"),
                 "manual_activation_kind": manual_activation.get("$type"),
                 "candidate_error": candidate_error,
                 "candidate_ready": candidate.get("activation_ready"),

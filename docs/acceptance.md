@@ -18,7 +18,7 @@ The [functional-acceptance matrix](functional-acceptance.md) maps live test
 owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
 owns the task scope and gates. Neither substitutes for actual verification.
 
-**Repository engineering verification — 2026-12-04.**
+**Repository engineering verification — 2026-12-05 (latest verified executable candidate `297ab10`).**
 [Actions 47311186435](https://github.com/pontivus-com/span/actions/runs/47311186435)
 at `8d147a7` passed all 1,114 tests and 1,160 subtests and both jobs.
 Ordinary setup now reuses verified pre-setup store ownership and recovery
@@ -114,10 +114,23 @@ interrupted restore and cross-repository governance (3/6), and equivalent
 field-scale measurement (baseline `b226818`, candidate `2d29f84`): 1,105
 bindings, receipt 2,045,950 to 2,040,741 bytes and 52,318 to 52,137 lines;
 verify-only unchanged at 912 bytes/16 lines, canonical MCP payload 314 bytes
-and transport 753 bytes. These are exact candidate fixture results, not
-actual adopter custody or authenticated native-host observations. Additional
-task-specific failure-family, recovery, private consumer audit and native
-parity obligations remain open.
+and transport 753 bytes. Subsequent completed-removal ownership release,
+interrupted uninstall, atomic OpenCode registration publication and exact
+missing-repository recovery controls passed at `297ab10` in
+[CI 47466418480](https://github.com/pontivus-com/span/actions/runs/47466418480):
+1,114 tests/1,177 subtests, 86% coverage, zero typing errors, unchanged
+budgets, plugin notices and distribution build.
+[Administration 47466418458](https://github.com/pontivus-com/span/actions/runs/47466418458)
+passed 239/69 administrative and 4/6 installed controls, reproducing the
+1,105-binding measurements above. At `27ee827`,
+[committed acceptance 47466262083](https://github.com/pontivus-com/span/actions/runs/47466262083)
+passed 152/108 public schema/guidance and 291/64 committed controls;
+[dependency effects 47466262149](https://github.com/pontivus-com/span/actions/runs/47466262149)
+passed 86/40. The intervening failures were formatting and test-selection
+errors; they were corrected without changing the gates. Installed probes
+check decoded text against structured results. These are repository fixture
+results, not actual adopter custody or authenticated native-host observations.
+Full task-specific and private consumer acceptance remain open.
 
 **Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
@@ -802,8 +815,9 @@ explicit unresolved custody. These are design decisions, not executed proof.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
-- PUB-02–10/PY-01–05: fully green repository engineering CI at `2d29f84`; targeted
-  schema, receipt, recovery, installed and coverage lanes passed at `2d29f84`.
+- PUB-02–10/PY-01–05: fully green repository engineering CI and administrative
+  recovery at `297ab10`; committed acceptance and effects at `27ee827`,
+  qualified coverage at `f93116f`.
   Complete remaining task-specific acceptance discriminators, actual consumer
   measurements and independent conformance under the plan;
 

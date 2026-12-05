@@ -58,7 +58,7 @@ _REPO_FILES = {
 }
 
 
-def _classification_file(declaring, area):
+def _classification_file(declaring, area, root_exclusions=()):
     def identity(locator):
         return {
             "declaring_repository_id": declaring,
@@ -81,7 +81,9 @@ def _classification_file(declaring, area):
                 "coverage": [
                     {
                         "scope": scope,
-                        "excluded_subtrees": [],
+                        "excluded_subtrees": (
+                            list(root_exclusions) if scope == "." else []
+                        ),
                         "governing_documents": (
                             ["ROOT"] if parent is None else [identity(parent)]
                         ),
@@ -940,14 +942,23 @@ dispose();
             self.assertTrue((repo_b / locator).is_file())
 
     def test_installed_cross_repository_governance_journey(self):
-        root = self.tmp / "governed"
-        repo_a = root / "repo-a"
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                self._governed_journey(nested)
+
+    def _governed_journey(self, nested):
+        root = self.tmp / ("governed-nested" if nested else "governed")
         repo_b = root / "repo-b"
+        repo_a = (repo_b if nested else root) / "repo-a"
         repo_a.mkdir(parents=True, exist_ok=True)
         repo_b.mkdir(parents=True, exist_ok=True)
         _write_files(repo_a, _GOVERNED_A_FILES)
         _write_files(repo_b, _GOVERNED_B_FILES)
-        data_dir = self.tmp / "governed-data"
+        if nested:
+            (repo_b / "docs/classification.json").write_text(
+                _classification_file("repo-b", "rules", ("repo-a",))
+            )
+        data_dir = self.tmp / (root.name + "-data")
         runtime_exe, ordinary, command, env = self._governed_runtime_command(
             repo_a, repo_b, data_dir
         )
@@ -995,44 +1006,47 @@ dispose();
         self.assertEqual(proc.returncode, 0, (proc.stderr or proc.stdout)[-8000:])
         observed = _json.loads(proc.stdout.strip().splitlines()[-1])
 
+        error_keys = (
+            "unknown_repository unknown_pyramid pre_status mixed_candidate "
+            "candidate activated pre_created activation_receipt_before "
+            "activation_replay_before pre_reestablished activation_receipt_after "
+            "activation_replay_after ask_a directory_src directory_root "
+            "owner_ask "
+            "created captured_ask pending curated fresh_reuse snapshot_before "
+            "changed reestablished snapshot_after ask_after corrected "
+            "corrected_ask corrected_pending recurated final_ask"
+        ).split()
+        self.assertFalse(
+            {key for key in error_keys if observed[f"{key}_error"]}
+        )
+
         self.assertEqual(observed["unknown_repository_kind"], "Rejected")
         self.assertEqual(observed["unknown_pyramid_kind"], "Rejected")
-        self.assertFalse(observed["mixed_candidate_error"])
         self.assertIn("UNREGISTERED_MEMBER", observed["mixed_validation_reasons"])
         self.assertIn("DECLARATION_INVALID", observed["mixed_validation_reasons"])
         self.assertEqual(observed["mixed_graph_reasons"], [])
 
-        self.assertFalse(observed["pre_status_error"])
         self.assertEqual(observed["pre_status_state"], "UNCONFIGURED")
         self.assertEqual(observed["manual_activation_kind"], "Rejected")
-        self.assertFalse(observed["candidate_error"])
         self.assertTrue(observed["candidate_ready"])
-        self.assertFalse(observed["activated_error"])
         self.assertEqual(observed["activated_kind"], "FunctionalPyramidRecorded")
-        self.assertFalse(observed["pre_created_error"])
         self.assertEqual(observed["pre_created_qualification"], "CURRENT")
         self.assertIn("repo-a", observed["activation_effect_repositories"])
-        self.assertFalse(observed["activation_receipt_before_error"])
         self.assertEqual(len(observed["activation_receipt_before_refs"]), 1)
-        self.assertFalse(observed["activation_replay_before_error"])
         self.assertIn(
             "repo-a", observed["activation_replay_before_effect_repositories"]
         )
-        self.assertFalse(observed["pre_reestablished_error"])
         self.assertEqual(observed["pre_reestablished_qualification"], "CURRENT")
-        self.assertFalse(observed["activation_receipt_after_error"])
         self.assertEqual(
             observed["activation_receipt_after_refs"],
             observed["activation_receipt_before_refs"],
         )
-        self.assertFalse(observed["activation_replay_after_error"])
         self.assertEqual(observed["activation_replay_after_effect_count"], 0)
         self.assertEqual(
             observed["activation_replay_after_dispositions"], ["SUPERSEDED"]
         )
         self.assertEqual(observed["activation_replay_after_context_count"], 0)
 
-        self.assertFalse(observed["ask_a_error"])
         self.assertEqual(observed["ask_a_route_status"], "RESOLVED")
         self.assertEqual(
             observed["ask_a_documents"],
@@ -1057,6 +1071,8 @@ dispose();
             self.assertEqual(placement["document"]["repository_id"], "repo-b")
             path = placement["document"]["path"]
             scope = "." if path in {"rules/p0-v1.md", "rules/p1.md"} else "src"
+            if nested:
+                scope = (repo_a.relative_to(repo_b) / scope).as_posix()
             self.assertEqual(
                 [
                     (
@@ -1067,52 +1083,36 @@ dispose();
                     )
                     for witness in placement["coverage"]
                 ],
-                [("repo-a", "repo-a", scope, [])],
+                [("repo-a", "repo-b" if nested else "repo-a", scope, [])],
             )
-        self.assertFalse(observed["owner_ask_error"])
         self.assertEqual(observed["owner_route_status"], "RESOLVED")
         self.assertEqual(
             observed["read_exposes_internal"],
             {"routes": False, "provenance": False, "health": False},
         )
 
-        self.assertFalse(observed["created_error"])
         self.assertEqual(observed["created_qualification"], "CURRENT")
-        self.assertFalse(observed["captured_ask_error"])
         self.assertEqual(observed["captured_ask_kind"], "Gap")
         self.assertEqual(observed["captured_gap_reason"], "pending_curation")
-        self.assertFalse(observed["pending_error"])
         self.assertEqual(observed["pending_kind"], "PendingCuration")
         self.assertTrue(observed["pending_contains_created"])
-        self.assertFalse(observed["curated_error"])
         self.assertEqual(observed["curated_kind"], "UnderstandingRecorded")
-        self.assertFalse(observed["fresh_reuse_error"])
         self.assertEqual(observed["fresh_reuse_kind"], "Answer")
-        self.assertFalse(observed["snapshot_before_error"])
         self.assertTrue(observed["snapshot_before_has_route"])
         self.assertIn("rules/p0-v1.md", observed["snapshot_before_authority_locators"])
 
-        self.assertFalse(observed["changed_error"])
         self.assertIn("repo-a", observed["changed_surface_repositories"])
         self.assertEqual(observed["changed_context_repository"], "repo-a")
 
-        self.assertFalse(observed["reestablished_error"])
         self.assertEqual(observed["reestablished_qualification"], "CURRENT")
-        self.assertFalse(observed["snapshot_after_error"])
         self.assertTrue(observed["snapshot_after_has_route"])
         self.assertIn("rules/p0-v2.md", observed["snapshot_after_authority_locators"])
-        self.assertFalse(observed["ask_after_error"])
         self.assertEqual(observed["ask_after_kind"], "Answer")
-        self.assertFalse(observed["corrected_error"])
         self.assertEqual(observed["corrected_kind"], "UnderstandingRecorded")
-        self.assertFalse(observed["corrected_ask_error"])
         self.assertEqual(observed["corrected_ask_kind"], "Gap")
         self.assertEqual(observed["corrected_gap_reason"], "pending_curation")
-        self.assertFalse(observed["corrected_pending_error"])
         self.assertTrue(observed["corrected_pending_contains_target"])
-        self.assertFalse(observed["recurated_error"])
         self.assertEqual(observed["recurated_kind"], "UnderstandingRecorded")
-        self.assertFalse(observed["final_ask_error"])
         self.assertEqual(observed["final_ask_kind"], "Answer")
 
     def test_installed_lifecycle_over_stdio(self):
