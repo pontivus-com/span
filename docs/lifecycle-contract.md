@@ -1233,7 +1233,9 @@ separately recorded facts where they differ rather than infer correction. Curati
 as of that version, never later dispositions attached retroactively. Live
 qualification does not rewrite the snapshot.
 
-**Receipt audit.** `RetrievedReceipt` carries receipt_selector, committed_at,
+**Receipt audit.** Returned receipt selectors retain their public discriminator
+and can be supplied unchanged as the selector of an `ask` request.
+`RetrievedReceipt` carries receipt_selector, committed_at,
 a closed accepted-effect branch and result-page fields: understanding
 ID/version, `revision_effects: tuple[AcceptedRevisionEffect, ...]` (no live
 qualification), accepted challenge dispositions and AcceptedDependencyEffects;

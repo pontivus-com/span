@@ -466,7 +466,8 @@ Expected caller or operational failures use the declared `Rejected` and
 use the existing tool-error envelope; unexpected internal defects retain
 private diagnostics. A known committed write whose detail fails returns
 `AcceptedDetailUnavailable` under lifecycle §4.2, not a false rejection.
-Use its exact receipt selector; if delivery itself failed, retry the identical
+Supply the returned `receipt_selector` unchanged as `ask.selector`; if delivery
+itself failed, retry the identical
 request identity and content to recover the same acceptance.
 
 No operation accepts a response-size budget or a caller-supplied traversal

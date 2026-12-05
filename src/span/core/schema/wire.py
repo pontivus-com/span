@@ -666,6 +666,13 @@ def public_type_tag(cls: type) -> str:
         ) from None
 
 
+def reusable_selector(cls: type) -> bool:
+    """An ask selector retains its protocol identity at every use site."""
+    from span.core.model.commands import AskSelector
+
+    return cls in _typing.get_args(AskSelector)
+
+
 def public_schema_name(cls: type) -> str:
     key = _type_key(cls)
     try:
@@ -942,7 +949,7 @@ def _compact_dataclass(
     out: dict = {}
     for key, v in value.items():
         if key == "$type":
-            if keep_tag:
+            if keep_tag or reusable_selector(cls):
                 out[key] = public_type_tag(cls)
             continue
         out[key] = to_wire(v, hints.get(key), strict=strict)
@@ -953,7 +960,8 @@ def compact_payload(root: type, payload: dict) -> dict:
     """Compact a fully-tagged transport payload to the agent-facing grammar.
 
     Wire projection mirroring ``from_wire``: a single-dataclass
-    field drops ``$type``; a genuine dataclass union keeps it. Unknown
+    field drops ``$type`` except for reusable ask selectors; a genuine
+    dataclass union keeps it. Unknown
     transport-only keys pass through unchanged.
     """
     compacted = _compact_dataclass(root, payload, keep_tag=False, strict=False)

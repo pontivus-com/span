@@ -9,7 +9,7 @@ import types as _types
 import typing as _typing
 
 from span.core.schema.constraints import structural_schema_constraints
-from span.core.schema.wire import public_schema_name, public_type_tag
+from span.core.schema.wire import public_schema_name, public_type_tag, reusable_selector
 
 
 def _json_default(value: object) -> object:
@@ -111,7 +111,7 @@ def _project_inner(hint: object, defs: dict[str, dict], seen: set[str]) -> dict:
                     member, "__dataclass_fields__"
                 ):
                     _ensure_def(member, defs, seen)
-                    suffix = "__tag" if tagged else ""
+                    suffix = "__tag" if tagged or reusable_selector(member) else ""
                     refs.append(
                         {"$ref": f"#/$defs/{public_schema_name(member)}{suffix}"}
                     )
@@ -123,7 +123,8 @@ def _project_inner(hint: object, defs: dict[str, dict], seen: set[str]) -> dict:
         return {"anyOf": [_project_hint(a, defs, seen) for a in args]}
     if isinstance(hint, type) and hasattr(hint, "__dataclass_fields__"):
         _ensure_def(hint, defs, seen)
-        return {"$ref": f"#/$defs/{public_schema_name(hint)}"}
+        suffix = "__tag" if reusable_selector(hint) else ""
+        return {"$ref": f"#/$defs/{public_schema_name(hint)}{suffix}"}
     # No opaque-object fallback: every canonical carrier hint has an
     # explicit projection above. An unprojectable hint is a programming
     # defect and must fail deterministically, never advertise a shape
@@ -220,11 +221,8 @@ def _ensure_def(cls: type, defs: dict[str, dict], seen: set[str]) -> None:
         if is_required:
             required.append(field.name)
         properties[field.name] = field_schema
-    # J-8/S6.2: the tag is a property of the field POSITION, not the
-    # definition. Each carrier projects an untagged ingress form for
-    # statically unambiguous use sites and a tagged ingress form for
-    # genuine dataclass-union branches. The accepted grammar is
-    # unchanged; only the advertised representation differs.
+    # Tags distinguish union positions and reusable ask selectors.
+    # Both definitions use the same closed carrier fields.
     definition: dict[str, object] = {
         "type": "object",
         "properties": properties,

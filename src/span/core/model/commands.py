@@ -223,6 +223,19 @@ class StartContextRequest:
             _require_non_empty("StartContextRequest.question", self.question)
 
 
+AskSelector = (
+    RecordedQuestionSelector
+    | CurrentUnderstandingSelector
+    | PendingCurationSelector
+    | UnderstandingSnapshotSelector
+    | ReceiptRetrievalSelector
+    | FunctionalPyramidSelector
+    | FunctionalPyramidDirectorySelector
+    | FunctionalPyramidCandidateSelector
+    | FunctionalPyramidReceiptSelector
+)
+
+
 @_dataclass(frozen=True)
 class AskRequest:
     """One pure obtain, explicit admission, exact selector, or continuation."""
@@ -353,18 +366,7 @@ class AskRequest:
     surface: SurfaceReference | None = None
     reference: str | None = None
     continuation: str | None = None
-    selector: (
-        RecordedQuestionSelector
-        | CurrentUnderstandingSelector
-        | PendingCurationSelector
-        | UnderstandingSnapshotSelector
-        | ReceiptRetrievalSelector
-        | FunctionalPyramidSelector
-        | FunctionalPyramidDirectorySelector
-        | FunctionalPyramidCandidateSelector
-        | FunctionalPyramidReceiptSelector
-        | None
-    ) = None
+    selector: AskSelector | None = None
     evidence: tuple[EvidenceRequest, ...] | None = None
 
     def __post_init__(self) -> None:
