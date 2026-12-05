@@ -443,7 +443,7 @@ class OpencodeScopeTest(unittest.TestCase):
         plan = cli._prepare_opencode_install_registration(env, selection, prior)
         hooks = cli._prepare_host_hooks(env, prior)
         native = cli._prepare_native_registrations(env, prior)
-        skills = cli._prepare_host_skills(env, prior)
+        skills = cli._prepare_host_skills(env, prior, opencode=selection[1] is not None)
         plugin = cli._prepare_opencode_plugin_effect(env, scope, prior)
         return cli._register_hosts(
             env, scope, selection, prior, plan, hooks, native, skills, plugin
@@ -2092,7 +2092,7 @@ class SkillDeployTest(unittest.TestCase):
             {}
             if dry_run
             else skills.prepare_skills(
-                span_repo, data, prior or {}, codex=codex, claude=claude
+                span_repo, data, prior or {}, codex=codex, claude=claude, opencode=True
             )
         )
         return install.deploy_skills(
@@ -2108,9 +2108,6 @@ class SkillDeployTest(unittest.TestCase):
             (span_repo / "skills" / "span" / "SKILL.md").write_text("# Span\n")
             (span_repo / "skills" / "empty").mkdir(parents=True)
             with self._home(home):
-                (home / ".config" / "opencode" / "skills").mkdir(parents=True)
-                (home / ".codex" / "skills").mkdir(parents=True)
-                (home / ".claude").mkdir(parents=True)
                 deployed = self._deploy(span_repo)
                 self.assertEqual(len(deployed), 6)
                 codex_skill = home / ".codex" / "skills" / "span" / "SKILL.md"

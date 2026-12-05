@@ -877,9 +877,7 @@ class AnswerServiceTest(unittest.TestCase):
             answer = self._ask("src/a.py", None)
             assert isinstance(answer, m.Answer)
             views = [view for group in answer.groups for view in group.conclusions]
-            self.assertEqual(
-                {view.ref for view in views}, dependent_refs | {unrelated}
-            )
+            self.assertEqual({view.ref for view in views}, dependent_refs | {unrelated})
             for view in views:
                 self.assertIs(view.support.state, m.SupportState.CURRENT)
                 if disputed and view.ref in dependent_refs:

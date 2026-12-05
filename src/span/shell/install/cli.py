@@ -564,7 +564,9 @@ def _provision_runtime(
             env.span_repo, env.targets, protected, prior, pending_effects(prior)
         )
     effects["agents"] = guidance_plan
-    skill_plan = _prepare_host_skills(env, prior)
+    skill_plan = _prepare_host_skills(
+        env, prior, opencode=effects["opencode_registration"] is not None
+    )
     effects["skills"] = skill_plan
     preflight = preflight_facts(
         env.targets,
@@ -850,7 +852,7 @@ def _prepare_opencode_plugin_effect(
 
 
 def _prepare_host_skills(
-    env: _Environment, prior: dict[str, object]
+    env: _Environment, prior: dict[str, object], *, opencode: bool
 ) -> dict[str, dict[str, object]]:
     if env.dry:
         return {}
@@ -868,6 +870,7 @@ def _prepare_host_skills(
         prior,
         codex=env.args.with_codex,
         claude=env.args.with_claude,
+        opencode=opencode,
         saved=saved,
     )
 

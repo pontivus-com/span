@@ -226,10 +226,12 @@ def remove_agents_block(
     return {**status, "status": "removed", "deleted": True}
 
 
-def _skill_roots(*, codex: bool = True, claude: bool = True) -> tuple[Path, ...]:
+def _skill_roots(
+    *, codex: bool = True, claude: bool = True, opencode: bool = True
+) -> tuple[Path, ...]:
     from span.shell.install.hosts import _codex_home, opencode_global_config_path
 
-    roots = [opencode_global_config_path().parent]
+    roots = [opencode_global_config_path().parent] if opencode else []
     if codex:
         roots.append(_codex_home())
     if claude:
@@ -325,12 +327,19 @@ def prepare_skills(
     *,
     codex: bool,
     claude: bool,
+    opencode: bool = False,
     saved: dict[str, dict[str, object]] | None = None,
 ) -> dict[str, dict[str, object]]:
     """Preflight every selected effect; a product marker is not ownership."""
     span_repo = span_repo.absolute()
     data_dir = data_dir.resolve()
-    roots = _skill_roots(codex=codex, claude=claude)
+    opencode_root = _skill_roots(codex=False, claude=False)[0]
+    detected = (
+        opencode_root.parent.is_dir()
+        if saved is None
+        else any(Path(key).parent == opencode_root for key in saved)
+    )
+    roots = _skill_roots(codex=codex, claude=claude, opencode=opencode or detected)
     source = canonical_skills_dir(span_repo)
     if not source.is_dir():
         raise SystemExit(f"canonical skill directory unavailable: {source}")
@@ -339,7 +348,6 @@ def prepare_skills(
     desired = {
         str(root / name): digest
         for root in roots
-        if root.parent.is_dir()
         for name, digest in digests.items()
     }
     stale = {
