@@ -662,7 +662,9 @@ class FunctionalPyramidProvenanceTest(unittest.TestCase):
             entry = receipt["preflight_facts"][str(root)]
             self.assertEqual(
                 {item["role"] for item in entry["governed_inputs"]},
-                set("bootstrap declaration_source authority_seed authority_binding".split()),
+                set(
+                    "bootstrap declaration_source authority_seed authority_binding".split()
+                ),
             )
             wrong = {str(root.parent / "other"): entry}
             write_receipt(data, {**receipt, "preflight_facts": wrong})
@@ -768,7 +770,8 @@ class FunctionalPyramidProvenanceTest(unittest.TestCase):
                 _finish_uninstall_receipt(data, receipt, False)["status"], "preserved"
             )
             self.assertEqual(
-                probe_governed_provenance(data, "repo", root)["state"], "PROVENANCE_MATCH"
+                probe_governed_provenance(data, "repo", root)["state"],
+                "PROVENANCE_MATCH",
             )
 
 

@@ -1108,7 +1108,9 @@ def _recorded_input_provenance(
             )
             continue
         public_locator = (
-            locator if role in ("authority_seed", "authority_binding") else repository_id
+            locator
+            if role in ("authority_seed", "authority_binding")
+            else repository_id
         )
         path = _pathlib.Path(locator)
         if not path.is_absolute():
