@@ -693,12 +693,10 @@ class ErrorEnvelopeTest(unittest.TestCase):
 
     def test_malformed_ingress_is_a_transport_error(self):
         adapter = _adapter(_context())
-        with mock.patch.object(
-            adapter_module, "decode_request", side_effect=ValueError("unknown fields")
-        ):
-            result = adapter.dispatch("record", {})
+        result = adapter.dispatch("record", json.loads("[]"))
         self.assertTrue(result.is_error)
         self.assertEqual(json.loads(result.content)["kind"], "ingress")
+        self.assertIn("must be an object", result.content)
 
     def test_ingress_reason_names_no_internal_carrier(self):
         with self.assertRaises(ValueError) as raised:
