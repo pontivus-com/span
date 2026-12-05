@@ -1018,7 +1018,9 @@ class RecordRequestWire:
         metadata={
             "description": "Understanding update: an object of action lists, e.g. "
             '{"correct":[{"conclusion_id":"<returned id>","conclusion":"<statement>","locator":"<path>"}]}. '
-            "Use understanding_id and expected_version; omit top-level action."
+            "Use understanding_id and expected_version; omit top-level action. "
+            "For a disposition-only update use an empty actions object with non-empty "
+            "challenge_dispositions."
         },
     )
     run: VerificationRunWire | None = None

@@ -327,10 +327,8 @@ class SurfaceConformanceTest(unittest.TestCase):
         for name, examples in TOOL_EXAMPLES.items():
             self.assertTrue(examples, name)
             for example in examples:
-                try:
-                    decode_request(name, example)
-                except ValueError as exc:
-                    self.fail(f"{name} example does not decode: {exc}")
+                Draft202012Validator(TOOL_SCHEMAS[name]).validate(example)
+                decode_request(name, example)
 
     def test_contract_action_vocabulary_matches_the_wire(self):
         """Layer 2's action vocabulary is the wire's, not a second copy."""

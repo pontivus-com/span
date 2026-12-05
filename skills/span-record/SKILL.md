@@ -56,8 +56,9 @@ exclusive. `surface` is optional and semantic scope is supplied or derived
 independently from support.
 
 Update an existing understanding with `understanding_id`, `expected_version`,
-and one or more semantic actions: `add`, `confirm`, `correct`, `replace`,
-`withdraw`. Compatible semantic actions apply atomically. Curation is a separate
+and `actions`. Semantic actions are `add`, `confirm`, `correct`, `replace`,
+`withdraw`; disposition-only updates use `actions: {}` with non-empty
+`challenge_dispositions`. Compatible actions apply atomically. Curation is a separate
 review action and cannot share an update with semantic mutation. Actions are
 compact deltas: `add` takes no identity;
 `confirm`, `correct`, `replace`, and `withdraw` name the existing
@@ -134,14 +135,26 @@ inherit that curation without settling an applicable challenge; add/correct/repl
 produce CAPTURED meaning that requires separate review. `reconsider` already returns the `expected_version` and
 context, so the update follows without another `ask`.
 
-To settle a challenge in the same update, add `challenge_dispositions`.
-A resolved disposition supplies `challenge_id`, `expected_challenge_revision`,
+To settle a challenge, supply `challenge_dispositions`, either alongside semantic
+actions or with an empty `actions` object. A resolved disposition supplies `challenge_id`, `expected_challenge_revision`,
 `reasoning`, optional `target_conclusion_ids`, and optional context-bound
 `evidence_refs`. Omit targets or supply the complete original challenged lineage
 set. Span follows accepted replacement/withdrawal relationships; use an unresolved
 disposition when any original target remains unsettled. Never
 send the resulting understanding/version/revision; Span derives those from the
 same atomic update.
+
+```json
+{
+  "repository_id": "repo-1",
+  "request_id": "rec-settle",
+  "kind": "understanding",
+  "understanding_id": "u:rec-1",
+  "expected_version": 3,
+  "actions": {},
+  "challenge_dispositions": [{"$type": "resolved", "challenge_id": "ch-1", "expected_challenge_revision": 1, "reasoning": "Reviewed evidence supports the unchanged meaning."}]
+}
+```
 
 A create may supply the evidence-only `context` returned by explicit evidence
 admission; omit top-level `repository_id`, but supply `question` and semantic

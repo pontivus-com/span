@@ -82,8 +82,14 @@ acceptance, qualified coverage, package build and field-scale lanes passed.
 Actions 47333728444 measured 2,040,741 receipt bytes/52,137 lines at the
 same 1,105 bindings; verify-only and MCP sizes were unchanged. The corrected
 expectation requires all three conclusions and no dispute limitation on the
-unrelated conclusion. Complete failure-family and native-host parity
-acceptance remain open.
+unrelated conclusion. [CI 47453289309](https://github.com/pontivus-com/span/actions/runs/47453289309)
+at `71882b4` passed 1,114 tests and 1,161 subtests, 86% coverage, zero typing
+errors, lint, formatting, architecture/test budgets, plugin notices and package
+build. The installed cross-repository premise probe exercises capture, curation,
+challenge, CURRENT support with a dispute limitation and disposition-only
+settlement restoring unqualified reuse. The preceding failed probe omitted the
+required empty actions object; the corrected probe uses the existing grammar.
+Complete failure-family and native-host parity acceptance remain open.
 
 **Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
@@ -768,8 +774,8 @@ explicit unresolved custody. These are design decisions, not executed proof.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
-- PUB-02–10/PY-01–05: last fully green repository engineering CI passed at
-  `00deaf8`. Verify subsequent increments and complete remaining task-specific
+- PUB-02–10/PY-01–05: fully green repository engineering CI passed at
+  `71882b4`. Verify subsequent increments and complete remaining task-specific
   acceptance discriminators,
   actual consumer measurements and independent conformance under the plan;
 

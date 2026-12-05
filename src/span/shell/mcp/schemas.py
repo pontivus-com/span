@@ -130,9 +130,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         '"reasoning":"<review reasoning>"}]},"provenance":"<reviewer>"} '
         "Curation requires CURRENT support and no unresolved direct challenge, "
         "changes no semantic content/support or Functional Pyramid authority, "
-        "and does not certify semantic truth. Challenge "
-        "settlement may be included atomically "
-        "in challenge_dispositions: a resolved disposition supplies challenge_id, "
+        "and does not certify semantic truth. Challenge settlement uses "
+        "challenge_dispositions; for disposition-only settlement supply actions: {} "
+        "with understanding_id and expected_version. A resolved disposition supplies challenge_id, "
         "expected_challenge_revision, reasoning, optional target_conclusion_ids, "
         "and optional context-bound evidence_refs. Omit targets or supply the complete "
         "original challenged lineage set; use an unresolved disposition for partial "
@@ -346,6 +346,22 @@ TOOL_EXAMPLES: dict[str, list[dict]] = {
                 ]
             },
             "provenance": "reviewer-session",
+        },
+        {
+            "repository_id": "repo-1",
+            "request_id": "settle-1",
+            "kind": "understanding",
+            "understanding_id": "u:rec-1",
+            "expected_version": 3,
+            "actions": {},
+            "challenge_dispositions": [
+                {
+                    "$type": "resolved",
+                    "challenge_id": "ch-1",
+                    "expected_challenge_revision": 1,
+                    "reasoning": "The reviewed evidence supports the unchanged meaning.",
+                }
+            ],
         },
         {
             "repository_id": "repo-1",

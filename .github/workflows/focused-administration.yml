@@ -9,12 +9,47 @@ on:
       - 'src/span/shell/install_verify.py'
       - 'src/span/shell/readiness.py'
       - 'tests/integration/test_installed_mcp.py'
+      - 'tests/unit/test_install.py'
+      - 'tests/unit/test_administrative_readiness.py'
+      - 'tests/unit/test_beta3_initialization_regressions.py'
+      - 'tests/unit/test_recovery.py'
+      - 'tests/unit/test_repository_backup.py'
+      - 'tests/unit/test_store_transition.py'
       - '.github/workflows/focused-administration.yml'
 
 permissions:
   contents: read
 
 jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@v7
+      - name: Install
+        run: pip install -e '.[test,dev]'
+      - name: Administrative ownership, recovery and format transition
+        run: |
+          python -m pytest -q \
+            tests/unit/test_install.py \
+            tests/unit/test_administrative_readiness.py \
+            tests/unit/test_beta3_initialization_regressions.py \
+            tests/unit/test_recovery.py \
+            tests/unit/test_repository_backup.py \
+            tests/unit/test_store_transition.py \
+            tests/unit/test_code_budget.py::CodeBudgetGateTest::test_no_metric_regresses
+      - name: Installed governed setup and interrupted recovery
+        run: |
+          python -m pytest -q \
+            tests/integration/test_installed_mcp.py::InstalledMcpDriverTest::test_installed_document_only_governed_initialization \
+            tests/integration/test_installed_mcp.py::InstalledMcpDriverTest::test_installed_abandonment_and_interrupted_restore
   measurement:
     runs-on: ubuntu-latest
     timeout-minutes: 20

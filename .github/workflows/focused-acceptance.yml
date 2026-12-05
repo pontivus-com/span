@@ -5,6 +5,12 @@ on:
     branches:
       - release/1.0.0-beta5
     paths:
+      - 'src/span/core/schema/record_wire.py'
+      - 'src/span/shell/mcp/schemas.py'
+      - 'skills/**'
+      - 'tests/unit/test_surface_conformance.py'
+      - 'tests/unit/test_record_wire.py'
+      - 'tests/unit/test_skills.py'
       - 'src/span/service/continuation.py'
       - 'src/span/service/lifecycle.py'
       - 'src/span/service/reconsider.py'
@@ -35,6 +41,15 @@ jobs:
         run: |
           ruff check src/span/service/continuation.py src/span/service/lifecycle.py src/span/service/reconsider.py src/span/service/functional_pyramid.py src/span/shell/installation_runtime.py src/span/shell/mcp/adapter.py tests/unit/test_lifecycle_service.py tests/unit/test_functional_pyramid_service.py tests/unit/test_lifecycle_surface.py tests/unit/test_answer_service.py tests/unit/test_reconsider.py
           black --check --diff src/span/service/continuation.py src/span/service/lifecycle.py src/span/service/reconsider.py src/span/service/functional_pyramid.py src/span/shell/installation_runtime.py src/span/shell/mcp/adapter.py tests/unit/test_lifecycle_service.py tests/unit/test_functional_pyramid_service.py tests/unit/test_lifecycle_surface.py tests/unit/test_answer_service.py tests/unit/test_reconsider.py
+      - name: Public schema, guidance and challenge contract
+        run: |
+          python -m pytest -q \
+            tests/unit/test_surface_conformance.py \
+            tests/unit/test_record_wire.py \
+            tests/unit/test_skills.py \
+            tests/unit/test_agents_snippet.py \
+            tests/unit/test_lifecycle_contracts.py::ChallengeTransitionTest \
+            tests/unit/test_support_service.py
       - name: Committed receipt producers and consumers
         run: |
           python -m pytest -q \
