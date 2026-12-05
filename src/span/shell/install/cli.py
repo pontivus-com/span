@@ -568,10 +568,15 @@ def _provision_runtime(
         env, prior, opencode=effects["opencode_registration"] is not None
     )
     effects["skills"] = skill_plan
+    governed_members = governed._object(prior.get(governed.ACCEPTED, {}))
+    if pending is not None:
+        governed_members.update(governed._object(pending["repositories"]))
     preflight = preflight_facts(
         env.targets,
+        seed_files=args.authority_seeds_file,
         binding_files=args.authority_bindings_file,
         prior_facts=prior.get("preflight_facts"),
+        governed_members=frozenset(governed_members),
     )
     print("Repository configuration preflight complete.")
 

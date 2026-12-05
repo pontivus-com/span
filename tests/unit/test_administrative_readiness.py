@@ -17,7 +17,7 @@ from span.core import model as m
 from span.shell import install_verify
 from span.shell.install.constants import INSTALL_VERSION
 from span.shell.install.preflight import preflight_facts
-from span.shell.install.receipt import read_receipt, write_receipt
+from span.shell.install.receipt import PENDING_EFFECTS, read_receipt, write_receipt
 from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
 from span.shell.readiness import (
     probe_active_functional_pyramid,
@@ -37,6 +37,7 @@ def _ready(
     root: pathlib.Path,
     *,
     bindings: tuple[m.AuthorityBinding, ...] | None = None,
+    seeds: tuple[m.EvidenceRef, ...] = (),
 ) -> None:
     data.mkdir(parents=True, exist_ok=True)
     store = LifecycleStore(
@@ -44,10 +45,30 @@ def _ready(
     )
     try:
         store.register_repository(
-            repository_id, str(root.resolve()), authority_bindings=bindings
+            repository_id,
+            str(root.resolve()),
+            authority_bindings=bindings,
+            authority_seeds=seeds,
         )
     finally:
         store.close()
+
+
+def _repo_paths(tmp, *, data_exists=False):
+    root, data = pathlib.Path(tmp) / "repo", pathlib.Path(tmp) / "data"
+    root.mkdir()
+    if data_exists:
+        data.mkdir()
+    return root, data
+
+
+def _receipt(root, **facts):
+    return {
+        "install_version": INSTALL_VERSION,
+        "repos": [str(root)],
+        "host_registration": {},
+        **facts,
+    }
 
 
 class StoreProbeTest(unittest.TestCase):
@@ -176,9 +197,7 @@ class StoreProbeTest(unittest.TestCase):
 
     def test_bound_current_store_is_ready(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp) / "repo"
-            root.mkdir()
-            data = pathlib.Path(tmp) / "data"
+            root, data = _repo_paths(tmp)
             _ready(data, "repo", root)
             readiness = probe_store(data, "repo")
             self.assertTrue(readiness.ready)
@@ -190,9 +209,7 @@ class StoreProbeTest(unittest.TestCase):
         from span.shell.store_transition_types import PRIOR_FORMAT_IDENTITY
 
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp) / "repo"
-            root.mkdir()
-            data = pathlib.Path(tmp) / "data"
+            root, data = _repo_paths(tmp)
             _ready(data, "repo", root)
             installation = data / "installation" / "functional-pyramid.db"
             FunctionalPyramidInstallationStore.create(
@@ -209,10 +226,7 @@ class StoreProbeTest(unittest.TestCase):
 
     def test_functional_pyramid_probe_treats_bootstrap_as_optional(self):
         with tempfile.TemporaryDirectory() as tmp:
-            data = pathlib.Path(tmp) / "data"
-            data.mkdir()
-            root = pathlib.Path(tmp) / "repo"
-            root.mkdir()
+            root, data = _repo_paths(tmp, data_exists=True)
 
             report = probe_functional_pyramid_repository(data, "repo", root)
 
@@ -300,10 +314,7 @@ class StoreProbeTest(unittest.TestCase):
 
     def test_functional_pyramid_probe_reads_participation_without_activation(self):
         with tempfile.TemporaryDirectory() as tmp:
-            data = pathlib.Path(tmp) / "data"
-            data.mkdir()
-            root = pathlib.Path(tmp) / "repo"
-            root.mkdir()
+            root, data = _repo_paths(tmp, data_exists=True)
             store = FunctionalPyramidInstallationStore.create(
                 data / "installation" / "functional-pyramid.db",
                 retention=DEFAULT_LIFECYCLE_RETENTION,
@@ -402,9 +413,7 @@ class ActivationGuidanceTest(unittest.TestCase):
 
     def test_ordinary_excluded_and_explicit_governed_intent(self):
         with tempfile.TemporaryDirectory() as tmp:
-            base = pathlib.Path(tmp)
-            root, data = base / "repo", base / "data"
-            root.mkdir()
+            root, data = _repo_paths(tmp)
             _ready(data, "repo", root)
             store = self._installation(data)
             try:
@@ -423,12 +432,9 @@ class ActivationGuidanceTest(unittest.TestCase):
                 )
                 with store.transaction() as transaction:
                     transaction.set_excluded("repo", False)
-                receipt = {
-                    "install_version": INSTALL_VERSION,
-                    "repos": [str(root)],
-                    "host_registration": {},
-                    "governed_initialization": {"repo": {"root": str(root)}},
-                }
+                receipt = _receipt(
+                    root, governed_initialization={"repo": {"root": str(root)}}
+                )
                 # Exercise the projection with explicit retained intent rather than manufacturing provenance.
                 from span.shell.readiness import project_activation_guidance
 
@@ -446,10 +452,7 @@ class ActivationGuidanceTest(unittest.TestCase):
 
     def test_pending_guidance_precedes_unavailable_store(self):
         with tempfile.TemporaryDirectory() as tmp:
-            base = pathlib.Path(tmp)
-            root, data = base / "repo", base / "data"
-            root.mkdir()
-            data.mkdir()
+            root, data = _repo_paths(tmp, data_exists=True)
             governed = "pending_governed_initialization"
             for key, pending in (
                 (governed, {"backup_manifest_digest": "digest"}),
@@ -458,15 +461,7 @@ class ActivationGuidanceTest(unittest.TestCase):
                 ("pending_installation_effects", {}),
             ):
                 with self.subTest(key=key, pending=pending):
-                    write_receipt(
-                        data,
-                        {
-                            "install_version": INSTALL_VERSION,
-                            "repos": [str(root)],
-                            "host_registration": {},
-                            key: pending,
-                        },
-                    )
+                    write_receipt(data, _receipt(root, **{key: pending}))
                     before = (data / "install.json").read_bytes()
                     guidance = probe_functional_pyramid_repository(data, "repo", root)[
                         "activation_readiness"
@@ -566,10 +561,7 @@ class ActivationGuidanceTest(unittest.TestCase):
 class InstallVerifyTest(unittest.TestCase):
     def test_verify_only_is_observational(self):
         with tempfile.TemporaryDirectory() as tmp:
-            data = pathlib.Path(tmp) / "data"
-            data.mkdir()
-            repo = pathlib.Path(tmp) / "repo"
-            repo.mkdir()
+            repo, data = _repo_paths(tmp, data_exists=True)
             stream = io.StringIO()
             with contextlib.redirect_stdout(stream):
                 install_verify.main(["--data-dir", str(data), "--repo", str(repo)])
@@ -591,9 +583,7 @@ class InstallVerifyTest(unittest.TestCase):
 
     def test_verify_only_reports_a_ready_bound_store(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp) / "repo"
-            root.mkdir()
-            data = pathlib.Path(tmp) / "data"
+            root, data = _repo_paths(tmp)
             _ready(data, "repo", root)
             stream = io.StringIO()
             with contextlib.redirect_stdout(stream):
@@ -624,64 +614,41 @@ class FunctionalPyramidProvenanceTest(unittest.TestCase):
         root = pathlib.Path(tmp) / "repo"
         (root / "docs").mkdir(parents=True)
         (root / ".span").mkdir()
-        declaration = root / "docs" / "decl.json"
+        declaration = root / "docs/decl.json"
         declaration.write_text(
             json.dumps(
-                {
-                    "version": 4,
-                    "source_id": "repo:repository",
-                    "kind": "repository",
-                    "scope": ".",
-                    "documents": [],
-                    "placements": [],
-                }
-            ),
-            encoding="utf-8",
-        )
-        bootstrap = root / ".span" / "functional-pyramid.json"
-        bootstrap.write_text(
-            json.dumps(
-                {
-                    "version": 2,
-                    "declaration_sources": [
-                        {"locator": "docs/decl.json", "ranges": []}
-                    ],
-                }
-            ),
-            encoding="utf-8",
-        )
-        bindings = root / "docs" / "authority-bindings.json"
-        binding = self._binding("docs/goals.md")
-        bindings.write_text(json.dumps([m.to_canonical(binding)]), encoding="utf-8")
-        data = pathlib.Path(tmp) / "data"
-        data.mkdir()
-        _ready(data, "repo", root, bindings=(binding,))
-        inputs = [
-            {
-                "role": role,
-                "locator": path.relative_to(root).as_posix(),
-                "digest": hashlib.sha256(path.read_bytes()).hexdigest(),
-            }
-            for role, path in (
-                ("bootstrap", bootstrap),
-                ("declaration_source", declaration),
-                ("authority_binding", bindings),
+                dict(
+                    version=4,
+                    source_id="repo:repository",
+                    kind="repository",
+                    scope=".",
+                    documents=[],
+                    placements=[],
+                )
             )
-        ]
-        write_receipt(
-            data,
-            {
-                "install_version": INSTALL_VERSION,
-                "repos": [str(root)],
-                "host_registration": {},
-                "preflight_facts": {
-                    str(root): {
-                        "repository_id": "repo",
-                        "governed_inputs": inputs,
-                    }
-                },
-            },
         )
+        bootstrap = root / ".span/functional-pyramid.json"
+        source = {"locator": "docs/decl.json", "ranges": []}
+        bootstrap.write_text(
+            json.dumps({"version": 2, "declaration_sources": [source]})
+        )
+        bindings = root / "docs/authority-bindings.json"
+        seeds = root / "docs/authority-seeds.json"
+        binding = self._binding("docs/goals.md")
+        seed = binding.evidence_ref
+        declared = m.EvidenceRef(
+            m.EvidenceId("submitted-seed"), "repo", seed.source_kind, seed.locator
+        )
+        bindings.write_text(json.dumps([m.to_canonical(binding)]))
+        seeds.write_text(json.dumps([m.to_canonical(declared)]))
+        data = pathlib.Path(tmp) / "data"
+        _ready(data, "repo", root, bindings=(binding,), seeds=(seed,))
+        facts = preflight_facts(
+            (root,),
+            seed_files=(("repo", str(seeds)),),
+            binding_files=(("repo", str(bindings)),),
+        )
+        write_receipt(data, _receipt(root, preflight_facts=facts))
         return root, data, declaration, binding
 
     def test_matching_governed_inputs_report_match(self):
@@ -693,6 +660,10 @@ class FunctionalPyramidProvenanceTest(unittest.TestCase):
 
             receipt = read_receipt(data)
             entry = receipt["preflight_facts"][str(root)]
+            self.assertEqual(
+                {item["role"] for item in entry["governed_inputs"]},
+                set("bootstrap declaration_source authority_seed authority_binding".split()),
+            )
             wrong = {str(root.parent / "other"): entry}
             write_receipt(data, {**receipt, "preflight_facts": wrong})
             self.assertEqual(
@@ -733,31 +704,72 @@ class FunctionalPyramidProvenanceTest(unittest.TestCase):
 
     def test_installed_binding_difference_reports_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root, data, _, _ = self._fixture(tmp)
-            _ready(data, "repo", root, bindings=(self._binding("docs/other.md"),))
-            result = probe_governed_provenance(data, "repo", root)
-            self.assertEqual(result["state"], "PROVENANCE_MISMATCH")
-            self.assertIn(
-                "installed authority differs from the supplied configuration",
-                {item["reason"] for item in result["mismatches"]},
+            root, data, _, binding = self._fixture(tmp)
+            other = self._binding("docs/other.md")
+            for role, bindings, seeds in (
+                ("bindings", (other,), (binding.evidence_ref,)),
+                ("seeds", (binding,), (other.evidence_ref,)),
+            ):
+                _ready(data, "repo", root, bindings=bindings, seeds=seeds)
+                result = probe_governed_provenance(data, "repo", root)
+                self.assertEqual(result["state"], "PROVENANCE_MISMATCH")
+                self.assertEqual(
+                    result["mismatches"],
+                    [
+                        {
+                            "locator": str(root / f"docs/authority-{role}.json"),
+                            "reason": "installed authority differs from the supplied configuration",
+                        }
+                    ],
+                )
+            seed_file = root / "docs/authority-seeds.json"
+            seed_file.write_text("[]")
+            receipt = read_receipt(data)
+            prior = receipt["preflight_facts"]
+            pending = preflight_facts(
+                (root,), seed_files=(("repo", str(seed_file)),), prior_facts=prior
             )
+            _ready(data, "repo", root, bindings=(binding,))
+            receipt[PENDING_EFFECTS] = {"preflight_facts": pending}
+            for pending_setup, state in (
+                (False, "PROVENANCE_MISMATCH"),
+                (True, "PROVENANCE_MATCH"),
+            ):
+                result = probe_governed_provenance(
+                    data,
+                    "repo",
+                    root,
+                    pending_setup=pending_setup,
+                    receipt_context=receipt,
+                )
+                self.assertEqual(result["state"], state)
 
     def test_absent_recorded_inputs_report_not_recorded(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp) / "repo"
-            root.mkdir()
-            data = pathlib.Path(tmp) / "data"
-            data.mkdir()
-            write_receipt(
-                data,
-                {
-                    "install_version": INSTALL_VERSION,
-                    "repos": [str(root)],
-                    "host_registration": {},
-                },
-            )
+            root, data = _repo_paths(tmp, data_exists=True)
+            write_receipt(data, _receipt(root))
             result = probe_governed_provenance(data, "repo", root)
             self.assertEqual(result["state"], "PROVENANCE_NOT_RECORDED")
+            from span.shell.install.governed import guidance_protected_paths
+            from span.shell.install.uninstall import _finish_uninstall_receipt
+
+            seed_file = root / "seeds.json"
+            seed_file.write_text("[]")
+            _ready(data, "repo", root)
+            receipt = read_receipt(data)
+            receipt["preflight_facts"] = preflight_facts(
+                (root,), seed_files=(("repo", str(seed_file)),)
+            )
+            write_receipt(data, receipt)
+            self.assertEqual(
+                guidance_protected_paths(data, (root,), receipt), {seed_file}
+            )
+            self.assertEqual(
+                _finish_uninstall_receipt(data, receipt, False)["status"], "preserved"
+            )
+            self.assertEqual(
+                probe_governed_provenance(data, "repo", root)["state"], "PROVENANCE_MATCH"
+            )
 
 
 if __name__ == "__main__":

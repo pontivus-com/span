@@ -17,6 +17,7 @@ from span.shell.install.receipt import (
     PENDING_EFFECTS,
     publish_install_bytes,
     read_receipt,
+    retained_input_facts,
     write_receipt,
 )
 
@@ -280,6 +281,16 @@ def guidance_protected_paths(
 
     for ref in refs:
         protect(ref.repository_id, ref.locator)
+    for root, entry in retained_input_facts(prior.get("preflight_facts")).items():
+        owner = _string(entry["repository_id"])
+        if owner in roots and roots[owner] != root:
+            raise ValueError(
+                f"retained governance input location conflicts for {owner}"
+            )
+        paths.update(
+            (Path(root) / _string(_object(item)["locator"])).resolve()
+            for item in _array(entry["governed_inputs"])
+        )
     entries = [_object(prior.get(ACCEPTED, {}))]
     if pending is not None and PENDING_EFFECTS not in prior:
         entries.append(_object(pending["repositories"]))

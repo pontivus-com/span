@@ -875,8 +875,9 @@ def _initialization_provenance(
     *,
     pyramid_id: object,
     version: object,
+    receipt: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    """Verify the actual installed generated configuration against its receipt."""
+    """Verify generated configuration and independently supplied seed inputs."""
     mismatches = _classified_authority_mismatches(data_dir, repository_id, root, entry)
     artifacts = entry.get("artifacts")
     if not isinstance(artifacts, dict):
@@ -965,9 +966,17 @@ def _initialization_provenance(
                 "reason": "registered repository location differs",
             }
         )
+    input_count = len(inputs)
+    if receipt is not None:
+        seeds = _recorded_input_provenance(
+            data_dir, repository_id, root, receipt, seed_only=True
+        )
+        mismatches.extend(_typing.cast(list[dict[str, object]], seeds["mismatches"]))
+        if isinstance(seeds["inputs"], int):
+            input_count += seeds["inputs"]
     return {
         "state": "PROVENANCE_MISMATCH" if mismatches else "PROVENANCE_MATCH",
-        "inputs": len(inputs),
+        "inputs": input_count,
         "mismatches": _distinct_diagnostics(mismatches),
     }
 
@@ -987,7 +996,11 @@ def probe_governed_provenance(
     if receipt is None:
         return {"state": "PROVENANCE_NOT_RECORDED", "inputs": [], "mismatches": []}
     from span.shell.install.governed import ACCEPTED, PENDING
+    from span.shell.install.receipt import PENDING_EFFECTS
 
+    setup = receipt.get(PENDING_EFFECTS)
+    if pending_setup and isinstance(setup, dict):
+        receipt = {**receipt, "preflight_facts": setup["preflight_facts"]}
     pending = receipt.get(PENDING)
     if isinstance(pending, dict):
         if not pending_setup:
@@ -1021,8 +1034,29 @@ def probe_governed_provenance(
             recorded,
             pyramid_id=recorded.get("pyramid_id"),
             version=recorded.get("version"),
+            receipt=receipt,
         )
     return _recorded_input_provenance(data_dir, repository_id, root, receipt)
+
+
+def _authority_input_matches(
+    reviewed: object, installed: list[object], *, seeds: bool
+) -> bool:
+    """Seeds retain resolved source identities; bindings retain declared values."""
+    from span.core import model as m
+
+    if not isinstance(reviewed, list):
+        raise ValueError("invalid authority input")
+    if seeds:
+
+        def coordinates(items: list[object]) -> tuple[tuple[str, str], ...]:
+            refs = (m.from_canonical(m.EvidenceRef, item) for item in items)
+            return tuple((ref.repository_id, ref.locator) for ref in refs)
+
+        return coordinates(reviewed) == coordinates(installed)
+    return tuple(
+        m.from_canonical(m.AuthorityBinding, item) for item in reviewed
+    ) == tuple(m.from_canonical(m.AuthorityBinding, item) for item in installed)
 
 
 def _recorded_input_provenance(
@@ -1030,6 +1064,8 @@ def _recorded_input_provenance(
     repository_id: str,
     root: str | _pathlib.Path,
     receipt: dict[str, object],
+    *,
+    seed_only: bool = False,
 ) -> dict[str, object]:
     """Verify the existing ordinary-input record without exposing private sources."""
     from span.shell.install.receipt import retained_input_facts
@@ -1054,9 +1090,11 @@ def _recorded_input_provenance(
     if entry is None:
         return {"state": "PROVENANCE_NOT_RECORDED", "inputs": [], "mismatches": []}
     inputs = _typing.cast(list[dict[str, object]], entry["governed_inputs"])
+    if seed_only:
+        inputs = [item for item in inputs if item["role"] == "authority_seed"]
     mismatches: list[dict[str, object]] = []
     recorded_declarations: set[str] = set()
-    binding_inputs: list[_pathlib.Path] = []
+    authority_inputs: list[tuple[str, _pathlib.Path]] = []
     for item in inputs:
         locator = item.get("locator")
         role = item.get("role")
@@ -1069,14 +1107,16 @@ def _recorded_input_provenance(
                 }
             )
             continue
-        public_locator = locator if role == "authority_binding" else repository_id
+        public_locator = (
+            locator if role in ("authority_seed", "authority_binding") else repository_id
+        )
         path = _pathlib.Path(locator)
         if not path.is_absolute():
             path = canonical_root / locator
         if role == "declaration_source":
             recorded_declarations.add(locator)
-        if role == "authority_binding":
-            binding_inputs.append(path)
+        if role in ("authority_seed", "authority_binding"):
+            authority_inputs.append((str(role), path))
         try:
             actual = _hashlib.sha256(path.read_bytes()).hexdigest()
         except OSError:
@@ -1106,40 +1146,24 @@ def _recorded_input_provenance(
                 }
             )
 
-    if binding_inputs:
-        installed = installed_authority_bindings(data_dir, repository_id)
+    for role, path in authority_inputs:
+        seeds = role == "authority_seed"
+        installed = _installed_authority_configuration(
+            data_dir, repository_id, seeds=seeds
+        )
         if installed is None:
-            mismatches.append(
-                {
-                    "locator": repository_id,
-                    "reason": "installed authority is unavailable",
-                }
-            )
+            reason = "installed authority is unavailable"
         else:
-            installed_json = _json.dumps(
-                installed, sort_keys=True, separators=(",", ":")
-            )
-            for path in binding_inputs:
-                try:
-                    reviewed = _json.loads(path.read_text())
-                except (OSError, TypeError, ValueError):
-                    mismatches.append(
-                        {
-                            "locator": str(path),
-                            "reason": "supplied authority configuration cannot be read",
-                        }
-                    )
+            try:
+                reviewed = _json.loads(path.read_text())
+                matches = _authority_input_matches(reviewed, installed, seeds=seeds)
+            except (OSError, TypeError, ValueError):
+                reason = "supplied authority configuration cannot be read"
+            else:
+                if matches:
                     continue
-                reviewed_json = _json.dumps(
-                    reviewed, sort_keys=True, separators=(",", ":")
-                )
-                if installed_json != reviewed_json:
-                    mismatches.append(
-                        {
-                            "locator": str(path),
-                            "reason": "installed authority differs from the supplied configuration",
-                        }
-                    )
+                reason = "installed authority differs from the supplied configuration"
+        mismatches.append({"locator": str(path), "reason": reason})
     return {
         "state": ("PROVENANCE_MATCH" if not mismatches else "PROVENANCE_MISMATCH"),
         "inputs": len(inputs),

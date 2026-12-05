@@ -39,8 +39,8 @@ jobs:
         run: pip install -e '.[test,dev]'
       - name: Focused installer lint and format
         run: |
-          ruff check src/span/shell/install src/span/shell/install_verify.py tests/unit/test_install.py tests/integration/test_installed_mcp.py tests/integration/functional_pyramid_governed_probe.py
-          black --check --diff src/span/shell/install src/span/shell/install_verify.py tests/unit/test_install.py tests/integration/test_installed_mcp.py tests/integration/functional_pyramid_governed_probe.py
+          ruff check src/span/shell/install src/span/shell/install_verify.py src/span/shell/readiness.py tests/unit/test_administrative_readiness.py tests/unit/test_install.py tests/integration/test_installed_mcp.py tests/integration/functional_pyramid_governed_probe.py
+          black --check --diff src/span/shell/install src/span/shell/install_verify.py src/span/shell/readiness.py tests/unit/test_administrative_readiness.py tests/unit/test_install.py tests/integration/test_installed_mcp.py tests/integration/functional_pyramid_governed_probe.py
       - name: Administrative ownership, recovery and format transition
         run: |
           python -m pytest -q \

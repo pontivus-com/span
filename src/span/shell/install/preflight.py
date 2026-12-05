@@ -273,16 +273,18 @@ def _repository_locator(root: Path, path: Path) -> str:
 
 def _governed_inputs(
     root: Path,
-    repository_id: str,
     bootstrap_source: str | Path | None,
+    seed_source: str | Path | None,
     binding_source: str | Path | None,
+    *,
+    discover_bootstrap: bool,
 ) -> list[dict[str, object]]:
-    """Record the exact reviewed bootstrap/declaration/binding inputs."""
+    """Record the reviewed bootstrap, declaration and authority input files."""
     inputs: list[dict[str, object]] = []
     bootstrap_path: Path | None = None
     if bootstrap_source is not None:
         bootstrap_path = Path(bootstrap_source)
-    else:
+    elif discover_bootstrap:
         conventional = root / ".span" / "functional-pyramid.json"
         if conventional.is_file():
             bootstrap_path = conventional
@@ -307,26 +309,30 @@ def _governed_inputs(
         if bootstrap is not None:
             for request in bootstrap.declaration_sources:
                 declaration_path = root / request.locator
-                declaration_digest, declaration_error = _sha256_bytes(declaration_path)
+                digest, error = _sha256_bytes(declaration_path)
                 inputs.append(
                     {
                         "role": "declaration_source",
                         "locator": request.locator,
-                        "digest": declaration_digest,
-                        "error": declaration_error,
+                        "digest": digest,
+                        "error": error,
                     }
                 )
-    if binding_source is not None:
-        binding_path = Path(binding_source)
-        digest, error = _sha256_bytes(binding_path)
-        inputs.append(
-            {
-                "role": "authority_binding",
-                "locator": _repository_locator(root, binding_path),
-                "digest": digest,
-                "error": error,
-            }
-        )
+    for role, source in (
+        ("authority_seed", seed_source),
+        ("authority_binding", binding_source),
+    ):
+        if source is not None:
+            path = Path(source)
+            digest, error = _sha256_bytes(path)
+            inputs.append(
+                {
+                    "role": role,
+                    "locator": _repository_locator(root, path),
+                    "digest": digest,
+                    "error": error,
+                }
+            )
     return inputs
 
 
@@ -334,8 +340,10 @@ def preflight_facts(
     targets: _typing.Iterable[str | Path],
     *,
     bootstrap_files: _typing.Iterable[_typing.Sequence[str]] = (),
+    seed_files: _typing.Iterable[_typing.Sequence[str]] = (),
     binding_files: _typing.Iterable[_typing.Sequence[str]] = (),
     prior_facts: object = None,
+    governed_members: frozenset[str] = frozenset(),
 ) -> dict[str, object]:
     """Retain only verification input provenance, including omitted inputs.
 
@@ -357,23 +365,13 @@ def preflight_facts(
             except (OSError, ValueError):
                 identities[target] = ""
     selected = set(identities.values())
-    bootstrap_map = (
-        _repository_mapping(
-            bootstrap_files,
-            selected_repository_ids=selected,
-            label="Functional Pyramid bootstrap",
+    bootstrap_map, seed_map, binding_map = (
+        _repository_mapping(files, selected_repository_ids=selected, label=label)
+        for files, label in (
+            (bootstrap_files, "Functional Pyramid bootstrap"),
+            (seed_files, "authority seeds"),
+            (binding_files, "authority bindings"),
         )
-        if bootstrap_files
-        else {}
-    )
-    binding_map = (
-        _repository_mapping(
-            binding_files,
-            selected_repository_ids=selected,
-            label="authority bindings",
-        )
-        if binding_files
-        else {}
     )
 
     from span.shell.install.receipt import retained_input_facts
@@ -396,9 +394,10 @@ def preflight_facts(
                 )
         observed = _governed_inputs(
             root,
-            repository_id,
             bootstrap_map.get(repository_id),
+            seed_map.get(repository_id),
             binding_map.get(repository_id),
+            discover_bootstrap=repository_id not in governed_members,
         )
         retained = facts.get(target)
         previous = (
@@ -410,6 +409,7 @@ def preflight_facts(
             role
             for mapping, roles in (
                 (bootstrap_map, ("bootstrap", "declaration_source")),
+                (seed_map, ("authority_seed",)),
                 (binding_map, ("authority_binding",)),
             )
             if repository_id in mapping

@@ -292,6 +292,12 @@ For each repository and authority family:
 - a mapped `[]` clears it; and
 - a mapped non-empty list replaces it exactly.
 
+The receipt retains the reviewed input path and fingerprint for both authority
+families, including explicit empty lists. Omission preserves that provenance.
+Verification compares declared seed coordinates with resolved installed seed
+references and exact canonical binding values with installed bindings.
+Lifecycle source currency remains separate from configuration identity.
+
 All deterministic decoding, routing and exact repository-qualified authority
 validation completes before pending setup publication, generated declaration
 publication or repository-store mutation. The complete configuration is the
