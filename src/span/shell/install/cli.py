@@ -578,6 +578,10 @@ def _provision_runtime(
         prior_facts=prior.get("preflight_facts"),
         governed_members=frozenset(governed_members),
     )
+    if pending is not None and governed.PENDING in prior:
+        if pending.get("preflight_facts") != preflight:
+            raise ValueError("recovery conflict: reviewed authority input differs")
+    effects["preflight_facts"] = preflight
     print("Repository configuration preflight complete.")
 
     expected_identity = None if env.dry else requested_build_identity(env.span_repo)
@@ -597,7 +601,6 @@ def _provision_runtime(
         )
         governed.retain_pending(env.data_dir, prior, pending, data_backup)
     elif not env.dry and expected_identity is not None:
-        effects["preflight_facts"] = preflight
         data_backup = _retain_ordinary_effects(
             env, prior, effects, requests, expected_identity
         )

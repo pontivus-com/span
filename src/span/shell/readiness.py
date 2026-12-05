@@ -998,7 +998,7 @@ def probe_governed_provenance(
     from span.shell.install.governed import ACCEPTED, PENDING
     from span.shell.install.receipt import PENDING_EFFECTS
 
-    setup = receipt.get(PENDING_EFFECTS)
+    setup = receipt.get(PENDING_EFFECTS, receipt.get(PENDING))
     if pending_setup and isinstance(setup, dict):
         receipt = {**receipt, "preflight_facts": setup["preflight_facts"]}
     pending = receipt.get(PENDING)
@@ -1021,6 +1021,7 @@ def probe_governed_provenance(
                 pending_entry,
                 pyramid_id=pending.get("accepted_pyramid_id"),
                 version=pending.get("accepted_version"),
+                receipt=receipt,
             )
     accepted = receipt.get(ACCEPTED)
     if isinstance(accepted, dict) and repository_id in accepted:

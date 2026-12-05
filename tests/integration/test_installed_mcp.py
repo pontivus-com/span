@@ -508,11 +508,8 @@ dispose();
         self.assertNotIn("pending_governed_initialization", receipt)
         entries = receipt["governed_initialization"]
         self.assertEqual(set(entries), {"repo-a", "repo-b"})
-        self.assertEqual(entries["repo-a"]["version"], 1)
-        self.assertEqual(entries["repo-b"]["version"], 1)
-        self.assertEqual(
-            entries["repo-a"]["pyramid_id"], entries["repo-b"]["pyramid_id"]
-        )
+        self.assertEqual({entry["version"] for entry in entries.values()}, {1})
+        self.assertEqual(len({entry["pyramid_id"] for entry in entries.values()}), 1)
         self.assertEqual(entries["repo-a"]["bindings"], [])
         self.assertEqual(len(entries["repo-b"]["bindings"]), 4)
         self.assertEqual(len(entries["repo-a"]["artifacts"]), 3)
@@ -572,7 +569,6 @@ dispose();
         self.assertTrue(_pathlib.Path(runtime_exe).is_file())
 
         # Invalid input must fail before changing accepted installation metadata.
-        receipt_path = data_dir / "install.json"
         accepted_bytes = receipt_path.read_bytes()
         original = path.read_text()
         path.write_text("{invalid")
@@ -589,6 +585,9 @@ dispose();
                 if row["document_ref"] == "rules/p2s.md":
                     row["authority_kind"] = "DECISION_RECORD"
             classification.write_text(_json.dumps(content))
+        seeds = repo_a / "seeds.json"
+        seeds.write_text("[]")
+        command.extend(["--authority-seeds-file", repo_a.name, str(seeds)])
         injected = (
             "from span.shell.install import cli, governed; "
             "from unittest.mock import patch; import sys; "
@@ -635,15 +634,21 @@ dispose();
             "--restore-confirm",
             backup.name,
         ]
-        accepted_bytes = receipt_path.read_bytes()
         refused = self._run_installer(restore, env)
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("participation was accepted", refused.stderr + refused.stdout)
-        self.assertEqual(receipt_path.read_bytes(), accepted_bytes)
+        self.assertEqual(receipt_path.read_bytes(), pending_bytes)
+        seeds.write_text("[]\n")
+        refused = self._run_installer(command, env)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("reviewed authority input differs", refused.stderr + refused.stdout)
+        self.assertEqual(receipt_path.read_bytes(), pending_bytes)
+        seeds.write_text("[]")
         self._execute_installer(command, env)
         recovered = _json.loads(receipt_path.read_text())
         self.assertNotIn("pending_governed_initialization", recovered)
         self.assertEqual(recovered["governed_initialization"]["repo-a"]["version"], 2)
+        self.assertEqual(recovered["preflight_facts"], pending["preflight_facts"])
         self.assertTrue(recovered["verify"]["acceptance_ok"])
 
         # F6 / TD 17.2: governed setup and recovery need no managed
