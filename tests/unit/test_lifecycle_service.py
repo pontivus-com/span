@@ -1994,18 +1994,30 @@ class LifecycleServiceTest(unittest.TestCase):
             expected_version=2,
             actions=w.RecordActionsWire(confirm=confirms),
         )
-        invalid = dataclasses.replace(
-            wire,
-            actions=w.RecordActionsWire(
-                confirm=(
-                    confirms[0],
-                    dataclasses.replace(confirms[1], conclusion_id="c:missing"),
-                )
-            ),
+        from span.shell.mcp.adapter import McpAdapter
+
+        adapter = McpAdapter(contexts={"repo-1": self._mcp_context()})
+        rejected = adapter.dispatch(
+            "record",
+            {
+                "repository_id": "repo-1",
+                "request_id": wire.request_id,
+                "kind": "understanding",
+                "understanding_id": understanding_id,
+                "expected_version": 2,
+                "actions": {
+                    "confirm": [
+                        {"conclusion_id": cid, "locator": "src/a.py"}
+                        for cid in (target_id, "c:missing")
+                    ]
+                },
+            },
         )
+        self.assertFalse(rejected.is_error)
+        self.assertEqual(rejected.structured_content["$type"], "Rejected")
+        self.assertEqual(rejected.structured_content["identity"], "c:missing")
+        self.assertIn("record.actions.confirm", rejected.structured_content["cause"])
         key = m.RecordingKey("repo-1", m.RequestId(wire.request_id))
-        with self.assertRaises(RecordingValidationError):
-            self.service.record(invalid)
         self.assertIsNone(self.store.get_receipt(key))
         self.assertEqual(
             self.store.get_understanding(understanding_id).current_version.value, 2
