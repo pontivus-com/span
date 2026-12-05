@@ -17,21 +17,7 @@ import subprocess
 import sys
 import traceback
 
-
-def _text(result) -> str:
-    return "".join(
-        block.text for block in result.content if getattr(block, "type", "") == "text"
-    )
-
-
-async def _call(session, name, arguments):
-    result = await session.call_tool(name, arguments)
-    text = _text(result)
-    try:
-        payload = json.loads(text)
-    except ValueError:
-        payload = {"raw": text}
-    return payload, bool(result.is_error)
+from lifecycle_probe import _call
 
 
 async def _select(session, kind, **fields):

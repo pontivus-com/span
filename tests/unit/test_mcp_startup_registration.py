@@ -28,7 +28,10 @@ from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
     functional_pyramid_installation_path,
 )
-from span.shell.sqlite_store.lifecycle import LifecycleStore
+from span.shell.sqlite_store.lifecycle import (
+    LifecycleStore,
+    LifecycleStoreOperationalError,
+)
 
 REPO = "startup-svc"
 FILES = {
@@ -230,10 +233,21 @@ class StartupRegistrationTest(unittest.TestCase):
             root.mkdir()
             data_dir = pathlib.Path(tmp) / "data"
             data_dir.mkdir()
-            with self.assertRaises(RepositoryNotInitialized):
+            with self.assertRaises(RepositoryNotInitialized) as raised:
                 open_repository_runtime(data_dir, str(root))
+            self.assertEqual(raised.exception.repository_id, REPO)
             self.assertEqual(list(data_dir.iterdir()), [])
-            self.assertFalse((data_dir / f"{REPO}.db").exists())
+            store = LifecycleStore(
+                data_dir / f"{REPO}.db", retention=DEFAULT_LIFECYCLE_RETENTION
+            )
+            store.close()
+            failure = LifecycleStoreOperationalError("private store diagnostic")
+            with mock.patch.object(
+                LifecycleStore, "require_repository", side_effect=failure
+            ):
+                with self.assertRaises(LifecycleStoreOperationalError) as raised:
+                    open_repository_runtime(data_dir, str(root))
+            self.assertIs(raised.exception, failure)
 
     def test_cs08_functional_pyramid_ask_is_installation_scoped(self):
         loader = mock.Mock(

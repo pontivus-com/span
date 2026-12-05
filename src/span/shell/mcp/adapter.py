@@ -130,10 +130,7 @@ class McpAdapter:
             context = self.context_loader(locator)
             self.contexts[repository_id] = context
             return context
-        raise LifecycleStoreError(
-            f"unknown repository: {repository_id!r}; "
-            f"registered: {list(self.registered_repository_ids())}"
-        )
+        raise UnknownRepository(repository_id)
 
     def _continue_delivery(self, cursor_id: str) -> m.AskResult:
         """Resolve the issued selection before opening any repository."""
@@ -401,8 +398,8 @@ def _operational_failure(exc: Exception) -> tuple[str, str]:
         )
     if isinstance(exc, UnknownRepository):
         return (
-            "the requested repository is not available to Span",
-            "open or register the repository with Span before continuing",
+            f"repository {exc.repository_id!r} is not available to Span",
+            "register or initialize the named repository with Span before continuing",
         )
     return (
         "the repository lifecycle state is unavailable",

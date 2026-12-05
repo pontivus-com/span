@@ -2883,7 +2883,8 @@ class UninstallLifecycleTest(unittest.TestCase):
                 self.assertNotIn("span", mcp["mcp"]["servers"])
                 self.assertIn("foreign", mcp["mcp"]["servers"])
                 self.assertEqual(
-                    json.loads(plugin_config.read_text())["plugins"], ["/foreign/plugin"]
+                    json.loads(plugin_config.read_text())["plugins"],
+                    ["/foreign/plugin"],
                 )
                 self.assertFalse(plugin_dir.exists())
                 plugin_selection = {"scope": "global", "config": str(plugin_config)}

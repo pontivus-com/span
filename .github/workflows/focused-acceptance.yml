@@ -23,6 +23,9 @@ on:
       - 'src/span/service/functional_pyramid.py'
       - 'src/span/shell/installation_runtime.py'
       - 'src/span/shell/mcp/adapter.py'
+      - 'src/span/shell/context.py'
+      - 'tests/unit/test_mcp_startup_registration.py'
+      - 'tests/integration/test_lifecycle_mcp.py'
       - 'tests/unit/test_lifecycle_service.py'
       - 'tests/unit/test_functional_pyramid_service.py'
       - 'tests/unit/test_lifecycle_surface.py'
@@ -67,4 +70,6 @@ jobs:
             tests/unit/test_retention_decisions.py \
             tests/unit/test_code_budget.py::CodeBudgetGateTest::test_no_metric_regresses \
             tests/unit/test_reconsider.py \
-            tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_three_tool_journey_and_restart
+            tests/unit/test_mcp_startup_registration.py \
+            tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_three_tool_journey_and_restart \
+            tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_structural_rejections_and_unknown_tool

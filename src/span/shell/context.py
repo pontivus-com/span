@@ -28,6 +28,7 @@ from span.shell.sqlite_ownership import store_use_ownership
 from span.shell.sqlite_store.lifecycle import (
     LifecycleStore,
     LifecycleStoreError,
+    UnknownRepository,
 )
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
@@ -64,7 +65,7 @@ __all__ = [
 ]
 
 
-class RepositoryNotInitialized(LifecycleStoreError):
+class RepositoryNotInitialized(UnknownRepository):
     """No compatible store exists for this repository; explicit setup is due."""
 
 
@@ -86,10 +87,7 @@ def _open_store(
 ) -> LifecycleStore:
     store_path = data_root / f"{repository_id}.db"
     if not store_path.is_file():
-        raise RepositoryNotInitialized(
-            f"repository {repository_id} is not initialized; run the installer "
-            "to bind it"
-        )
+        raise RepositoryNotInitialized(repository_id)
     store = LifecycleStore(
         store_path,
         retention=DEFAULT_LIFECYCLE_RETENTION,
@@ -99,11 +97,8 @@ def _open_store(
     try:
         try:
             bound_root = store.require_repository(repository_id)
-        except LifecycleStoreError:
-            raise RepositoryNotInitialized(
-                f"store {store_path} has no binding for {repository_id}; "
-                "run the installer to bind this repository"
-            ) from None
+        except UnknownRepository:
+            raise RepositoryNotInitialized(repository_id) from None
         if bound_root != root:
             raise LifecycleStoreError(
                 f"repository {repository_id} is bound to {bound_root!r}, "

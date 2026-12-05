@@ -23,11 +23,8 @@ def _text(result) -> str:
 
 async def _call(session, name, arguments):
     result = await session.call_tool(name, arguments)
-    text = _text(result)
-    try:
-        payload = json.loads(text)
-    except ValueError:
-        payload = {"raw": text}
+    payload = json.loads(_text(result))
+    assert payload == result.structured_content, (name, payload)
     return payload, bool(result.is_error)
 
 

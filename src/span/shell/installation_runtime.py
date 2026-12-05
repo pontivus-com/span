@@ -22,6 +22,7 @@ from span.shell.sqlite_store.lifecycle import (
     LifecycleStoreConfigurationError,
     LifecycleStoreError,
     LifecycleStoreOperationalError,
+    UnknownRepository,
 )
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStoreError,
@@ -93,9 +94,7 @@ class InstallationRuntime:
         try:
             locator = self._repository_locator(repository_id)
         except (KeyError, ValueError) as exc:
-            raise LifecycleStoreError(
-                f"unknown registered repository: {repository_id!r}"
-            ) from exc
+            raise UnknownRepository(repository_id) from exc
         runtime = open_repository_runtime(
             self._data_dir, locator, registered_roots=self.registered_roots
         )

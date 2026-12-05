@@ -223,9 +223,7 @@ def _finish_uninstall_receipt(
         scope = receipt_opencode_scope(receipt)
         config = receipt_opencode_plugin_config(receipt)
         if config is not None or scope is not None:
-            selection["hooks"] = {
-                "opencode_plugin": {"scope": scope, "config": config}
-            }
+            selection["hooks"] = {"opencode_plugin": {"scope": scope, "config": config}}
         if not dry_run and receipt.get("host_registration") != selection:
             write_receipt(data_dir, {**receipt, "host_registration": selection})
         print(f"preserve required custody: {receipt_path}")

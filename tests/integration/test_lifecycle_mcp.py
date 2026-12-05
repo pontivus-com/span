@@ -60,8 +60,9 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         result = await session.call_tool(name, arguments)
         if result.is_error:
             self.fail(f"{name} failed: {result.content}")
-        self.assertIsNotNone(result.structured_content)
-        return result.structured_content or {}
+        payload = json.loads(result.content[0].text)
+        self.assertEqual(payload, result.structured_content)
+        return payload
 
     async def _session(
         self,
@@ -1560,6 +1561,8 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             for tool_name, arguments in unavailable_requests:
                 unavailable = await self._call(session, tool_name, arguments)
                 self.assertEqual(unavailable["$type"], "Unavailable", unavailable)
+                self.assertIn("repo-not-registered", unavailable["failure"])
+                self.assertIn("register or initialize", unavailable["recovery"])
 
             unknown = await session.call_tool("span_unknown_tool", {})
             self.assertTrue(unknown.is_error)

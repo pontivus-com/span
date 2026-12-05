@@ -104,6 +104,10 @@ class SchemaVersionError(LifecycleStoreOperationalError):
 class UnknownRepository(LifecycleStoreConfigurationError):
     """The repository has not been bound by the installer."""
 
+    def __init__(self, repository_id: str) -> None:
+        self.repository_id = repository_id
+        super().__init__(f"repository {repository_id!r} is not bound; run the installer")
+
 
 SourceObservationRecord = m.SourceObservation
 
@@ -317,7 +321,7 @@ class LifecycleStore:
                 (repository_id,),
             ).fetchone()
             if row is None:
-                raise UnknownRepository(f"repository {repository_id!r} is not bound")
+                raise UnknownRepository(repository_id)
             if row["root"] != expected_root:
                 raise LifecycleStoreConfigurationError(
                     f"repository {repository_id} is bound to {row['root']!r}, "
@@ -673,10 +677,7 @@ class LifecycleStore:
             (repository_id,),
         ).fetchone()
         if row is None:
-            raise UnknownRepository(
-                f"unknown repository: {repository_id}; "
-                "initialize it before recording"
-            )
+            raise UnknownRepository(repository_id)
         return str(row["root"])
 
     # -- evidence observations --------------------------------------------
