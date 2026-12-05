@@ -18,7 +18,7 @@ The [functional-acceptance matrix](functional-acceptance.md) maps live test
 owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
 owns the task scope and gates. Neither substitutes for actual verification.
 
-**Repository engineering verification — 2026-12-05 (latest executable candidate `2f60067c506a5ba9b838dd7d03e304d10826498c`: all six workflows PASS on first attempt).**
+**Repository engineering verification — 2026-12-05 (all six workflows PASS at `2f60067c` and reconciled candidate `a8abc27a`; December 6 installed field discrepancy B5-13 OPEN).**
 [Actions 47311186435](https://github.com/pontivus-com/span/actions/runs/47311186435)
 at `8d147a7` passed all 1,114 tests and 1,160 subtests and both jobs.
 Ordinary setup now reuses verified pre-setup store ownership and recovery
@@ -246,12 +246,25 @@ complete public placement recovery across restart: baseline `b226818` versus
 `2f60067c` private receipt 2,045,950 → 2,038,865 bytes (52,318 → 52,090 lines),
 verify-only 912 bytes/16 lines unchanged, MCP payload 314 and transport 753 bytes
 unchanged. This measures the fixture, not the actual field receipt or native
-model-visible cost. No remaining production defect or failed test is established
-by these runs. The PUB-10/PY-05 six-workflow execution gate is complete;
-completeness of all individual criteria, the AP-01–12 and private field-consumer
-audits, actual adopter custody, authenticated native-host observations, owner
-conformance and release authorization are distinct remaining evidence under
-the existing plan.
+model-visible cost. All six workflows also passed at the documentation-reconciled
+candidate `a8abc27a8ade325c3d69d515e3d8833f4e174cda`:
+[CI 47520493268](https://github.com/pontivus-com/span/actions/runs/47520493268),
+[coverage 47520493324](https://github.com/pontivus-com/span/actions/runs/47520493324),
+[effects 47520493271](https://github.com/pontivus-com/span/actions/runs/47520493271),
+[committed 47520493284](https://github.com/pontivus-com/span/actions/runs/47520493284),
+[retrieval 47520493390](https://github.com/pontivus-com/span/actions/runs/47520493390)
+and [administration 47520493234](https://github.com/pontivus-com/span/actions/runs/47520493234).
+
+The December 6 local *MCP contract evaluation* reports passes for exercised
+capture/curation, replay/CAS, challenge settlement, source invalidation and
+historical retrieval, restart continuation and 1,105-placement reassembly. Its
+pre-activation normative dependency scenario reports a failure, not a complete
+governed journey. The raw captures are not independently verified here; the
+[B5-13 disposition](implementation-plans/functional-pyramid-governance-implementation-plan.md#71-disposition-and-traceability)
+owns investigation against the passing installed control. These synthetic
+fixture probes do not establish native-host, actual adopter transition/custody,
+owner conformance or G5/F8 sustained real engineering value. PUB-10/PY-05
+execution passed at the recorded revision, not unconditional final acceptance.
 
 **Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
@@ -855,7 +868,7 @@ inspection and candidate-format decision; acknowledging missing evidence
 cannot satisfy the gate. Affected implementation is held until its governing
 audit/decision closes; no release authorization.
 
-**S-DOC-01 operational evidence — partial (2026-11-29).** Connected workspace inspection, source candidate `0deab0f9a2164e9bbe20c97334718696da67a4d9`. Installed receipt records packaged Beta 5 at `fd571b4a9fc2d28dc4e9177537a590e5ab7490b1`, repository schema 15 for both registered repositories and installation schema 1; it does not certify current SQLite state. The actual external structural caches contain wiring files of 65,586,616 and 46,614,224 bytes. Sampled non-null signature fields in both wiring graphs and generated Markdown cards carry source declaration text. The graph is not consumed by composed semantic services (`shell/context.py:150–218`); installer `ensure_current`/has_index and readiness presence probe are remaining active consumers, while retained locate/neighbors have definitions/exports only in inspected source. F6/P2 host navigation and TD now require retirement of the Span-managed provider, not filtering or replacing it. Preserve filesystem observation, discovery and declared governance. Actual two November 3 transition exports include `excerpt` columns with nonempty values in ten sampled source-observation rows (five per repository); these are historical recovery artifacts, not evidence of active contamination. Nov 24 manifests record verified 14→15 and 12→15 transitions; current installed receipt reports 15/1. Eleven archived conclusion rows sampled from one export contain investigator statements; no full corpus review or semantic fitness claim. Installer receipt (~3.7 MB) includes repeated dependent effect/context projections in accepted participation histories; pinned `governed.py:651,709–713` copies the full public result into per-member history. TD and PUB-07A/07B now require exact canonical receipt/provenance references (the retired S-INIT-02 obligation), with retention-safe historical conversion and proper committed-unavailable recovery. No conclusion-body copy demonstrated in that receipt sample. All raw artifacts remain outside Git. Workspace file listing exposed live SQLite paths, but text access rejected binary content; no SQL execution or MCP invocation is available. Active corpus, exact current store schemas/16/2 compatibility, full backup/log/export custody, actual consumer execution and executable probes remain OPEN. No destructive cleanup, installation, migration or production code change performed. S-DOC-01 remains a non-waivable hold for dependent work and release.
+**S-DOC-01 operational evidence — partial (2026-11-29).** Historical external inspection established source-declaration text in structural caches/cards, retained excerpts in historical transition exports and repeated effect/context projections in administrative receipt history. These are mechanism findings, not proof of active semantic contamination or current store compatibility. Pinned Span `shell/context.py:150–218` shows the graph is not consumed by semantic services; installer/readiness presence checks were remaining consumers. `governed.py:651,709–713` copied full results into per-member history. F6/P2/TD and PUB-06/07A/07B own provider retirement and canonical receipt custody. No conclusion-body copy was demonstrated in the receipt sample. Raw evidence and adopter-specific measurements remain outside Span. Actual active corpus, current format, complete backup/log/export custody and native consumer execution remain OPEN; no live mutation or release authorization.
 
 ### Historical repository implementation candidate (Version 2)
 
@@ -936,13 +949,12 @@ explicit unresolved custody. These are design decisions, not executed proof.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
-- PUB-10/PY-05: exact-candidate six-workflow execution PASS at `2f60067c`;
-  no rerun of the unchanged executable candidate or repeated implementation
-  is needed solely to close that execution gate. Under PUB-03–09/PY-01–04,
-  reconcile any unproved task-specific criteria with executed controls, complete
-  AP-01–12 and private field-consumer/output audits and address only demonstrated
-  gaps. Actual owner conformance and native-host/model-visible measurements
-  remain separately required;
+- PUB-10/PY-05: six-workflow execution PASS at `a8abc27a`; B5-13 causal
+  disposition and any demonstrated correction require corresponding regression
+  evidence. Do not repeat unrelated passing probes. Remaining task-specific
+  evidence, AP-01–12 and private field-consumer/output audits are owned by the
+  existing plan; actual owner conformance, native-host/model-visible measurements
+  and G5/F8 sustained-use evidence remain separately required;
 
 - task 14: adopter-owned approved classification input and isolated governed cutover
   rehearsal outside the Span repository;
