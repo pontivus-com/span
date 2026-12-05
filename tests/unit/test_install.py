@@ -2655,46 +2655,51 @@ class HostRegistrationInspectionTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             data_dir = root / "data"
             data_dir.mkdir()
-            repo = root / "repo"
-            repo.mkdir()
+            targets = (root / "repo", root / "sibling")
+            for repo in targets:
+                repo.mkdir()
             expected = install.expected_span_command(
-                str(self.span_mcp), str(data_dir), [repo], host="opencode"
+                str(self.span_mcp), str(data_dir), targets, host="opencode"
             )
             config = self._config(tmp, expected)
-            (data_dir / "install.json").write_text(
-                json.dumps(
-                    {
-                        "install_version": install.INSTALL_VERSION,
-                        "repos": [str(repo)],
-                        "host_registration": {"opencode": {"config": str(config)}},
-                    }
-                )
-            )
+            receipt = {
+                "install_version": install.INSTALL_VERSION,
+                "repos": list(map(str, targets)),
+                "host_registration": {"opencode": {"config": str(config)}},
+            }
+            (data_dir / "install.json").write_text(json.dumps(receipt))
             other_cwd = root / "other-cwd"
             other_cwd.mkdir()
-            with contextlib.chdir(other_cwd):
-                with (
-                    patch(
-                        "span.shell.install.verify.verify_installation",
-                        return_value={"repos": []},
-                    ) as verify_installation,
-                    patch(
-                        "span.shell.install.verify.inspect_claude_registration"
-                    ) as inspect_claude,
-                ):
+            with (
+                contextlib.chdir(other_cwd),
+                patch(
+                    "span.shell.install.verify.verify_installation",
+                    return_value={"repos": []},
+                ) as verify_installation,
+                patch(
+                    "span.shell.install.verify.inspect_claude_registration"
+                ) as inspect_claude,
+            ):
+                for selected in ((), targets[:1]):
                     report = install.doctor(
                         str(self.venv_python),
                         str(data_dir),
-                        [],
+                        selected,
                         None,
                         bin_dir=self.bin_dir,
                     )
-        self.assertEqual(report["opencode_registration"]["status"], "matched")
-        self.assertEqual(verify_installation.call_args.args[2], (repo,))
-        self.assertEqual(
-            inspect_claude.call_args.args[0],
-            install.expected_span_command(str(self.span_mcp), str(data_dir), [repo]),
-        )
+                    self.assertEqual(
+                        report["opencode_registration"]["status"], "matched"
+                    )
+                    self.assertEqual(
+                        verify_installation.call_args.args[2], selected or targets
+                    )
+                    self.assertEqual(
+                        inspect_claude.call_args.args[0],
+                        install.expected_span_command(
+                            str(self.span_mcp), str(data_dir), targets
+                        ),
+                    )
 
     def test_doctor_does_not_inspect_unrecorded_global_mcp_config(self):
         with tempfile.TemporaryDirectory() as tmp:

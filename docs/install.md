@@ -99,9 +99,10 @@ span-mcp --help
 `--verify-only` is read-only. It reports runtime/store readiness and the host
 registration information Span can inspect without changing the installation.
 
-When run without `--repo`, it uses the repository bindings retained in the
-current install receipt when those bindings are available. For a custom
-installation, supply the same `--bin-dir`, `--venv-dir` and `--data-dir` used
+When run without `--repo`, readiness uses the repository bindings retained in
+the current install receipt. An explicit repository selection narrows the
+readiness observation, not the installed host command's retained repository
+bindings. For a custom installation, supply the same `--bin-dir`, `--venv-dir` and `--data-dir` used
 during installation. Managed host entries use the configured absolute
 executable location, not another Span executable earlier on `PATH`. Verification
 checks that this location identifies the requested runtime.

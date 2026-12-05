@@ -337,6 +337,9 @@ def doctor(venv_python, data_dir, repos, opencode_config, dry_run=False, *, bin_
         Path(repo) for repo in receipt.get("repos", []) if isinstance(repo, str)
     )
     effective_repos = tuple(repos) or receipt_targets
+    host_targets = (
+        receipt_targets if receipt else tuple(Path(repo) for repo in effective_repos)
+    )
     if receipt_path.exists() and not dry_run:
         print(f"receipt: {receipt_path}")
     else:
@@ -351,18 +354,18 @@ def doctor(venv_python, data_dir, repos, opencode_config, dry_run=False, *, bin_
         expected_span_command(
             resolved,
             data_dir,
-            effective_repos,
+            host_targets,
             host="opencode",
         ),
     )
     codex_state = inspect_codex_registration(
-        expected_span_command(resolved, data_dir, effective_repos, host="codex")
+        expected_span_command(resolved, data_dir, host_targets, host="codex")
     )
     claude_state = inspect_claude_registration(
         expected_span_command(
             resolved,
             data_dir,
-            effective_repos,
+            host_targets,
         )
     )
     print(f"opencode registration: {opencode_state['status']}")
@@ -376,7 +379,6 @@ def doctor(venv_python, data_dir, repos, opencode_config, dry_run=False, *, bin_
         f"claude registration: {claude_state['status']} "
         f"({claude_state.get('config', '')})"
     )
-    inspection_targets = tuple(dict.fromkeys([*effective_repos, *receipt_targets]))
     span_root = Path(data_dir).parent
     canonical_dir = span_root / "opencode-plugin"
     plugin_config = (
@@ -389,7 +391,7 @@ def doctor(venv_python, data_dir, repos, opencode_config, dry_run=False, *, bin_
     )
     states = [
         inspect_opencode_plugin_state(
-            path, span_root, canonical_dir, inspection_targets if index == 0 else ()
+            path, span_root, canonical_dir, host_targets if index == 0 else ()
         )
         for index, path in enumerate(configs)
     ]
@@ -423,7 +425,7 @@ def doctor(venv_python, data_dir, repos, opencode_config, dry_run=False, *, bin_
             registration,
             Path(data_dir).resolve(),
             Path(bin_dir),
-            tuple(Path(repo) for repo in (receipt_targets or effective_repos)),
+            host_targets,
             venv_python=Path(venv_python),
         )
         if isinstance(registration, dict) and not dry_run

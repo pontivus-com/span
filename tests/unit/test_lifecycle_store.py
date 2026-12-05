@@ -1432,7 +1432,7 @@ class LifecycleStoreTest(unittest.TestCase):
         self.assertEqual(receipts[0].committed_at, receipts[1].committed_at)
         self.assertEqual(len(self.store.get_conclusions("u-1")), 1)
 
-    def _retention_store(self, name, now, expires_at):
+    def _retention_store(self, name, now, expires_at=NOW + RETENTION.context_lifetime):
         store = LifecycleStore(
             self.path.with_name(name), retention=RETENTION, clock=lambda: now[0]
         )
@@ -1449,7 +1449,7 @@ class LifecycleStoreTest(unittest.TestCase):
             functional_pyramid_installation_path(self._tmp.name), retention=RETENTION
         )
         self.addCleanup(installation.close)
-        service = FunctionalPyramidService(
+        return installation, FunctionalPyramidService(
             declarations=mock.Mock(),
             authority=store,
             state=installation,
@@ -1459,11 +1459,10 @@ class LifecycleStoreTest(unittest.TestCase):
             repository_paths=lambda _: (("repo-1", str(store.path)),),
             clock=lambda: now[0],
         )
-        return installation, service
 
     def test_replay_survives_context_expiry_within_replay_retention(self) -> None:
         now = [NOW]
-        store = self._retention_store("replay.db", now, NOW + RETENTION.context_lifetime)
+        store = self._retention_store("replay.db", now)
         command = _create_command()
         receipt = store.record_understanding(
             command, understanding_id=m.UnderstandingId("u-1")
@@ -1483,7 +1482,7 @@ class LifecycleStoreTest(unittest.TestCase):
 
     def test_receipt_expires_only_after_authorized_reaping(self) -> None:
         now = [NOW]
-        store = self._retention_store("expiry.db", now, NOW + RETENTION.context_lifetime)
+        store = self._retention_store("expiry.db", now)
         command = _create_command()
         owner = m.UnderstandingId("u-1")
         receipt = store.record_understanding(command, understanding_id=owner)
@@ -1544,9 +1543,8 @@ class LifecycleStoreTest(unittest.TestCase):
         self.assertIsNone(store.get_receipt(created.key))
         self.assertEqual(store.get_receipt(opening.key), opening)
         self.assertEqual(store.get_receipt(replaced.key), replaced)
-        self.assertIn(
-            replaced.accepted_effect, store.accepted_understanding_effects(owner)
-        )
+        effects = store.accepted_understanding_effects(owner)
+        self.assertIn(replaced.accepted_effect, effects)
         for version, challenge_id in ((3, challenge), (4, "ch-independent")):
             command = update(
                 version,
