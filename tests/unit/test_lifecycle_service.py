@@ -1984,6 +1984,51 @@ class LifecycleServiceTest(unittest.TestCase):
             revisions[(target_id, 2)].content.statement, "A emits line1 first."
         )
 
+        confirms = tuple(
+            w.ConfirmConclusionWire(conclusion_id=cid, locator="src/a.py")
+            for cid in (target_id, added_id)
+        )
+        wire = self._record_request(
+            "sub-atomic-confirm",
+            understanding_id=understanding_id,
+            expected_version=2,
+            actions=w.RecordActionsWire(confirm=confirms),
+        )
+        invalid = dataclasses.replace(
+            wire,
+            actions=w.RecordActionsWire(
+                confirm=(
+                    confirms[0],
+                    dataclasses.replace(confirms[1], conclusion_id="c:missing"),
+                )
+            ),
+        )
+        key = m.RecordingKey("repo-1", m.RequestId(wire.request_id))
+        with self.assertRaises(RecordingValidationError):
+            self.service.record(invalid)
+        self.assertIsNone(self.store.get_receipt(key))
+        self.assertEqual(
+            self.store.get_understanding(understanding_id).current_version.value, 2
+        )
+        self.assertEqual(self.store.get_version(understanding_id, 2), version)
+        with (
+            mock.patch.object(
+                self.service, "replay", side_effect=RuntimeError("postcommit")
+            ),
+            self.assertLogs("span.service.continuation", level="ERROR"),
+        ):
+            unavailable = self.service.record(wire)
+        assert isinstance(unavailable, m.AcceptedDetailUnavailable)
+        receipt = _receipt(self.store, unavailable)
+        replay = self.service.record(wire)
+        assert isinstance(replay, m.UnderstandingRecorded)
+        self.assertEqual(replay.receipt_selector, receipt.selector)
+        self.assertEqual(self.store.get_receipt(key), receipt)
+        self.assertEqual(
+            {effect.ref.conclusion_id.value for effect in replay.revision_effects},
+            {target_id, added_id},
+        )
+
     def test_replay_and_new_request_derive_add_identity_consistently(self) -> None:
         self.service.record(_create_wire())
         target_id = self._version_conclusion_id("u:sub-create", 1)

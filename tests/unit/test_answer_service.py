@@ -557,48 +557,9 @@ class AnswerServiceTest(unittest.TestCase):
             )
         )
         self._create_on_surface("u-domain", parent, "What does domain do?")
-        self.store.record_understanding(
-            m.CreateUnderstandingCommand(
-                identity=m.RecordingIdentity(
-                    repository_id="repo-1",
-                    request_id=m.RequestId("req-child-stale"),
-                    context_id=CONTEXT_ID,
-                ),
-                surface=child,
-                target=m.ExplicitTarget(
-                    question="What does svc do?",
-                    scope=m.EvidenceScope(paths=("src/a.py", "src/b.py")),
-                ),
-                conclusions=(
-                    m.ProposedConclusion(
-                        conclusion_id=m.ConclusionId("c-1"),
-                        statement="A does X.",
-                        assertion_nature=m.AssertionNature.DESCRIPTIVE,
-                        scope=m.EvidenceScope(paths=("src/a.py",)),
-                        support=(
-                            m.SourceSupport(
-                                observation_id=m.SourceObservationId("obs-a")
-                            ),
-                        ),
-                        basis=_basis(),
-                    ),
-                    m.ProposedConclusion(
-                        conclusion_id=m.ConclusionId("c-2"),
-                        statement="B does Y.",
-                        assertion_nature=m.AssertionNature.DESCRIPTIVE,
-                        scope=m.EvidenceScope(paths=("src/b.py",)),
-                        support=(
-                            m.SourceSupport(
-                                observation_id=m.SourceObservationId("obs-b")
-                            ),
-                        ),
-                        basis=_basis(),
-                    ),
-                ),
-            ),
-            understanding_id=m.UnderstandingId("u-child-stale"),
+        self._create_siblings(
+            "u-child-stale", child, "What does svc do?", "req-child-stale"
         )
-        self._curate("u-child-stale")
         (self.root / "src/b.py").write_text("changed\n", encoding="utf-8")
         result = self._ask("domain", None)
         assert isinstance(result, m.Answer)
@@ -1270,55 +1231,52 @@ class AnswerServiceTest(unittest.TestCase):
             ["ev-src/a.py"],
         )
 
-    def test_stale_sibling_is_referenced_in_status(self) -> None:
-        (self.root / "src/b.py").write_text("b\n", encoding="utf-8")
-        self._observation("obs-b", "src/b.py")
+    def _create_siblings(
+        self, owner: str, surface: m.SurfaceKey, question: str, request_id: str
+    ) -> None:
         self.store.record_understanding(
             m.CreateUnderstandingCommand(
                 identity=m.RecordingIdentity(
                     repository_id="repo-1",
-                    request_id=m.RequestId("req-sibling"),
+                    request_id=m.RequestId(request_id),
                     context_id=CONTEXT_ID,
                 ),
-                surface=m.SurfaceKey(
-                    repository_id="repo-1",
-                    kind=m.SurfaceKind.FILE,
-                    locator="src/a.py",
-                ),
+                surface=surface,
                 target=m.ExplicitTarget(
-                    question="What else does A do?",
+                    question=question,
                     scope=m.EvidenceScope(paths=("src/a.py", "src/b.py")),
                 ),
-                conclusions=(
+                conclusions=tuple(
                     m.ProposedConclusion(
-                        conclusion_id=m.ConclusionId("c-1"),
-                        statement="A does X.",
+                        conclusion_id=m.ConclusionId(f"c-{index}"),
+                        statement=statement,
                         assertion_nature=m.AssertionNature.DESCRIPTIVE,
-                        scope=m.EvidenceScope(paths=("src/a.py",)),
-                        support=(
-                            m.SourceSupport(
-                                observation_id=m.SourceObservationId("obs-a")
-                            ),
-                        ),
+                        scope=m.EvidenceScope(paths=(locator,)),
+                        support=(m.SourceSupport(m.SourceObservationId(observation)),),
                         basis=_basis(),
-                    ),
-                    m.ProposedConclusion(
-                        conclusion_id=m.ConclusionId("c-2"),
-                        statement="B does Y.",
-                        assertion_nature=m.AssertionNature.DESCRIPTIVE,
-                        scope=m.EvidenceScope(paths=("src/b.py",)),
-                        support=(
-                            m.SourceSupport(
-                                observation_id=m.SourceObservationId("obs-b")
-                            ),
+                    )
+                    for index, (statement, locator, observation) in enumerate(
+                        (
+                            ("A does X.", "src/a.py", "obs-a"),
+                            ("B does Y.", "src/b.py", "obs-b"),
                         ),
-                        basis=_basis(),
-                    ),
+                        1,
+                    )
                 ),
             ),
-            understanding_id=m.UnderstandingId("u-sibling"),
+            understanding_id=m.UnderstandingId(owner),
         )
-        self._curate("u-sibling")
+        self._curate(owner)
+
+    def test_stale_sibling_is_referenced_in_status(self) -> None:
+        (self.root / "src/b.py").write_text("b\n", encoding="utf-8")
+        self._observation("obs-b", "src/b.py")
+        self._create_siblings(
+            "u-sibling",
+            m.SurfaceKey("repo-1", m.SurfaceKind.FILE, "src/a.py"),
+            "What else does A do?",
+            "req-sibling",
+        )
         (self.root / "src/b.py").write_text("changed\n", encoding="utf-8")
         result = self._ask("src/a.py", "What else does A do?", "req-sibling-ask")
         assert isinstance(result, m.Answer)
