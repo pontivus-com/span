@@ -18,7 +18,7 @@ The [functional-acceptance matrix](functional-acceptance.md) maps live test
 owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
 owns the task scope and gates. Neither substitutes for actual verification.
 
-**Repository engineering verification — 2026-12-05/06 (all six workflows PASS at `2f60067c` and `a8abc27a`; B5-13 CLOSED as an evaluation defect).**
+**Repository engineering verification — 2026-12-05/06 (all six workflows PASS at `2f60067c`, `a8abc27a` and release-preparation candidate `db19d524`; B5-13 CLOSED as an evaluation defect).**
 [Actions 47311186435](https://github.com/pontivus-com/span/actions/runs/47311186435)
 at `8d147a7` passed all 1,114 tests and 1,160 subtests and both jobs.
 Ordinary setup now reuses verified pre-setup store ownership and recovery
@@ -270,6 +270,19 @@ No production correction or contract amendment is justified. A historical
 non-current verification fact is not itself a lifecycle failure; establish
 new verification only where required. CI also passed at `fc1c38d` in
 [47578953982](https://github.com/pontivus-com/span/actions/runs/47578953982).
+The release-preparation candidate `db19d5243a5a05e6381ee163cdf13db3fccecf76`
+passed [CI 47583345490](https://github.com/pontivus-com/span/actions/runs/47583345490),
+[coverage 47583345534](https://github.com/pontivus-com/span/actions/runs/47583345534),
+[effects 47583345538](https://github.com/pontivus-com/span/actions/runs/47583345538),
+[committed 47583345512](https://github.com/pontivus-com/span/actions/runs/47583345512),
+[retrieval 47583345558](https://github.com/pontivus-com/span/actions/runs/47583345558)
+and [administration 47583345514](https://github.com/pontivus-com/span/actions/runs/47583345514).
+CI reports 1,100 tests and 1,199 subtests passed, 86% coverage, zero typing
+errors and 15 passing plugin tests. The distribution job built and installed
+`span_mcp-1.0.0b5` as sdist and wheel; its archive checks and version check
+passed. Build logs include canonical skills, lifecycle guidance, OpenCode
+plugin, generated build identity, LICENSE and NOTICE. These are build/log
+observations, not a separate binary artifact inspection or publication attestation.
 Actual adopter custody, native-host and independent conformance evidence remain
 separate release gates; reconcile existing real-use evidence before repeating
 work.
@@ -957,7 +970,7 @@ explicit unresolved custody. These are design decisions, not executed proof.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
-- PUB-10/PY-05: six-workflow execution PASS at `a8abc27a`; B5-13 CLOSED as
+- PUB-10/PY-05: six-workflow execution PASS at `db19d524`; B5-13 CLOSED as
   evaluation defect. Do not repeat unrelated passing probes. Reconcile remaining
   task-specific evidence, AP-01–12 and private field-consumer/output audits at
   existing owners. Actual owner conformance, native-host/model-visible measurements

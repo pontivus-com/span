@@ -12,7 +12,7 @@ Status values: `UNSELECTED` (candidate only) · `VERIFYING` · `VERIFIED` ·
 | Dependency | Role | Status | Identity and licence |
 |---|---|---|---|
 | Python 3.12+ standard library | Runtime | SELECTED | Language runtime and standard library; no third-party code. |
-| `setuptools>=61` | Build backend | SELECTED | Build-time only; never imported by `span` at runtime. OSI-approved. |
+| `setuptools>=84.2.1` | Build backend | SELECTED | Build-time requirement in `pyproject.toml`; never imported by `span` at runtime. OSI-approved. |
 | MCP Python SDK (`mcp==2.3.0`) | MCP transport | SELECTED | [modelcontextprotocol/python-sdk](https://github.com/modelcontextprotocol/python-sdk); MIT. Used only for protocol framing over stdio; it carries no semantic content. |
 | MCP SDK transitive closure | Transport support | SELECTED (with parent) | MIT/Apache-2.0/BSD-family licences; no copyleft. |
 | Graft (`@nanonets/graft@0.25.0`) | Legacy structural source | REMOVED FROM CANDIDATE; ARTIFACT RETIREMENT OPEN | [NanoNets/context-graph-engine](https://github.com/NanoNets/context-graph-engine); MIT. Removed from runtime, provisioning and CI; exact-head verification and scoped legacy artifact retirement are separate gates. S-DOC-01 confirms content-bearing artifacts with no legitimate semantic consumer; S-INIT-02/PUB-04/06 remove the dependency, not replace it. |
