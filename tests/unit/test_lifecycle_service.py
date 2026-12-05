@@ -1703,15 +1703,19 @@ class LifecycleServiceTest(unittest.TestCase):
             **flat,
         )
 
-    def test_record_create_through_the_one_request(self) -> None:
+    def _record_file_create(self, request_id: str) -> m.UnderstandingRecorded:
         result = self.service.record(
             self._record_request(
-                "sub-one-create",
+                request_id,
                 surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/a.py"),
                 conclusion=_conclusion(),
             )
         )
         assert isinstance(result, m.UnderstandingRecorded)
+        return result
+
+    def test_record_create_through_the_one_request(self) -> None:
+        result = self._record_file_create("sub-one-create")
         self.assertEqual(
             result.revision_effects[0].qualification.state, m.SupportState.CURRENT
         )
@@ -1878,14 +1882,7 @@ class LifecycleServiceTest(unittest.TestCase):
         self.assertEqual(observations[0].scope.paths, ("src",))
 
     def test_record_update_through_actions(self) -> None:
-        created = self.service.record(
-            self._record_request(
-                "sub-one-create",
-                surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/a.py"),
-                conclusion=_conclusion(),
-            )
-        )
-        assert isinstance(created, m.UnderstandingRecorded)
+        created = self._record_file_create("sub-one-create")
         understanding_id = created.understanding_id.value
         target_id = self._version_conclusion_id(understanding_id, 1)
 
@@ -1932,14 +1929,7 @@ class LifecycleServiceTest(unittest.TestCase):
         self.assertEqual(result.outcome, m.VerificationOutcome.PASS)
 
     def test_record_actions_apply_atomically(self) -> None:
-        created = self.service.record(
-            self._record_request(
-                "sub-atomic-create",
-                surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/a.py"),
-                conclusion=_conclusion(),
-            )
-        )
-        assert isinstance(created, m.UnderstandingRecorded)
+        created = self._record_file_create("sub-atomic-create")
         understanding_id = created.understanding_id.value
         target_id = self._version_conclusion_id(understanding_id, 1)
         updated = self.service.record(
@@ -2037,7 +2027,7 @@ class LifecycleServiceTest(unittest.TestCase):
         self.assertEqual(replay.receipt_selector, receipt.selector)
         self.assertEqual(self.store.get_receipt(key), receipt)
         self.assertEqual(
-            {effect.ref.conclusion_id.value for effect in replay.revision_effects},
+            {item.effect.ref.conclusion_id.value for item in replay.revision_effects},
             {target_id, added_id},
         )
 
@@ -2067,14 +2057,7 @@ class LifecycleServiceTest(unittest.TestCase):
         self.assertIn(first_id, new_ids)
 
     def test_record_actions_replace_and_withdraw(self) -> None:
-        created = self.service.record(
-            self._record_request(
-                "sub-replace-create",
-                surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/a.py"),
-                conclusion=_conclusion(),
-            )
-        )
-        assert isinstance(created, m.UnderstandingRecorded)
+        created = self._record_file_create("sub-replace-create")
         understanding_id = created.understanding_id.value
         target_id = self._version_conclusion_id(understanding_id, 1)
 
@@ -2139,14 +2122,7 @@ class LifecycleServiceTest(unittest.TestCase):
         self.assertIsInstance(withdrawn_revision.content, m.WithdrawnConclusion)
 
     def test_record_settles_a_challenge_through_dispositions(self) -> None:
-        created = self.service.record(
-            self._record_request(
-                "sub-challenge-create",
-                surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/a.py"),
-                conclusion=_conclusion(),
-            )
-        )
-        assert isinstance(created, m.UnderstandingRecorded)
+        created = self._record_file_create("sub-challenge-create")
         understanding_id = created.understanding_id.value
         target_id = self._version_conclusion_id(understanding_id, 1)
         self.store.create_challenge(
