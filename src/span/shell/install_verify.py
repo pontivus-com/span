@@ -46,7 +46,7 @@ def _build_identity() -> dict[str, object]:
 
     from span import __version__
     from span.shell.install.build_identity import installed_build_identity
-    from span.shell.mcp import TOOL_SCHEMAS
+    from span.shell.mcp import TOOL_OUTPUT_SCHEMAS, TOOL_SCHEMAS
 
     identity = installed_build_identity()
     return {
@@ -55,7 +55,9 @@ def _build_identity() -> dict[str, object]:
         "source_digest": identity["source_digest"] if identity else "unknown",
         "revision_origin": "packaged" if identity else "unknown",
         "schema_digest": hashlib.sha256(
-            json.dumps(TOOL_SCHEMAS, sort_keys=True).encode("utf-8")
+            json.dumps(
+                {"input": TOOL_SCHEMAS, "output": TOOL_OUTPUT_SCHEMAS}, sort_keys=True
+            ).encode("utf-8")
         ).hexdigest()[:16],
         "executable": sys.executable,
     }

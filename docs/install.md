@@ -406,8 +406,10 @@ Use:
 span-install --verify-only
 ```
 
-to inspect the resulting registration and scope, then restart the coding-agent
-host after configuration changes.
+to inspect the resulting registration, scope, packaged build and complete
+advertised input/output schema identity, then restart the coding-agent host
+after configuration changes. Configuration verification does not observe
+native host reconnection.
 
 A package upgrade by itself does not imply that older repository-store schemas
 have been transitioned. See [Upgrade an existing store](#upgrade-an-existing-store)

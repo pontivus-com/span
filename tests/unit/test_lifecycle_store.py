@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest import mock
 
-from span.core import model as m, support_rules
+from span.core import model as m
 from span.core.recording import (
     RecordingConflict,
     RecordingValidationError,
@@ -258,13 +258,7 @@ def _challenge_command(
         identity=_identity(submission),
         understanding_id=m.UnderstandingId("u-1"),
         target_version=m.UnderstandingVersionNumber(1),
-        target_conclusions=(
-            m.ConclusionRevisionRef(
-                understanding_id=m.UnderstandingId("u-1"),
-                conclusion_id=m.ConclusionId("c-1"),
-                revision=m.ConclusionRevisionNumber(1),
-            ),
-        ),
+        target_conclusions=_challenge().target_conclusions,
         reason=reason,
         evidence=(_evidence(),),
         provenance="test",
@@ -829,10 +823,7 @@ class LifecycleStoreTest(unittest.TestCase):
         self._seed_understanding()
         command = _challenge_command()
         receipt = self.store.record_challenge(command)
-        self.assertEqual(
-            receipt.challenge_ids[0].value,
-            "ch:sub-ch-create",
-        )
+        self.assertEqual(receipt.challenge_ids[0].value, "ch:sub-ch-create")
         replay = self.store.record_challenge(command)
         self.assertEqual(replay.committed_at, receipt.committed_at)
         self.assertEqual(len(self.store.get_challenges("u-1")), 1)
@@ -1407,10 +1398,7 @@ class LifecycleStoreTest(unittest.TestCase):
             thread.join()
 
         self.assertEqual(sorted(outcomes), ["accepted", "conflict"])
-        self.assertEqual(
-            self.store.get_understanding("u-1").current_version.value,
-            2,
-        )
+        self.assertEqual(self.store.get_understanding("u-1").current_version.value, 2)
 
     def test_concurrent_same_submission_commits_once(self) -> None:
         self.store.put_context(_context())
@@ -1444,16 +1432,38 @@ class LifecycleStoreTest(unittest.TestCase):
         self.assertEqual(receipts[0].committed_at, receipts[1].committed_at)
         self.assertEqual(len(self.store.get_conclusions("u-1")), 1)
 
-    def test_replay_survives_context_expiry_within_replay_retention(self) -> None:
-        now = [NOW]
+    def _retention_store(self, name, now, expires_at):
         store = LifecycleStore(
-            pathlib.Path(self._tmp.name) / "replay.db",
-            retention=RETENTION,
-            clock=lambda: now[0],
+            self.path.with_name(name), retention=RETENTION, clock=lambda: now[0]
         )
         self.addCleanup(store.close)
         store.register_repository("repo-1", "/repo/one")
-        store.put_context(_context(expires_at=NOW + RETENTION.context_lifetime))
+        store.put_context(_context(expires_at=expires_at))
+        return store
+
+    def _retention_service(self, store, now):
+        from span.service.functional_pyramid import FunctionalPyramidService
+        from span.shell.filesystem_evidence import FilesystemRegisteredRoots
+
+        installation = FunctionalPyramidInstallationStore.create(
+            functional_pyramid_installation_path(self._tmp.name), retention=RETENTION
+        )
+        self.addCleanup(installation.close)
+        service = FunctionalPyramidService(
+            declarations=mock.Mock(),
+            authority=store,
+            state=installation,
+            registered_roots=FilesystemRegisteredRoots(
+                store.require_repository, lambda: ("repo-1",)
+            ),
+            repository_paths=lambda _: (("repo-1", str(store.path)),),
+            clock=lambda: now[0],
+        )
+        return installation, service
+
+    def test_replay_survives_context_expiry_within_replay_retention(self) -> None:
+        now = [NOW]
+        store = self._retention_store("replay.db", now, NOW + RETENTION.context_lifetime)
         command = _create_command()
         receipt = store.record_understanding(
             command, understanding_id=m.UnderstandingId("u-1")
@@ -1473,100 +1483,89 @@ class LifecycleStoreTest(unittest.TestCase):
 
     def test_receipt_expires_only_after_authorized_reaping(self) -> None:
         now = [NOW]
-        store = LifecycleStore(
-            pathlib.Path(self._tmp.name) / "expiry.db",
-            retention=RETENTION,
-            clock=lambda: now[0],
-        )
-        self.addCleanup(store.close)
-        store.register_repository("repo-1", "/repo/one")
-        store.put_context(_context(expires_at=NOW + RETENTION.context_lifetime))
-        receipt = store.record_understanding(
-            _create_command(), understanding_id=m.UnderstandingId("u-1")
-        )
+        store = self._retention_store("expiry.db", now, NOW + RETENTION.context_lifetime)
+        command = _create_command()
+        owner = m.UnderstandingId("u-1")
+        receipt = store.record_understanding(command, understanding_id=owner)
         now[0] = NOW + RETENTION.replay_retention + datetime.timedelta(minutes=1)
-        # Crossing the deadline alone must not hide a retained acceptance
-        # or permit a new write against its still-occupied request key.
+        # Expiry alone cannot hide acceptance or permit reuse of an occupied key.
         self.assertEqual(store.get_receipt(receipt.key), receipt)
         self.assertEqual(
-            store.record_understanding(
-                _create_command(), understanding_id=m.UnderstandingId("u-1")
-            ),
-            receipt,
+            store.record_understanding(command, understanding_id=owner), receipt
         )
-        installation = FunctionalPyramidInstallationStore.create(
-            functional_pyramid_installation_path(self._tmp.name),
-            retention=RETENTION,
-        )
-        self.addCleanup(installation.close)
+        installation, service = self._retention_service(store, now)
         with installation.transaction((("repo-1", str(store.path)),)) as transaction:
-            candidates = transaction.expired_receipts(now[0])
-            self.assertEqual(candidates, ((receipt, receipt.replay_expires_at),))
-            approved = tuple(
-                (candidate, expiry)
-                for candidate, expiry in candidates
-                if support_rules.receipt_reap_eligible(
-                    candidate,
-                    now=now[0],
-                    replay_expires_at=expiry,
-                    dispositions=(),
-                )
+            self.assertEqual(
+                transaction.expired_receipts(now[0]),
+                ((receipt, receipt.replay_expires_at),),
             )
-            transaction.reap_approved(now[0], approved)
+        service.reap_expired()
         self.assertIsNone(store.get_receipt(receipt.key))
         with self.assertRaises(Exception):
-            store.record_understanding(
-                _create_command(), understanding_id=m.UnderstandingId("u-1")
-            )
+            store.record_understanding(command, understanding_id=owner)
 
     def test_expired_replacement_receipt_survives_reaping(self) -> None:
-        """An accepted replacement edge is an obligation, not replay residue.
-
-        Reaping the receipt would destroy the only predecessor-to-successor
-        edge, leaving the predecessor effect actionable but unresolvable
-        (FD-43, lifecycle §4.1). The retention check must therefore run under
-        the same transaction that deletes the expired operational state.
-        """
+        """FD-37/43: real coordinated reaping preserves unresolved lineage."""
         now = [NOW]
-        store = LifecycleStore(
-            pathlib.Path(self._tmp.name) / "replacement-expiry.db",
-            retention=RETENTION,
-            clock=lambda: now[0],
-        )
-        self.addCleanup(store.close)
-        store.register_repository("repo-1", "/repo/one")
-        store.put_context(_context(expires_at=NOW + RETENTION.context_lifetime))
-        created = store.record_understanding(
-            _create_command(), understanding_id=m.UnderstandingId("u-1")
-        )
+        store = self._retention_store("replacement-expiry.db", now, None)
+        owner = m.UnderstandingId("u-1")
+        created = store.record_understanding(_create_command(), understanding_id=owner)
+        opening = store.record_challenge(_challenge_command())
+        challenge = opening.challenge_ids[0].value
+        store.create_challenge(_challenge("ch-independent"))
         old = created.accepted_effect.revision_effects[0].ref
-        replaced = store.record_understanding(
-            m.UpdateUnderstandingCommand(
-                identity=_identity("sub-replace"),
-                understanding_id=m.UnderstandingId("u-1"),
-                expected_version=m.UnderstandingVersionNumber(1),
-                replace=(
-                    m.ReplaceConclusion(
-                        old=old,
-                        new_conclusion_id=m.ConclusionId("c-2"),
-                        replacement_basis=_basis(),
-                        **_content("A is replaced"),
-                    ),
-                ),
+
+        def update(version, submission, **actions):
+            return m.UpdateUnderstandingCommand(
+                identity=_identity(submission),
+                understanding_id=owner,
+                expected_version=m.UnderstandingVersionNumber(version),
+                **actions,
             )
+
+        successor = m.ConclusionId("c-2")
+        replacement = m.ReplaceConclusion(
+            old=old,
+            new_conclusion_id=successor,
+            replacement_basis=_basis(),
+            **_content("A is replaced"),
+        )
+        replaced = store.record_understanding(
+            update(1, "sub-replace", replace=(replacement,))
+        )
+        withdrawal = m.WithdrawConclusion(conclusion_id=successor, basis=_basis())
+        withdrawn = store.record_understanding(
+            update(2, "sub-withdraw", withdraw=(withdrawal,))
         )
         self.assertTrue(replaced.has_obligations)
+        _, service = self._retention_service(store, now)
         now[0] = NOW + RETENTION.replay_retention + datetime.timedelta(minutes=1)
-        store.reap_expired(now[0])
+        service.reap_expired()
+        self.assertIsNone(store.get_receipt(created.key))
+        self.assertEqual(store.get_receipt(opening.key), opening)
         self.assertEqual(store.get_receipt(replaced.key), replaced)
-        effects = store.accepted_understanding_effects(m.UnderstandingId("u-1"))
-        self.assertTrue(
-            any(
-                item.replaced_ref == old
-                for receipt in effects
-                for item in receipt.revision_effects
-            )
+        self.assertIn(
+            replaced.accepted_effect, store.accepted_understanding_effects(owner)
         )
+        for version, challenge_id in ((3, challenge), (4, "ch-independent")):
+            command = update(
+                version,
+                f"settle-{version}",
+                challenge_dispositions=(_resolved(challenge_id, 1),),
+            )
+            settled = store.record_understanding(command)
+            self.assertEqual(store.record_understanding(command), settled)
+            resolution = store.get_challenge(challenge_id).resolution
+            self.assertEqual(resolution.conclusions, ())
+            self.assertEqual(
+                resolution.withdrawn,
+                (withdrawn.accepted_effect.revision_effects[0].ref,),
+            )
+            service.reap_expired()
+            if version == 3:
+                self.assertEqual(store.get_receipt(replaced.key), replaced)
+                self.assertIsNone(store.get_receipt(opening.key))
+        self.assertIsNone(store.get_receipt(replaced.key))
 
 
 if __name__ == "__main__":

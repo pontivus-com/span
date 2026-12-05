@@ -9,6 +9,7 @@ physical repository databases and cross-repository rule authority.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import pathlib
@@ -268,6 +269,17 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
+            listed = (await session.list_tools()).tools
+            specs = [tool.model_dump(by_alias=True) for tool in listed]
+            schemas = {
+                "input": {spec["name"]: spec["inputSchema"] for spec in specs},
+                "output": {spec["name"]: spec["outputSchema"] for spec in specs},
+            }
+            digest = hashlib.sha256(
+                json.dumps(schemas, sort_keys=True).encode()
+            ).hexdigest()
+            receipt = json.loads((pathlib.Path(data_dir) / "install.json").read_text())
+            assert digest[:16] == receipt["verify"]["build_identity"]["schema_digest"]
 
             unknown_repository, unknown_repository_error = await _select(
                 session,
@@ -284,6 +296,11 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 session, "FunctionalPyramidSelector", repository_id=repo_a_id
             )
 
+            invalid_source = {
+                "locator": "docs/invalid-functional-pyramid.json",
+                "ranges": [],
+            }
+            ordinary_source = {"locator": "docs/functional-pyramid.json", "ranges": []}
             mixed_candidate, mixed_candidate_error = await _call(
                 session,
                 "ask",
@@ -294,21 +311,11 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                         "members": [
                             {
                                 "repository_id": repo_a_id,
-                                "declaration_sources": [
-                                    {
-                                        "locator": "docs/invalid-functional-pyramid.json",
-                                        "ranges": [],
-                                    }
-                                ],
+                                "declaration_sources": [invalid_source],
                             },
                             {
                                 "repository_id": "repo-not-registered",
-                                "declaration_sources": [
-                                    {
-                                        "locator": "docs/functional-pyramid.json",
-                                        "ranges": [],
-                                    }
-                                ],
+                                "declaration_sources": [ordinary_source],
                             },
                         ],
                     }
@@ -325,12 +332,7 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                     "members": [
                         {
                             "repository_id": repo_a_id,
-                            "declaration_sources": [
-                                {
-                                    "locator": "docs/invalid-functional-pyramid.json",
-                                    "ranges": [],
-                                }
-                            ],
+                            "declaration_sources": [invalid_source],
                         }
                     ],
                 },
