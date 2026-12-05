@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0b5 — unreleased candidate
+## 1.0.0b5
 
 ### Fixed
 
@@ -11,19 +11,19 @@
   member set for health and uses the project-scoped set only for root and
   readiness selection (FD-103).
 
-### Pending
-
-- Functional Pyramid domain-coverage correction and field lifecycle work:
-  see the [active implementation plan](docs/implementation-plans/functional-pyramid-governance-implementation-plan.md).
-  The prior nearest-group resolution change is withdrawn as incorrect;
-  the corrected implementation and acceptance are not yet complete.
-
-### Beta 5 whole-document governance and lifecycle delivery
+### Whole-document governance and lifecycle delivery
 
 - Replace the former rule/context graphs with canonical document governance.
-  The current domain-coverage and declaration target is specified by the
-  [binding designs](docs/README.md#binding-authority); exact-candidate acceptance
-  remains open.
+  Resolve the complete applicable hierarchy cumulatively across qualified
+  repository roots and explicitly declared coverage branches; narrower scopes
+  supplement rather than replace broader applicable authority. Version-2
+  classification derives Version-4 declarations, including disjoint coverage
+  and explicit exclusions. Preserve canonical ownership and independent semantic
+  scope; do not infer authority from physical document location.
+- Apply the same qualified governance selection to public orientation, normative
+  support and dependency reassessment, including pre-activation normative
+  revisions irrespective of curation. Separate direct disputes, premise
+  limitations and complete challenge settlement from support currency.
 - Retire Span-managed structural indexing and source-body delivery. Evidence
   admission binds exact source references and ranges without copying source
   bodies. Preserve exactly `ask`, `record` and `reconsider`.
@@ -34,9 +34,23 @@
 - Arbitrate addressed requests and admit evidence atomically; preserve receipt
   identity and acceptance across retry, and protect undisposed effects and
   pending governed handoffs during retention.
-- Stage the repository schema 16 / installation schema 2 transition under the
-  canonical format identity. Unverified historical administrative copies or
-  incompatible preview formats block conversion rather than being guessed.
+- Use repository schema 16 / installation schema 2 with format identity
+  `beta5-domain-coverage-v1`. Require the explicit offline transition from
+  the preceding schema-16/2 format; retire obsolete pure-read selections while
+  preserving immutable accepted receipts and outstanding effects. Governed
+  installation derives authority from approved classification, protects canonical
+  input bytes and preserves unrelated host configuration. Unverified historical
+  administrative copies or incompatible preview formats block conversion.
+- Return actionable public diagnostics and recover committed acceptance by its
+  canonical receipt selector when detail delivery fails. Preserve exact nested
+  collection membership, continuation ordering and historical replay.
+
+### Verification and upgrade
+
+- Repository verification and isolated installed-product controls pass at the
+  recorded candidate; see [acceptance evidence](docs/acceptance.md) for scope and
+  remaining operational gates. Follow [installation and transition guidance](docs/install.md)
+  before upgrading retained state.
 
 ## 1.0.0b4 — 2026-11-25
 

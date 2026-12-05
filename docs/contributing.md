@@ -121,7 +121,9 @@ The `Release` workflow is **manual-only**:
 7. PyPI publication happens before the release tag is created.
 8. After PyPI accepts the version, the workflow creates the Git tag and GitHub
    Release using the matching changelog section.
-9. The MCP Registry publication runs from the same resolved release identity.
+9. The MCP Registry publication runs from the same resolved release identity
+   through the reusable registry workflow after successful PyPI publication;
+   independent registry dispatch is not a release path.
 
 Do not create or push a manual release tag as a substitute for the authorized
 workflow.

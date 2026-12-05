@@ -2,7 +2,7 @@
 
 The package version in src/span/__init__.py remains the sole version owner.
 This module only derives the Git tag, GitHub release presentation and MCP
-Registry SemVer required by Technical Design section 21.
+Registry SemVer specified by the release procedure in docs/contributing.md.
 """
 
 from __future__ import annotations

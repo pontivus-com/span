@@ -25,10 +25,10 @@ node --test tests/plugin/test_span_hooks_notice.mjs
 
 
 For the current beta, also run `python scripts/typecheck.py`: the configured
-mypy run and recorded baseline must both have zero errors. The pinned
-structural indexer is required for its integration lane; an indexer-version
-skip is deferred verification, not a full pass. Installed-process checks do
-not replace real Codex delivery or comparative product-acceptance evidence.
+mypy run and recorded baseline must both have zero errors. The managed structural
+indexer is retired; follow the [current verification and release procedure](docs/contributing.md).
+Installed-process checks do not replace real native-host delivery or
+comparative product-acceptance evidence.
 
 ## Before you open a pull request
 

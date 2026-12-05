@@ -18,7 +18,7 @@ The [functional-acceptance matrix](functional-acceptance.md) maps live test
 owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
 owns the task scope and gates. Neither substitutes for actual verification.
 
-**Repository engineering verification — 2026-12-05 (all six workflows PASS at `2f60067c` and reconciled candidate `a8abc27a`; December 6 installed field discrepancy B5-13 OPEN).**
+**Repository engineering verification — 2026-12-05/06 (all six workflows PASS at `2f60067c` and `a8abc27a`; B5-13 CLOSED as an evaluation defect).**
 [Actions 47311186435](https://github.com/pontivus-com/span/actions/runs/47311186435)
 at `8d147a7` passed all 1,114 tests and 1,160 subtests and both jobs.
 Ordinary setup now reuses verified pre-setup store ownership and recovery
@@ -255,16 +255,24 @@ candidate `a8abc27a8ade325c3d69d515e3d8833f4e174cda`:
 [retrieval 47520493390](https://github.com/pontivus-com/span/actions/runs/47520493390)
 and [administration 47520493234](https://github.com/pontivus-com/span/actions/runs/47520493234).
 
-The December 6 local *MCP contract evaluation* reports passes for exercised
-capture/curation, replay/CAS, challenge settlement, source invalidation and
-historical retrieval, restart continuation and 1,105-placement reassembly. Its
-pre-activation normative dependency scenario reports a failure, not a complete
-governed journey. The raw captures are not independently verified here; the
-[B5-13 disposition](implementation-plans/functional-pyramid-governance-implementation-plan.md#71-disposition-and-traceability)
-owns investigation against the passing installed control. These synthetic
-fixture probes do not establish native-host, actual adopter transition/custody,
-owner conformance or G5/F8 sustained real engineering value. PUB-10/PY-05
-execution passed at the recorded revision, not unconditional final acceptance.
+The December 6 isolated MCP evaluation reports passes for exercised
+capture/curation, replay/CAS, challenge settlement, source invalidation,
+historical retrieval, restart continuation and generic field-scale reassembly.
+The subsequent local causal assessment closed B5-13: the original fixture's
+first activation preceded the normative capture, which already carried route
+support when the original receipt was replayed. Equivalent genuine uncured and
+curated pre-activation controls both included the required direct effect. This
+agrees with the existing installed regression in administration job
+[145675547883](https://github.com/pontivus-com/span/actions/runs/47520493234/job/145675547883).
+The local team inspected the original backups/receipts; raw artifacts remain
+external and were not independently inspected in the connected GitHub review.
+No production correction or contract amendment is justified. A historical
+non-current verification fact is not itself a lifecycle failure; establish
+new verification only where required. CI also passed at `fc1c38d` in
+[47578953982](https://github.com/pontivus-com/span/actions/runs/47578953982).
+Actual adopter custody, native-host and independent conformance evidence remain
+separate release gates; reconcile existing real-use evidence before repeating
+work.
 
 **Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
@@ -949,12 +957,11 @@ explicit unresolved custody. These are design decisions, not executed proof.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
-- PUB-10/PY-05: six-workflow execution PASS at `a8abc27a`; B5-13 causal
-  disposition and any demonstrated correction require corresponding regression
-  evidence. Do not repeat unrelated passing probes. Remaining task-specific
-  evidence, AP-01–12 and private field-consumer/output audits are owned by the
-  existing plan; actual owner conformance, native-host/model-visible measurements
-  and G5/F8 sustained-use evidence remain separately required;
+- PUB-10/PY-05: six-workflow execution PASS at `a8abc27a`; B5-13 CLOSED as
+  evaluation defect. Do not repeat unrelated passing probes. Reconcile remaining
+  task-specific evidence, AP-01–12 and private field-consumer/output audits at
+  existing owners. Actual owner conformance, native-host/model-visible measurements
+  and G5/F8 evidence remain separate; use existing real-use evidence where sufficient;
 
 - task 14: adopter-owned approved classification input and isolated governed cutover
   rehearsal outside the Span repository;
