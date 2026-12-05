@@ -26,6 +26,7 @@ from span.shell.install.receipt import (
     read_receipt,
 )
 from span.shell.install.skills import (
+    prepare_agents_removal,
     prepare_skill_removal,
     remove_agents_block,
     remove_deployed_skills,
@@ -69,14 +70,9 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
             Path(target).resolve() for target in (*targets, *registered, *retained)
         )
     )
-    try:
-        protected = governed.guidance_protected_paths(
-            Path(data_dir), effective_targets, receipt
-        )
-    except (OSError, ValueError, KeyError) as exc:
-        raise SystemExit(
-            "guidance ownership unavailable; verify installation first"
-        ) from exc
+    protected, guidance_plan = _prepare_guidance_removal(
+        Path(data_dir), effective_targets, receipt
+    )
     mcp_config = receipt_opencode_mcp_config(receipt)
     owned_command = receipt_opencode_owned_command(receipt, Path(data_dir))
     if opencode_config is not None and (
@@ -165,7 +161,11 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
         "skills": remove_deployed_skills(dry_run=dry_run, plan=skill_plan),
         "agents": {
             str(target): remove_agents_block(
-                target, dry_run=dry_run, protected=protected, prior=receipt
+                target,
+                dry_run=dry_run,
+                protected=protected,
+                prior=receipt,
+                plan=guidance_plan[str(target)],
             )
             for target in effective_targets
         },
@@ -173,6 +173,27 @@ def uninstall(data_dir, targets, opencode_config, dry_run=False):
     report["receipt"] = _finish_uninstall_receipt(Path(data_dir), receipt, dry_run)
     print("uninstall plan only." if dry_run else "uninstall complete.")
     return report
+
+
+def _prepare_guidance_removal(
+    data_dir: Path, targets: tuple[Path, ...], receipt: dict[str, object]
+) -> tuple[frozenset[Path], dict[str, dict[str, object]]]:
+    """Resolve all guidance ownership and removal decisions before host writes."""
+    from span.shell.install import governed
+
+    try:
+        protected = governed.guidance_protected_paths(data_dir, targets, receipt)
+        plan = {
+            str(target): prepare_agents_removal(
+                target, protected=protected, prior=receipt
+            )
+            for target in targets
+        }
+    except (OSError, ValueError, KeyError) as exc:
+        raise SystemExit(
+            "guidance ownership unavailable; verify installation first"
+        ) from exc
+    return protected, plan
 
 
 def _finish_uninstall_receipt(

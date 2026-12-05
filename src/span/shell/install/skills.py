@@ -201,29 +201,47 @@ def ensure_agents_rule(span_repo, target, dry_run=False, *, plan=None):
     return deploy_agents_rules(span_repo, (target,), dry_run, plan=plan)[str(target)]
 
 
-def remove_agents_block(
-    target, dry_run=False, *, protected: frozenset[Path] = frozenset(), prior=None
-):
-    """Remove only a proven, unchanged artifact created by this installation."""
-    from span.shell.install.receipt import durable_unlink
-
+def prepare_agents_removal(
+    target: str | Path,
+    *,
+    protected: frozenset[Path],
+    prior: dict[str, object],
+) -> dict[str, object]:
+    """Determine the exact attributable guidance removal before mutation."""
     path = Path(target) / "AGENTS.md"
     if path.parent.resolve() != path.parent:
         raise SystemExit(f"guidance target changed before removal: {path}")
     existing = _guidance_bytes(path)
-    status = {"path": str(path), "status": "absent"}
+    status: dict[str, object] = {"path": str(path), "status": "absent"}
     if existing is None:
         return status
     if path in protected:
         return {**status, "status": "preserved", "reason": "canonical guidance"}
-    owned = _owned_guidance_digest(prior or {}, path)
+    owned = _owned_guidance_digest(prior, path)
     if owned is None:
         return {**status, "status": "preserved", "reason": "unowned guidance"}
     if _guidance_digest(existing) != owned:
         return {**status, "status": "preserved", "reason": "owner-modified guidance"}
-    if not dry_run:
-        durable_unlink(path)
     return {**status, "status": "removed", "deleted": True}
+
+
+def remove_agents_block(
+    target,
+    dry_run=False,
+    *,
+    protected: frozenset[Path] = frozenset(),
+    prior=None,
+    plan: dict[str, object] | None = None,
+):
+    """Remove only a preflighted, still-attributable guidance artifact."""
+    from span.shell.install.receipt import durable_unlink
+
+    observed = prepare_agents_removal(target, protected=protected, prior=prior or {})
+    if plan is not None and observed != plan:
+        raise SystemExit(f"guidance changed after removal preflight: {target}/AGENTS.md")
+    if observed["status"] == "removed" and not dry_run:
+        durable_unlink(Path(target) / "AGENTS.md")
+    return observed
 
 
 def _skill_roots(
@@ -471,26 +489,6 @@ def inspect_skill_identity(path: str, effect: dict[str, object]) -> bool:
         return _skill_digest(_skill_inventory(Path(path))) == digest
     except (OSError, SystemExit):
         return False
-
-
-def check_skills(dry_run=False):
-    """Doctor helper: report deployed skills and origin drift."""
-    for dest_root in _skill_roots():
-        if not dest_root.is_dir():
-            continue
-        for skill_dir in sorted(dest_root.iterdir()):
-            origin = skill_dir / ".span-origin.json"
-            if not origin.exists() or dry_run:
-                continue
-            try:
-                record = json.loads(origin.read_text())
-            except ValueError:
-                print(f"skills: {skill_dir} has unreadable origin.")
-                continue
-            source = record.get("span_repo")
-            if source is None:
-                source = f"span-mcp {record.get('distribution_version')}"
-            print(f"skills: {skill_dir} from {source} rev {record.get('span_rev')}")
 
 
 def prepare_skill_removal(data_dir: Path, prior: dict[str, object]) -> dict[str, str]:

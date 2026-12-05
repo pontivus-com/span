@@ -531,6 +531,19 @@ dispose();
         ]
         observed = _json.loads(self._execute_installer(verify, env).stdout)
         self.assertTrue(observed["acceptance_ok"])
+        receipt_path = data_dir / "install.json"
+        accepted = receipt_path.read_bytes()
+        for digest in (None, "different-schema"):
+            with self.subTest(schema_digest=digest):
+                drift = _json.loads(accepted)
+                drift["verify"]["build_identity"]["schema_digest"] = digest
+                receipt_path.write_text(_json.dumps(drift))
+                before_verify = receipt_path.read_bytes()
+                rejected = self._run_installer(verify, env)
+                self.assertEqual(rejected.returncode, 1)
+                self.assertFalse(_json.loads(rejected.stdout)["acceptance_ok"])
+                self.assertEqual(receipt_path.read_bytes(), before_verify)
+        receipt_path.write_bytes(accepted)
         self.assertEqual(len(observed["repos"]), 2)
         self.assertEqual(
             {repo["functional_pyramid"]["repository_id"] for repo in observed["repos"]},

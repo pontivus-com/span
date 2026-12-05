@@ -77,7 +77,12 @@ def _verified_identity(
         and isinstance(recorded, dict)
         and any(
             recorded.get(key) != identity.get(key)
-            for key in ("package_version", "source_revision", "source_digest")
+            for key in (
+                "package_version",
+                "source_revision",
+                "source_digest",
+                "schema_digest",
+            )
         )
     ):
         identity["action"] = (

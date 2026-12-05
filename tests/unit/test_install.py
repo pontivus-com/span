@@ -1221,7 +1221,12 @@ class AgentsRuleIsolationTest(unittest.TestCase):
             result = skills.deploy_agents_rules(root, (target,), plan=plan)
             self.assertEqual(path.read_bytes(), block)
             receipt = {"host_registration": {"agents": result}}
+            removal = skills.prepare_agents_removal(
+                target, protected=frozenset(), prior=receipt
+            )
             path.write_bytes(block + b"# Owner addition\n")
+            with self.assertRaisesRegex(SystemExit, "changed after removal preflight"):
+                skills.remove_agents_block(target, prior=receipt, plan=removal)
             self.assertEqual(
                 skills.remove_agents_block(target, prior=receipt)["status"], "preserved"
             )
@@ -2631,12 +2636,9 @@ class HostRegistrationInspectionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = self._config(tmp, expected)
             before = path.read_bytes()
-            with (
-                patch(
-                    "span.shell.install.verify.verify_installation",
-                    return_value={"repos": []},
-                ),
-                patch("span.shell.install.verify.check_skills"),
+            with patch(
+                "span.shell.install.verify.verify_installation",
+                return_value={"repos": []},
             ):
                 report = install.doctor(
                     str(self.venv_python),
@@ -2679,7 +2681,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
                     patch(
                         "span.shell.install.verify.inspect_claude_registration"
                     ) as inspect_claude,
-                    patch("span.shell.install.verify.check_skills"),
                 ):
                     report = install.doctor(
                         str(self.venv_python),
@@ -2700,6 +2701,9 @@ class HostRegistrationInspectionTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             config_home = root / "config" / "opencode"
             config_home.mkdir(parents=True)
+            marker = config_home / "skills" / "foreign" / ".span-origin.json"
+            marker.parent.mkdir(parents=True)
+            marker.write_text("[]")
             (config_home / "opencode.json").write_text(
                 json.dumps(
                     {
@@ -2720,7 +2724,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
                         "span.shell.install.verify.verify_installation",
                         return_value={"repos": []},
                     ),
-                    patch("span.shell.install.verify.check_skills"),
                 ):
                     report = install.doctor(
                         str(self.venv_python),
@@ -2729,6 +2732,7 @@ class HostRegistrationInspectionTest(unittest.TestCase):
                         None,
                         bin_dir=self.bin_dir,
                     )
+            self.assertEqual(marker.read_text(), "[]")
         self.assertEqual(report["opencode_registration"]["status"], "unselected")
 
     def test_doctor_fails_closed_for_relative_receipt_path(self):
@@ -2765,7 +2769,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
                     "span.shell.install.verify.verify_installation",
                     return_value={"repos": []},
                 ),
-                patch("span.shell.install.verify.check_skills"),
                 patch(
                     "span.shell.install.host_inspect.detect_hosts",
                     return_value={"codex": True},
@@ -2803,7 +2806,6 @@ class HostRegistrationInspectionTest(unittest.TestCase):
                 "span.shell.install.verify.verify_installation",
                 return_value={"repos": []},
             ),
-            patch("span.shell.install.verify.check_skills"),
             patch(
                 "span.shell.install.host_inspect.detect_hosts",
                 return_value={"opencode": True, "codex": False},
@@ -2898,6 +2900,22 @@ class UninstallLifecycleTest(unittest.TestCase):
                     }
                 )
             )
+            target = root / "repo"
+            target.mkdir()
+            guidance = target / "AGENTS.md"
+            guidance.mkdir()
+            before = (mcp_config.read_bytes(), plugin_config.read_bytes())
+            receipt_path = data_dir / "install.json"
+            receipt_before = receipt_path.read_bytes()
+            with self.assertRaisesRegex(SystemExit, "guidance ownership conflict"):
+                install.uninstall(str(data_dir), [target], None)
+            self.assertEqual(
+                (mcp_config.read_bytes(), plugin_config.read_bytes()), before
+            )
+            self.assertEqual(receipt_path.read_bytes(), receipt_before)
+            self.assertTrue(plugin_dir.is_dir())
+            self.assertTrue(guidance.is_dir())
+            guidance.rmdir()
             other_cwd = root / "other-cwd"
             other_cwd.mkdir()
             with (

@@ -29,7 +29,6 @@ from span.shell.install.receipt import (
     read_receipt,
 )
 from span.shell.install.skills import (
-    check_skills,
     inspect_guidance_identity,
     inspect_skill_identity,
 )
@@ -342,7 +341,6 @@ def doctor(venv_python, data_dir, repos, opencode_config, dry_run=False, *, bin_
         print(f"receipt: {receipt_path}")
     else:
         print(f"no receipt at: {receipt_path}")
-    check_skills(dry_run=dry_run)
     # Read-only host-registration inspection: file inspection only, no
     # MCP registry/process enumeration and no host configuration writes.
     selected_config = opencode_config or receipt_opencode_mcp_config(receipt)

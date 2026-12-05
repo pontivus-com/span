@@ -101,7 +101,6 @@ from span.shell.install.skills import (  # noqa: F401
     remove_agents_block,
     deploy_agents_rules,
     deploy_skills,
-    check_skills,
     remove_deployed_skills,
 )
 from span.shell.install.uninstall import (  # noqa: F401
@@ -198,7 +197,6 @@ __all__ = [
     "remove_agents_block",
     "deploy_agents_rules",
     "deploy_skills",
-    "check_skills",
     "remove_deployed_skills",
     "uninstall",
     "_valid_repository_id",
