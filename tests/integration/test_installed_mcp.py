@@ -641,7 +641,9 @@ dispose();
         seeds.write_text("[]\n")
         refused = self._run_installer(command, env)
         self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("reviewed authority input differs", refused.stderr + refused.stdout)
+        self.assertIn(
+            "reviewed authority input differs", refused.stderr + refused.stdout
+        )
         self.assertEqual(receipt_path.read_bytes(), pending_bytes)
         seeds.write_text("[]")
         self._execute_installer(command, env)
