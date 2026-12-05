@@ -2705,15 +2705,7 @@ class HostRegistrationInspectionTest(unittest.TestCase):
             marker.parent.mkdir(parents=True)
             marker.write_text("[]")
             (config_home / "opencode.json").write_text(
-                json.dumps(
-                    {
-                        "mcp": {
-                            "servers": {
-                                "span": {"type": "local"},
-                            }
-                        }
-                    }
-                )
+                json.dumps({"mcp": {"servers": {"span": {"type": "local"}}}})
             )
             data_dir = root / "data"
             data_dir.mkdir()
@@ -2860,22 +2852,10 @@ class UninstallLifecycleTest(unittest.TestCase):
             data_dir.mkdir()
             mcp_config = root / "mcp-opencode.json"
             command = ["/old/span-mcp", "--data-dir", str(data_dir)]
+            span_entry = {"type": "local", "command": command, "codemode": False}
+            servers = {"span": span_entry, "foreign": {"type": "local"}}
             mcp_config.write_text(
-                json.dumps(
-                    {
-                        "theme": "dark",
-                        "mcp": {
-                            "servers": {
-                                "span": {
-                                    "type": "local",
-                                    "command": command,
-                                    "codemode": False,
-                                },
-                                "foreign": {"type": "local"},
-                            }
-                        },
-                    }
-                )
+                json.dumps({"theme": "dark", "mcp": {"servers": servers}})
             )
             plugin_config = root / "plugin-opencode.json"
             plugin_dir = root / "opencode-plugin"
@@ -2885,34 +2865,29 @@ class UninstallLifecycleTest(unittest.TestCase):
             effect = install.deploy_opencode_plugin(
                 source, plugin_dir, plugin_config, "/bin/span-hooks", data_dir
             )
-            (data_dir / "install.json").write_text(
+            hosts = {
+                "opencode": {"config": str(mcp_config), "owned_command": command},
+                "hooks": {"opencode_plugin": effect},
+            }
+            receipt_path = data_dir / "install.json"
+            receipt_path.write_text(
                 json.dumps(
                     {
                         "install_version": install.INSTALL_VERSION,
                         "repos": [],
-                        "host_registration": {
-                            "opencode": {
-                                "config": str(mcp_config),
-                                "owned_command": command,
-                            },
-                            "hooks": {"opencode_plugin": effect},
-                        },
+                        "host_registration": hosts,
                     }
                 )
             )
             target = root / "repo"
-            target.mkdir()
             guidance = target / "AGENTS.md"
-            guidance.mkdir()
-            before = (mcp_config.read_bytes(), plugin_config.read_bytes())
-            receipt_path = data_dir / "install.json"
-            receipt_before = receipt_path.read_bytes()
+            guidance.mkdir(parents=True)
+            before = {
+                p: p.read_bytes() for p in (mcp_config, plugin_config, receipt_path)
+            }
             with self.assertRaisesRegex(SystemExit, "guidance ownership conflict"):
                 install.uninstall(str(data_dir), [target], None)
-            self.assertEqual(
-                (mcp_config.read_bytes(), plugin_config.read_bytes()), before
-            )
-            self.assertEqual(receipt_path.read_bytes(), receipt_before)
+            self.assertEqual({p: p.read_bytes() for p in before}, before)
             self.assertTrue(plugin_dir.is_dir())
             self.assertTrue(guidance.is_dir())
             guidance.rmdir()

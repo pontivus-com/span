@@ -35,6 +35,10 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - name: Install
         run: pip install -e '.[test,dev]'
+      - name: Focused installer lint and format
+        run: |
+          ruff check src/span/shell/install src/span/shell/install_verify.py tests/unit/test_install.py tests/integration/test_installed_mcp.py
+          black --check --diff src/span/shell/install src/span/shell/install_verify.py tests/unit/test_install.py tests/integration/test_installed_mcp.py
       - name: Administrative ownership, recovery and format transition
         run: |
           python -m pytest -q \
