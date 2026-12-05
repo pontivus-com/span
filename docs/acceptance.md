@@ -18,7 +18,7 @@ The [functional-acceptance matrix](functional-acceptance.md) maps live test
 owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
 owns the task scope and gates. Neither substitutes for actual verification.
 
-**Repository engineering verification — 2026-12-05 (latest verified executable candidate `297ab10`).**
+**Repository engineering verification — 2026-12-05 (latest verified executable candidate `c4ed59f`).**
 [Actions 47311186435](https://github.com/pontivus-com/span/actions/runs/47311186435)
 at `8d147a7` passed all 1,114 tests and 1,160 subtests and both jobs.
 Ordinary setup now reuses verified pre-setup store ownership and recovery
@@ -127,9 +127,20 @@ passed 239/69 administrative and 4/6 installed controls, reproducing the
 passed 152/108 public schema/guidance and 291/64 committed controls;
 [dependency effects 47466262149](https://github.com/pontivus-com/span/actions/runs/47466262149)
 passed 86/40. The intervening failures were formatting and test-selection
-errors; they were corrected without changing the gates. Installed probes
-check decoded text against structured results. These are repository fixture
-results, not actual adopter custody or authenticated native-host observations.
+errors; they were corrected without changing the gates. Installed probes check decoded text against structured results.
+The sibling and nested installed governance journeys now exercise explicit
+owned extents, exact document/declaring-member identities, parent/member
+alias parity, normative support and revision effects. At `c4ed59f`,
+[CI 47467695485](https://github.com/pontivus-com/span/actions/runs/47467695485)
+passed 1,114 tests/1,179 subtests, 86% coverage, zero typing errors, unchanged
+budgets, plugin notices and distribution build.
+[Administration 47467695479](https://github.com/pontivus-com/span/actions/runs/47467695479)
+passed 239/69 administrative and 4/8 installed controls and reproduced the
+1,105-binding measurements. The preceding qualified coverage lane
+[47467556524](https://github.com/pontivus-com/span/actions/runs/47467556524)
+passed at `e4affe7`; its successor corrected only probe formatting.
+These are repository fixture results, not actual adopter custody or
+authenticated native-host observations.
 Full task-specific and private consumer acceptance remain open.
 
 **Prior integrated engineering verification — 2026-12-03.**
@@ -816,8 +827,8 @@ explicit unresolved custody. These are design decisions, not executed proof.
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
 - PUB-02–10/PY-01–05: fully green repository engineering CI and administrative
-  recovery at `297ab10`; committed acceptance and effects at `27ee827`,
-  qualified coverage at `f93116f`.
+  recovery at `c4ed59f`; committed acceptance and effects at `27ee827`,
+  qualified coverage at `e4affe7`.
   Complete remaining task-specific acceptance discriminators, actual consumer
   measurements and independent conformance under the plan;
 
