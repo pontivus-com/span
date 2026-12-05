@@ -344,6 +344,9 @@ async def _real_source_journey(session, root, owner):
     assert not error and corrected["$type"] == "UnderstandingRecorded", corrected
     repeated, error = await _call(session, "record", correction)
     assert not error and repeated["receipt_selector"] == corrected["receipt_selector"]
+    correction_selector = {"selector": repeated["receipt_selector"]}
+    correction_receipt, error = await _call(session, "ask", correction_selector)
+    assert not error and correction_receipt["$type"] == "RetrievedReceipt"
     pending, error = await _call(session, "ask", surface)
     assert not error and pending["reason"] == "pending_curation", pending
     reviewed, error = await _curate(
@@ -363,6 +366,8 @@ async def _real_source_journey(session, root, owner):
     )
     recovered, error = await _call(session, "ask", selector)
     assert not error and recovered == receipt, recovered
+    recovered_correction, error = await _call(session, "ask", correction_selector)
+    assert not error and recovered_correction == correction_receipt
     assert answer["verification"][0]["qualification"]["state"] != "CURRENT"
 
 

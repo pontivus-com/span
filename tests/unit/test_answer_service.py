@@ -2249,6 +2249,7 @@ class AnswerServiceTest(unittest.TestCase):
             self.assertEqual(page.result_kind, result_kind(full))
             self.assertEqual(page.selection_id, first.selection_id)
             self.assertLessEqual(encoded_size(page), 3500)
+            self.assertEqual(service.ask(m.AskRequest(continuation=token)), page)
             for part in page.parts:
                 self.assertEqual(part.total, totals[key(part)])
             parts.extend(page.parts)

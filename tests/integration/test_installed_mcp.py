@@ -474,6 +474,9 @@ dispose();
         runtime_exe, command, env = self._install_governed_runtime(
             repo_a, repo_b, data_dir
         )
+        for repo, files in ((repo_a, _GOVERNED_A_FILES), (repo_b, _GOVERNED_B_FILES)):
+            for locator, content in files.items():
+                self.assertEqual((repo / locator).read_bytes(), content.encode())
         receipt = _json.loads((data_dir / "install.json").read_text())
         self.assertNotIn("pending_governed_initialization", receipt)
         entries = receipt["governed_initialization"]
@@ -536,6 +539,8 @@ dispose();
         self.assertEqual(entry["version"], 1)
         self.assertEqual(entry["participation_receipts"], before)
         self.assertTrue(repeated["verify"]["acceptance_ok"])
+        for locator, content in _GOVERNED_B_FILES.items():
+            self.assertEqual((repo_b / locator).read_bytes(), content.encode())
         self.assertTrue(_pathlib.Path(runtime_exe).is_file())
 
         # Invalid input must fail before changing accepted installation metadata.

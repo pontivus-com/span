@@ -61,7 +61,8 @@ class AcceptedEgressTest(unittest.TestCase):
         payload = json.loads(result.content)
         self.assertEqual(result.structured_content, payload)
         self.assertEqual(payload["$type"], "AcceptedDetailUnavailable")
-        self.assertEqual(payload["receipt_selector"]["request_id"], "request")
+        request = decode_request("ask", {"selector": payload["receipt_selector"]})
+        self.assertEqual(request.selector, accepted.receipt_selector)
         self.assertEqual(payload["committed_at"], accepted.committed_at.isoformat())
         self.assertEqual(
             set(payload),
