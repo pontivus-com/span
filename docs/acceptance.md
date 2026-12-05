@@ -18,7 +18,7 @@ The [functional-acceptance matrix](functional-acceptance.md) maps live test
 owners; [the implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
 owns the task scope and gates. Neither substitutes for actual verification.
 
-**Repository engineering verification — 2026-12-05 (general CI PASS at `2467ef26`; latest six-workflow PASS at `cc13896`).**
+**Repository engineering verification — 2026-12-05 (latest executable candidate `2f60067c506a5ba9b838dd7d03e304d10826498c`: all six workflows PASS on first attempt).**
 [Actions 47311186435](https://github.com/pontivus-com/span/actions/runs/47311186435)
 at `8d147a7` passed all 1,114 tests and 1,160 subtests and both jobs.
 Ordinary setup now reuses verified pre-setup store ownership and recovery
@@ -221,11 +221,37 @@ preserves reusable selector discriminators in the canonical wire and schema
 owners. [CI 47497171763](https://github.com/pontivus-com/span/actions/runs/47497171763)
 passed 1,100 tests/1,199 subtests, including both installed governed journeys,
 typing, lint, formatting, unchanged budgets, plugin notices and distribution.
-The complete six-workflow rerun remains required on the final candidate.
-These are repository engineering results. Actual adopter custody, authenticated
-native-host observations, owner conformance and release authorization are
-separate from implementation/testing. Remaining unproved repository test
-obligations are identified in the existing plan.
+At `813c8426` all six workflows passed, including unchanged returned participation
+receipt selector ingress. At `2f60067c506a5ba9b838dd7d03e304d10826498c`, all six
+workflows completed successfully on their first attempt:
+[CI 47518075733](https://github.com/pontivus-com/span/actions/runs/47518075733)
+(1,100 tests/1,199 subtests, 86% coverage, zero typing errors, unchanged
+budgets, lint/format/diff hygiene, 15 plugin tests and distribution);
+[coverage 47518075695](https://github.com/pontivus-com/span/actions/runs/47518075695)
+(102 tests/102 subtests);
+[effects 47518075713](https://github.com/pontivus-com/span/actions/runs/47518075713)
+(86/40);
+[committed acceptance 47518075714](https://github.com/pontivus-com/span/actions/runs/47518075714)
+(152/112 schema/guidance/challenge and 291/67 committed controls);
+[retrieval 47518075693](https://github.com/pontivus-com/span/actions/runs/47518075693)
+(96/26); and
+[administration 47518075740](https://github.com/pontivus-com/span/actions/runs/47518075740)
+(239/69 recovery/transition, 4/8 installed journeys and field-scale measurement).
+Focused counts overlap the general suite and are not additional unique tests.
+The expanded controls exercise unchanged returned correction and failure-handoff
+selectors, immutable correction receipt replay after subsequent curation, exact
+historical page replay, and canonical input bytes after fresh and repeated
+installation. The equivalent field-scale fixture retained 1,105 bindings and
+complete public placement recovery across restart: baseline `b226818` versus
+`2f60067c` private receipt 2,045,950 → 2,038,865 bytes (52,318 → 52,090 lines),
+verify-only 912 bytes/16 lines unchanged, MCP payload 314 and transport 753 bytes
+unchanged. This measures the fixture, not the actual field receipt or native
+model-visible cost. No remaining production defect or failed test is established
+by these runs. The PUB-10/PY-05 six-workflow execution gate is complete;
+completeness of all individual criteria, the AP-01–12 and private field-consumer
+audits, actual adopter custody, authenticated native-host observations, owner
+conformance and release authorization are distinct remaining evidence under
+the existing plan.
 
 **Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
@@ -910,11 +936,13 @@ explicit unresolved custody. These are design decisions, not executed proof.
   Missing evidence, unverified retirement/custody or unresolved contamination
   remains a non-waivable release blocker, not a blanket hold on independently
   specified engineering or a release waiver;
-- PUB-02–10/PY-01–05: fully green repository engineering CI and administrative
-  recovery at `dd9636d`; full CI and committed acceptance at `2f61332`, effects at `27ee827`,
-  qualified coverage at `e4affe7`.
-  Complete remaining task-specific acceptance discriminators, actual consumer
-  measurements and independent conformance under the plan;
+- PUB-10/PY-05: exact-candidate six-workflow execution PASS at `2f60067c`;
+  no rerun of the unchanged executable candidate or repeated implementation
+  is needed solely to close that execution gate. Under PUB-03–09/PY-01–04,
+  reconcile any unproved task-specific criteria with executed controls, complete
+  AP-01–12 and private field-consumer/output audits and address only demonstrated
+  gaps. Actual owner conformance and native-host/model-visible measurements
+  remain separately required;
 
 - task 14: adopter-owned approved classification input and isolated governed cutover
   rehearsal outside the Span repository;
