@@ -859,6 +859,10 @@ dispose();
             {binding["evidence_ref"]["locator"] for binding in bindings}, expected
         )
         self.assertEqual(len(bindings), len(expected))
+        observed = self._run_governed_probe(
+            runtime_exe, repo_a, repo_b, data_dir, {"expected": sorted(expected)}, env
+        )
+        self.assertEqual(observed, {"reassembled": len(expected)})
         placed = set()
         for locator in entry["artifacts"]:
             generated = _json.loads((repo_b / locator).read_text())
@@ -962,6 +966,14 @@ dispose();
         )
         self._execute_installer(ordinary + ["--verify-only"], env)
 
+        self.assertEqual(
+            self._run_governed_probe(
+                registered[0], repo_a, repo_b, data_dir, command, env
+            ),
+            {"governance": "passed", "real_source": "passed", "nested": nested},
+        )
+
+    def _run_governed_probe(self, exe, repo_a, repo_b, data_dir, command, env):
         probe = _pathlib.Path(__file__).with_name(
             "functional_pyramid_governed_probe.py"
         )
@@ -969,7 +981,7 @@ dispose();
             [
                 self.isolated_python,
                 str(probe),
-                registered[0],
+                exe,
                 str(repo_a),
                 str(repo_b),
                 str(data_dir),
@@ -980,114 +992,7 @@ dispose();
             env,
         )
         self.assertEqual(proc.returncode, 0, (proc.stderr or proc.stdout)[-8000:])
-        observed = _json.loads(proc.stdout.strip().splitlines()[-1])
-
-        error_keys = (
-            "unknown_repository unknown_pyramid pre_status mixed_candidate "
-            "candidate activated pre_created activation_receipt_before "
-            "activation_replay_before pre_reestablished activation_receipt_after "
-            "activation_replay_after ask_a directory_src directory_root "
-            "owner_ask "
-            "created captured_ask pending curated fresh_reuse snapshot_before "
-            "changed reestablished snapshot_after ask_after corrected "
-            "corrected_ask corrected_pending recurated final_ask"
-        ).split()
-        self.assertFalse({key for key in error_keys if observed[f"{key}_error"]})
-
-        self.assertEqual(observed["unknown_repository_kind"], "Rejected")
-        self.assertEqual(observed["unknown_pyramid_kind"], "Rejected")
-        self.assertIn("UNREGISTERED_MEMBER", observed["mixed_validation_reasons"])
-        self.assertIn("DECLARATION_INVALID", observed["mixed_validation_reasons"])
-        self.assertEqual(observed["mixed_graph_reasons"], [])
-
-        self.assertEqual(observed["pre_status_state"], "UNCONFIGURED")
-        self.assertEqual(observed["manual_activation_kind"], "Rejected")
-        self.assertTrue(observed["candidate_ready"])
-        self.assertEqual(observed["activated_kind"], "FunctionalPyramidRecorded")
-        self.assertEqual(observed["pre_created_qualification"], "CURRENT")
-        self.assertIn("repo-a", observed["activation_effect_repositories"])
-        self.assertEqual(len(observed["activation_receipt_before_refs"]), 1)
-        self.assertIn(
-            "repo-a", observed["activation_replay_before_effect_repositories"]
-        )
-        self.assertEqual(observed["pre_reestablished_qualification"], "CURRENT")
-        self.assertEqual(
-            observed["activation_receipt_after_refs"],
-            observed["activation_receipt_before_refs"],
-        )
-        self.assertEqual(observed["activation_replay_after_effect_count"], 0)
-        self.assertEqual(
-            observed["activation_replay_after_dispositions"], ["SUPERSEDED"]
-        )
-        self.assertEqual(observed["activation_replay_after_context_count"], 0)
-
-        self.assertEqual(observed["ask_a_route_status"], "RESOLVED")
-        self.assertEqual(
-            observed["ask_a_documents"],
-            [
-                "rules/p0-v1.md",
-                "rules/p1.md",
-                "rules/p2s.md",
-                "rules/p2w.md",
-            ],
-        )
-        self.assertEqual(observed["directory_src_route_status"], "RESOLVED")
-        self.assertEqual(
-            observed["directory_src_documents"],
-            observed["ask_a_documents"],
-        )
-        self.assertEqual(
-            observed["directory_root_documents"],
-            ["rules/p0-v1.md", "rules/p1.md"],
-        )
-        for placement in observed["directory_src_placements"]:
-            self.assertEqual(placement["document_repository_id"], "repo-b")
-            self.assertEqual(placement["document"]["repository_id"], "repo-b")
-            path = placement["document"]["path"]
-            scope = "." if path in {"rules/p0-v1.md", "rules/p1.md"} else "src"
-            if nested:
-                scope = (repo_a.relative_to(repo_b) / scope).as_posix()
-            self.assertEqual(
-                [
-                    (
-                        witness["declaring_repository_id"],
-                        witness["scope"]["repository_id"],
-                        witness["scope"]["path"],
-                        witness["excluded_subtrees"],
-                    )
-                    for witness in placement["coverage"]
-                ],
-                [("repo-a", "repo-b" if nested else "repo-a", scope, [])],
-            )
-        self.assertEqual(observed["owner_route_status"], "RESOLVED")
-        self.assertEqual(
-            observed["read_exposes_internal"],
-            {"routes": False, "provenance": False, "health": False},
-        )
-
-        self.assertEqual(observed["created_qualification"], "CURRENT")
-        self.assertEqual(observed["captured_ask_kind"], "Gap")
-        self.assertEqual(observed["captured_gap_reason"], "pending_curation")
-        self.assertEqual(observed["pending_kind"], "PendingCuration")
-        self.assertTrue(observed["pending_contains_created"])
-        self.assertEqual(observed["curated_kind"], "UnderstandingRecorded")
-        self.assertEqual(observed["fresh_reuse_kind"], "Answer")
-        self.assertTrue(observed["snapshot_before_has_route"])
-        self.assertIn("rules/p0-v1.md", observed["snapshot_before_authority_locators"])
-
-        self.assertIn("repo-a", observed["changed_surface_repositories"])
-        self.assertEqual(observed["changed_context_repository"], "repo-a")
-
-        self.assertEqual(observed["reestablished_qualification"], "CURRENT")
-        self.assertTrue(observed["snapshot_after_has_route"])
-        self.assertIn("rules/p0-v2.md", observed["snapshot_after_authority_locators"])
-        self.assertEqual(observed["ask_after_kind"], "Answer")
-        self.assertEqual(observed["corrected_kind"], "UnderstandingRecorded")
-        self.assertEqual(observed["corrected_ask_kind"], "Gap")
-        self.assertEqual(observed["corrected_gap_reason"], "pending_curation")
-        self.assertTrue(observed["corrected_pending_contains_target"])
-        self.assertEqual(observed["recurated_kind"], "UnderstandingRecorded")
-        self.assertEqual(observed["final_ask_kind"], "Answer")
+        return _json.loads(proc.stdout.strip().splitlines()[-1])
 
     def _run_lifecycle_probe(self, work, data_dir):
         probe = _pathlib.Path(__file__).with_name("lifecycle_probe.py")

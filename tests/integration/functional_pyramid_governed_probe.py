@@ -337,6 +337,60 @@ async def _real_source_journey(session, root, owner):
     )
 
 
+async def _field_scale(session, params, owner, expected):
+    from mcp import ClientSession
+    from mcp.client.stdio import stdio_client
+
+    selector = {
+        "$type": "FunctionalPyramidDirectorySelector",
+        "repository_id": owner,
+        "directory": "rules",
+    }
+    first, error = await _call(session, "ask", {"selector": selector})
+    assert not error and first["$type"] == "FunctionalPyramidView", first
+    assert first["status"] == "RESOLVED" and first["truncated"], first
+    token = first["next_after"]
+    assert token and first["selection_id"]
+    items = list(first["placements"])
+    for invalid in (
+        {"selector": {**selector, "directory": ".", "after": token}},
+        {"continuation": "cur-srv-forged"},
+    ):
+        rejected, error = await _call(session, "ask", invalid)
+        assert not error and rejected["$type"] == "Rejected", rejected
+    page, error = await _call(
+        session, "ask", {"selector": {**selector, "after": token}}
+    )
+    assert not error and page["$type"] == "ResultPage", page
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as fresh:
+            await fresh.initialize()
+            same, error = await _call(fresh, "ask", {"continuation": token})
+            assert not error and same == page, same
+            while True:
+                assert page["selection_id"] == first["selection_id"]
+                assert page["result_kind"] == "FunctionalPyramidView"
+                for part in page["parts"]:
+                    assert part["$type"] == "PlacementsPart"
+                    assert part.get("parent") is None
+                    assert part["start"] == len(items)
+                    assert part["total"] == len(expected)
+                    items.extend(part["items"])
+                token = page["continuation"]
+                if token is None:
+                    assert not page["truncated"]
+                    break
+                page, error = await _call(fresh, "ask", {"continuation": token})
+                assert not error and page["$type"] == "ResultPage", page
+    assert len(items) == len(expected)
+    assert {item["document"]["path"] for item in items} == set(expected)
+    assert all(
+        item["document_repository_id"] == item["document"]["repository_id"] == owner
+        for item in items
+    )
+    return {"reassembled": len(items)}
+
+
 async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
     from mcp import ClientSession
     from mcp.client.stdio import StdioServerParameters, stdio_client
@@ -368,6 +422,10 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
             ).hexdigest()
             receipt = json.loads((pathlib.Path(data_dir) / "install.json").read_text())
             assert digest[:16] == receipt["verify"]["build_identity"]["schema_digest"]
+            if isinstance(command, dict):
+                return await _field_scale(
+                    session, params, repo_b_id, command["expected"]
+                )
 
             unknown_repository, unknown_repository_error = await _select(
                 session,
@@ -767,107 +825,94 @@ async def _run(exe, repo_a, repo_b, data_dir, repo_a_id, repo_b_id, command):
                 session, repo_a_id, repo_b_id, final_ask, _value(recurated["version"])
             )
             await _real_source_journey(session, pathlib.Path(repo_a), repo_a_id)
-            fp_a = ask_a.get("functional_pyramid", {})
-            owner_fp = owner_ask.get("functional_pyramid", {})
-            read_exposes_internal = {
-                key: key in owner_fp for key in ("routes", "provenance", "health")
-            }
-            directory_src_fp = directory_src
-            directory_root_fp = directory_root
             errors = {
                 key: value for key, value in locals().items() if key.endswith("_error")
             }
-            return {
-                **errors,
-                "unknown_repository_kind": unknown_repository.get("$type"),
-                "unknown_pyramid_kind": unknown_pyramid.get("$type"),
-                "pre_status_state": pre_status.get("state"),
-                "mixed_validation_reasons": _reasons(
-                    mixed_candidate, "validation_findings"
-                ),
-                "mixed_graph_reasons": _reasons(mixed_candidate, "graph_findings"),
-                "manual_activation_kind": manual_activation.get("$type"),
-                "candidate_ready": candidate.get("activation_ready"),
-                "activated_kind": activated.get("$type"),
-                "pre_created_qualification": pre_created["revision_effects"][0][
-                    "qualification"
-                ]["state"],
-                "activation_effect_repositories": _surface_repositories(
-                    {"surfaces": activated.get("dependent_effects", [])}
-                ),
-                "activation_receipt_before_refs": activation_receipt_before.get(
-                    "dependency_effects", {}
-                ).get("effects", []),
-                "activation_replay_before_effect_repositories": _surface_repositories(
-                    {"surfaces": activation_replay_before.get("dependent_effects", [])}
-                ),
-                "pre_reestablished_qualification": pre_reestablished[
-                    "revision_effects"
-                ][0]["qualification"]["state"],
-                "activation_receipt_after_refs": activation_receipt_after.get(
-                    "dependency_effects", {}
-                ).get("effects", []),
-                "activation_replay_after_effect_count": sum(
-                    item.get("$type") == "ChangedConclusion"
-                    for surface in activation_replay_after.get("dependent_effects", [])
-                    for item in surface.get("conclusions", [])
-                ),
-                "activation_replay_after_dispositions": [
-                    item.get("state")
-                    for surface in activation_replay_after.get("dependent_effects", [])
-                    for item in surface.get("conclusions", [])
-                    if item.get("$type") == "EffectDisposition"
-                ],
-                "activation_replay_after_context_count": len(
-                    activation_replay_after.get("reestablishment_contexts", [])
-                ),
-                "ask_a_route_status": fp_a.get("status"),
-                "ask_a_documents": [
-                    placement.get("document", {}).get("path")
-                    for placement in fp_a.get("placements", [])
-                ],
-                "directory_src_route_status": directory_src_fp.get("status"),
-                "directory_src_documents": [
-                    placement.get("document", {}).get("path")
-                    for placement in directory_src_fp.get("placements", [])
-                ],
-                "directory_src_placements": directory_src_fp.get("placements", []),
-                "directory_root_documents": [
-                    placement.get("document", {}).get("path")
-                    for placement in directory_root_fp.get("placements", [])
-                ],
-                "read_exposes_internal": read_exposes_internal,
-                "owner_route_status": owner_fp.get("status"),
-                "created_qualification": created["revision_effects"][0][
-                    "qualification"
-                ]["state"],
-                "captured_ask_kind": captured_ask.get("$type"),
-                "captured_gap_reason": captured_ask.get("reason"),
-                "pending_kind": pending.get("$type"),
-                "pending_contains_created": pending_contains_created,
-                "curated_kind": curated.get("$type"),
-                "fresh_reuse_kind": fresh_reuse.get("$type"),
-                "snapshot_before_has_route": _has_route_support(snapshot_before),
-                "snapshot_before_authority_locators": _authority_locators(
-                    snapshot_before, repo_b_id
-                ),
-                "changed_surface_repositories": _surface_repositories(changed),
-                "changed_context_repository": context_a.get("repository_id"),
-                "reestablished_qualification": reestablished["revision_effects"][0][
-                    "qualification"
-                ]["state"],
-                "snapshot_after_has_route": _has_route_support(snapshot_after),
-                "snapshot_after_authority_locators": _authority_locators(
-                    snapshot_after, repo_b_id
-                ),
-                "ask_after_kind": ask_after.get("$type"),
-                "corrected_kind": corrected.get("$type"),
-                "corrected_ask_kind": corrected_ask.get("$type"),
-                "corrected_gap_reason": corrected_ask.get("reason"),
-                "corrected_pending_contains_target": corrected_pending_contains_target,
-                "recurated_kind": recurated.get("$type"),
-                "final_ask_kind": final_ask.get("$type"),
-            }
+            assert not any(errors.values()), errors
+            assert (
+                unknown_repository["$type"] == unknown_pyramid["$type"] == "Rejected"
+            )
+            assert {"UNREGISTERED_MEMBER", "DECLARATION_INVALID"}.issubset(
+                _reasons(mixed_candidate, "validation_findings")
+            )
+            assert not _reasons(mixed_candidate, "graph_findings")
+            assert pre_status["state"] == "UNCONFIGURED"
+            assert manual_activation["$type"] == "Rejected"
+            assert candidate["activation_ready"]
+            assert activated["$type"] == "FunctionalPyramidRecorded"
+            for result in (pre_created, pre_reestablished, created, reestablished):
+                assert (
+                    result["revision_effects"][0]["qualification"]["state"] == "CURRENT"
+                )
+            for result in (activated, activation_replay_before):
+                assert repo_a_id in _surface_repositories(
+                    {"surfaces": result["dependent_effects"]}
+                )
+            refs = activation_receipt_before["dependency_effects"]["effects"]
+            assert len(refs) == 1
+            assert activation_receipt_after["dependency_effects"]["effects"] == refs
+            dispositions = [
+                item
+                for surface in activation_replay_after["dependent_effects"]
+                for item in surface["conclusions"]
+            ]
+            assert not any(item["$type"] == "ChangedConclusion" for item in dispositions)
+            assert [
+                item["state"]
+                for item in dispositions
+                if item["$type"] == "EffectDisposition"
+            ] == ["SUPERSEDED"]
+            assert not activation_replay_after["reestablishment_contexts"]
+
+            fp_a = ask_a["functional_pyramid"]
+            owner_fp = owner_ask["functional_pyramid"]
+            for view in (fp_a, directory_src, owner_fp):
+                assert view["status"] == "RESOLVED", view
+            root_docs = ["rules/p0-v1.md", "rules/p1.md"]
+            expected = [*root_docs, "rules/p2s.md", "rules/p2w.md"]
+            for view, documents in (
+                (fp_a, expected),
+                (directory_src, expected),
+                (directory_root, root_docs),
+            ):
+                assert [
+                    item["document"]["path"] for item in view["placements"]
+                ] == documents
+            nested = pathlib.Path(repo_a).parent == pathlib.Path(repo_b)
+            for placement in directory_src["placements"]:
+                assert placement["document_repository_id"] == repo_b_id
+                assert placement["document"]["repository_id"] == repo_b_id
+                scope = "." if placement["document"]["path"] in root_docs else "src"
+                if nested:
+                    scope = (pathlib.Path(repo_a).relative_to(repo_b) / scope).as_posix()
+                assert [
+                    (
+                        witness["declaring_repository_id"],
+                        witness["scope"]["repository_id"],
+                        witness["scope"]["path"],
+                        witness["excluded_subtrees"],
+                    )
+                    for witness in placement["coverage"]
+                ] == [(repo_a_id, repo_b_id if nested else repo_a_id, scope, [])]
+            assert not {"routes", "provenance", "health"}.intersection(owner_fp)
+
+            for gap in (captured_ask, corrected_ask):
+                assert gap["$type"] == "Gap" and gap["reason"] == "pending_curation", gap
+            assert pending["$type"] == "PendingCuration" and pending_contains_created
+            assert corrected_pending_contains_target
+            for result in (curated, corrected, recurated):
+                assert result["$type"] == "UnderstandingRecorded", result
+            for result in (fresh_reuse, ask_after, final_ask):
+                assert result["$type"] == "Answer", result
+            for snapshot, locator in (
+                (snapshot_before, "rules/p0-v1.md"),
+                (snapshot_after, "rules/p0-v2.md"),
+            ):
+                assert _has_route_support(snapshot)
+                assert locator in _authority_locators(snapshot, repo_b_id)
+            assert repo_a_id in _surface_repositories(changed)
+            assert context_a["repository_id"] == repo_a_id
+            return {"governance": "passed", "real_source": "passed", "nested": nested}
 
 
 def _print_exception_tree(error):
