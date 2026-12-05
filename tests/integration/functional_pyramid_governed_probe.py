@@ -233,6 +233,7 @@ async def _cross_repository_dispute(session, owner, dependent, answer, version):
             "kind": "understanding",
             "understanding_id": premise["understanding_id"],
             "expected_version": version,
+            "actions": {},
             "challenge_dispositions": [
                 {
                     "$type": "resolved",

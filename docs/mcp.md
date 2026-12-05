@@ -263,7 +263,9 @@ unchanged content metadata, and the mechanical basis. Supply
 `add`, `correct`, or `replace`. Do not send `statement`, `basis_*`, `old_*`,
 `new_conclusion_id`, or a nested `new_conclusion`; those fields are not part of
 the public grammar. `challenge_dispositions` settles a challenge raised by
-`reconsider`. An unresolved disposition carries `challenge_id`,
+`reconsider`. For a disposition-only update, supply `actions: {}` alongside
+`understanding_id`, `expected_version`, and non-empty `challenge_dispositions`;
+no semantic action is required. An unresolved disposition carries `challenge_id`,
 `expected_challenge_revision`, `remaining_question`, and `basis`. A resolved
 disposition carries `challenge_id`, `expected_challenge_revision`, `reasoning`,
 optional `target_conclusion_ids`, and optional context-bound `evidence_refs`.
