@@ -293,8 +293,7 @@ def merge_opencode_config(
     status = "converged"
     if actual != desired:
         servers["span"] = desired
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(config, indent=2) + "\n")
+        _publish_opencode_config(path, config)
         status = "merged"
     result: dict[str, object] = {"status": status, "config": str(path)}
     if plan["owned"]:
@@ -489,7 +488,7 @@ def prepare_opencode_plugin(
     }
 
 
-def _publish_plugin_config(path: Path, config: dict[str, object]) -> None:
+def _publish_opencode_config(path: Path, config: dict[str, object]) -> None:
     from span.shell.install.receipt import publish_install_bytes
 
     publish_install_bytes(
@@ -530,7 +529,7 @@ def _apply_plugin_plan(
                 if isinstance(item, str) and _same_path(item, directory)
             ]
             config["plugins"] = [item for item in plugins if item not in removed]
-            _publish_plugin_config(path, config)
+            _publish_opencode_config(path, config)
         if actual is not None:
             shutil.rmtree(directory)
             fsync_directory(directory.parent)
@@ -567,7 +566,7 @@ def _apply_plugin_plan(
             if current_count or current_foreign:
                 raise SystemExit(f"OpenCode plugin changed after preflight: {path}")
             config["plugins"] = [*plugins, str(directory)]
-            _publish_plugin_config(path, config)
+            _publish_opencode_config(path, config)
     elif target is None and (actual is not None or count):
         foreign = [str(directory), *foreign]
     if target is not None:
@@ -690,7 +689,7 @@ def remove_opencode_registration(
     if servers["span"] != _opencode_entry(owned_command):
         raise SystemExit(f"OpenCode registration changed before removal: {path}")
     servers.pop("span")
-    path.write_text(json.dumps(config, indent=2) + "\n")
+    _publish_opencode_config(path, config)
     return {"status": "removed", "config": str(path)}
 
 

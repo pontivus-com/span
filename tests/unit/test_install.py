@@ -174,6 +174,13 @@ class OpencodeMergeTest(unittest.TestCase):
                     }
                 )
             )
+            before = config_path.read_bytes()
+            with (
+                mock.patch("span.shell.install.receipt.os.replace", side_effect=OSError),
+                self.assertRaises(OSError),
+            ):
+                install.merge_opencode_config(str(config_path), ["span-mcp"])
+            self.assertEqual(config_path.read_bytes(), before)
             result = install.merge_opencode_config(
                 str(config_path), ["span-mcp"], dry_run=False
             )

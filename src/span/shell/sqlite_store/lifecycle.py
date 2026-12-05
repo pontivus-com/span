@@ -106,7 +106,9 @@ class UnknownRepository(LifecycleStoreConfigurationError):
 
     def __init__(self, repository_id: str) -> None:
         self.repository_id = repository_id
-        super().__init__(f"repository {repository_id!r} is not bound; run the installer")
+        super().__init__(
+            f"repository {repository_id!r} is not bound; run the installer"
+        )
 
 
 SourceObservationRecord = m.SourceObservation
