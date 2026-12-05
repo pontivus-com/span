@@ -981,9 +981,7 @@ class AnswerServiceTest(unittest.TestCase):
                 {sibling, eligible},
             )
 
-        request = m.AskRequest(
-            selector=m.CurrentUnderstandingSelector("repo-1", owner)
-        )
+        request = m.AskRequest(selector=m.CurrentUnderstandingSelector("repo-1", owner))
         full = self.service.ask(request)
         assert isinstance(full, m.Answer)
         limit = encoded_size(full) - 1
@@ -1010,6 +1008,49 @@ class AnswerServiceTest(unittest.TestCase):
             token = page.continuation
         self.assertEqual(tuple(pending_refs), full.status.pending_refs)
         self.assertEqual(tuple(stale_refs), full.status.stale_refs)
+
+        for version, statement in ((4, "A does X number 1."), (5, "A does Y.")):
+            successor = m.ConclusionId(f"replacement-{version}")
+            self.store.record_understanding(
+                m.UpdateUnderstandingCommand(
+                    identity=m.RecordingIdentity(
+                        repository_id="repo-1",
+                        context_id=CONTEXT_ID,
+                        request_id=m.RequestId(successor.value),
+                    ),
+                    understanding_id=target.understanding_id,
+                    expected_version=m.UnderstandingVersionNumber(version),
+                    replace=(
+                        m.ReplaceConclusion(
+                            old=target,
+                            new_conclusion_id=successor,
+                            replacement_basis=_basis(),
+                            statement=statement,
+                            assertion_nature=m.AssertionNature.DESCRIPTIVE,
+                            scope=m.EvidenceScope(paths=(locator,)),
+                            support=(
+                                m.SourceSupport(m.SourceObservationId("obs-review")),
+                            ),
+                            basis=_basis(),
+                        ),
+                    ),
+                )
+            )
+            target = next(
+                ref
+                for ref in self.store.get_version(owner, version + 1).conclusions
+                if ref.conclusion_id == successor
+            )
+            for answer in read():
+                pending = next(
+                    item for item in answer.status.pending_refs if item.ref == target
+                )
+                self.assertFalse(pending.curated)
+                self.assertEqual(
+                    set(pending.challenges),
+                    set(coordinates[1:]) if version == 4 else set(),
+                )
+                self.assertEqual(answer.status.disputed, 2 if version == 4 else 1)
 
     def test_noncurrent_capture_is_stale_not_pending(self) -> None:
         path = self.root / "src/stale-capture.py"
