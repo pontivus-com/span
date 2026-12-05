@@ -1135,59 +1135,62 @@ class LifecycleServiceTest(unittest.TestCase):
 
     def test_invalid_resolved_target_rolls_back_update_and_challenge(self) -> None:
         self.service.record(_create_wire())
-        target_id = self._version_conclusion_id("u:sub-create", 1)
-        self.store.create_challenge(
-            create_challenge(
-                challenge_id=m.ChallengeId("ch-reject"),
-                understanding_id=m.UnderstandingId("u:sub-create"),
-                target_version=m.UnderstandingVersionNumber(1),
-                target_conclusions=(
-                    m.ConclusionRevisionRef(
-                        understanding_id=m.UnderstandingId("u:sub-create"),
-                        conclusion_id=m.ConclusionId(target_id),
-                        revision=m.ConclusionRevisionNumber(1),
-                    ),
-                ),
-                reason="disputed",
-                evidence=(),
-                provenance="test",
-                now=NOW,
-            )
+        self._update(
+            "sub-second-target",
+            w.RecordActionsWire(
+                add=(w.AddConclusionWire(conclusion="B does X", locator="src/a.py"),)
+            ),
+            1,
         )
-        with self.assertRaises(RecordingValidationError):
-            self.service.record(
-                w.RecordRequestWire(
-                    request_id="sub-resolve-bad",
-                    context=_context_ref("ctx-1"),
-                    kind=m.RecordKind.UNDERSTANDING,
-                    understanding_id="u:sub-create",
-                    expected_version=1,
-                    actions=w.RecordActionsWire(
-                        correct=(
-                            w.CorrectConclusionWire(
-                                conclusion_id=target_id,
-                                conclusion="A changed.",
-                                locator="src/a.py",
-                            ),
-                        )
-                    ),
-                    challenge_dispositions=(
-                        w.ResolvedDispositionWire(
-                            challenge_id="ch-reject",
-                            expected_challenge_revision=1,
-                            reasoning="Attempted resolution.",
-                            target_conclusion_ids=("c:missing",),
-                        ),
+        owner = "u:sub-create"
+        targets = self.store.get_version(owner, 2).conclusions
+        ids = tuple(ref.conclusion_id.value for ref in targets)
+        challenge = create_challenge(
+            challenge_id=m.ChallengeId("ch-reject"),
+            understanding_id=m.UnderstandingId(owner),
+            target_version=m.UnderstandingVersionNumber(2),
+            target_conclusions=targets,
+            reason="disputed",
+            evidence=(),
+            provenance="test",
+            now=NOW,
+        )
+        self.store.create_challenge(challenge)
+        wire = w.RecordRequestWire(
+            request_id="sub-resolve-bad",
+            context=_context_ref("ctx-1"),
+            kind=m.RecordKind.UNDERSTANDING,
+            understanding_id=owner,
+            expected_version=2,
+            actions=w.RecordActionsWire(
+                correct=(
+                    w.CorrectConclusionWire(
+                        conclusion_id=ids[0], conclusion="A changed.", locator="src/a.py"
                     ),
                 )
+            ),
+        )
+        disposition = w.ResolvedDispositionWire("ch-reject", 1, "Attempted resolution.")
+        for invalid in (("c:missing",), ids[:1], (ids[0], "c:missing")):
+            with (
+                self.subTest(targets=invalid),
+                self.assertRaises(RecordingValidationError),
+            ):
+                self.service.record(
+                    dataclasses.replace(
+                        wire,
+                        challenge_dispositions=(
+                            dataclasses.replace(
+                                disposition, target_conclusion_ids=invalid
+                            ),
+                        ),
+                    )
+                )
+            self.assertEqual(
+                self.store.get_understanding(owner).current_version.value, 2
             )
-        self.assertEqual(
-            self.store.get_understanding("u:sub-create").current_version.value, 1
-        )
-        self.assertEqual(
-            self.store.get_challenge("ch-reject").facts.state,
-            m.ChallengeState.OPEN,
-        )
+            self.assertEqual(self.store.get_challenge("ch-reject"), challenge)
+            self.assertEqual(self.store.get_version(owner, 2).conclusions, targets)
 
     def test_verification_requires_admitted_observation(self) -> None:
         def wire(submission: str, observation: str) -> w.RecordRequestWire:
