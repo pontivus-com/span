@@ -578,9 +578,15 @@ def _provision_runtime(
         prior_facts=prior.get("preflight_facts"),
         governed_members=frozenset(governed_members),
     )
-    if pending is not None and governed.PENDING in prior:
-        if pending.get("preflight_facts") != preflight:
-            raise ValueError("recovery conflict: reviewed authority input differs")
+    if (
+        pending is not None
+        and governed.PENDING in prior
+        and pending.get("preflight_facts") != preflight
+    ):
+        raise SystemExit(
+            "Governed recovery conflict: reviewed authority input differs. "
+            "Restore the original reviewed inputs and resume the installation."
+        )
     effects["preflight_facts"] = preflight
     print("Repository configuration preflight complete.")
 
