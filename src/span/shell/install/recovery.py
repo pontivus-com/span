@@ -12,7 +12,7 @@ The recovery artifact is one directory holding:
 - ``manifest.sha256`` binding the manifest itself.
 
 ``structural/`` and ``transitions/`` are excluded for stated reasons recorded in
-the manifest: the structural index is regenerable from the target tree, and
+the manifest: legacy managed navigation artifacts are not state of record, and
 transition archives are rollback copies of superseded stores rather than part
 of current recoverable state. The policy and operator runbook live in
 ``docs/recovery.md``.
@@ -58,8 +58,7 @@ SUPPORT_FILES = ("install.json", "structural-indexer.json")
 EXCLUDED_DIRECTORIES = (
     (
         "structural",
-        "regenerable structural index: rebuilt from the target tree; "
-        "not state of record",
+        "retired managed structural index; not state of record",
     ),
     (
         "transitions",
@@ -215,35 +214,6 @@ def create_backup(
     return str(destination)
 
 
-def _supported_schemas():
-    """Return the current schema and the offline-transition source schemas."""
-    try:
-        from span.shell.sqlite_store.lifecycle import SCHEMA_VERSION
-        from span.shell.store_transition import SUPPORTED_SOURCE_SCHEMAS
-    except Exception as exc:  # pragma: no cover - broken checkout only
-        raise SystemExit(
-            "cannot determine the supported store schema from this checkout: "
-            f"{exc}. Recovery verification needs an intact Span source tree."
-        )
-    return SCHEMA_VERSION, frozenset(SUPPORTED_SOURCE_SCHEMAS)
-
-
-def _database_schema_supported(
-    name: str,
-    version: int,
-    current: int,
-    supported: frozenset[int],
-) -> bool:
-    """Recognize repository lifecycle and installation-store schema identities."""
-    if name == "installation/functional-pyramid.db":
-        from span.shell.sqlite_store.functional_pyramid import (
-            INSTALLATION_SCHEMA_VERSION,
-        )
-
-        return version == INSTALLATION_SCHEMA_VERSION
-    return version == current or version in supported
-
-
 def _load_manifest(backup_dir):
     backup_dir = Path(backup_dir)
     manifest_path = backup_dir / BACKUP_MANIFEST
@@ -294,7 +264,12 @@ def _artifact_path(backup_dir, name):
 
 
 def verify_backup(backup_dir, *, offline_installation_source: bool = False):
-    """Verify artifact identity, database integrity and schema compatibility."""
+    """Verify recovery integrity and exact runtime/offline source compatibility."""
+    from span.shell.store_transition import (
+        TransitionError,
+        recovery_requires_transition,
+    )
+
     backup_dir = Path(backup_dir)
     manifest = _load_manifest(backup_dir)
     names = [item.path for item in (*manifest.artifacts, *manifest.absent)]
@@ -305,7 +280,6 @@ def verify_backup(backup_dir, *, offline_installation_source: bool = False):
     for item in manifest.absent:
         if _artifact_path(backup_dir, item.path).exists():
             raise SystemExit(f"recorded absent artifact exists: {item.path}")
-    current, supported = _supported_schemas()
     failures: list[str] = []
     results: list[VerifiedArtifact] = []
     for artifact in manifest.artifacts:
@@ -333,9 +307,22 @@ def verify_backup(backup_dir, *, offline_installation_source: bool = False):
             failures.append(f"{name}: sha256 does not match the manifest")
         database = artifact.database
         unreadable = None
+        requires_transition = False
         if path.suffix == ".db":
             try:
                 database = database_facts(path)
+                installation = name == "installation/functional-pyramid.db"
+                requires_transition = recovery_requires_transition(
+                    path, installation=installation
+                )
+                if (
+                    installation
+                    and database.schema_version == 1
+                    and not offline_installation_source
+                ):
+                    failures.append(f"{name}: unsupported database schema 1")
+            except TransitionError as exc:
+                failures.append(f"{name}: {exc}")
             except sqlite3.Error as exc:
                 unreadable = f"unreadable: {exc}"
                 failures.append(f"{name}: unreadable database ({exc})")
@@ -344,18 +331,6 @@ def verify_backup(backup_dir, *, offline_installation_source: bool = False):
                     failures.append(
                         f"{name}: integrity check reported {database.integrity}"
                     )
-                version = database.schema_version
-                if version is None:
-                    failures.append(f"{name}: no readable meta.schema_version")
-                elif not (
-                    _database_schema_supported(name, version, current, supported)
-                    or (
-                        offline_installation_source
-                        and name == "installation/functional-pyramid.db"
-                        and version == 1
-                    )
-                ):
-                    failures.append(f"{name}: unsupported database schema {version}")
         results.append(
             VerifiedArtifact(
                 path=name,
@@ -365,6 +340,7 @@ def verify_backup(backup_dir, *, offline_installation_source: bool = False):
                 size_ok=size_ok,
                 database=database,
                 unreadable=unreadable,
+                requires_transition=requires_transition,
             )
         )
     return BackupVerification(
@@ -413,12 +389,32 @@ def _restore_artifact(backup_dir, data_dir, artifact):
     return destination
 
 
+def _restore_transition_actions(
+    report: BackupVerification, data_dir: Path
+) -> tuple[str, ...]:
+    pending = tuple(item for item in report.artifacts if item.requires_transition)
+    if not pending:
+        return ()
+    if any(
+        item.path == "installation/functional-pyramid.db" for item in report.artifacts
+    ):
+        members = ("<registered-repository-id>",)
+    else:
+        members = tuple(Path(item.path).stem for item in pending)
+    return tuple(
+        f"run `span-install --data-dir {data_dir} --transition-store "
+        f"{member} --transition-phase inspect --transition-root "
+        "<TARGET_REPO>` before using restored state"
+        for member in members
+    )
+
+
 def restore_backup(backup_dir, data_dir, confirm, backup_root=None, dry_run=False):
     """Restore one verified artifact into ``data_dir``.
 
     The caller must repeat the artifact directory name in ``confirm``. The
-    current data dir is snapshotted before anything is replaced. ``structural/``
-    is left in place because it is regenerable; the report says so.
+    current data dir is snapshotted before anything is replaced. Legacy managed
+    navigation artifacts are outside the restore boundary.
     """
     backup_dir = Path(backup_dir)
     data_dir = Path(data_dir)
@@ -432,10 +428,11 @@ def restore_backup(backup_dir, data_dir, confirm, backup_root=None, dry_run=Fals
         for failure in report.failures:
             print(f"  {failure}", file=sys.stderr)
         raise SystemExit(f"refusing to restore an unverified artifact: {backup_dir}")
+    actions = _restore_transition_actions(report, data_dir)
     if dry_run:
         print(f"+ restore (dry-run, not executed): {backup_dir} -> {data_dir}")
         return RestoreResult(
-            restored=(), pre_restore_backup=None, schema_actions=(), dry_run=True
+            restored=(), pre_restore_backup=None, schema_actions=actions, dry_run=True
         )
     from span.shell.install.governed_recovery import pending_restore
 
@@ -454,32 +451,15 @@ def restore_backup(backup_dir, data_dir, confirm, backup_root=None, dry_run=Fals
     for artifact in report.artifacts:
         destination = _restore_artifact(backup_dir, data_dir, artifact)
         restored.append(str(destination))
-    current, _ = _supported_schemas()
-    actions = []
-    for artifact in report.artifacts:
-        if artifact.database is None:
-            continue
-        if artifact.path == "installation/functional-pyramid.db":
-            continue
-        repository_id = Path(artifact.path).stem
-        if artifact.database.schema_version != current:
-            actions.append(
-                f"run `span-install --data-dir {data_dir} --transition-store "
-                f"{repository_id} --transition-phase inspect --transition-root "
-                "<TARGET_REPO>` before using this store"
-            )
     print(f"data dir restored: {backup_dir} -> {data_dir} ({len(restored)} files).")
     print(f"pre-restore snapshot: {snapshot}")
-    print(
-        "structural index left in place: it is regenerable and rebuilt from "
-        "the target tree when stale."
-    )
+    print("legacy navigation artifacts are outside restore; no index is rebuilt.")
     for action in actions:
         print(f"action: {action}")
     return RestoreResult(
         restored=tuple(restored),
         pre_restore_backup=snapshot,
-        schema_actions=tuple(actions),
+        schema_actions=actions,
     )
 
 

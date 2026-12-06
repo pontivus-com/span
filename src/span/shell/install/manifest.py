@@ -260,6 +260,7 @@ class VerifiedArtifact:
     database: DatabaseFacts | None
     missing: bool = False
     unreadable: str | None = None
+    requires_transition: bool = False
 
     def payload(self) -> dict[str, object]:
         return {
@@ -273,6 +274,7 @@ class VerifiedArtifact:
             ),
             "missing": self.missing,
             "unreadable": self.unreadable,
+            "requires_transition": self.requires_transition,
         }
 
 

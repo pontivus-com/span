@@ -77,6 +77,7 @@ __all__ = [
     "apply",
     "dispatch",
     "inspect_store",
+    "recovery_requires_transition",
     "parse_phase",
     "report_payload",
     "rollback",
@@ -246,6 +247,45 @@ def _read_format_identity(connection: _sqlite3.Connection) -> str | None:
     return row[0]
 
 
+def _format_requires_transition(
+    version: int | None,
+    marker: str | None,
+    *,
+    target: int,
+    installation: bool,
+) -> bool:
+    """Classify an exact store identity for runtime or explicit offline use."""
+    if version is None:
+        raise TransitionError(
+            "store has no readable meta.schema_version; apply is refused"
+        )
+    if version == target:
+        if marker == FORMAT_IDENTITY:
+            return False
+        if marker == PRIOR_FORMAT_IDENTITY:
+            return True
+    elif marker is None and (
+        version == 1 if installation else version in SUPPORTED_SOURCE_SCHEMAS
+    ):
+        return True
+    raise TransitionError(
+        f"schema {version} and format {marker!r} are not a supported source"
+    )
+
+
+def recovery_requires_transition(path: _pathlib.Path, *, installation: bool) -> bool:
+    """Observe recovery-source compatibility without opening or migrating a store."""
+    from span.shell.sqlite_store.functional_pyramid import INSTALLATION_SCHEMA_VERSION
+
+    version, marker = _read_store_identity_ro(path)
+    return _format_requires_transition(
+        version,
+        marker,
+        target=INSTALLATION_SCHEMA_VERSION if installation else TARGET_SCHEMA,
+        installation=installation,
+    )
+
+
 def _target_matches(inspection: LegacyInspection, paths: TransitionPaths) -> bool:
     return (
         inspection.schema_version == (paths.target_schema or TARGET_SCHEMA)
@@ -329,11 +369,6 @@ def _inspect_paths(
 ) -> LegacyInspection:
     source = paths.active
     target = paths.target_schema or TARGET_SCHEMA
-    supported = (
-        frozenset({1})
-        if paths.installation
-        else SUPPORTED_SOURCE_SCHEMAS | ({15} if target == 16 else set())
-    )
     if not source.is_file():
         return LegacyInspection(
             path=source,
@@ -370,20 +405,12 @@ def _inspect_paths(
     # database bytes) + one empty current target store.
     required = file_bytes + logical + empty_target
     limitations: list[str] = []
-    if version is None:
-        limitations.append(
-            "store has no readable meta.schema_version; apply is refused"
+    try:
+        _format_requires_transition(
+            version, format_identity, target=target, installation=paths.installation
         )
-    elif not (
-        (version in supported and format_identity is None)
-        or (
-            version == target
-            and format_identity in {PRIOR_FORMAT_IDENTITY, FORMAT_IDENTITY}
-        )
-    ):
-        limitations.append(
-            f"schema {version} and format {format_identity!r} are not a supported source"
-        )
+    except TransitionError as exc:
+        limitations.append(str(exc))
     if config.root is not None:
         root_name = _pathlib.Path(config.root).name
         if root_name != config.repository_id:
@@ -1395,20 +1422,22 @@ def _require_transitionable(
 ) -> None:
     if not inspection.exists:
         raise TransitionError(f"no store at {inspection.path}; nothing to transition")
+    try:
+        transition_required = _format_requires_transition(
+            inspection.schema_version,
+            inspection.format_identity,
+            target=TARGET_SCHEMA,
+            installation=False,
+        )
+    except TransitionError as exc:
+        raise TransitionError(
+            f"unsupported source schema {inspection.schema_version}; {exc}"
+        ) from exc
+    if not transition_required:
+        raise TransitionError("store is already current; use inspect or verify")
     if inspection.schema_version == TARGET_SCHEMA:
-        if inspection.format_identity == FORMAT_IDENTITY:
-            raise TransitionError("store is already current; use inspect or verify")
         raise TransitionError(
             "same-schema format conversion requires coordinated cutover"
-        )
-    if (
-        inspection.schema_version not in SUPPORTED_SOURCE_SCHEMAS
-        or inspection.format_identity is not None
-    ):
-        raise TransitionError(
-            f"unsupported source schema {inspection.schema_version}; "
-            "preserve the file and supply a supported source schema "
-            f"{sorted(SUPPORTED_SOURCE_SCHEMAS)} or re-record with explicit interpretation"
         )
     if inspection.integrity != "ok":
         raise TransitionError(
@@ -1574,13 +1603,15 @@ def _require_cutover_source(
     marker = _read_format_identity(source)
     if (version, marker) != (inspection.schema_version, inspection.format_identity):
         raise TransitionError("cutover source changed after inspection")
-    prior = version == paths.target_schema and marker == PRIOR_FORMAT_IDENTITY
+    if not _format_requires_transition(
+        version,
+        marker,
+        target=paths.target_schema or TARGET_SCHEMA,
+        installation=paths.installation,
+    ):
+        raise TransitionError("cutover source is already current")
     if paths.installation:
-        if not prior and (version, marker) != (1, None):
-            raise TransitionError("installation cutover source format is unsupported")
         return
-    if not prior and (version not in SUPPORTED_SOURCE_SCHEMAS or marker is not None):
-        raise TransitionError("repository cutover source format is unsupported")
     if inspection.repository_ids != (config.repository_id,):
         raise TransitionError("cutover source repository identity does not match")
     if version in (15, TARGET_SCHEMA):

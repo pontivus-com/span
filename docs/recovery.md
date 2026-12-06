@@ -218,13 +218,14 @@ Both artifact classes verify:
 Direct runtime use requires the current repository schema and format identity
 specified in [Upgrade an existing store](install.md#upgrade-an-existing-store).
 A matching schema number alone does not establish format compatibility.
-For this candidate, backup verification checks the numeric schema but does not
-by itself prove format compatibility. Confirm the applicable format before
-loading or restoring an artifact. Direct repository load requires the current
-format; a full restore of a supported prior format requires offline transition
-before runtime use. A successful restore is not proof of runtime readiness.
-Verify installation-level Functional Pyramid state separately from repository
-lifecycle state.
+Backup verification checks the actual database schema and format identity.
+Direct repository load refuses a non-current format before replacing local
+state. Full recovery verification identifies supported offline sources with
+`requires_transition`; unidentified or unsupported formats are refused.
+After restoring a supported earlier format, follow the reported offline
+transition action before runtime use. A successful restore is not proof of
+runtime readiness. Verify installation-level Functional Pyramid state
+separately from repository lifecycle state.
 
 ## What verification proves
 
