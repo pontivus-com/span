@@ -58,6 +58,17 @@ def _set_payload(path, value, table="t"):
 
 
 class RecoveryTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = pathlib.Path(temp.name)
+
+    def _data(self):
+        data = self.base / "data"
+        data.mkdir()
+        _make_store(data / "repo.db")
+        return data
+
     def test_create_backup_covers_state_and_records_exclusions(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = pathlib.Path(tmp) / "data"
@@ -105,32 +116,26 @@ class RecoveryTests(unittest.TestCase):
             self.assertTrue(install.verify_backup(destination).ok)
 
     def test_install_backup_delegates_to_verified_artifact(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            data = pathlib.Path(tmp) / "data"
-            data.mkdir()
-            _make_store(data / "repo.db")
-            destination = install.backup_data_dir(data)
-            self.assertIsNotNone(destination)
-            self.assertTrue((pathlib.Path(destination) / "manifest.json").is_file())
-            self.assertTrue(install.verify_backup(destination).ok)
-            self.assertIsNone(install.backup_data_dir(data / "absent"))
+        data = self._data()
+        destination = install.backup_data_dir(data)
+        self.assertIsNotNone(destination)
+        self.assertTrue((pathlib.Path(destination) / "manifest.json").is_file())
+        self.assertTrue(install.verify_backup(destination).ok)
+        self.assertIsNone(install.backup_data_dir(data / "absent"))
 
     def test_verify_backup_detects_tampering(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            data = pathlib.Path(tmp) / "data"
-            data.mkdir()
-            _make_store(data / "repo.db")
-            destination = pathlib.Path(install.create_backup(data))
+        data = self._data()
+        destination = pathlib.Path(install.create_backup(data))
 
-            with (destination / "repo.db").open("ab") as handle:
-                handle.write(b"tampered")
-            report = install.verify_backup(destination)
-            self.assertFalse(report.ok)
-            self.assertTrue(any("sha256" in failure for failure in report.failures))
+        with (destination / "repo.db").open("ab") as handle:
+            handle.write(b"tampered")
+        report = install.verify_backup(destination)
+        self.assertFalse(report.ok)
+        self.assertTrue(any("sha256" in failure for failure in report.failures))
 
-            (destination / "manifest.json").write_text("{}\n")
-            with self.assertRaises(SystemExit):
-                install.verify_backup(destination)
+        (destination / "manifest.json").write_text("{}\n")
+        with self.assertRaises(SystemExit):
+            install.verify_backup(destination)
 
     def test_verify_rejects_unsupported_schema(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -141,6 +146,53 @@ class RecoveryTests(unittest.TestCase):
             report = install.verify_backup(destination)
             self.assertFalse(report.ok)
             self.assertTrue(any("schema 6" in failure for failure in report.failures))
+
+    def test_same_schema_recovery_admission(self):
+        from span.shell.sqlite_store.schema import FORMAT_IDENTITY
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = pathlib.Path(tmp) / "data"
+            data.mkdir()
+            target = pathlib.Path(tmp) / "target"
+            target.mkdir()
+            _make_store(target / "repo.db")
+            before = (target / "repo.db").read_bytes()
+            for marker in (
+                None, "unknown-format", "beta5-pub-contract-v1", FORMAT_IDENTITY
+            ):
+                with self.subTest(marker=marker):
+                    for name, version in (
+                        ("repo.db", 16), ("installation/functional-pyramid.db", 2)
+                    ):
+                        path = data / name
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.unlink(missing_ok=True)
+                        _make_store(path, schema_version=version)
+                        if marker is not None:
+                            with sqlite3.connect(path) as db:
+                                db.execute(
+                                    "INSERT INTO meta VALUES('format_identity', ?)",
+                                    (marker,),
+                                )
+                            db.close()
+                    backup = pathlib.Path(install.create_backup(data))
+                    report = install.verify_backup(backup)
+                    supported = marker in ("beta5-pub-contract-v1", FORMAT_IDENTITY)
+                    self.assertEqual(report.ok, supported, report.failures)
+                    if not supported:
+                        with self.assertRaises(SystemExit):
+                            install.restore_backup(
+                                backup, target, confirm=backup.name
+                            )
+                        self.assertEqual((target / "repo.db").read_bytes(), before)
+                        self.assertFalse((target / "installation").exists())
+                    else:
+                        result = install.restore_backup(
+                            backup, target, confirm=backup.name
+                        )
+                        self.assertEqual(
+                            bool(result.schema_actions), marker != FORMAT_IDENTITY
+                        )
 
     def test_restore_round_trip_into_isolated_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -165,87 +217,75 @@ class RecoveryTests(unittest.TestCase):
             self.assertTrue(pathlib.Path(report.restored[0]).is_file())
 
     def test_restore_replaces_live_store_and_clears_sidecars(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            data = pathlib.Path(tmp) / "data"
-            data.mkdir()
-            _make_store(data / "repo.db")
-            backup = pathlib.Path(install.create_backup(data))
-            _set_payload(data / "repo.db", "after")
-            stale_wal = pathlib.Path(str(data / "repo.db") + "-wal")
-            stale_wal.write_text("stale")
-            stale_shm = pathlib.Path(str(data / "repo.db") + "-shm")
-            stale_shm.write_text("stale")
+        data = self._data()
+        backup = pathlib.Path(install.create_backup(data))
+        _set_payload(data / "repo.db", "after")
+        stale_wal = pathlib.Path(str(data / "repo.db") + "-wal")
+        stale_wal.write_text("stale")
+        stale_shm = pathlib.Path(str(data / "repo.db") + "-shm")
+        stale_shm.write_text("stale")
 
-            report = install.restore_backup(backup, data, confirm=backup.name)
+        report = install.restore_backup(backup, data, confirm=backup.name)
 
-            self.assertEqual(_read_payload(data / "repo.db"), [("payload",)])
-            self.assertFalse(stale_wal.exists())
-            self.assertFalse(stale_shm.exists())
-            snapshot = pathlib.Path(report.pre_restore_backup)
-            self.assertTrue((snapshot / "manifest.json").is_file())
-            self.assertEqual(_read_payload(snapshot / "repo.db"), [("after",)])
+        self.assertEqual(_read_payload(data / "repo.db"), [("payload",)])
+        self.assertFalse(stale_wal.exists())
+        self.assertFalse(stale_shm.exists())
+        snapshot = pathlib.Path(report.pre_restore_backup)
+        self.assertTrue((snapshot / "manifest.json").is_file())
+        self.assertEqual(_read_payload(snapshot / "repo.db"), [("after",)])
 
     def test_restore_requires_explicit_confirmation(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            data = pathlib.Path(tmp) / "data"
-            data.mkdir()
-            _make_store(data / "repo.db")
-            backup = pathlib.Path(install.create_backup(data))
-            with self.assertRaises(SystemExit):
-                install.restore_backup(backup, data, confirm=None)
-            with self.assertRaises(SystemExit):
-                install.restore_backup(backup, data, confirm="other-name")
+        data = self._data()
+        backup = pathlib.Path(install.create_backup(data))
+        with self.assertRaises(SystemExit):
+            install.restore_backup(backup, data, confirm=None)
+        with self.assertRaises(SystemExit):
+            install.restore_backup(backup, data, confirm="other-name")
 
     def test_restore_refuses_while_store_is_held(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            data = pathlib.Path(tmp) / "data"
-            data.mkdir()
-            _make_store(data / "repo.db")
-            backup = pathlib.Path(install.create_backup(data))
-            holder = sqlite3.connect(str(data / "repo.db"), isolation_level=None)
-            try:
-                holder.execute("PRAGMA locking_mode = EXCLUSIVE")
-                holder.execute("BEGIN EXCLUSIVE")
-                with self.assertRaises(SystemExit):
-                    install.restore_backup(backup, data, confirm=backup.name)
-            finally:
-                holder.close()
+        data = self._data()
+        backup = pathlib.Path(install.create_backup(data))
+        holder = sqlite3.connect(str(data / "repo.db"), isolation_level=None)
+        try:
+            holder.execute("PRAGMA locking_mode = EXCLUSIVE")
+            holder.execute("BEGIN EXCLUSIVE")
+            with self.assertRaises(SystemExit):
+                install.restore_backup(backup, data, confirm=backup.name)
+        finally:
+            holder.close()
 
     def test_reap_requires_explicit_keep_and_leaves_unmanaged_dirs(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            data = pathlib.Path(tmp) / "data"
-            data.mkdir()
-            _make_store(data / "repo.db")
-            with mock.patch.object(
-                recovery,
-                "utc_stamp",
-                side_effect=[
-                    "20260101T000000",
-                    "20260102T000000",
-                    "20260103T000000",
-                ],
-            ):
-                for _ in range(3):
-                    install.create_backup(data)
-            root = data / "backups"
-            unmanaged = root / "upgrade-0.8.1-20261027T0630"
-            unmanaged.mkdir()
-            (unmanaged / "keep.txt").write_text("evidence\n")
+        data = self._data()
+        with mock.patch.object(
+            recovery,
+            "utc_stamp",
+            side_effect=[
+                "20260101T000000",
+                "20260102T000000",
+                "20260103T000000",
+            ],
+        ):
+            for _ in range(3):
+                install.create_backup(data)
+        root = data / "backups"
+        unmanaged = root / "upgrade-0.8.1-20261027T0630"
+        unmanaged.mkdir()
+        (unmanaged / "keep.txt").write_text("evidence\n")
 
-            report = install.reap_backups(root, 2)
+        report = install.reap_backups(root, 2)
 
-            self.assertEqual(len(report["kept"]), 2)
-            self.assertEqual(len(report["reaped"]), 1)
-            self.assertFalse((root / "20260101T000000").exists())
-            self.assertTrue((root / "20260103T000000").exists())
-            self.assertTrue(unmanaged.is_dir())
-            with self.assertRaises(SystemExit):
-                install.reap_backups(root, None)
+        self.assertEqual(len(report["kept"]), 2)
+        self.assertEqual(len(report["reaped"]), 1)
+        self.assertFalse((root / "20260101T000000").exists())
+        self.assertTrue((root / "20260103T000000").exists())
+        self.assertTrue(unmanaged.is_dir())
+        with self.assertRaises(SystemExit):
+            install.reap_backups(root, None)
 
-            report = install.reap_backups(root, 0, dry_run=True)
-            self.assertEqual(len(report["reaped"]), 2)
-            self.assertTrue((root / "20260102T000000").exists())
-            self.assertTrue((root / "20260103T000000").exists())
+        report = install.reap_backups(root, 0, dry_run=True)
+        self.assertEqual(len(report["reaped"]), 2)
+        self.assertTrue((root / "20260102T000000").exists())
+        self.assertTrue((root / "20260103T000000").exists())
 
     def test_backup_root_places_artifact_outside_data_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -260,15 +300,12 @@ class RecoveryTests(unittest.TestCase):
             self.assertFalse((data / "backups").exists())
 
     def test_restore_refuses_artifact_with_missing_file(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            data = pathlib.Path(tmp) / "data"
-            data.mkdir()
-            _make_store(data / "repo.db")
-            backup = pathlib.Path(install.create_backup(data))
-            (backup / "repo.db").unlink()
-            with self.assertRaises(SystemExit):
-                install.restore_backup(backup, data, confirm=backup.name)
-            self.assertTrue((data / "repo.db").is_file())
+        data = self._data()
+        backup = pathlib.Path(install.create_backup(data))
+        (backup / "repo.db").unlink()
+        with self.assertRaises(SystemExit):
+            install.restore_backup(backup, data, confirm=backup.name)
+        self.assertTrue((data / "repo.db").is_file())
 
 
 class GovernedRecoveryTests(unittest.TestCase):
