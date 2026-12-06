@@ -23,15 +23,8 @@ Check the repository's Functional Pyramid status.
 - **EXCLUDED** — use the descriptive Span lifecycle without a governing
   projection unless adoption is later intended.
 
-A registered repository is not automatically governed. Initialization/adoption
-establishes which canonical goals, principles, contracts, functional design, and
-technical design apply to which software scope. Span records their declared
-relationships and applicability; it does not copy their normative meaning into a
-second authority store.
-
-For first-time setup, follow [First investigation](onboarding-runbook.md).
-The exact Functional Pyramid selectors and lifecycle actions are in the
-[MCP reference](mcp.md).
+For setup or revision, use [governed installation](install.md#governed-installation-beta-5).
+For the first engineering task, follow [First investigation](onboarding-runbook.md).
 
 ## The ordinary engineering loop
 
@@ -56,12 +49,14 @@ If reusable knowledge already exists, Span gives the agent a maintained starting
 point. If it does not, Span returns an explicit gap rather than inventing an
 answer.
 
-For ACTIVE repositories, the same task-time result includes the applicable
-governing projection for that software scope. Inspect that projection before
-making a normative or conformance judgment.
+For ACTIVE repositories, inspect the same task-time result's governing
+projection, including any remaining pages, before making a normative or
+conformance judgment. Use the returned repository-qualified references to read
+canonical documents with your own tools.
 
-Exact `ask` forms, evidence admission, selectors, and continuations are in
-[MCP reference — ask](mcp.md#ask).
+Exact `ask` forms, evidence admission and selectors are in
+[MCP reference — ask](mcp.md#ask); follow its [continuation rules](mcp.md#continuation)
+when the result is bounded.
 
 ## Investigate with the tools you already use
 
@@ -72,9 +67,9 @@ governing sources when their substantive meaning is required.
 Span does not replace source search, code reading, debugging, tests, or
 engineering judgment. It retains useful understanding established by that work.
 
-When source content selected through Span is needed, follow the evidence path
-returned by `ask`. Exact evidence-admission mechanics are in the
-[MCP reference](mcp.md#ask).
+Span does not return source content. Read the source with your own tools, then
+bind its exact reference as support when you record the conclusion. Exact
+evidence-binding mechanics are in the [MCP reference](mcp.md#ask).
 
 ## Capture useful understanding while it is fresh
 
@@ -83,7 +78,8 @@ it before the task context disappears.
 
 A useful captured conclusion should:
 
-- answer a real question about the software surface;
+- answer a real question about the software surface in investigator-authored
+  semantic terms, never by pasting code, canonical documentation or raw artifacts;
 - distinguish observed behavior from governing intent when that distinction
   matters;
 - identify the evidence that supports the conclusion; and
@@ -111,8 +107,10 @@ scoped meaning through the ordinary lifecycle.
 
 When the exact revision is suitable for reuse, curate it through `record`.
 
-Curation accepts the exact revision for shared reuse. It does not create project
-authority or replace the evidence/governing support the statement depends on.
+Curation accepts the exact revision for shared reuse only while its support
+remains current and no applicable direct challenge remains unresolved. It does
+not create project authority or replace the evidence/governing support the
+statement depends on. Premise disputes qualify reuse independently of support.
 
 Exact pending-review selection and curation actions are in the
 [MCP reference](mcp.md).
@@ -160,7 +158,9 @@ Exact `reconsider` results and update grammar are in
   lifecycle rather than treating a passing test or new version as an implicit
   resolution.
 - **Lost responses or retries:** preserve the original request identity and
-  follow the MCP replay rules.
+  follow the [MCP replay rules](mcp.md#replay-identity-and-retention). When
+  acceptance is reported but detail delivery fails, use the returned receipt
+  selector rather than creating another write.
 - **Backup and restore:** use [Backup and recovery](recovery.md).
 
 The [MCP reference](mcp.md) contains the exact recovery, replay, continuation,

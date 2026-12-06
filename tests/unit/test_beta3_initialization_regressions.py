@@ -6,6 +6,7 @@ post-release use exposed the installer and acceptance composition defects.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import pathlib
 import tempfile
@@ -19,6 +20,38 @@ from span.shell.install import cli
 
 
 class Beta3InitializationRegressionTest(unittest.TestCase):
+    def _mock_verification(self, *, dry_run=False):
+        report = {"repos": [], "build_identity": self._build_identity()}
+        if not dry_run:
+            report["acceptance_ok"] = True
+        return mock.patch.object(cli, "verify_installation", return_value=report)
+
+    def _build_identity(self):
+        return {"source_revision": "a" * 40, "source_digest": "b" * 64}
+
+    @contextlib.contextmanager
+    def _mock_runtime(self, venv_dir):
+        with (
+            mock.patch.object(cli, "check_prereqs"),
+            mock.patch.object(cli, "preflight_facts", return_value={}),
+            mock.patch.object(
+                cli, "ensure_venv", return_value=venv_dir / "bin" / "python"
+            ),
+            mock.patch.object(cli, "install_mode", return_value="checkout"),
+            mock.patch.object(
+                cli, "requested_build_identity", return_value=self._build_identity()
+            ),
+            mock.patch.object(cli, "source_venv_in_sync", return_value=(True, 1, ())),
+            mock.patch.object(cli, "expose_binary"),
+            mock.patch.object(
+                cli,
+                "verify_integration_effects",
+                return_value={"acceptance_ok": True, "issues": []},
+            ),
+            mock.patch.object(cli, "read_receipt", return_value=None),
+        ):
+            yield
+
     def _evidence(self, repository_id="repo-a"):
         return m.EvidenceRef(
             evidence_id=m.EvidenceId("authority-a"),
@@ -68,10 +101,41 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                             binding_files,
                             dry_run=False,
                         )
-                    self.assertIn(
-                        f"invalid {expected_type} arguments",
-                        str(caught.exception),
-                    )
+                    message = str(caught.exception)
+                    self.assertIn(f"authority {name}[0]: invalid entry", message)
+                    self.assertIn(str(path), message)
+                    self.assertIn("retry", message)
+                    self.assertNotIn(expected_type, message)
+                    self.assertNotIn("$type", message)
+
+    def test_authority_provider_failure_keeps_public_locator_not_diagnostics(self):
+        from span.shell.install.preflight import validate_authority_files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp) / "repo-a"
+            repo.mkdir()
+            with (
+                mock.patch(
+                    "span.shell.filesystem_evidence.FilesystemEvidenceSource.read_exact",
+                    side_effect=OSError("PRIVATE_DIAGNOSTIC_SENTINEL"),
+                ),
+                self.assertRaises(SystemExit) as caught,
+            ):
+                from span.shell.filesystem_evidence import FilesystemRegisteredRoots
+
+                registry = FilesystemRegisteredRoots(
+                    {"repo-a": str(repo)}.__getitem__, lambda: ("repo-a",)
+                )
+                validate_authority_files(
+                    (repo,),
+                    {},
+                    {"repo-a": (self._binding(),)},
+                    registered_roots=registry,
+                )
+            message = str(caught.exception)
+            self.assertIn("repo-a/docs/authority.md", message)
+            self.assertIn("restore access and retry", message)
+            self.assertNotIn("PRIVATE_DIAGNOSTIC_SENTINEL", message)
 
     def test_repository_qualified_authority_file_grammar(self):
         args = install.parse_args(
@@ -219,6 +283,42 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                             dry_run=False,
                         )
 
+    def _provision(self, request):
+        repository_id = pathlib.Path(request.repository_locator).name
+        runtime = SimpleNamespace(
+            repository_id=repository_id,
+            root=request.repository_locator,
+            evidence=None,
+            store=mock.Mock(),
+        )
+        result = m.InitializeRepositoryResult(
+            repository_id=repository_id,
+            canonical_root=str(pathlib.Path(request.repository_locator).resolve()),
+            schema_version=14,
+            store_ready=True,
+            authority_seeds=request.authority_seeds or (),
+            authority_bindings=request.authority_bindings or (),
+        )
+        return runtime, result
+
+    @staticmethod
+    def _ordinary_command(root, repo, span_repo):
+        return [
+            "--repo",
+            str(repo),
+            "--data-dir",
+            str(root / "data"),
+            "--venv-dir",
+            str(root / "venv"),
+            "--bin-dir",
+            str(root / "bin"),
+            "--span-repo",
+            str(span_repo),
+            "--no-codex",
+            "--no-hooks",
+            "--no-skills",
+        ]
+
     def test_full_install_dispatches_canonical_repository_provisioning(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -226,81 +326,63 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             repo.mkdir()
             data_dir = root / "data"
             venv_dir = root / "venv"
-            bin_dir = root / "bin"
-
-            def provision(_data_dir, request):
-                repository_id = pathlib.Path(request.repository_locator).name
-                runtime = SimpleNamespace(
-                    repository_id=repository_id,
-                    root=request.repository_locator,
-                    structural=None,
-                    evidence=None,
-                    store=mock.Mock(),
-                )
-                result = m.InitializeRepositoryResult(
-                    repository_id=repository_id,
-                    canonical_root=str(
-                        pathlib.Path(request.repository_locator).resolve()
-                    ),
-                    schema_version=14,
-                    store_ready=True,
-                    structural_status="index:CURRENT",
-                )
-                return runtime, result
+            from span.shell import context
 
             with (
-                mock.patch.object(cli, "check_prereqs"),
-                mock.patch.object(cli, "target_artifact_snapshot", return_value={}),
+                self._mock_runtime(venv_dir),
                 mock.patch.object(cli, "load_authority_files", return_value=({}, {})),
-                mock.patch.object(cli, "preflight_facts", return_value={}),
                 mock.patch.object(
-                    cli, "ensure_venv", return_value=venv_dir / "bin" / "python"
+                    cli, "_register_hosts", side_effect=[SystemExit("interrupted"), {}]
                 ),
-                mock.patch.object(
-                    cli,
-                    "ensure_structural_indexer",
-                    return_value=str(root / "graft"),
-                ),
-                mock.patch.object(cli, "write_indexer_pointer", return_value={}),
-                mock.patch.object(cli, "install_mode", return_value="checkout"),
-                mock.patch.object(
-                    cli,
-                    "source_venv_in_sync",
-                    return_value=(True, 1, ()),
-                ),
-                mock.patch.object(cli, "expose_binary"),
-                mock.patch.object(cli, "read_receipt", return_value=None),
-                mock.patch.object(cli, "_register_hosts", return_value={}),
-                mock.patch.object(
-                    cli, "verify_installation", return_value={"repos": []}
-                ),
-                mock.patch.object(cli, "write_receipt"),
+                mock.patch.object(cli, "read_receipt", wraps=install.read_receipt),
+                self._mock_verification(),
                 mock.patch.object(cli, "git_rev", return_value="test"),
                 mock.patch(
                     "span.shell.context.provision_repository_runtime",
-                    side_effect=provision,
+                    wraps=context.provision_repository_runtime,
                 ) as provision_repository,
-                mock.patch("span.shell.context.close_repository_runtime"),
+                mock.patch.object(
+                    context,
+                    "initialize_repository",
+                    wraps=context.initialize_repository,
+                ) as init,
             ):
-                cli.main(
-                    [
-                        "--repo",
-                        str(repo),
-                        "--data-dir",
-                        str(data_dir),
-                        "--venv-dir",
-                        str(venv_dir),
-                        "--bin-dir",
-                        str(bin_dir),
-                        "--span-repo",
-                        str(root),
-                        "--no-codex",
-                        "--no-hooks",
-                        "--no-skills",
-                    ]
+                command = self._ordinary_command(
+                    root, repo, pathlib.Path(__file__).resolve().parents[2]
                 )
 
-            self.assertEqual(provision_repository.call_count, 1)
+                def interrupt_create(path):
+                    path.write_bytes(b"partial database")
+                    raise SystemExit("creation interrupted")
+
+                store = data_dir / "repo-a.db"
+                with (
+                    mock.patch.object(
+                        context, "create_empty_repository_store", interrupt_create
+                    ),
+                    self.assertRaisesRegex(SystemExit, "creation interrupted"),
+                ):
+                    cli.main(command)
+                self.assertFalse(store.exists())
+                self.assertFalse(
+                    list(data_dir.glob(".governed-store-staging/*/repo-a.db"))
+                )
+                init.side_effect = SystemExit("store interrupted")
+                with self.assertRaisesRegex(SystemExit, "store interrupted"):
+                    cli.main(command)
+                identity = store.stat().st_ino
+                init.side_effect = None
+                with self.assertRaisesRegex(SystemExit, "interrupted"):
+                    cli.main(command)
+                pending = install.read_receipt(data_dir)
+                self.assertIn(cli.PENDING_EFFECTS, pending)
+                guidance = (repo / "AGENTS.md").read_bytes()
+                cli.main(command)
+                self.assertEqual(store.stat().st_ino, identity)
+                self.assertNotIn(cli.PENDING_EFFECTS, install.read_receipt(data_dir))
+                self.assertEqual((repo / "AGENTS.md").read_bytes(), guidance)
+
+            self.assertEqual(provision_repository.call_count, 4)
             request = provision_repository.call_args.args[1]
             self.assertIsInstance(request, m.InitializeRepositoryRequest)
             self.assertEqual(
@@ -318,7 +400,6 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             malformed.write_text("{}", encoding="utf-8")
             with (
                 mock.patch.object(cli, "check_prereqs"),
-                mock.patch.object(cli, "target_artifact_snapshot", return_value={}),
                 mock.patch.object(cli, "ensure_venv") as ensure_venv,
             ):
                 with self.assertRaises(SystemExit):
@@ -344,6 +425,92 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                     )
             ensure_venv.assert_not_called()
 
+    def test_exact_authority_validation_preserves_large_binding_set(self):
+        from span.service.administration import validate_authority_configuration
+        from tests.support.evidence import FixtureEvidenceSource
+
+        files = {f"docs/rule-{index:04}.md": "# Rule" for index in range(1101)}
+        refs = tuple(
+            m.EvidenceRef(
+                evidence_id=m.EvidenceId(f"declared-{locator}"),
+                repository_id="repo-a",
+                source_kind=m.EvidenceSourceKind.DOCUMENTATION,
+                locator=locator,
+            )
+            for locator in files
+        )
+        bindings = tuple(
+            m.AuthorityBinding(
+                ref, m.AuthorityKind.REPOSITORY_RULE, m.AuthorityStatus.ACCEPTED
+            )
+            for ref in refs
+        )
+        source = FixtureEvidenceSource("repo-a", files)
+        request = m.InitializeRepositoryRequest("repo-a", refs, bindings)
+        with mock.patch.object(source, "read_exact", wraps=source.read_exact) as read:
+            validated = validate_authority_configuration(
+                request, repository_id="repo-a", evidence=source
+            )
+        self.assertEqual(read.call_count, len(files))
+        self.assertEqual(validated.authority_bindings, bindings)
+        self.assertEqual(
+            tuple(ref.locator for ref in validated.authority_seeds or ()),
+            tuple(files),
+        )
+        self.assertTrue(
+            all(ref.revision_or_fingerprint for ref in validated.authority_seeds or ())
+        )
+
+    def test_late_invalid_authority_rejected_before_pending_or_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            repo = root / "repo-a"
+            docs = repo / "docs"
+            docs.mkdir(parents=True)
+            bindings = []
+            for index in range(1101):
+                locator = f"docs/rule-{index:04}.md"
+                if index != 1100:
+                    (repo / locator).write_text("# Rule")
+                bindings.append(
+                    m.AuthorityBinding(
+                        m.EvidenceRef(
+                            m.EvidenceId(f"rule-{index}"),
+                            "repo-a",
+                            m.EvidenceSourceKind.DOCUMENTATION,
+                            locator,
+                        ),
+                        m.AuthorityKind.REPOSITORY_RULE,
+                        m.AuthorityStatus.ACCEPTED,
+                    )
+                )
+            payload = self._write_canonical_list(root, "bindings.json", bindings)
+            with (
+                mock.patch.object(cli, "check_prereqs"),
+                mock.patch.object(cli, "ensure_venv") as ensure_venv,
+                mock.patch.object(cli.governed, "retain_pending") as retain,
+            ):
+                with self.assertRaisesRegex(SystemExit, "missing locator.*rule-1100"):
+                    cli.main(
+                        [
+                            "--repo",
+                            str(repo),
+                            "--authority-bindings-file",
+                            "repo-a",
+                            str(payload),
+                            "--data-dir",
+                            str(root / "data"),
+                            "--span-repo",
+                            str(root),
+                            "--no-hooks",
+                        ]
+                    )
+            ensure_venv.assert_not_called()
+            retain.assert_not_called()
+            self.assertFalse((root / "data/install.json").exists())
+            self.assertFalse((root / "data/repo-a.db").exists())
+            self.assertFalse((repo / ".span").exists())
+
     def test_multi_repository_provisioning_preserves_tri_state_and_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -351,6 +518,8 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             repo_b = root / "repo-b"
             repo_a.mkdir()
             repo_b.mkdir()
+            (repo_b / "docs").mkdir()
+            (repo_b / "docs/authority.md").write_text("# Authority\n")
             empty_seeds = root / "empty-seeds.json"
             empty_seeds.write_text("[]", encoding="utf-8")
             bindings = self._write_canonical_list(
@@ -363,34 +532,15 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             bin_dir = root / "bin"
             events = []
 
-            def provision(_data_dir, request):
-                repository_id = pathlib.Path(request.repository_locator).name
-                events.append(f"provision:{repository_id}")
-                runtime = SimpleNamespace(
-                    repository_id=repository_id,
-                    root=request.repository_locator,
-                    structural=None,
-                    evidence=None,
-                    store=mock.Mock(),
-                )
-                result = m.InitializeRepositoryResult(
-                    repository_id=repository_id,
-                    canonical_root=str(
-                        pathlib.Path(request.repository_locator).resolve()
-                    ),
-                    schema_version=14,
-                    store_ready=True,
-                    structural_status="index:CURRENT",
-                    authority_seeds=request.authority_seeds or (),
-                    authority_bindings=request.authority_bindings or (),
-                )
+            def provision(_data_dir, request, **_kwargs):
+                runtime, result = self._provision(request)
+                events.append(f"provision:{runtime.repository_id}")
                 return runtime, result
 
             def close(runtime):
                 events.append(f"close:{runtime.repository_id}")
 
-            def backup(_data_dir, dry_run=False):
-                self.assertFalse(dry_run)
+            def backup(*_args):
                 events.append("backup")
                 return str(root / "backup")
 
@@ -399,31 +549,13 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 return {}
 
             with (
-                mock.patch.object(cli, "check_prereqs"),
-                mock.patch.object(cli, "target_artifact_snapshot", return_value={}),
-                mock.patch.object(cli, "preflight_facts", return_value={}),
-                mock.patch.object(
-                    cli, "ensure_venv", return_value=venv_dir / "bin" / "python"
+                self._mock_runtime(venv_dir),
+                mock.patch(
+                    "span.shell.install.governed_recovery.protect_setup",
+                    side_effect=backup,
                 ),
-                mock.patch.object(
-                    cli,
-                    "ensure_structural_indexer",
-                    return_value=str(root / "graft"),
-                ),
-                mock.patch.object(cli, "write_indexer_pointer", return_value={}),
-                mock.patch.object(cli, "install_mode", return_value="checkout"),
-                mock.patch.object(
-                    cli,
-                    "source_venv_in_sync",
-                    return_value=(True, 1, ()),
-                ),
-                mock.patch.object(cli, "expose_binary"),
-                mock.patch.object(cli, "backup_data_dir", side_effect=backup),
-                mock.patch.object(cli, "read_receipt", return_value=None),
                 mock.patch.object(cli, "_register_hosts", side_effect=hosts),
-                mock.patch.object(
-                    cli, "verify_installation", return_value={"repos": []}
-                ),
+                self._mock_verification(),
                 mock.patch.object(cli, "write_receipt") as write_receipt,
                 mock.patch.object(cli, "git_rev", return_value="test"),
                 mock.patch(
@@ -454,7 +586,7 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                         "--bin-dir",
                         str(bin_dir),
                         "--span-repo",
-                        str(root),
+                        str(pathlib.Path(__file__).resolve().parents[2]),
                         "--no-codex",
                         "--no-hooks",
                         "--no-skills",
@@ -485,31 +617,8 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
                 ],
             )
             receipt = write_receipt.call_args.args[1]
-            self.assertEqual(
-                receipt["repository_initialization"],
-                [
-                    {
-                        "repository_id": "repo-a",
-                        "canonical_root": str(repo_a.resolve()),
-                        "schema_version": 14,
-                        "store_ready": True,
-                        "structural_status": "index:CURRENT",
-                        "authority_seed_count": 0,
-                        "authority_binding_count": 0,
-                        "warnings": [],
-                    },
-                    {
-                        "repository_id": "repo-b",
-                        "canonical_root": str(repo_b.resolve()),
-                        "schema_version": 14,
-                        "store_ready": True,
-                        "structural_status": "index:CURRENT",
-                        "authority_seed_count": 0,
-                        "authority_binding_count": 1,
-                        "warnings": [],
-                    },
-                ],
-            )
+            self.assertEqual(receipt["repos"], [str(repo_a), str(repo_b)])
+            self.assertNotIn("repository_initialization", receipt)
             self.assertNotIn("seeds_resolved_and_active", receipt)
 
     def test_repository_initialization_failure_names_repository_and_stops_hosts(self):
@@ -519,28 +628,12 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             repo.mkdir()
             venv_dir = root / "venv"
             with (
-                mock.patch.object(cli, "check_prereqs"),
-                mock.patch.object(cli, "target_artifact_snapshot", return_value={}),
+                self._mock_runtime(venv_dir),
                 mock.patch.object(cli, "load_authority_files", return_value=({}, {})),
-                mock.patch.object(cli, "preflight_facts", return_value={}),
-                mock.patch.object(
-                    cli, "ensure_venv", return_value=venv_dir / "bin" / "python"
+                mock.patch(
+                    "span.shell.install.governed_recovery.protect_setup",
+                    return_value="/backup",
                 ),
-                mock.patch.object(
-                    cli,
-                    "ensure_structural_indexer",
-                    return_value=str(root / "graft"),
-                ),
-                mock.patch.object(cli, "write_indexer_pointer", return_value={}),
-                mock.patch.object(cli, "install_mode", return_value="checkout"),
-                mock.patch.object(
-                    cli,
-                    "source_venv_in_sync",
-                    return_value=(True, 1, ()),
-                ),
-                mock.patch.object(cli, "expose_binary"),
-                mock.patch.object(cli, "backup_data_dir", return_value="/backup"),
-                mock.patch.object(cli, "read_receipt", return_value=None),
                 mock.patch.object(cli, "_register_hosts") as register_hosts,
                 mock.patch.object(cli, "write_receipt") as write_receipt,
                 mock.patch(
@@ -550,25 +643,14 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             ):
                 with self.assertRaises(SystemExit) as raised:
                     cli.main(
-                        [
-                            "--repo",
-                            str(repo),
-                            "--data-dir",
-                            str(root / "data"),
-                            "--venv-dir",
-                            str(venv_dir),
-                            "--bin-dir",
-                            str(root / "bin"),
-                            "--span-repo",
-                            str(root),
-                            "--no-codex",
-                            "--no-hooks",
-                            "--no-skills",
-                        ]
+                        self._ordinary_command(
+                            root, repo, pathlib.Path(__file__).resolve().parents[2]
+                        )
                     )
             self.assertIn("repo-a", str(raised.exception))
             register_hosts.assert_not_called()
-            write_receipt.assert_not_called()
+            write_receipt.assert_called_once()
+            self.assertIn(cli.PENDING_EFFECTS, write_receipt.call_args.args[1])
 
     def test_dry_run_never_dispatches_repository_initialization(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -576,57 +658,17 @@ class Beta3InitializationRegressionTest(unittest.TestCase):
             repo = root / "repo-a"
             repo.mkdir()
             with (
-                mock.patch.object(cli, "check_prereqs"),
-                mock.patch.object(cli, "target_artifact_snapshot", return_value={}),
+                self._mock_runtime(root / "venv"),
                 mock.patch.object(cli, "load_authority_files", return_value=({}, {})),
-                mock.patch.object(cli, "preflight_facts", return_value={}),
-                mock.patch.object(
-                    cli,
-                    "ensure_venv",
-                    return_value=root / "venv" / "bin" / "python",
-                ),
-                mock.patch.object(
-                    cli,
-                    "ensure_structural_indexer",
-                    return_value=str(root / "graft"),
-                ),
-                mock.patch.object(cli, "write_indexer_pointer", return_value={}),
-                mock.patch.object(cli, "install_mode", return_value="checkout"),
-                mock.patch.object(
-                    cli,
-                    "source_venv_in_sync",
-                    return_value=(True, 1, ()),
-                ),
-                mock.patch.object(cli, "expose_binary"),
-                mock.patch.object(cli, "read_receipt", return_value=None),
                 mock.patch.object(cli, "_register_hosts", return_value={}),
-                mock.patch.object(
-                    cli, "verify_installation", return_value={"repos": []}
-                ),
+                self._mock_verification(dry_run=True),
                 mock.patch.object(cli, "write_receipt"),
                 mock.patch.object(cli, "git_rev", return_value="test"),
                 mock.patch(
                     "span.shell.context.provision_repository_runtime"
                 ) as provision_repository,
             ):
-                cli.main(
-                    [
-                        "--dry-run",
-                        "--repo",
-                        str(repo),
-                        "--data-dir",
-                        str(root / "data"),
-                        "--venv-dir",
-                        str(root / "venv"),
-                        "--bin-dir",
-                        str(root / "bin"),
-                        "--span-repo",
-                        str(root),
-                        "--no-codex",
-                        "--no-hooks",
-                        "--no-skills",
-                    ]
-                )
+                cli.main(["--dry-run", *self._ordinary_command(root, repo, root)])
             provision_repository.assert_not_called()
 
     def test_verify_only_remains_observational(self):

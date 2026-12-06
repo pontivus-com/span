@@ -22,32 +22,31 @@ Technical Design §22).
    performed by the installer (`span-install`).
    It runs in a dedicated setup session, never inside ordinary question,
    record, or hook work.
-2. A repository with no schema-15 lifecycle store is uninitialized.
-   Initialization binds the canonical root, registers declared authority seeds
-   and bindings, and creates the schema-15 repository store. Installer/setup
-   also creates or verifies the separate installation Functional Pyramid store
-   at installation schema 1.
+2. A repository with no lifecycle store is uninitialized. Explicit setup binds
+   the canonical root and registers declared authority seeds and bindings; it
+   provisions or verifies the repository and installation stores using the
+   current schema and format identity in [TD §14](docs/technical-design.md#14-offline-schema-transition).
    It performs no semantic interpretation and creates no understanding.
 3. Ordinary lifecycle calls (`ask`, `record`, `reconsider`) never initialize a
    store. They must never start initialization implicitly. An `UNINITIALIZED`
    repository fails with the explicit setup action.
-4. An older schema fails closed with the offline transition action. The
-   runtime never migrates or rebuilds a store at open. Supported repository
-   schemas 7–14 transition explicitly to schema 15; schema 14 is copied without
-   semantic/governance reinterpretation and starts with zero curation
-   dispositions.
+4. An older schema or incompatible format fails closed at runtime open. Use
+   the explicit offline transition for supported sources under TD §14; runtime
+   never migrates or rebuilds a store at open.
 5. `span-install --verify-only` is observational. It reports build, store
-   schema, root binding, provider availability, and registration state; it
+   readiness, root binding, governance and requested integration state; it
    never initializes, migrates, or invokes a semantic operation.
 6. Automatic hooks deliver event-local lifecycle reminders. They never establish
    freshness, and a missed hook cannot make stale understanding current.
-7. `READY` means the repository store, required installation capabilities and
-   provider are operationally available. It is not semantic coverage,
-   correctness, Functional Pyramid participation, or completeness.
-8. Repository registration and Functional Pyramid participation are separate.
-   A registered ready repository is UNCONFIGURED until explicitly EXCLUDED or
-   ACTIVATED through the ordinary three-tool lifecycle. Runtime open never
-   creates or changes participation.
+7. `READY` means the repository store and required installation capabilities
+   are operationally available. It is not semantic coverage, correctness,
+   Functional Pyramid participation, or completeness.
+8. Registration alone and Functional Pyramid participation remain distinct.
+   Ordinary installation preserves existing participation. Explicit governed
+   initialization composes installation and the existing participation writer
+   according to lifecycle §7.1 and TD §17.2. Runtime open never initializes or
+   changes participation. The governed user supplies only the classification
+   and explicit initialization intent; generated inputs are Span-owned.
 9. Installer authority ingress is repository-qualified:
    `--authority-seeds-file REPOSITORY_ID PATH` and
    `--authority-bindings-file REPOSITORY_ID PATH`. Files contain strict JSON

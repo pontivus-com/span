@@ -25,16 +25,22 @@ node --test tests/plugin/test_span_hooks_notice.mjs
 
 
 For the current beta, also run `python scripts/typecheck.py`: the configured
-mypy run and recorded baseline must both have zero errors. The pinned
-structural indexer is required for its integration lane; an indexer-version
-skip is deferred verification, not a full pass. Installed-process checks do
-not replace real Codex delivery or comparative product-acceptance evidence.
+mypy run and recorded baseline must both have zero errors. The managed structural
+indexer is retired; follow the [current verification and release procedure](docs/contributing.md).
+Installed-process checks do not replace real native-host delivery or
+comparative product-acceptance evidence.
 
 ## Before you open a pull request
 
 - Keep the change scoped to one behavior or contract.
 - Add or update tests.
 - Update the public document that owns the contract.
+- Keep Span installation-neutral. Do not add a repository name, product,
+  customer, document title, repository path, installation-specific count or
+  installation-specific example to source, tests, fixtures, documentation,
+  skills or committed plans. Installation-specific execution material belongs
+  in the installation repository. A review that finds such content blocks the
+  change and must not merge it.
 - Sign off your commits with the Developer Certificate of Origin:
 
 ```bash

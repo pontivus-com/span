@@ -1,0 +1,76 @@
+name: Focused committed acceptance verification
+
+on:
+  push:
+    branches:
+      - release/1.0.0-beta5
+    paths:
+      - 'docs/implementation-plans/functional-pyramid-governance-implementation-plan.md'
+      - 'src/span/core/schema/record_wire.py'
+      - 'src/span/shell/mcp/schemas.py'
+      - 'skills/**'
+      - 'tests/unit/test_surface_conformance.py'
+      - 'tests/unit/test_record_wire.py'
+      - 'tests/unit/test_skills.py'
+      - 'src/span/service/continuation.py'
+      - 'src/span/service/lifecycle.py'
+      - 'src/span/service/reconsider.py'
+      - 'src/span/core/recording.py'
+      - 'src/span/core/support_rules.py'
+      - 'src/span/shell/sqlite_store/lifecycle.py'
+      - 'src/span/shell/sqlite_store/functional_pyramid.py'
+      - 'tests/unit/test_lifecycle_store.py'
+      - 'tests/unit/test_retention_decisions.py'
+      - 'src/span/service/functional_pyramid.py'
+      - 'src/span/shell/installation_runtime.py'
+      - 'src/span/shell/mcp/adapter.py'
+      - 'src/span/shell/context.py'
+      - 'tests/unit/test_mcp_startup_registration.py'
+      - 'tests/integration/test_lifecycle_mcp.py'
+      - 'tests/unit/test_lifecycle_service.py'
+      - 'tests/unit/test_functional_pyramid_service.py'
+      - 'tests/unit/test_lifecycle_surface.py'
+      - 'tests/unit/test_answer_service.py'
+      - 'tests/unit/test_reconsider.py'
+      - '.github/workflows/focused-acceptance.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e '.[test,dev]'
+      - name: Focused lint and format
+        run: |
+          ruff check src/span/service/continuation.py src/span/service/lifecycle.py src/span/service/reconsider.py src/span/service/functional_pyramid.py src/span/shell/installation_runtime.py src/span/shell/mcp/adapter.py tests/unit/test_lifecycle_service.py tests/unit/test_functional_pyramid_service.py tests/unit/test_lifecycle_surface.py tests/unit/test_answer_service.py tests/unit/test_reconsider.py src/span/core/recording.py src/span/core/support_rules.py src/span/shell/sqlite_store/lifecycle.py src/span/shell/sqlite_store/functional_pyramid.py tests/unit/test_lifecycle_store.py tests/unit/test_retention_decisions.py
+          black --check --diff src/span/service/continuation.py src/span/service/lifecycle.py src/span/service/reconsider.py src/span/service/functional_pyramid.py src/span/shell/installation_runtime.py src/span/shell/mcp/adapter.py tests/unit/test_lifecycle_service.py tests/unit/test_functional_pyramid_service.py tests/unit/test_lifecycle_surface.py tests/unit/test_answer_service.py tests/unit/test_reconsider.py src/span/core/recording.py src/span/core/support_rules.py src/span/shell/sqlite_store/lifecycle.py src/span/shell/sqlite_store/functional_pyramid.py tests/unit/test_lifecycle_store.py tests/unit/test_retention_decisions.py
+      - name: Public schema, guidance and challenge contract
+        run: |
+          python -m pytest -q \
+            tests/unit/test_surface_conformance.py \
+            tests/unit/test_record_wire.py \
+            tests/unit/test_skills.py \
+            tests/unit/test_agents_snippet.py \
+            tests/unit/test_lifecycle_contracts.py::ChallengeTransitionTest \
+            tests/unit/test_support_service.py
+      - name: Committed receipt producers and consumers
+        run: |
+          python -m pytest -q \
+            tests/unit/test_lifecycle_service.py \
+            tests/unit/test_functional_pyramid_service.py \
+            tests/unit/test_lifecycle_surface.py \
+            tests/unit/test_answer_service.py::AnswerServiceTest::test_accepted_encoding_failure_preserves_receipt_identity \
+            tests/unit/test_lifecycle_store.py \
+            tests/unit/test_retention_decisions.py \
+            tests/unit/test_code_budget.py::CodeBudgetGateTest::test_no_metric_regresses \
+            tests/unit/test_reconsider.py \
+            tests/unit/test_mcp_startup_registration.py \
+            tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_three_tool_journey_and_restart \
+            tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_structural_rejections_and_unknown_tool_through_stdio

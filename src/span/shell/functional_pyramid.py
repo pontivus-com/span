@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import contextlib as _contextlib
 import datetime as _datetime
+import json as _json
 import pathlib as _pathlib
 import typing as _typing
 
 from span.core import functional_pyramid as _fp
 from span.core import model as m
+from span.ports.evidence import RegisteredRepositoryRoots
 from span.ports.functional_pyramid import (
     FunctionalPyramidDeclarationInvalid,
     FunctionalPyramidDeclarationPort,
@@ -17,20 +19,29 @@ from span.ports.functional_pyramid import (
     FunctionalPyramidStatePort,
 )
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
+from span.shell.install.governed import pending_participation
+from span.shell.sqlite_ownership import store_use_ownership
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
     functional_pyramid_installation_path,
 )
 from span.shell.sqlite_store.lifecycle import UnknownRepository
 from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
+from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
 from span.service.functional_pyramid import FunctionalPyramidService
 
 
 class FilesystemFunctionalPyramidDeclarations(FunctionalPyramidDeclarationPort):
     """Read strict declarations from registered repository roots."""
 
-    def __init__(self, repository_root: _typing.Callable[[str], str]) -> None:
+    def __init__(
+        self,
+        repository_root: _typing.Callable[[str], str],
+        *,
+        registered_roots: RegisteredRepositoryRoots | None = None,
+    ) -> None:
         self._repository_root = repository_root
+        self._registered_roots = registered_roots
 
     def _source(self, repository_id: str) -> FilesystemEvidenceSource:
         try:
@@ -39,7 +50,9 @@ class FilesystemFunctionalPyramidDeclarations(FunctionalPyramidDeclarationPort):
             raise FunctionalPyramidRepositoryUnavailable(
                 f"Functional Pyramid member {repository_id!r} is unavailable"
             ) from exc
-        return FilesystemEvidenceSource(repository_id, root)
+        return FilesystemEvidenceSource(
+            repository_id, root, registered_roots=self._registered_roots
+        )
 
     def read_bootstrap(
         self, repository_id: str
@@ -56,13 +69,27 @@ class FilesystemFunctionalPyramidDeclarations(FunctionalPyramidDeclarationPort):
             bootstrap = _fp.decode_functional_pyramid_bootstrap(result.content)
         except ValueError as exc:
             raise FunctionalPyramidDeclarationInvalid(
-                "Functional Pyramid bootstrap violates the Version-1 contract"
+                "Functional Pyramid bootstrap violates the Version-2 contract"
             ) from exc
         return result.evidence_ref, bootstrap
 
-    def read_declaration(
-        self, repository_id: str, request: m.EvidenceRequest
-    ) -> tuple[m.EvidenceRef, m.FunctionalPyramidDeclaration] | m.EvidenceSourceFailure:
+    def directory_exists(self, repository_id: str, directory: str) -> bool:
+        root = _pathlib.Path(self._repository_root(repository_id)).resolve()
+        selected = root if directory == "." else (root / directory).resolve()
+        try:
+            selected.relative_to(root)
+        except ValueError:
+            return False
+        return selected.is_dir()
+
+    def read_declaration(self, repository_id: str, request: m.EvidenceRequest) -> (
+        tuple[
+            m.EvidenceRef,
+            m.FunctionalPyramidDeclaration,
+            tuple[m.FunctionalPyramidFinding, ...],
+        ]
+        | m.EvidenceSourceFailure
+    ):
         if request.ranges:
             raise FunctionalPyramidDeclarationInvalid(
                 "Functional Pyramid declaration sources must be whole documents"
@@ -71,12 +98,26 @@ class FilesystemFunctionalPyramidDeclarations(FunctionalPyramidDeclarationPort):
         if isinstance(result, m.EvidenceSourceFailure):
             return result
         try:
-            declaration = _fp.decode_functional_pyramid_declaration(result.content)
+            declaration, findings = _fp.decode_functional_pyramid_declaration(
+                result.content,
+                repository_id=repository_id,
+                declaration_locator=request.locator,
+            )
         except ValueError as exc:
+            unsupported_version: int | None = None
+            try:
+                parsed = _json.loads(result.content)
+                if isinstance(parsed, dict):
+                    version = parsed.get("version")
+                    if isinstance(version, int) and not isinstance(version, bool):
+                        unsupported_version = version
+            except _json.JSONDecodeError:
+                pass
             raise FunctionalPyramidDeclarationInvalid(
-                "Functional Pyramid declaration violates the Version-1 contract"
+                "Functional Pyramid declaration violates the Version-4 contract",
+                unsupported_version=unsupported_version,
             ) from exc
-        return result.evidence_ref, declaration
+        return result.evidence_ref, declaration, findings
 
 
 class _InstallationAuthorityResolver:
@@ -99,7 +140,8 @@ def open_functional_pyramid_service(
     data_dir: str | _pathlib.Path,
     *,
     repository_runtime: _typing.Callable[[str], FunctionalPyramidRepositoryRuntime],
-    registered_repository_ids: _typing.Callable[[], tuple[str, ...]],
+    registered_roots: RegisteredRepositoryRoots,
+    policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
 ) -> _typing.Iterator[FunctionalPyramidService | None]:
     """Open existing installation state; never create or migrate it."""
     root = _pathlib.Path(data_dir)
@@ -108,43 +150,67 @@ def open_functional_pyramid_service(
         yield None
         return
 
-    state = FunctionalPyramidInstallationStore(
-        path,
-        retention=DEFAULT_LIFECYCLE_RETENTION,
-    )
-    try:
-        yield compose_functional_pyramid_service(
-            state=state,
-            repository_runtime=repository_runtime,
-            registered_repository_ids=registered_repository_ids,
-            repository_paths=lambda repository_ids: tuple(
-                (repository_id, str(root / f"{repository_id}.db"))
-                for repository_id in repository_ids
-            ),
+    with store_use_ownership(root):
+        from span.shell.sqlite_store.schema import FORMAT_IDENTITY, SCHEMA_VERSION
+        from span.shell.store_transition import _read_store_identity_ro
+
+        for repository_id in registered_roots.repository_ids():
+            repository = root / f"{repository_id}.db"
+            if repository.is_file() and _read_store_identity_ro(repository) != (
+                SCHEMA_VERSION,
+                FORMAT_IDENTITY,
+            ):
+                raise ValueError(
+                    "registered repository requires a coordinated offline transition"
+                )
+        state = FunctionalPyramidInstallationStore(
+            path,
+            retention=DEFAULT_LIFECYCLE_RETENTION,
         )
-    finally:
-        state.close()
+        try:
+            yield compose_functional_pyramid_service(
+                state=state,
+                policy=policy,
+                repository_runtime=repository_runtime,
+                registered_roots=registered_roots,
+                repository_paths=lambda repository_ids: tuple(
+                    (repository_id, str(root / f"{repository_id}.db"))
+                    for repository_id in repository_ids
+                ),
+                pending_participation=lambda: pending_participation(
+                    root, state.receipt, state.pyramid_members
+                ),
+            )
+        finally:
+            state.close()
 
 
 def compose_functional_pyramid_service(
     *,
     state: FunctionalPyramidStatePort,
     repository_runtime: _typing.Callable[[str], FunctionalPyramidRepositoryRuntime],
-    registered_repository_ids: _typing.Callable[[], tuple[str, ...]],
+    registered_roots: RegisteredRepositoryRoots,
     repository_paths: _typing.Callable[[tuple[str, ...]], tuple[tuple[str, str], ...]],
     clock: _typing.Callable[[], _datetime.datetime] | None = None,
     new_context_id: _typing.Callable[[], str] | None = None,
+    policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
+    pending_participation: (
+        _typing.Callable[[], tuple[bool, m.FunctionalPyramidReceiptSelector | None]]
+        | None
+    ) = None,
 ) -> FunctionalPyramidService:
     """Compose the one installation-wide Functional Pyramid service."""
     return FunctionalPyramidService(
         declarations=FilesystemFunctionalPyramidDeclarations(
-            lambda repository_id: repository_runtime(repository_id).root
+            registered_roots.root, registered_roots=registered_roots
         ),
         authority=_InstallationAuthorityResolver(repository_runtime),
         state=state,
-        registered_repository_ids=registered_repository_ids,
+        policy=policy,
+        registered_roots=registered_roots,
         repository_paths=repository_paths,
         repository_runtime=repository_runtime,
         clock=clock,
         new_context_id=new_context_id,
+        pending_participation=pending_participation,
     )

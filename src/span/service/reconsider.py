@@ -14,12 +14,24 @@ import uuid as _uuid
 
 from span.core import model as m
 from span.core.identity import record_content_digest
-from span.core.recording import RecordingValidationError
+from span.core.recording import (
+    RecordingConflict,
+    RecordingValidationError,
+    receipt_decision,
+)
+from span.ports.functional_pyramid import FunctionalPyramidStateTransaction
 from span.ports.lifecycle import LifecycleStorePort
-from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+from span.service.addressing import AddressingService
+from span.service.bounds import (
+    DEFAULT_SERVICE_BOUNDS_POLICY,
+    require_acceptance_capacity,
+)
 from span.service.contexts import context_binding, issue_context
 from span.service.evidence import EvidenceService
+from span.service.continuation import ContinuationService, deliver_committed
+from span.service.ids import server_context_id
 from span.service.effects import DependencyEffectService
+from span.service.understand import UnderstandService
 
 __all__ = ["ReconsiderService"]
 
@@ -40,10 +52,25 @@ class ReconsiderService:
         *,
         store: LifecycleStorePort,
         effects: DependencyEffectService,
+        understand: UnderstandService,
         evidence: EvidenceService | None = None,
         policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
         clock: _typing.Callable[[], _datetime.datetime] | None = None,
         new_context_id: _typing.Callable[[], str] | None = None,
+        addressing: AddressingService | None = None,
+        continuation_for_transaction: (
+            _typing.Callable[[FunctionalPyramidStateTransaction], ContinuationService]
+            | None
+        ) = None,
+        semantic_transaction: (
+            _typing.Callable[
+                [],
+                _typing.ContextManager[
+                    tuple[FunctionalPyramidStateTransaction, DependencyEffectService]
+                ],
+            ]
+            | None
+        ) = None,
     ) -> None:
         self._store = store
         self._evidence = evidence
@@ -51,27 +78,98 @@ class ReconsiderService:
         self._clock = clock or (lambda: _datetime.datetime.now(_datetime.timezone.utc))
         self._new_context_id = new_context_id or (lambda: "ctx-" + _uuid.uuid4().hex)
         self._effects = effects
+        self._understand = understand
+        self._addressing = addressing
+        self._continuation_for_transaction = continuation_for_transaction
+        self._semantic_transaction = semantic_transaction
 
-    def reconsider(self, request: m.ReconsiderRequest) -> m.Changed | m.Challenged:
+    def reconsider(
+        self, request: m.ReconsiderRequest
+    ) -> m.Changed | m.Challenged | m.AcceptedDetailUnavailable | m.Unavailable:
         if request.challenge is not None:
-            repository_id = request.bound_repository_id
-            self._store.require_repository(repository_id)
-            return self._raise_challenge(repository_id, request.challenge)
-        return self._effects.repository_change(request)
+            receipt = self.accept_challenge(request)
+            return deliver_committed(
+                receipt.selector,
+                receipt.committed_at,
+                lambda: self._understand.challenge_opening(receipt),
+                operational_errors=self._store.operational_errors,
+            )
+        try:
+            roots = self._changed_roots(request)
+            if self._semantic_transaction is not None:
+                with self._semantic_transaction() as (transaction, evaluator):
+                    result = evaluator.repository_change(roots)
+                    if self._continuation_for_transaction is not None:
+                        return self._continuation_for_transaction(
+                            transaction
+                        ).initial_completed(result, self._policy.max_response_bytes)
+                    return result
+            return self._effects.repository_change(roots)
+        except (OSError,) + self._store.operational_errors:
+            return m.Unavailable(
+                operation="reconsider",
+                failure="changed-scope analysis could not be completed",
+                recovery=(
+                    "restore repository availability and retry reconsider with the "
+                    "original repository_id, changed_paths and changed_surfaces"
+                ),
+            )
 
     def preview_changed_scope(self, request: m.ReconsiderRequest) -> m.Changed:
         """Return the canonical changed-scope projection without context writes."""
         if request.challenge is not None:
             raise ValueError("a challenge is not a changed-scope preview")
-        return self._effects.repository_change(request, issue_contexts=False)
+        return self._effects.repository_change(
+            self._changed_roots(request), issue_contexts=False
+        )
 
-    def _raise_challenge(
-        self, repository_id: str, challenge: m.ChallengeRaise
-    ) -> m.Challenged:
-        """Raise one explicit dispute through reconsider (L2 §4.3)."""
+    def _changed_roots(
+        self, request: m.ReconsiderRequest
+    ) -> tuple[m.ReconsiderRequest, ...]:
+        if self._addressing is None:
+            return (request,)
+        return self._addressing.changes(request)
+
+    def accept_challenge(self, request: m.ReconsiderRequest) -> m.RecordReceipt:
+        """Accept the exact dispute before composing its historical opening."""
+        challenge = request.challenge
+        assert challenge is not None
+        repository_id = request.bound_repository_id
+        self._store.require_repository(repository_id)
+        key = m.RecordingKey(repository_id, m.RequestId(challenge.request_id))
+        existing = self._store.get_receipt(key)
+        if existing is not None:
+            if existing.context is None:
+                raise RecordingConflict(
+                    "the request already committed different content",
+                    cause_kind=m.RejectionCauseKind.REPLAY_CONFLICT,
+                )
+            command = self._challenge_command(
+                repository_id, challenge, existing.context.context_id
+            )
+            decision = receipt_decision(existing, key, record_content_digest(command))
+            if decision.kind is m.ReceiptDecisionKind.CONFLICT:
+                raise RecordingConflict(
+                    decision.reason
+                    or "the request already committed different content",
+                    cause_kind=m.RejectionCauseKind.REPLAY_CONFLICT,
+                )
+            return existing
+
+        require_acceptance_capacity(
+            m.ReceiptRetrievalSelector(repository_id, challenge.request_id),
+            self._policy.max_response_bytes,
+        )
         understanding = self._store.find_understanding(challenge.understanding_id)
         if understanding is None:
             raise _unknown_exact("understanding", challenge.understanding_id)
+        if understanding.repository_id != repository_id:
+            raise RecordingValidationError(
+                "challenge target belongs to another repository",
+                public_identity=challenge.understanding_id,
+                public_cause="understanding_id belongs to another repository",
+                required_action="select the understanding in its owning repository",
+            )
         version = self._store.find_version(
             challenge.understanding_id, challenge.target_version
         )
@@ -90,16 +188,54 @@ class ReconsiderService:
                 version=version,
             )
         )
-        for reference in challenge.evidence:
-            admitted = self._store.find_admitted_evidence(
-                context_id.value, reference.evidence_id.value
-            )
-            if admitted is None:
-                raise RecordingValidationError(
-                    f"challenge evidence {reference.evidence_id.value!r} is not "
-                    f"admitted in context {context_id.value}"
-                )
-        command = m.CreateChallengeCommand(
+        if challenge.evidence:
+            admitted = {
+                observation.evidence
+                for observation in self._store.list_context_evidence(context_id.value)
+            }
+            for reference in challenge.evidence:
+                if reference not in admitted:
+                    raise RecordingValidationError(
+                        f"exact challenge evidence {reference.evidence_id.value!r} "
+                        f"is not admitted in context {context_id.value}",
+                        public_identity=reference.evidence_id.value,
+                        public_cause="challenge.evidence is not admitted exactly",
+                        required_action=(
+                            "use the exact evidence reference admitted in this "
+                            "context, or omit evidence and retry the challenge"
+                        ),
+                    )
+        command = self._challenge_command(repository_id, challenge, context_id)
+        return self._store.record_challenge(
+            command, content_digest=record_content_digest(command)
+        )
+
+    @staticmethod
+    def challenge_binding(request: m.ReconsiderRequest) -> m.RequestBinding:
+        """Use the existing command-content digest before reserving its owner."""
+        challenge = request.challenge
+        assert challenge is not None
+        context_id = (
+            challenge.context.context_id
+            if challenge.context is not None
+            else m.InvestigationContextId(server_context_id())
+        )
+        command = ReconsiderService._challenge_command(
+            request.bound_repository_id, challenge, context_id
+        )
+        return m.RequestBinding(
+            request.bound_repository_id,
+            m.RequestId(challenge.request_id),
+            record_content_digest(command),
+        )
+
+    @staticmethod
+    def _challenge_command(
+        repository_id: str,
+        challenge: m.ChallengeRaise,
+        context_id: m.InvestigationContextId,
+    ) -> m.CreateChallengeCommand:
+        return m.CreateChallengeCommand(
             identity=m.RecordingIdentity(
                 repository_id=repository_id,
                 request_id=m.RequestId(challenge.request_id),
@@ -117,22 +253,6 @@ class ReconsiderService:
             ),
             reason=challenge.reason,
             evidence=challenge.evidence,
-        )
-        receipt = self._store.record_challenge(
-            command, content_digest=record_content_digest(command)
-        )
-        if not receipt.accepted_challenge_ids:
-            raise RecordingValidationError(
-                "a challenge receipt has no accepted challenge"
-            )
-        return m.Challenged(
-            challenge=self._store.get_challenge(
-                receipt.accepted_challenge_ids[0].value
-            ),
-            context=m.InvestigationContextRef(
-                repository_id=repository_id,
-                context_id=context_id,
-            ),
         )
 
     def _challenge_context(

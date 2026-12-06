@@ -139,15 +139,10 @@ a Functional Pyramid. The durable participation states are
 `UNCONFIGURED`, `EXCLUDED`, or `ACTIVE`. Registration alone does not mean
 participation.
 
-**Functional Scope** — The explicitly declared portion of an ACTIVE repository
-to which Functional Pyramid governance may apply.
-
-**Functional Context** — A declared governance context whose coverage and
-inheritance determine which rules apply to a software scope. Applicable contexts
-compose rather than following a most-specific-wins rule.
-
-**Functional Rule** — A stable rule identity in the Functional Pyramid graph.
-The canonical rule content remains at its declared owner.
+**Coverage branch** — See F11 and [FD-62–66](functional-design.md#4-functional-pyramid-resolution)
+for the declared applicability of a document to an implementation extent.
+**Placement scope** is its inclusion-root coordinate. The exact declaration
+and public carriers are defined in lifecycle §4.1.
 
 **Functional route support** — Server-derived support identifying the exact
 Functional Pyramid route that governed a normative conclusion when it was
@@ -170,8 +165,9 @@ content conflicts.
 **Compare-and-set** — Update only when the caller's expected version still
 matches the current version, preventing silent concurrent overwrite.
 
-**Structural evidence** — Provider-observed symbols, locations, and adjacency.
-It can help investigation but grants no semantic meaning or governing authority.
+**Structural navigation** — Host-owned symbol/location/adjacency investigation.
+It grants no semantic meaning or governing authority. Span retains exact
+references and discovery membership as support, not a navigation corpus.
 
 ## Legacy terminology
 

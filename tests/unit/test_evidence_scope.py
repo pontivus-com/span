@@ -3,7 +3,7 @@
 import dataclasses
 import unittest
 
-from span.core import model as m
+from span.core import containment, model as m
 
 
 class EvidenceScopeTest(unittest.TestCase):
@@ -41,6 +41,26 @@ class EvidenceScopeTest(unittest.TestCase):
         self.assertFalse(
             m.evidence_scope_contains(m.EvidenceScope(paths=("docs",)), refs)
         )
+
+    def test_intersection_is_not_complete_containment(self):
+        ref = m.EvidenceRef(
+            evidence_id=m.EvidenceId("e-1"),
+            repository_id="repo-1",
+            source_kind=m.EvidenceSourceKind.SOURCE_CODE,
+            locator="src/a.py",
+        )
+        refs = m.EvidenceScope(evidence_refs=(ref,))
+        for left, right, expected in (
+            (m.EvidenceScope(), refs, True),
+            (m.EvidenceScope(paths=(".",)), refs, True),
+            (m.EvidenceScope(paths=("src",)), refs, True),
+            (m.EvidenceScope(paths=("src-other",)), refs, False),
+            (m.EvidenceScope(paths=("src/a.py", "other")), refs, True),
+            (m.EvidenceScope(paths=("src/b.py",)), refs, False),
+        ):
+            with self.subTest(left=left, right=right):
+                self.assertEqual(containment.scope_intersects(left, right), expected)
+                self.assertEqual(containment.scope_intersects(right, left), expected)
 
     def test_union_is_deterministic_and_preserves_references(self):
         ref = m.EvidenceRef(

@@ -28,23 +28,29 @@ from span.core.recording import (
     RecordingConflict,
     RecordingValidationError,
     receipt_decision,
+    accepted_detail_unavailable,
 )
 from span.core.rejection import Rejection, RejectionCauseKind, SurfaceConflict
 from span.core.schema import record_wire as _rw
+from span.ports.functional_pyramid import FunctionalPyramidStateTransaction
 from span.ports.lifecycle import LifecycleAuthorityResolver, LifecycleStorePort
-from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+from span.service.bounds import (
+    DEFAULT_SERVICE_BOUNDS_POLICY,
+    require_acceptance_capacity,
+)
 from span.service.contexts import context_binding, issue_context
+from span.service.continuation import deliver_committed
 from span.service.evidence import EvidenceService
 from span.service.support import SupportService
 from span.service.ids import server_context_id
-from span.service.surface_status import compose_surface_status
+from span.service.effects import DependencyEffectService
 
 __all__ = ["LifecycleService"]
 
 _FunctionalPyramidRouteResult = (
     m.FunctionalPyramidParticipation
     | m.FunctionalPyramidUnavailable
-    | tuple[m.FunctionalPyramidView, m.FunctionalRouteIdentity]
+    | m.FunctionalPyramidResolution
 )
 _FunctionalPyramidRouteLookup = _typing.Callable[
     [str, m.SurfaceKey, m.EvidenceScope],
@@ -167,7 +173,20 @@ class LifecycleService:
         clock: _typing.Callable[[], _datetime.datetime] | None = None,
         new_context_id: _typing.Callable[[], str] | None = None,
         functional_pyramid_route: _FunctionalPyramidRouteLookup | None = None,
+        effects: DependencyEffectService | None = None,
+        semantic_transaction: (
+            _typing.Callable[
+                [],
+                _typing.ContextManager[
+                    tuple[FunctionalPyramidStateTransaction, DependencyEffectService]
+                ],
+            ]
+            | None
+        ) = None,
+        policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
+        request_binding: m.RequestBinding | None = None,
     ) -> None:
+        self._request_binding = request_binding
         self._store = store
         self._authority = authority
         self._support = support
@@ -175,6 +194,9 @@ class LifecycleService:
         self._clock = clock or (lambda: _datetime.datetime.now(_datetime.timezone.utc))
         self._new_context_id = new_context_id or server_context_id
         self._functional_pyramid_route = functional_pyramid_route
+        self._effects = effects
+        self._semantic_transaction = semantic_transaction
+        self._policy = policy
 
     # -- context issuance --------------------------------------------------
 
@@ -201,48 +223,104 @@ class LifecycleService:
     # -- recording ---------------------------------------------------------
 
     def record(self, wire: _rw.RecordRequestWire) -> m.RecordResult:
-        """One public record entry dispatching on the request kind."""
+        """Accept at the canonical writer, then qualify the accepted receipt."""
+        accepted = self.accept_record(wire)
+        if isinstance(accepted, m.Unavailable):
+            return accepted
+        return deliver_committed(
+            accepted.selector,
+            accepted.committed_at,
+            lambda: self.replay(accepted),
+            operational_errors=self._store.operational_errors,
+        )
+
+    def accept_record(
+        self, wire: _rw.RecordRequestWire
+    ) -> m.RecordReceipt | m.Unavailable:
+        """Return immutable acceptance, without evaluating delivery detail."""
         self._store.require_repository(wire.bound_repository_id)
         if wire.kind is m.RecordKind.SURFACE:
             return self._declare_surface(wire)
         if wire.kind is m.RecordKind.VERIFICATION:
-            return self._record_verification_request(wire)
+            return self._store_verification(wire)
         return self._record_understanding_request(wire)
 
-    def _declare_surface(self, wire: _rw.RecordRequestWire) -> m.SurfaceDeclared:
-        surface = _rw.surface_declaration(wire)
-        if surface.key.kind.is_declared:
-            self._require_valid_parent(surface)
-        try:
-            if wire.action is m.SurfaceAction.CREATE:
-                return m.SurfaceDeclared(
-                    action="create", surface=self._store.put_surface(surface)
-                )
-            if not surface.key.kind.is_declared:
-                raise RecordingValidationError(
-                    "only a service or domain surface has a mutable boundary"
-                )
-            if self._store.find_surface(surface.key) is None:
-                raise RecordingValidationError(
-                    f"unknown surface: {surface.key.locator}",
-                    public_identity=surface.key.locator,
-                    public_cause=(
-                        f"the exact surface {surface.key.locator!r} does not exist"
+    def _record_digest(self, wire: _rw.RecordRequestWire) -> m.ContentDigest:
+        binding = self._request_binding
+        if binding is None:
+            return _rw.wire_content_digest(wire)
+        if binding.request_id.value != wire.request_id:
+            raise ValueError("record differs from its reserved request")
+        return binding.content_digest
+
+    def replay(
+        self,
+        receipt: m.RecordReceipt,
+        *,
+        retained_contexts: tuple[m.InvestigationContextRef, ...] = (),
+    ) -> m.RecordResult:
+        """Render the retained acceptance, without re-resolving submitted paths."""
+        effect = receipt.accepted_effect
+        if isinstance(effect, m.AcceptedSurfaceEffect):
+            return self._qualify_surface(receipt)
+        if isinstance(effect, m.AcceptedVerificationEffect):
+            return self.qualify_verification(receipt)
+        return self.qualify_understanding(receipt, retained_contexts=retained_contexts)
+
+    def _declare_surface(self, wire: _rw.RecordRequestWire) -> m.RecordReceipt:
+        digest = self._record_digest(wire)
+        receipt = self._replay_or_require_capacity(
+            wire.bound_repository_id, wire.request_id, digest
+        )
+        if receipt is None:
+            surface = _rw.surface_declaration(wire)
+            if surface.key.kind.is_declared:
+                self._require_valid_parent(surface)
+            action = _typing.cast(m.SurfaceAction, wire.action)
+            if action is m.SurfaceAction.UPDATE:
+                if not surface.key.kind.is_declared:
+                    raise RecordingValidationError(
+                        "only a service or domain surface has a mutable boundary"
+                    )
+                if self._store.find_surface(surface.key) is None:
+                    raise RecordingValidationError(
+                        f"unknown surface: {surface.key.locator}",
+                        public_identity=surface.key.locator,
+                        public_cause=(
+                            f"the exact surface {surface.key.locator!r} does not exist"
+                        ),
+                    )
+            try:
+                receipt = self._store.record_surface(
+                    m.RecordingKey(
+                        wire.bound_repository_id, m.RequestId(wire.request_id)
                     ),
+                    surface,
+                    action,
+                    digest,
                 )
-            updated = self._store.update_surface(
-                surface,
-                expected_boundary_version=_typing.cast(
-                    int, wire.expected_boundary_version
-                ),
-            )
-            return m.SurfaceDeclared(action="update", surface=updated)
-        except SurfaceConflict as exc:
-            raise Rejection(
-                exc.cause,
-                cause_kind=RejectionCauseKind.SURFACE_CONFLICT,
-                current_boundary_version=exc.current_boundary_version,
-            ) from exc
+            except SurfaceConflict as exc:
+                raise Rejection(
+                    exc.cause,
+                    cause_kind=RejectionCauseKind.SURFACE_CONFLICT,
+                    current_boundary_version=exc.current_boundary_version,
+                ) from exc
+        return receipt
+
+    @staticmethod
+    def _qualify_surface(
+        receipt: m.RecordReceipt,
+    ) -> m.SurfaceDeclared | m.AcceptedDetailUnavailable:
+        effect = receipt.accepted_effect
+        if not isinstance(effect, m.AcceptedSurfaceEffect):
+            return accepted_detail_unavailable(receipt)
+        return m.SurfaceDeclared(
+            receipt_selector=receipt.selector,
+            committed_at=receipt.committed_at,
+            action=effect.action,
+            surface=effect.surface,
+            boundary_version=effect.boundary_version,
+        )
 
     def _flat_conclusion(
         self,
@@ -274,7 +352,10 @@ class LifecycleService:
                     )
                 if observation.repository_id != wire.identity.repository_id:
                     raise RecordingValidationError(
-                        "the observation belongs to another repository"
+                        "the observation belongs to another repository",
+                        public_identity=wire.observation_id,
+                        public_cause="observation_id belongs to another repository",
+                        required_action="use an observation admitted for the selected repository",
                     )
                 locator = observation.evidence.locator
                 default = m.SourceSupport(
@@ -305,6 +386,12 @@ class LifecycleService:
                     cause_kind=RejectionCauseKind.CONTEXT_TARGET_CONFLICT,
                 )
             return context.scope
+        if not wire.question:
+            raise Rejection(
+                "an evidence-only context cannot bind the semantic question",
+                public_cause="question is required for an evidence-only create",
+                required_action="supply question and semantic scope, then retry",
+            )
         if wire.scope_paths:
             return m.EvidenceScope(paths=wire.scope_paths)
         if wire.locator is not None:
@@ -312,8 +399,9 @@ class LifecycleService:
         if wire.surface is not None and wire.surface.kind is m.SurfaceKind.FILE:
             return m.EvidenceScope(paths=(wire.surface.locator,))
         raise Rejection(
-            "a create requires scope_paths, a locator, a FILE surface, or a question context",
-            cause_kind=RejectionCauseKind.VALIDATION,
+            "a create requires an explicit semantic scope",
+            public_cause="missing semantic scope: scope_paths, locator or FILE surface",
+            required_action="supply scope_paths, locator or a FILE surface, then retry",
         )
 
     def _resolve_create_surface(
@@ -358,7 +446,10 @@ class LifecycleService:
         )
         if owner is None:
             raise RecordingValidationError(
-                "an understanding create against a declared surface requires that surface to exist"
+                "an understanding create against a declared surface requires that surface to exist",
+                public_identity=f"{surface.repository_id}/{surface.locator}",
+                public_cause="surface locator does not identify a declared surface",
+                required_action="select an existing declared surface or declare it before recording",
             )
         members = containment.scope_surfaces(surface.repository_id, scope)
         for member in members:
@@ -366,6 +457,8 @@ class LifecycleService:
                 raise Rejection(
                     f"semantic member {member.locator!r} lies outside {surface.kind.value} surface {surface.locator!r}",
                     cause_kind=RejectionCauseKind.SURFACE_MISMATCH,
+                    public_identity=f"{member.repository_id}/{member.locator}",
+                    public_cause=f"scope member lies outside surface {surface.locator!r}",
                 )
 
     def _require_valid_parent(self, surface: m.Surface) -> None:
@@ -381,7 +474,10 @@ class LifecycleService:
             parent_surface = self._store.find_surface(parent)
             if parent_surface is None:
                 raise RecordingValidationError(
-                    f"unknown parent surface: {parent.locator}"
+                    f"unknown parent surface: {parent.locator}",
+                    public_identity=f"{parent.repository_id}/{parent.locator}",
+                    public_cause="parent does not identify a declared surface",
+                    required_action="select an existing declared parent or omit parent",
                 )
             if not parent_surface.key.kind.is_declared:
                 raise RecordingValidationError(
@@ -391,15 +487,13 @@ class LifecycleService:
 
     def _record_understanding_request(
         self, wire: _rw.RecordRequestWire
-    ) -> m.RecordResult:
-        digest = _rw.wire_content_digest(wire)
-        replay = self._replay(
+    ) -> m.RecordReceipt | m.Unavailable:
+        digest = self._record_digest(wire)
+        replay = self._replay_or_require_capacity(
             wire.identity.repository_id, wire.identity.request_id, digest
         )
         if replay is not None:
-            if replay.accepted_verification_run_ids:
-                return self.qualify_verification(replay)
-            return self.qualify_understanding(replay)
+            return replay
         create = wire.conclusion is not None
         supplied_context = (
             self._store.get_context(wire.context_id)
@@ -441,12 +535,11 @@ class LifecycleService:
             governed = self._derive_normative_governance(command)
             if isinstance(governed, m.Unavailable):
                 return governed
-            receipt = self._store.record_understanding(
+            return self._accept_understanding(
                 governed,
                 understanding_id=understanding_identity(governed.identity),
                 content_digest=digest,
             )
-            return self.qualify_understanding(receipt)
         if isinstance(command, m.UpdateUnderstandingCommand):
             if expected_snapshot is None:
                 raise RuntimeError("update command has no expected snapshot")
@@ -460,15 +553,52 @@ class LifecycleService:
                 raise TypeError(
                     "update governance derivation returned a create command"
                 )
-            no_op = self._confirm_noop(governed)
-            if no_op is not None:
-                return self.qualify_understanding(
-                    self._store.record_noop(governed.identity, digest, no_op)
-                )
-            return self.qualify_understanding(
-                self._store.record_understanding(governed, content_digest=digest)
+            confirmed = {action.conclusion_id for action in governed.confirm}
+            current = frozenset(
+                ref
+                for ref in expected_snapshot.conclusions
+                if ref.conclusion_id in confirmed
+                and self._support.evaluate_revision(ref).state is m.SupportState.CURRENT
+            )
+            return self._accept_understanding(
+                governed, content_digest=digest, current_confirmations=current
             )
         raise RecordingValidationError("record did not produce a command")
+
+    def _accept_understanding(
+        self,
+        command: m.CreateUnderstandingCommand | m.UpdateUnderstandingCommand,
+        *,
+        understanding_id: m.UnderstandingId | None = None,
+        content_digest: m.ContentDigest,
+        current_confirmations: frozenset[m.ConclusionRevisionRef] = frozenset(),
+    ) -> m.RecordReceipt:
+        """Accept one transition only after complete transaction-bound effects."""
+        if self._semantic_transaction is None:
+            return self._store.record_understanding(
+                command,
+                understanding_id=understanding_id,
+                content_digest=content_digest,
+                current_confirmations=current_confirmations,
+            )
+        with self._semantic_transaction() as (transaction, effects):
+            store = transaction.repository_store(command.identity.repository_id)
+            staged = store.stage_understanding(
+                command,
+                understanding_id=understanding_id,
+                content_digest=content_digest,
+                current_confirmations=current_confirmations,
+            )
+            try:
+                roots = next(staged)
+                if isinstance(roots, m.RecordReceipt):
+                    return roots
+                dependencies = effects.recording_effects(roots)
+                accepted = staged.send(dependencies)
+                assert isinstance(accepted, m.RecordReceipt)
+                return accepted
+            finally:
+                staged.close()
 
     def _governance_support(
         self,
@@ -489,17 +619,18 @@ class LifecycleService:
                 failure=current.failure,
                 recovery=current.recovery,
             )
-        view, route_identity = current
+        resolution = current
+        view = resolution.view
         derived: list[m.SupportDependency] = [
             m.FunctionalRouteSupport(
                 repository_id=repository_id,
                 pyramid_id=view.pyramid_id,
                 semantic_scope=semantic_scope,
-                route_identity=route_identity,
+                route_identity=resolution.identity,
             )
         ]
-        for rule in view.rules:
-            dependency = m.AuthoritySupportDependency(authority=rule.authority)
+        for route in resolution.routes:
+            dependency = m.AuthoritySupportDependency(authority=route.authority)
             if dependency not in derived:
                 derived.append(dependency)
         return tuple(derived)
@@ -665,6 +796,8 @@ class LifecycleService:
                     "curation target is not in the expected understanding version: "
                     f"{action.conclusion_id.value}",
                     public_identity=action.conclusion_id.value,
+                    public_cause="curation target is absent from the expected version",
+                    required_action="ask for the current understanding and select an eligible conclusion",
                 )
             if (
                 self._store.find_curation(
@@ -676,7 +809,9 @@ class LifecycleService:
                 raise RecordingValidationError(
                     "curation target is already curated: "
                     f"{action.conclusion_id.value}@{ref.revision.value}",
-                    public_identity=action.conclusion_id.value,
+                    public_identity=f"{action.conclusion_id.value}@{ref.revision.value}",
+                    public_cause="the exact curation target is already curated",
+                    required_action="retain the existing curation or select a pending revision",
                 )
             evaluation = self._support.evaluate_revision(ref)
             if evaluation.state is not m.SupportState.CURRENT:
@@ -695,11 +830,6 @@ class LifecycleService:
             targets.append(ref)
         return tuple(targets)
 
-    def _record_verification_request(
-        self, wire: _rw.RecordRequestWire
-    ) -> m.RecordResult:
-        return self.qualify_verification(self._store_verification(wire))
-
     def _store_verification(self, wire: _rw.RecordRequestWire) -> m.RecordReceipt:
         """The one verification write path for wire and typed submissions.
 
@@ -708,8 +838,10 @@ class LifecycleService:
         through the same command and admission checks. The two submissions
         never take a divergent route.
         """
-        digest = _rw.wire_content_digest(wire)
-        replay = self._replay(wire.bound_repository_id, wire.request_id, digest)
+        digest = self._record_digest(wire)
+        replay = self._replay_or_require_capacity(
+            wire.bound_repository_id, wire.request_id, digest
+        )
         if replay is not None:
             return replay
         wire = self._resolve_record_request(wire)
@@ -752,7 +884,7 @@ class LifecycleService:
         """Return the retained receipt for one caller-known request identity."""
         return self._store.get_receipt(recording_key(identity))
 
-    def _replay(
+    def _replay_or_require_capacity(
         self, repository_id: str, request_id: str, digest: m.ContentDigest
     ) -> m.RecordReceipt | None:
         """Resolve a retained receipt before any new-write dependency check."""
@@ -762,6 +894,10 @@ class LifecycleService:
         )
         existing = self._store.get_receipt(key)
         if existing is None:
+            require_acceptance_capacity(
+                m.ReceiptRetrievalSelector(repository_id, request_id),
+                self._policy.max_response_bytes,
+            )
             return None
         decision = receipt_decision(existing, key, digest)
         if decision.kind is m.ReceiptDecisionKind.REPLAY:
@@ -772,170 +908,119 @@ class LifecycleService:
             cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
         )
 
-    def _confirm_noop(
-        self, command: m.UpdateUnderstandingCommand
-    ) -> m.UnderstandingId | None:
-        """FD-31: confirming an already-current, unchanged version is a no-op."""
-        if (
-            not command.confirm
-            or command.add
-            or command.correct
-            or command.replace
-            or command.withdraw
-            or command.gaps is not None
-            or command.challenge_dispositions
-        ):
-            return None
-        understanding = self._store.get_understanding(command.understanding_id.value)
-        version = self._store.get_version(
-            command.understanding_id.value,
-            understanding.current_version.value,
-        )
-        if version.version != command.expected_version:
-            return None
-        revisions = self._store.get_conclusions(command.understanding_id.value)
-        by_key = {(item.conclusion_id, item.revision.value): item for item in revisions}
-        current = {ref.conclusion_id: ref for ref in version.conclusions}
-        for action in command.confirm:
-            ref = current.get(action.conclusion_id)
-            if ref is None:
-                raise RecordingValidationError(
-                    "confirm targets a conclusion absent from the current version"
-                )
-            if self._support.evaluate_revision(ref).state is not m.SupportState.CURRENT:
-                return None
-            content = by_key[(ref.conclusion_id, ref.revision.value)].content
-            if not isinstance(content, m.SupportedConclusion):
-                return None
-            if (
-                content.statement != action.statement
-                or content.assertion_nature != action.assertion_nature
-                or content.scope != action.scope
-            ):
-                raise RecordingValidationError(
-                    "a current conclusion with changed content requires correct"
-                )
-            if content.support != action.support:
-                return None
-        return command.understanding_id
-
     def qualify_understanding(
-        self, receipt: m.RecordReceipt
-    ) -> m.UnderstandingRecorded:
-        if not receipt.accepted_understanding_ids:
-            raise RecordingValidationError(
-                "an understanding receipt has no accepted understanding"
-            )
-        understanding_id = receipt.accepted_understanding_ids[0].value
-        version = receipt.accepted_understanding_versions[0].value
-        operational_errors: tuple[type[Exception], ...] = (
-            OSError,
-        ) + self._store.operational_errors
+        self,
+        receipt: m.RecordReceipt,
+        *,
+        retained_contexts: tuple[m.InvestigationContextRef, ...] = (),
+    ) -> m.UnderstandingRecorded | m.AcceptedDetailUnavailable:
+        effect = receipt.accepted_effect
+        if not isinstance(effect, m.AcceptedUnderstandingEffect):
+            return accepted_detail_unavailable(receipt)
+        operational_errors = (OSError,) + self._store.operational_errors
         try:
-            qualification: m.UnderstandingSupport | m.SupportUnavailable = (
-                self._support.evaluate_version(understanding_id, version)
-            )
-        except operational_errors:
-            qualification = m.SupportUnavailable(
-                "understanding support evaluation is unavailable"
-            )
-        owner: m.SurfaceKey | None = None
-        try:
-            owner = self._store.get_understanding(understanding_id).surface
-            status: m.SurfaceStatus | m.SurfaceStatusUnavailable = (
-                compose_surface_status(
-                    owner,
-                    store=self._store,
-                    support=self._support,
-                    evidence=self._evidence,
+            owner = self._store.get_understanding(effect.understanding_id.value).surface
+            dispositions = []
+            for coordinate in effect.challenge_dispositions:
+                challenge = self._store.get_challenge(coordinate.challenge_id.value)
+                record = next(
+                    item
+                    for item in challenge.dispositions
+                    if item.challenge_revision == coordinate.challenge_revision
                 )
+                dispositions.append(
+                    m.accepted_challenge_disposition(coordinate.challenge_id, record)
+                )
+            effects = []
+            for revision in effect.revision_effects:
+                qualification: m.SupportQualification | m.SupportUnavailable | None = (
+                    None
+                )
+                if revision.action is not m.RevisionEffectAction.WITHDRAW:
+                    try:
+                        qualification = self._support.qualify_support(
+                            self._support.evaluate_revision(revision.ref)
+                        )
+                    except operational_errors:
+                        qualification = m.SupportUnavailable(
+                            "conclusion support evaluation is unavailable"
+                        )
+                effects.append(m.RecordedRevisionEffect(revision, qualification))
+            dependent: tuple[m.ChangedSurface, ...] = ()
+            contexts: tuple[m.InvestigationContextRef, ...] = ()
+            if effect.dependency_effects.effects:
+                if self._semantic_transaction is not None:
+                    with self._semantic_transaction() as (transaction, evaluator):
+                        required = frozenset(
+                            item.surface.repository_id
+                            for item in effect.dependency_effects.effects
+                            if transaction.active_pyramid_id(item.surface.repository_id)
+                            is not None
+                        )
+                        dependent, contexts = evaluator.retained_effects(
+                            effect.dependency_effects,
+                            required_governance=required,
+                            retained_contexts=retained_contexts,
+                        )
+                elif self._effects is not None:
+                    dependent, contexts = self._effects.retained_effects(
+                        effect.dependency_effects, retained_contexts=retained_contexts
+                    )
+                else:
+                    return accepted_detail_unavailable(receipt)
+            return m.UnderstandingRecorded(
+                receipt_selector=receipt.selector,
+                committed_at=receipt.committed_at,
+                understanding_id=effect.understanding_id,
+                version=effect.version,
+                surface=owner,
+                revision_effects=tuple(effects),
+                challenge_dispositions=tuple(dispositions),
+                dependent_effects=dependent,
+                reestablishment_contexts=contexts,
             )
-        except operational_errors:
-            status = m.SurfaceStatusUnavailable(
-                reason="surface status evaluation is unavailable", surface=owner
-            )
-        snapshot = self._store.get_version(understanding_id, version)
-        accepted_curations = tuple(
-            disposition.ref
-            for disposition in self._store.get_curations(
-                understanding_id,
-                as_of_version=m.UnderstandingVersionNumber(version),
-            )
-            if disposition.accepted_in_version.value == version
-        )
-        semantic_effects = tuple(
-            m.ConclusionRevisionRef(
-                understanding_id=revision.understanding_id,
-                conclusion_id=revision.conclusion_id,
-                revision=revision.revision,
-            )
-            for revision in self._store.get_conclusions(understanding_id)
-            if revision.originating_version.value == version
-        )
-        affected_revisions = (
-            accepted_curations
-            if accepted_curations and not semantic_effects
-            else snapshot.conclusions
-        )
-        compact_qualification = (
-            m.compact_understanding(qualification)
-            if isinstance(qualification, m.UnderstandingSupport)
-            else qualification
-        )
-        return m.UnderstandingRecorded(
-            receipt_selector=m.ReceiptRetrievalSelector(
-                repository_id=receipt.identity.repository_id,
-                request_id=receipt.identity.request_id.value,
-            ),
-            committed_at=receipt.committed_at,
-            understanding_id=m.UnderstandingId(understanding_id),
-            version=m.UnderstandingVersionNumber(version),
-            affected_revisions=affected_revisions,
-            dependent_effects=receipt.dependent_effects,
-            qualification=compact_qualification,
-            status=status,
-        )
+        except (StopIteration,) + operational_errors:
+            return accepted_detail_unavailable(receipt)
 
-    def qualify_verification(self, receipt: m.RecordReceipt) -> m.VerificationRecorded:
-        if not receipt.accepted_verification_run_ids:
-            raise RecordingValidationError("a verification receipt has no accepted run")
-        run_id = receipt.accepted_verification_run_ids[0].value
-        operational_errors: tuple[type[Exception], ...] = (
-            OSError,
-        ) + self._store.operational_errors
+    def qualify_verification(
+        self, receipt: m.RecordReceipt
+    ) -> m.VerificationRecorded | m.AcceptedDetailUnavailable:
+        effect = receipt.accepted_effect
+        if not isinstance(effect, m.AcceptedVerificationEffect):
+            return accepted_detail_unavailable(receipt)
+        run_id = effect.run_id.value
+        operational_errors = (OSError,) + self._store.operational_errors
         try:
-            qualification: m.VerificationSupport | m.SupportUnavailable = (
-                self._support.evaluate_verification(run_id)
+            run = self._store.get_verification_run(run_id)
+            try:
+                qualification: m.VerificationQualification | m.SupportUnavailable = (
+                    self._support.qualify_verification(
+                        self._support.evaluate_verification(run_id)
+                    )
+                )
+            except operational_errors:
+                qualification = m.SupportUnavailable(
+                    "verification support evaluation is unavailable"
+                )
+            return m.VerificationRecorded(
+                receipt_selector=receipt.selector,
+                committed_at=receipt.committed_at,
+                run_id=run.facts.run_id,
+                command=run.facts.command,
+                scenario=run.facts.scenario,
+                outcome=run.facts.outcome,
+                qualification=qualification,
             )
         except operational_errors:
-            qualification = m.SupportUnavailable(
-                "verification support evaluation is unavailable"
-            )
-        run = self._store.get_verification_run(run_id)
-        compact_qualification = (
-            m.compact_verification(qualification)
-            if isinstance(qualification, m.VerificationSupport)
-            else qualification
-        )
-        return m.VerificationRecorded(
-            receipt_selector=m.ReceiptRetrievalSelector(
-                repository_id=receipt.identity.repository_id,
-                request_id=receipt.identity.request_id.value,
-            ),
-            committed_at=receipt.committed_at,
-            run_id=run.run_id,
-            command=run.command,
-            scenario=run.scenario,
-            outcome=run.outcome,
-            qualification=compact_qualification,
-        )
+            return accepted_detail_unavailable(receipt)
 
     def qualify_challenge(self, receipt: m.RecordReceipt) -> m.ChallengeRecorded:
-        if not receipt.accepted_challenge_ids:
-            raise RecordingValidationError("a challenge receipt has no challenge")
-        challenge_id = receipt.accepted_challenge_ids[0].value
+        effect = receipt.accepted_effect
+        if not isinstance(effect, m.AcceptedChallengeOpeningEffect):
+            raise RecordingValidationError("a challenge receipt has no exact opening")
         return m.ChallengeRecorded(
-            receipt=receipt, challenge=self._store.get_challenge(challenge_id)
+            receipt=receipt,
+            challenge=self._store.get_challenge(effect.challenge_id.value),
         )
 
     # -- reference resolution and admission --------------------------------
@@ -1049,11 +1134,17 @@ class LifecycleService:
             if resolved is None:
                 raise RecordingValidationError(
                     f"evidence reference {value!r} is not admitted in "
-                    f"context {context_id}"
+                    f"context {context_id}",
+                    public_identity=value,
+                    public_cause="evidence reference is not admitted in this context",
+                    required_action="use an evidence reference returned for this context",
                 )
             if resolved.repository_id != repository_id:
                 raise RecordingValidationError(
-                    f"evidence reference {value!r} belongs to another repository"
+                    f"evidence reference {value!r} belongs to another repository",
+                    public_identity=value,
+                    public_cause="evidence reference belongs to another repository",
+                    required_action="use an evidence reference admitted for the selected repository",
                 )
             return resolved
 
@@ -1072,11 +1163,17 @@ class LifecycleService:
             observation = self._store.find_source_observation(observation_id)
             if observation is None:
                 raise RecordingValidationError(
-                    f"unknown source observation: {observation_id!r}"
+                    f"unknown source observation: {observation_id!r}",
+                    public_identity=observation_id,
+                    public_cause="observation_id does not identify a retained observation",
+                    required_action="use an observation returned by admission or cite a direct locator",
                 )
             if observation.repository_id != repository_id:
                 raise RecordingValidationError(
-                    f"observation {observation_id!r} belongs to another repository"
+                    f"observation {observation_id!r} belongs to another repository",
+                    public_identity=observation_id,
+                    public_cause="observation_id belongs to another repository",
+                    required_action="use an observation admitted for the selected repository",
                 )
             return observation.evidence.locator
 
@@ -1108,17 +1205,22 @@ class LifecycleService:
             raise RecordingValidationError(
                 f"source {locator!r} lies outside context {context_id!r} scope {context.scope!r}",
                 cause_kind=RejectionCauseKind.CONTEXT_SCOPE_CONFLICT,
+                public_identity=f"{repository_id}/{locator}",
+                public_cause="source locator lies outside the admitted context scope",
             )
         result = self._evidence.admit(
             context,
             (m.EvidenceRequest(locator, ranges),),
-            DEFAULT_SERVICE_BOUNDS_POLICY.default_query_bounds,
+            self._policy.default_query_bounds,
         )
-        outcome = result.outcomes[0]
+        outcome = result[0]
         if isinstance(outcome, (m.AdmittedEvidence, m.AlreadyAdmittedEvidence)):
             return outcome.observation_id
         raise RecordingValidationError(
-            f"source evidence {locator!r} could not be admitted: {outcome.reason}"
+            f"source evidence {locator!r} could not be admitted: {outcome.reason}",
+            public_identity=f"{repository_id}/{locator}",
+            public_cause="source locator could not be admitted",
+            required_action="check the exact locator and requested ranges, then retry",
         )
 
     def _admit_discovery(
@@ -1138,6 +1240,8 @@ class LifecycleService:
             raise RecordingValidationError(
                 f"discovery scope {scope!r} lies outside context {context_id!r} scope {context.scope!r}",
                 cause_kind=RejectionCauseKind.CONTEXT_SCOPE_CONFLICT,
+                public_identity="support.scope",
+                public_cause="discovery scope lies outside the admitted context scope",
             )
         pairs = self._evidence.inventory_entries(repository_id, scope)
         fingerprint = support_rules.discovery_membership_fingerprint(pairs)
@@ -1174,19 +1278,22 @@ class LifecycleService:
                         f"in context {context_id}; ask returned the admitted "
                         "observations for this context",
                         cause_kind=RejectionCauseKind.OBSERVATION_NOT_ADMITTED,
+                        public_identity=dependency.observation_id.value,
                     )
             elif isinstance(dependency, m.PremiseSupport):
                 premise = dependency.premise
-                if not self._store.has_conclusion_revision(
-                    premise.understanding_id.value,
-                    premise.conclusion_id.value,
-                    premise.revision.value,
-                ):
+                if not self._support.premise_exists(premise):
                     raise RecordingValidationError(
                         "premise revision "
                         f"{premise.understanding_id.value}/"
                         f"{premise.conclusion_id.value}@"
-                        f"{premise.revision.value} does not exist"
+                        f"{premise.revision.value} does not exist",
+                        public_identity=(
+                            f"{premise.understanding_id.value}/"
+                            f"{premise.conclusion_id.value}@{premise.revision.value}"
+                        ),
+                        public_cause="the selected premise revision does not exist",
+                        required_action="select an exact premise revision returned by ask",
                     )
             elif isinstance(dependency, m.DiscoverySupport):
                 if not self._store.has_admitted_discovery(
@@ -1198,6 +1305,7 @@ class LifecycleService:
                         f"in context {context_id}; ask returned the admitted "
                         "observations for this context",
                         cause_kind=RejectionCauseKind.OBSERVATION_NOT_ADMITTED,
+                        public_identity=dependency.observation_id.value,
                     )
 
     def _require_admitted_verification(
@@ -1215,4 +1323,6 @@ class LifecycleService:
                     f"admitted in context {context_id}; use the observation id "
                     "ask returned, or cite the locator in run.evidence",
                     cause_kind=RejectionCauseKind.OBSERVATION_NOT_ADMITTED,
+                    public_identity=observation.value,
+                    required_action="use an admitted observation or cite the locator in run.evidence",
                 )

@@ -10,9 +10,17 @@ blockers explicitly. [Lifecycle authority](https://github.com/pontivus-com/span/
 
 
 Call `record` with one `kind`. A create is one conclusion; updates use actions.
+Submit the semantic concern and conclusion you established, not source code,
+document excerpts, copied or substitute governing prose, raw logs or transcripts.
+Use locators/ranges and admitted IDs for evidence; retain execution facts, not
+artifact bodies. Question, reasoning, provenance and other text fields have the
+same boundary. Reviewers must not curate copied material even with CURRENT
+support; correct, replace, challenge or withdraw through the existing lifecycle.
 Semantic create/add/correct/replace records evidence-near CAPTURED meaning. That
 is not shared publication: a separate reviewer/curator act must accept the exact
-stable CURRENT revision before it becomes shared reusable knowledge.
+stable CURRENT, undisputed revision before it becomes shared reusable knowledge.
+An applicable unresolved direct challenge withholds reuse even after curation;
+premise disputes qualify reuse independently of support currency.
 
 A conformance judgment is a NORMATIVE conclusion. For an ACTIVE Functional
 Pyramid repository Span derives its governing route/authority support. An
@@ -48,8 +56,9 @@ exclusive. `surface` is optional and semantic scope is supplied or derived
 independently from support.
 
 Update an existing understanding with `understanding_id`, `expected_version`,
-and one or more semantic actions: `add`, `confirm`, `correct`, `replace`,
-`withdraw`. Compatible semantic actions apply atomically. Curation is a separate
+and `actions`. Semantic actions are `add`, `confirm`, `correct`, `replace`,
+`withdraw`; disposition-only updates use `actions: {}` with non-empty
+`challenge_dispositions`. Compatible actions apply atomically. Curation is a separate
 review action and cannot share an update with semantic mutation. Actions are
 compact deltas: `add` takes no identity;
 `confirm`, `correct`, `replace`, and `withdraw` name the existing
@@ -122,22 +131,37 @@ may supply one or none:
 `correct` and `replace` preserve an omitted nature or scope; Span derives the
 new lineage identity on `add` and `replace`, the old revision, and the
 mechanical basis. A semantic-preserving confirm of a CURATED predecessor may
-inherit that curation; add/correct/replace produce CAPTURED meaning that requires
-separate review. `reconsider` already returns the `expected_version` and
+inherit that curation without settling an applicable challenge; add/correct/replace
+produce CAPTURED meaning that requires separate review. `reconsider` already returns the `expected_version` and
 context, so the update follows without another `ask`.
 
-To settle a challenge in the same update, add `challenge_dispositions`.
-A resolved disposition supplies `challenge_id`, `expected_challenge_revision`,
+To settle a challenge, supply `challenge_dispositions`, either alongside semantic
+actions or with an empty `actions` object. A resolved disposition supplies `challenge_id`, `expected_challenge_revision`,
 `reasoning`, optional `target_conclusion_ids`, and optional context-bound
-`evidence_refs`. Omit targets to resolve the challenge's own lineages. Never
+`evidence_refs`. Omit targets or supply the complete original challenged lineage
+set. Span follows accepted replacement/withdrawal relationships; use an unresolved
+disposition when any original target remains unsettled. Never
 send the resulting understanding/version/revision; Span derives those from the
 same atomic update.
 
-A create may supply the `context` reference returned by explicit evidence admission or `reconsider` instead of the question and
-scope; do not send both — the conflict is rejected. Without a context, a create
-issues its own evidence-only operational context from the scope and cited
-locators. That internal context does not replace the create's explicit semantic
-question/scope.
+```json
+{
+  "repository_id": "repo-1",
+  "request_id": "rec-settle",
+  "kind": "understanding",
+  "understanding_id": "u:rec-1",
+  "expected_version": 3,
+  "actions": {},
+  "challenge_dispositions": [{"$type": "resolved", "challenge_id": "ch-1", "expected_challenge_revision": 1, "reasoning": "Reviewed evidence supports the unchanged meaning."}]
+}
+```
+
+A create may supply the evidence-only `context` returned by explicit evidence
+admission; omit top-level `repository_id`, but supply `question` and semantic
+scope. Only a persisted question-origin context binds the target; omit question
+and scope inputs for that context. A reconsideration context supports updates.
+Without a context, Span derives an operational context from the create's
+explicit semantic target and cited evidence.
 
 Semantic scope describes what the conclusion is about; support identifies what
 established it. Multiple support files do not create multiple owning surfaces.
@@ -194,7 +218,7 @@ Do not treat the first page as the complete review queue.
 Retrieve the exact owning understanding and inspect broader retained
 knowledge/governance as needed. If review finds the meaning wrong, incomplete,
 duplicated, or wrongly scoped, use challenge/correct/replace/withdraw first.
-Curate only a stable revision whose required support is CURRENT:
+Curate only a stable, undisputed revision whose required support is CURRENT:
 
 ```json
 {

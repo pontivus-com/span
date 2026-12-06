@@ -8,7 +8,7 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
+import tomllib
 from pathlib import Path
 
 from span.shell.install.venv import (
@@ -87,19 +87,8 @@ def _sha256_file(path) -> str:
 
 
 def _is_span_managed_entry(item, canonical_dir, span_root) -> bool:
-    """True when a global plugin entry is Span's own installed registration.
-
-    An entry is provably Span's when it is the canonical directory, declares
-    Span's plugin id, or is a stale registration under Span's data root whose
-    directory is already gone. A foreign entry is never claimed.
-    """
-    if _same_path(item, canonical_dir):
-        return True
-    if not _is_under(item, span_root):
-        return False
-    if Path(item).name == Path(canonical_dir).name:
-        return True
-    return _span_plugin_file(item) is not None
+    """Recognize the canonical location for observation, not mutation authority."""
+    return _same_path(item, canonical_dir)
 
 
 def receipt_opencode_scope(receipt) -> str | None:
@@ -120,7 +109,7 @@ def receipt_opencode_mcp_config(receipt: object) -> str | None:
     registration = receipt.get("host_registration")
     opencode = registration.get("opencode") if isinstance(registration, dict) else None
     config = opencode.get("config") if isinstance(opencode, dict) else None
-    if config is None or not os.path.isabs(config):
+    if not isinstance(config, str) or not config or not os.path.isabs(config):
         return None
     return config
 
@@ -184,64 +173,141 @@ def _span_plugin_file(candidate) -> Path | None:
     return path if _SPAN_PLUGIN_ID_PATTERN.search(text) else None
 
 
-def merge_opencode_config(config_path, span_cmd, dry_run=False):
-    """Write the one supported OpenCode V2 Span registration.
+def _opencode_entry(command: list[str]) -> dict[str, object]:
+    return {"type": "local", "command": command, "codemode": False}
 
-    The only supported contract is ``mcp.servers.span`` with
-    ``type: local``, the installed command, ``codemode: false``, and
-    ``disabled`` absent or false. Unknown MCP entries are left untouched: Span owns only
-    its own registration and performs no cross-server cleanup.
-    """
-    print(f"+ merge opencode config: {config_path}")
+
+def _read_opencode_config(path: Path) -> tuple[dict, dict]:
+    """Read native registration without replacing malformed host state."""
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise SystemExit(f"cannot read opencode config {path}: not a regular file")
+    try:
+        config = json.loads(path.read_text())
+    except FileNotFoundError:
+        config = {}
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"cannot read opencode config {path}: {exc}") from exc
+    if not isinstance(config, dict):
+        raise SystemExit(f"cannot read opencode config {path}: expected object")
+    mcp = config.setdefault("mcp", {})
+    if not isinstance(mcp, dict):
+        raise SystemExit(f"cannot read opencode config {path}: invalid mcp object")
+    servers = mcp.setdefault("servers", {})
+    if not isinstance(servers, dict):
+        raise SystemExit(f"cannot read opencode config {path}: invalid servers object")
+    if "span" in servers and not isinstance(servers["span"], dict):
+        raise SystemExit(f"OpenCode registration ownership conflict: {path}")
+    return config, servers
+
+
+def receipt_opencode_owned_command(
+    receipt: dict[str, object], data_dir: Path
+) -> list[str] | None:
+    """Return only the retained command bound to this installation's data root."""
+    registration = receipt.get("host_registration")
+    entry = registration.get("opencode") if isinstance(registration, dict) else None
+    command = entry.get("owned_command") if isinstance(entry, dict) else None
+    if (
+        isinstance(command, list)
+        and len(command) >= 3
+        and all(isinstance(part, str) for part in command)
+        and Path(command[0]).is_absolute()
+        and command[1:3] == ["--data-dir", str(data_dir.resolve())]
+    ):
+        return command
+    return None
+
+
+def prepare_opencode_registration(
+    config_path,
+    span_cmd: list[str],
+    *,
+    owned_command: list[str] | None = None,
+    saved: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Authorize the exact native registration before installation effects."""
+    path = Path(_absolute_path(config_path))
+    _, servers = _read_opencode_config(path)
+    actual = servers.get("span")
+    desired = _opencode_entry(span_cmd)
+    previous = None if owned_command is None else _opencode_entry(owned_command)
+    if saved is not None:
+        before = saved.get("before")
+        if (
+            set(saved) != {"config", "command", "before", "owned"}
+            or saved["config"] != str(path)
+            or saved["command"] != span_cmd
+            or type(saved["owned"]) is not bool
+            or (saved["owned"] and before is not None and before != owned_command)
+            or (not saved["owned"] and (before != span_cmd or actual != desired))
+            or (
+                saved["owned"]
+                and actual not in (previous if before is not None else None, desired)
+            )
+        ):
+            raise SystemExit(f"OpenCode registration recovery conflict: {path}")
+        return saved
+    if actual is None:
+        before = None
+        owned = True
+    elif actual == desired:
+        before = span_cmd
+        owned = actual == previous
+    elif actual == previous:
+        before = owned_command
+        owned = True
+    else:
+        raise SystemExit(
+            f"OpenCode registration ownership conflict: {path}; "
+            "reconcile the existing span entry before retrying"
+        )
+    return {
+        "config": str(path),
+        "command": span_cmd,
+        "before": before,
+        "owned": owned,
+    }
+
+
+def merge_opencode_config(
+    config_path, span_cmd, dry_run=False, *, plan=None, recovering=False
+):
+    """Apply a preflighted entry; leave exact unowned entries unchanged."""
     if dry_run:
         return {"status": "skipped", "reason": "dry-run"}
     path = Path(_absolute_path(config_path))
-    try:
-        text = path.read_text()
-    except FileNotFoundError:
-        config = {}
-    except OSError as exc:
-        raise SystemExit(f"cannot read opencode config {config_path}: {exc}")
-    else:
-        try:
-            config = json.loads(text)
-        except ValueError as exc:
-            raise SystemExit(f"cannot read opencode config {config_path}: {exc}")
-    mcp = config.setdefault("mcp", {})
-    servers = mcp.get("servers")
-    if not isinstance(servers, dict):
-        servers = {}
-    servers["span"] = {
-        "type": "local",
-        "command": list(span_cmd),
-        "codemode": False,
-    }
-    mcp["servers"] = servers
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(config, indent=2) + "\n")
-    print(f"opencode config updated: {config_path}")
-    return {
-        "status": "merged",
-        "config": str(path),
-    }
+    if plan is None:
+        plan = prepare_opencode_registration(path, list(span_cmd))
+    config, servers = _read_opencode_config(path)
+    actual = servers.get("span")
+    desired = _opencode_entry(list(span_cmd))
+    before = plan["before"]
+    predecessor = _opencode_entry(before) if isinstance(before, list) else None
+    if (
+        plan["config"] != str(path)
+        or plan["command"] != list(span_cmd)
+        or (actual != predecessor and not (recovering and actual == desired))
+        or (actual != desired and not plan["owned"])
+    ):
+        raise SystemExit(f"OpenCode registration changed after preflight: {path}")
+    status = "converged"
+    if actual != desired:
+        servers["span"] = desired
+        _publish_opencode_config(path, config)
+        status = "merged"
+    result: dict[str, object] = {"status": status, "config": str(path)}
+    if plan["owned"]:
+        result["owned_command"] = list(span_cmd)
+    return result
 
 
-def validate_opencode_registration_removal(config_path) -> dict[str, object]:
-    """Validate that an old MCP config can be safely removed before a move."""
+def validate_opencode_registration_removal(
+    config_path, *, owned_command: list[str] | None = None
+) -> dict[str, object]:
+    """Validate native ownership and write access before a move."""
     path = Path(_absolute_path(config_path))
-    if not path.is_file():
-        return {"status": "absent", "config": str(path)}
-    try:
-        config = json.loads(path.read_text())
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"cannot read opencode config {config_path}: {exc}")
-    if not isinstance(config, dict):
-        raise SystemExit(
-            f"cannot read opencode config {config_path}: " "top level is not an object"
-        )
-    mcp = config.get("mcp")
-    servers = mcp.get("servers") if isinstance(mcp, dict) else None
-    if not isinstance(servers, dict) or "span" not in servers:
+    _, servers = _read_opencode_config(path)
+    if "span" not in servers:
         return {"status": "absent", "config": str(path)}
     if not (path.stat().st_mode & 0o222) or not os.access(path, os.W_OK):
         raise SystemExit(
@@ -253,7 +319,282 @@ def validate_opencode_registration_removal(config_path) -> dict[str, object]:
             f"cannot modify opencode config {config_path}: "
             "parent directory is not writable"
         )
+    if owned_command is None or servers["span"] != _opencode_entry(owned_command):
+        raise SystemExit(f"OpenCode registration ownership conflict: {path}")
     return {"status": "ready", "config": str(path)}
+
+
+def _plugin_config(path: Path) -> tuple[dict[str, object], list[object]]:
+    if path.resolve() != path or (path.exists() and not path.is_file()):
+        raise SystemExit(f"OpenCode plugin configuration ownership conflict: {path}")
+    try:
+        config = json.loads(path.read_text()) if path.exists() else {}
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"cannot read OpenCode plugin configuration: {path}") from exc
+    if not isinstance(config, dict) or not isinstance(config.get("plugins", []), list):
+        raise SystemExit(f"invalid OpenCode plugin configuration: {path}")
+    return config, config.get("plugins", [])
+
+
+def _plugin_digest(index: bytes, wrapper: bytes, executable: bool) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            [
+                hashlib.sha256(index).hexdigest(),
+                hashlib.sha256(wrapper).hexdigest(),
+                executable,
+            ]
+        ).encode()
+    ).hexdigest()
+
+
+def _observed_plugin_digest(directory: Path) -> str | None:
+    if directory.resolve() != directory:
+        raise SystemExit(f"OpenCode plugin ownership conflict: {directory}")
+    if not directory.exists():
+        return None
+    if not directory.is_dir() or {p.name for p in directory.iterdir()} != {
+        "index.js",
+        "span-hooks",
+    }:
+        return "unrecognized"
+    index, wrapper = directory / "index.js", directory / "span-hooks"
+    if any(path.is_symlink() or not path.is_file() for path in (index, wrapper)):
+        return "unrecognized"
+    return _plugin_digest(
+        index.read_bytes(), wrapper.read_bytes(), bool(wrapper.stat().st_mode & 0o111)
+    )
+
+
+def _plugin_payload(source: Path, hook_bin: str, data_dir: Path) -> tuple[bytes, bytes]:
+    return (
+        source.read_bytes(),
+        (
+            "#!/bin/sh\nexec "
+            + shlex.join([hook_bin, "--data-dir", str(data_dir)])
+            + ' "$@"\n'
+        ).encode(),
+    )
+
+
+def _plugin_entries(plugins: list[object], directory: Path) -> tuple[int, list[str]]:
+    count = sum(
+        isinstance(item, str) and _same_path(item, directory) for item in plugins
+    )
+    foreign = [
+        item
+        for item in plugins
+        if isinstance(item, str)
+        and not _same_path(item, directory)
+        and _span_plugin_file(item) is not None
+    ]
+    return count, foreign
+
+
+def prepare_opencode_plugin(
+    plugin_source: Path | None,
+    plugin_dir: Path,
+    config_path: Path,
+    hook_bin: str,
+    data_dir: Path,
+    prior: dict[str, object],
+    *,
+    saved: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Authorize exact directory and registration effects against retained provenance."""
+    directory = plugin_dir.absolute()
+    path = Path(_absolute_path(config_path))
+    data_dir = data_dir.resolve()
+    _, plugins = _plugin_config(path)
+    count, foreign = _plugin_entries(plugins, directory)
+    observed = _observed_plugin_digest(directory)
+    retained = receipt_hook_effect(prior, "opencode_plugin")
+    owned_digest = retained.get("owned_digest")
+    owned = (
+        isinstance(owned_digest, str)
+        and len(owned_digest) == 64
+        and retained.get("data_dir") == str(data_dir)
+        and retained.get("plugin") == str(directory)
+        and retained.get("config") == str(path)
+    )
+    target = None
+    if plugin_source is not None:
+        if foreign:
+            raise SystemExit(
+                f"OpenCode plugin ownership conflict: {', '.join(foreign)}"
+            )
+        index, wrapper = _plugin_payload(plugin_source, hook_bin, data_dir)
+        target = _plugin_digest(index, wrapper, True)
+    expected_count = int(target is not None)
+    if count > 1 or (
+        owned
+        and observed not in (None, owned_digest)
+        and not (saved is not None and observed == target)
+    ):
+        raise SystemExit(f"OpenCode plugin ownership conflict: {directory}")
+    if saved is not None:
+        if (
+            set(saved)
+            != {
+                "config",
+                "plugin",
+                "data_dir",
+                "before",
+                "before_count",
+                "digest",
+                "owned",
+            }
+            or saved["config"] != str(path)
+            or saved["plugin"] != str(directory)
+            or saved["data_dir"] != str(data_dir)
+            or saved["digest"] != target
+            or type(saved["owned"]) is not bool
+            or (saved["owned"] and saved["before"] not in (None, owned_digest))
+            or (
+                saved["owned"]
+                and (
+                    observed not in (saved["before"], target, None)
+                    or count not in (saved["before_count"], expected_count)
+                )
+            )
+            or (
+                not saved["owned"]
+                and (observed != saved["before"] or count != saved["before_count"])
+            )
+        ):
+            raise SystemExit(f"OpenCode plugin recovery conflict: {directory}")
+        return saved
+    if not owned and (observed is not None or count):
+        if target is None:
+            return {
+                "config": str(path),
+                "plugin": str(directory),
+                "data_dir": str(data_dir),
+                "before": observed,
+                "before_count": count,
+                "digest": None,
+                "owned": False,
+            }
+        if observed != target or count != expected_count:
+            raise SystemExit(f"OpenCode plugin ownership conflict: {directory}")
+    return {
+        "config": str(path),
+        "plugin": str(directory),
+        "data_dir": str(data_dir),
+        "before": observed,
+        "before_count": count,
+        "digest": target,
+        "owned": owned or (observed is None and count == 0 and target is not None),
+    }
+
+
+def _publish_opencode_config(path: Path, config: dict[str, object]) -> None:
+    from span.shell.install.receipt import publish_install_bytes
+
+    publish_install_bytes(
+        path, (json.dumps(config, indent=2) + "\n").encode(), replace=path.exists()
+    )
+
+
+def _apply_plugin_plan(
+    plan: dict[str, object],
+    payload: tuple[bytes, bytes] | None,
+    *,
+    recovering: bool,
+) -> dict[str, object]:
+    from span.shell.install.receipt import fsync_directory, publish_install_bytes
+
+    directory = Path(str(plan["plugin"]))
+    path = Path(str(plan["config"]))
+    config, plugins = _plugin_config(path)
+    count, foreign = _plugin_entries(plugins, directory)
+    actual = _observed_plugin_digest(directory)
+    target = plan["digest"]
+    expected_count = int(target is not None)
+    if (actual != plan["before"] or count != plan["before_count"]) and not (
+        recovering
+        and plan["owned"]
+        and actual in (plan["before"], target, None)
+        and count in (plan["before_count"], expected_count)
+    ):
+        raise SystemExit(f"OpenCode plugin changed after preflight: {directory}")
+    if target is not None and foreign:
+        raise SystemExit(f"OpenCode plugin ownership conflict: {', '.join(foreign)}")
+    removed: list[str] = []
+    if plan["owned"] and target is None:
+        if count:
+            removed = [
+                item
+                for item in plugins
+                if isinstance(item, str) and _same_path(item, directory)
+            ]
+            config["plugins"] = [item for item in plugins if item not in removed]
+            _publish_opencode_config(path, config)
+        if actual is not None:
+            shutil.rmtree(directory)
+            fsync_directory(directory.parent)
+    elif plan["owned"] and target is not None:
+        if actual != target:
+            if payload is None or _plugin_digest(*payload, True) != target:
+                raise SystemExit("OpenCode plugin source changed after preflight")
+            # A pending governed intent can recognize an absent directory after interruption.
+            import tempfile
+
+            directory.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=directory.parent) as temp:
+                staged = Path(temp) / directory.name
+                staged.mkdir()
+                publish_install_bytes(staged / "index.js", payload[0], replace=False)
+                wrapper = staged / "span-hooks"
+                publish_install_bytes(wrapper, payload[1], replace=False)
+                wrapper.chmod(0o755)
+                fsync_directory(staged)
+                if (
+                    _observed_plugin_digest(staged) != target
+                    or _observed_plugin_digest(directory) != actual
+                ):
+                    raise SystemExit(
+                        f"OpenCode plugin changed during staging: {directory}"
+                    )
+                if actual is not None:
+                    shutil.rmtree(directory)
+                staged.rename(directory)
+                fsync_directory(directory.parent)
+        if not count:
+            config, plugins = _plugin_config(path)
+            current_count, current_foreign = _plugin_entries(plugins, directory)
+            if current_count or current_foreign:
+                raise SystemExit(f"OpenCode plugin changed after preflight: {path}")
+            config["plugins"] = [*plugins, str(directory)]
+            _publish_opencode_config(path, config)
+    elif target is None and (actual is not None or count):
+        foreign = [str(directory), *foreign]
+    if target is not None:
+        if (
+            _observed_plugin_digest(directory) != target
+            or _plugin_entries(_plugin_config(path)[1], directory)[0] != 1
+        ):
+            raise SystemExit(f"OpenCode plugin verification failed: {directory}")
+    result: dict[str, object] = {
+        "status": (
+            "wired"
+            if target is not None
+            else (
+                "removed"
+                if removed or (plan["owned"] and actual is not None)
+                else ("preserved" if actual is not None or count else "absent")
+            )
+        ),
+        "plugin": str(directory),
+        "config": str(path),
+        "data_dir": plan["data_dir"],
+        "removed_config_entries": removed,
+        "user_managed": foreign,
+        "conflicts": foreign,
+    }
+    if target is not None:
+        result["owned_digest" if plan["owned"] else "digest"] = target
+    return result
 
 
 def deploy_opencode_plugin(
@@ -264,92 +605,21 @@ def deploy_opencode_plugin(
     data_dir,
     dry_run=False,
     span_root=None,
+    *,
+    prior=None,
+    plan=None,
+    recovering=False,
 ):
-    """Deploy the FD-58 notice plugin outside any target and register it.
-
-    The plugin lives under Span's own data root; the host configuration gains
-    one ``plugins`` entry. No target repository is written. The wrapper beside
-    the plugin pins the hook binary and data directory, so the plugin does not
-    depend on PATH.
-
-    Only Span-managed registrations under ``span_root`` are removed. A
-    Span-owned copy in a user-managed global directory is reported as a
-    conflict and left untouched, because the operator owns that location.
-    """
-    print(f"+ deploy opencode plugin: {plugin_dir}")
-    root = Path(data_dir).parent if span_root is None else Path(span_root)
+    """Deploy only authorized global plugin effects and preserve foreign entries."""
     if dry_run:
         return {"status": "skipped", "reason": "dry-run"}
-    source = Path(plugin_source)
-    if not source.is_file():
-        raise SystemExit(f"opencode plugin source missing: {source}")
-    target_dir = Path(plugin_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, target_dir / "index.js")
-    wrapper = target_dir / "span-hooks"
-    wrapper.write_text(
-        f'#!/bin/sh\nexec "{hook_bin}" --data-dir "{data_dir}" "$@"\n',
-        encoding="utf-8",
+    source, directory, data = Path(plugin_source), Path(plugin_dir), Path(data_dir)
+    plan = plan or prepare_opencode_plugin(
+        source, directory, Path(config_path), hook_bin, data, prior or {}
     )
-    wrapper.chmod(0o755)
-    path = Path(_absolute_path(config_path))
-    config: dict[str, object] = {}
-    if path.is_file():
-        try:
-            config = json.loads(path.read_text())
-        except (OSError, ValueError) as exc:
-            raise SystemExit(f"cannot read opencode config {config_path}: {exc}")
-    plugins = config.get("plugins")
-    if not isinstance(plugins, list):
-        plugins = []
-    entry = str(target_dir)
-    cleaned = []
-    removed_entries = []
-    user_managed = []
-    canonical_seen = False
-    for item in plugins:
-        if not isinstance(item, str):
-            cleaned.append(item)
-            continue
-        if _same_path(item, entry):
-            if canonical_seen:
-                removed_entries.append(item)
-                continue
-            canonical_seen = True
-            cleaned.append(entry)
-            continue
-        # A Span-owned registration under Span's data root is stale; a copy
-        # under a user-managed directory is reported, never modified.
-        if _is_span_managed_entry(item, entry, root):
-            removed_entries.append(item)
-            continue
-        if _span_plugin_file(item) is not None:
-            user_managed.append(item)
-        cleaned.append(item)
-    if not canonical_seen:
-        cleaned.append(entry)
-    config["plugins"] = cleaned
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(config, indent=2) + "\n")
-    print(f"opencode plugin registered: {path}")
-    if removed_entries:
-        print(
-            "opencode stale Span plugin registrations removed: "
-            + ", ".join(removed_entries)
-        )
-    if user_managed:
-        print(
-            "opencode user-managed Span plugin copies left untouched: "
-            + ", ".join(user_managed)
-        )
-    return {
-        "status": "conflict" if user_managed else "wired",
-        "plugin": str(target_dir),
-        "config": str(path),
-        "removed_config_entries": removed_entries,
-        "user_managed": user_managed,
-        "conflicts": user_managed,
-    }
+    return _apply_plugin_plan(
+        plan, _plugin_payload(source, hook_bin, data.resolve()), recovering=recovering
+    )
 
 
 def inspect_target_opencode_plugins(
@@ -380,133 +650,268 @@ def inspect_target_opencode_plugins(
     return found, unreadable
 
 
-def remove_opencode_plugin(config_path, plugin_dir, dry_run=False, span_root=None):
-    """Remove Span's own plugin directory and managed ``plugins`` entries.
-
-    Foreign plugins, user-managed Span copies, and every other configuration
-    key are preserved. A missing entry or directory is already uninstalled.
-    """
-    print(f"+ remove opencode plugin: {plugin_dir}")
+def remove_opencode_plugin(
+    config_path,
+    plugin_dir,
+    dry_run=False,
+    span_root=None,
+    *,
+    data_dir=None,
+    prior=None,
+    plan=None,
+    recovering=False,
+):
+    """Remove only receipt-proven effects; never claim by name or location."""
     if dry_run:
         return {"status": "skipped", "reason": "dry-run"}
-    path = Path(_absolute_path(config_path))
-    entry = str(Path(plugin_dir))
-    root = Path(plugin_dir).parent if span_root is None else Path(span_root)
-    removed_entries = []
-    user_managed = []
-    if path.is_file():
-        try:
-            config = json.loads(path.read_text())
-        except (OSError, ValueError) as exc:
-            raise SystemExit(f"cannot read opencode config {config_path}: {exc}")
-        plugins = config.get("plugins")
-        if isinstance(plugins, list):
-            cleaned = []
-            for item in plugins:
-                if not isinstance(item, str):
-                    cleaned.append(item)
-                    continue
-                if _is_span_managed_entry(item, entry, root):
-                    removed_entries.append(item)
-                    continue
-                if _span_plugin_file(item) is not None:
-                    user_managed.append(item)
-                cleaned.append(item)
-            config["plugins"] = cleaned
-            path.write_text(json.dumps(config, indent=2) + "\n")
-    directory = Path(plugin_dir)
-    removed_dir = False
-    if directory.is_dir():
-        shutil.rmtree(directory)
-        removed_dir = True
-    return {
-        "status": "removed" if (removed_entries or removed_dir) else "absent",
-        "config": str(path),
-        "plugin": str(directory),
-        "removed_config_entries": removed_entries,
-        "user_managed": user_managed,
-        "conflicts": user_managed,
-    }
+    if data_dir is None:
+        data_dir = Path(plugin_dir).parent / "data"
+    plan = plan or prepare_opencode_plugin(
+        None, Path(plugin_dir), Path(config_path), "", Path(data_dir), prior or {}
+    )
+    return _apply_plugin_plan(plan, None, recovering=recovering)
 
 
-def remove_opencode_registration(config_path, dry_run=False):
-    """Remove only Span's own ``mcp.servers.span`` registration.
-
-    Foreign servers and every other key are preserved. A file without the
-    entry is already uninstalled, so the operation is idempotent and never
-    rewrites unrelated configuration.
-    """
-    print(f"+ remove opencode registration: {config_path}")
+def remove_opencode_registration(
+    config_path, dry_run=False, *, owned_command: list[str] | None = None
+):
+    """Remove only a registration proven to belong to this installation."""
     path = Path(_absolute_path(config_path))
     if dry_run:
         return {"status": "skipped", "reason": "dry-run"}
-    if not path.is_file():
+    if owned_command is not None:
+        validate_opencode_registration_removal(path, owned_command=owned_command)
+    config, servers = _read_opencode_config(path)
+    if "span" not in servers:
         return {"status": "absent", "config": str(path)}
-    try:
-        config = json.loads(path.read_text())
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"cannot read opencode config {config_path}: {exc}")
-    mcp = config.get("mcp")
-    servers = mcp.get("servers") if isinstance(mcp, dict) else None
-    if not isinstance(servers, dict) or "span" not in servers:
-        return {"status": "absent", "config": str(path)}
+    if owned_command is None:
+        return {"status": "preserved", "config": str(path), "reason": "unowned"}
+    if servers["span"] != _opencode_entry(owned_command):
+        raise SystemExit(f"OpenCode registration changed before removal: {path}")
     servers.pop("span")
-    path.write_text(json.dumps(config, indent=2) + "\n")
-    print(f"opencode registration removed: {path}")
+    _publish_opencode_config(path, config)
     return {"status": "removed", "config": str(path)}
 
 
-def register_codex(span_cmd, dry_run=False):
-    if shutil.which("codex") is None:
-        print("codex CLI absent; skipping codex registration.")
-        return {"status": "skipped", "reason": "codex CLI absent"}
-    if dry_run:
-        print("+ register codex (dry-run, skipped)")
-        return {"status": "skipped", "reason": "dry-run"}
-    try:
-        _run(["codex", "mcp", "add", "span", "--"] + span_cmd, dry_run=dry_run)
-    except SystemExit as exc:
-        # The local Codex config itself can be broken (e.g. an
-        # invalid service_tier); that error is outside Span. Warn
-        # and continue instead of aborting the install.
-        print(f"codex registration failed, continuing: {exc}")
-        return {"status": "failed", "error": str(exc)}
-    return {"status": "registered"}
+def _codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME", os.path.expanduser("~/.codex"))).absolute()
 
 
-def register_claude(span_cmd, dry_run=False) -> dict[str, object]:
-    """Register Span with Claude Code at user scope through its CLI."""
-    if shutil.which("claude") is None:
-        print("claude CLI absent; skipping claude registration.")
-        return {"status": "skipped", "reason": "claude CLI absent"}
-    if dry_run:
-        print("+ register claude (dry-run, skipped)")
-        return {"status": "skipped", "reason": "dry-run"}
-    subprocess.run(
-        ["claude", "mcp", "remove", "span", "--scope", "user"],
-        capture_output=True,
-        text=True,
-    )
-    try:
-        _run(
-            [
-                "claude",
-                "mcp",
-                "add",
-                "--scope",
-                "user",
-                "--transport",
-                "stdio",
-                "span",
-                "--",
-            ]
-            + span_cmd,
-            dry_run=dry_run,
+def _native_config(host: str) -> Path:
+    if host == "codex":
+        return _codex_home() / "config.toml"
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        raise SystemExit(
+            "Claude user configuration scope is not verifiable; use its default user scope"
         )
-    except SystemExit as exc:
-        print(f"claude registration failed, continuing: {exc}")
-        return {"status": "failed", "error": str(exc)}
-    return {"status": "registered", "scope": "user"}
+    return Path(os.path.expanduser("~")).absolute() / ".claude.json"
+
+
+def read_native_registration(
+    host: str,
+) -> tuple[Path, dict[str, object] | None]:
+    """Inspect only the native user/global entry that the installer can mutate."""
+    path = _native_config(host)
+    if path.is_symlink() or path.parent.resolve() != path.parent:
+        raise SystemExit(f"{host} registration ownership conflict: {path}")
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return path, None
+    except OSError as exc:
+        raise SystemExit(f"cannot read {host} registration: {path}") from exc
+    try:
+        config = tomllib.loads(raw.decode()) if host == "codex" else json.loads(raw)
+    except (UnicodeError, ValueError) as exc:
+        raise SystemExit(f"cannot parse {host} registration: {path}") from exc
+    key = "mcp_servers" if host == "codex" else "mcpServers"
+    if not isinstance(config, dict) or not isinstance(config.get(key, {}), dict):
+        raise SystemExit(f"cannot parse {host} registration: {path}")
+    servers = config.get(key, {})
+    if "span" not in servers:
+        return path, None
+    entry = servers["span"]
+    if not isinstance(entry, dict):
+        raise SystemExit(f"cannot parse {host} registration: {path}")
+    return path, entry
+
+
+def native_registration_command(
+    entry: dict[str, object] | None,
+) -> list[str] | None:
+    """Only a plain enabled stdio binding satisfies the installed command."""
+    if entry is None:
+        return None
+    command, args = entry.get("command"), entry.get("args", [])
+    if (
+        not isinstance(command, str)
+        or not isinstance(args, list)
+        or not all(isinstance(part, str) for part in args)
+        or entry.get("type", "stdio") != "stdio"
+        or entry.get("enabled", True) is not True
+        or entry.get("env") not in (None, {})
+        or entry.get("env_vars") not in (None, [])
+        or entry.get("cwd") is not None
+        or set(entry) - {"type", "command", "args", "enabled", "env", "env_vars", "cwd"}
+    ):
+        return None
+    return [command, *args]
+
+
+def _native_digest(entry: dict[str, object] | None) -> str | None:
+    if entry is None:
+        return None
+    try:
+        return hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
+    except (TypeError, ValueError) as exc:
+        raise SystemExit("native registration identity unavailable") from exc
+
+
+def receipt_native_effect(receipt: dict[str, object], host: str) -> dict[str, object]:
+    registration = receipt.get("host_registration")
+    effect = registration.get(host) if isinstance(registration, dict) else None
+    return effect if isinstance(effect, dict) else {}
+
+
+def _native_owned_digest(
+    host: str, path: Path, data_dir: Path, prior: dict[str, object]
+) -> str | None:
+    effect = receipt_native_effect(prior, host)
+    digest = effect.get("owned_digest")
+    command = effect.get("owned_command")
+    if digest is None:
+        return None
+    if (
+        not isinstance(digest, str)
+        or effect.get("config") != str(path)
+        or not isinstance(command, list)
+        or len(command) < 3
+        or not all(isinstance(part, str) for part in command)
+        or not Path(command[0]).is_absolute()
+        or command[1:3] != ["--data-dir", str(data_dir.resolve())]
+    ):
+        raise SystemExit(f"retained {host} registration ownership unavailable: {path}")
+    return digest
+
+
+def prepare_native_registration(
+    host: str,
+    command: list[str],
+    data_dir: Path,
+    prior: dict[str, object],
+    saved: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Preflight global/user registration using exact retained artifact identity."""
+    if (
+        len(command) < 3
+        or not Path(command[0]).is_absolute()
+        or command[1:3] != ["--data-dir", str(data_dir.resolve())]
+    ):
+        raise SystemExit(
+            f"{host} registration requires the configured runtime and data root"
+        )
+    if shutil.which(host) is None:
+        raise SystemExit(
+            f"{host} CLI unavailable; install it or explicitly exclude that integration"
+        )
+    path, entry = read_native_registration(host)
+    actual = _native_digest(entry)
+    owned = _native_owned_digest(host, path, data_dir, prior)
+    matched = native_registration_command(entry) == command
+    if saved is not None:
+        if (
+            saved.get("config") != str(path)
+            or saved.get("command") != command
+            or type(saved.get("owned")) is not bool
+            or (saved["owned"] and saved.get("before") not in (None, owned))
+            or (
+                actual != saved.get("before")
+                and not (saved["owned"] and (matched or entry is None))
+            )
+            or (not saved["owned"] and not matched)
+        ):
+            raise SystemExit(f"{host} registration recovery conflict: {path}")
+        return saved
+    if entry is not None and not matched and (owned is None or actual != owned):
+        raise SystemExit(f"{host} registration ownership conflict: {path}")
+    return {
+        "config": str(path),
+        "command": command,
+        "before": actual,
+        "owned": entry is None or (owned is not None and actual == owned),
+    }
+
+
+def _native_cli(host: str, operation: str, command: list[str]) -> None:
+    args = [host, "mcp", operation]
+    if host == "claude" and operation == "add":
+        args += ["--scope", "user", "--transport", "stdio"]
+    args += ["span"]
+    if operation == "add":
+        args += ["--", *command]
+    elif host == "claude":
+        args += ["--scope", "user"]
+    _run(args)
+
+
+def _register_native(
+    host: str,
+    command: list[str],
+    dry_run: bool,
+    prior: dict[str, object],
+    plan: dict[str, object] | None,
+    recovering: bool,
+) -> dict[str, object]:
+    if dry_run:
+        return {"status": "skipped", "reason": "dry-run"}
+    data_dir = Path(command[2])
+    if plan is None:
+        plan = prepare_native_registration(host, command, data_dir, prior)
+    path, entry = read_native_registration(host)
+    actual = _native_digest(entry)
+    matched = native_registration_command(entry) == command
+    if (
+        plan["config"] != str(path)
+        or plan["command"] != command
+        or (
+            actual != plan["before"]
+            and not (recovering and plan["owned"] and (matched or entry is None))
+        )
+    ):
+        raise SystemExit(f"{host} registration changed after preflight: {path}")
+    status = "converged"
+    if not matched:
+        if not plan["owned"]:
+            raise SystemExit(f"{host} registration ownership conflict: {path}")
+        if entry is not None and host == "claude":
+            _native_cli(host, "remove", [])
+            if read_native_registration(host) != (path, None):
+                raise SystemExit(
+                    f"{host} registration removal could not be verified: {path}"
+                )
+        _native_cli(host, "add", command)
+        status = "registered"
+    observed_path, observed = read_native_registration(host)
+    if observed_path != path or native_registration_command(observed) != command:
+        raise SystemExit(f"{host} registration could not be verified: {path}")
+    result: dict[str, object] = {"status": status, "config": str(path)}
+    if plan["owned"]:
+        result.update(owned_command=command, owned_digest=_native_digest(observed))
+    if host == "claude":
+        result["scope"] = "user"
+    return result
+
+
+def register_codex(
+    span_cmd, dry_run=False, *, prior=None, plan=None, recovering=False
+) -> dict[str, object]:
+    return _register_native("codex", span_cmd, dry_run, prior or {}, plan, recovering)
+
+
+def register_claude(
+    span_cmd, dry_run=False, *, prior=None, plan=None, recovering=False
+) -> dict[str, object]:
+    return _register_native("claude", span_cmd, dry_run, prior or {}, plan, recovering)
 
 
 def _hook_bin(venv_dir, bin_dir):
@@ -517,183 +922,407 @@ def _hook_bin(venv_dir, bin_dir):
     return str(fallback)
 
 
-def wire_codex_hooks(hook_bin, data_dir, dry_run=False):
-    """Append report-only span entries to the user's codex hooks."""
-    hooks_path = Path(os.path.expanduser("~")) / ".codex" / "hooks.json"
-    print(f"+ wire codex hooks: {hooks_path}")
-    if dry_run:
-        return {"status": "skipped", "reason": "dry-run"}
-    if not hooks_path.exists():
-        print("no codex hooks.json; skipping codex hook wiring.")
-        return {"status": "skipped", "reason": "no codex hooks.json"}
-    try:
-        config = json.loads(hooks_path.read_text())
-    except ValueError as exc:
-        raise SystemExit(f"cannot parse codex hooks.json: {exc}")
-    backup = hooks_path.with_suffix(".json.bak-span")
-    if not backup.exists():
-        shutil.copy2(hooks_path, backup)
-        print(f"codex hooks backed up: {backup}")
-    # Converge on the installed hook binary: an entry from an earlier install
-    # (different venv path or matcher) is replaced, not added beside. Foreign
-    # hooks and matchers are untouched.
-    replaced = _strip_span_hooks(config)
-    entries = [
-        (
-            "SessionStart",
-            "startup|resume|compact",
-            [hook_bin, "session-start", "--data-dir", str(data_dir)],
-        ),
-        (
-            "PostToolUse",
-            "^apply_patch$",
-            [hook_bin, "codex-post-tool", "--data-dir", str(data_dir)],
-        ),
-    ]
-    added = 0
-    hooks = config.setdefault("hooks", {})
-    for event, matcher, cmd in entries:
-        command = shlex.join(cmd)
-        group = hooks.setdefault(event, [])
-        group.append(
-            {
-                "matcher": matcher,
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": command,
-                        "timeout": 10,
-                        "statusMessage": "Span lifecycle notice",
-                    }
-                ],
-            }
+def _hook_path(host: str) -> Path:
+    home = Path(os.path.expanduser("~")).absolute()
+    return (
+        _codex_home() / "hooks.json"
+        if host == "codex"
+        else home / ".claude" / "settings.json"
+    )
+
+
+def _hook_blocks(host: str, hook_bin: str, data_dir: Path) -> dict[str, object]:
+    post_matcher = "^apply_patch$" if host == "codex" else "Write|Edit"
+    return {
+        event: {
+            "matcher": matcher,
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": shlex.join(
+                        [hook_bin, operation, "--data-dir", str(data_dir)]
+                    ),
+                    "timeout": 10,
+                    "statusMessage": "Span lifecycle notice",
+                }
+            ],
+        }
+        for event, matcher, operation in (
+            ("SessionStart", "startup|resume|compact", "session-start"),
+            ("PostToolUse", post_matcher, f"{host}-post-tool"),
         )
-        added += 1
-    hooks_path.write_text(json.dumps(config, indent=2) + "\n")
-    print(f"codex hooks updated ({added} added, {replaced} replaced).")
-    return {"status": "wired", "added": added, "replaced": replaced}
+    }
 
 
-def wire_claude_hooks(hook_bin, data_dir, dry_run=False) -> dict[str, object]:
-    """Converge Span-owned advisory hooks in Claude's user settings."""
-    settings_path = Path(os.path.expanduser("~")) / ".claude" / "settings.json"
-    print(f"+ wire claude hooks: {settings_path}")
-    if dry_run:
-        return {"status": "skipped", "reason": "dry-run"}
-    if not settings_path.exists():
-        print("no claude settings.json; skipping claude hook wiring.")
-        return {"status": "skipped", "reason": "no claude settings.json"}
+def _read_hooks(path: Path) -> tuple[bytes | None, dict[str, object]]:
+    """Read the native hook configuration without normalizing unrelated state."""
+    if path.is_symlink() or path.parent.resolve() != path.parent:
+        raise SystemExit(f"hook ownership conflict: {path}")
     try:
-        config = json.loads(settings_path.read_text(encoding="utf-8"))
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None, {}
     except OSError as exc:
-        raise SystemExit(f"cannot read claude settings.json: {exc}") from exc
+        raise SystemExit(f"cannot read hooks configuration: {path}") from exc
+    try:
+        config = json.loads(raw)
     except ValueError as exc:
-        raise SystemExit(f"cannot parse claude settings.json: {exc}") from exc
-    if not isinstance(config, dict):
-        raise SystemExit(
-            "cannot parse claude settings.json: top level is not an object"
-        )
-    hooks = config.get("hooks")
-    if hooks is not None and not isinstance(hooks, dict):
-        raise SystemExit("cannot parse claude settings.json: hooks is not an object")
-    entries = [
-        (
-            "SessionStart",
-            "startup|resume|compact",
-            [hook_bin, "session-start", "--data-dir", str(data_dir)],
-        ),
-        (
-            "PostToolUse",
-            "Write|Edit",
-            [hook_bin, "claude-post-tool", "--data-dir", str(data_dir)],
-        ),
-    ]
-    hooks = {} if hooks is None else hooks
-    added = 0
-    replaced = 0
-    for event, matcher, command_parts in entries:
-        group = hooks.get(event)
-        if group is None:
-            group = []
-        if not isinstance(group, list):
-            raise SystemExit(
-                f"cannot parse claude settings.json: hooks.{event} is not a list"
-            )
-        command = shlex.join(command_parts)
-        kept_blocks = []
+        raise SystemExit(f"cannot parse hooks configuration: {path}") from exc
+    if not isinstance(config, dict) or not isinstance(config.get("hooks", {}), dict):
+        raise SystemExit(f"cannot parse hooks configuration: {path}")
+    for group in config.get("hooks", {}).values():
+        if not isinstance(group, list) or any(
+            not isinstance(block, dict)
+            or not isinstance(block.get("hooks"), list)
+            or any(not isinstance(hook, dict) for hook in block["hooks"])
+            for block in group
+        ):
+            raise SystemExit(f"cannot parse hooks configuration: {path}")
+    return raw, config
+
+
+def receipt_hook_effect(receipt: dict[str, object], host: str) -> dict[str, object]:
+    registration = receipt.get("host_registration")
+    hooks = registration.get("hooks") if isinstance(registration, dict) else None
+    entry = hooks.get(host) if isinstance(hooks, dict) else None
+    return entry if isinstance(entry, dict) else {}
+
+
+def _owned_hooks(
+    receipt: dict[str, object], host: str, path: Path, data_dir: Path
+) -> dict[str, object]:
+    entry = receipt_hook_effect(receipt, host)
+    owned = entry.get("owned_blocks", {})
+    if not owned:
+        return {}
+    hook_bin = entry.get("hook_bin")
+    if (
+        not isinstance(owned, dict)
+        or entry.get("config") != str(path)
+        or entry.get("data_dir") != str(data_dir)
+        or not isinstance(hook_bin, str)
+        or not Path(hook_bin).is_absolute()
+    ):
+        raise SystemExit(f"retained hook ownership unavailable: {path}")
+    expected = _hook_blocks(host, hook_bin, data_dir)
+    if any(expected.get(event) != block for event, block in owned.items()):
+        raise SystemExit(f"retained hook identity conflict: {path}")
+    return owned
+
+
+def _hook_digest(raw: bytes | None) -> str | None:
+    return None if raw is None else hashlib.sha256(raw).hexdigest()
+
+
+def _hook_commands(block: object) -> set[str]:
+    if not isinstance(block, dict):
+        return set()
+    return {
+        hook["command"]
+        for hook in block["hooks"]
+        if isinstance(hook.get("command"), str)
+    }
+
+
+def _reconcile_hook_blocks(
+    config: dict[str, object],
+    desired: dict[str, object],
+    owned: dict[str, object],
+    path: Path,
+) -> tuple[dict[str, object], int, int]:
+    """Compute only exact attributable changes; never strip by executable name."""
+    hooks = config.get("hooks", {})
+    if not isinstance(hooks, dict):
+        raise SystemExit(f"cannot parse hooks configuration: {path}")
+    remaining: dict[str, object] = {}
+    added = replaced = 0
+    for event in tuple(dict.fromkeys((*hooks, *desired))):
+        group = hooks.get(event, [])
+        wanted = desired.get(event)
+        previous = owned.get(event)
+        if previous is not None and group.count(previous) > 1:
+            raise SystemExit(f"ambiguous retained hook ownership: {path} ({event})")
+        if wanted is not None and group.count(wanted) > 1:
+            raise SystemExit(f"ambiguous hook registration: {path} ({event})")
+        kept = []
         for block in group:
-            if not isinstance(block, dict):
-                kept_blocks.append(block)
-                continue
-            block_hooks = block.get("hooks", [])
-            if not isinstance(block_hooks, list):
-                raise SystemExit(
-                    f"cannot parse claude settings.json: hooks.{event} entry is invalid"
-                )
-            kept = [
-                hook
-                for hook in block_hooks
-                if not isinstance(hook, dict)
-                or not _span_hook_command(hook.get("command"))
-            ]
-            replaced += len(block_hooks) - len(kept)
-            if kept:
-                kept_blocks.append({**block, "hooks": kept})
-        group = kept_blocks
-        group.append(
-            {
-                "matcher": matcher,
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": command,
-                        "timeout": 10,
-                        "statusMessage": "Span lifecycle notice",
-                    }
-                ],
-            }
+            if previous is not None and block == previous:
+                if block == wanted:
+                    kept.append(block)
+                    remaining[event] = block
+                else:
+                    replaced += 1
+            elif wanted is not None and block == wanted:
+                kept.append(block)
+            else:
+                if _hook_commands(block) & _hook_commands(previous) or (
+                    wanted is not None
+                    and any(_span_hook_command(c) for c in _hook_commands(block))
+                ):
+                    raise SystemExit(f"hook ownership conflict: {path} ({event})")
+                kept.append(block)
+        if wanted is not None and wanted not in kept:
+            kept.append(wanted)
+            remaining[event] = wanted
+            added += 1
+        if kept:
+            hooks[event] = kept
+        elif group:
+            hooks.pop(event, None)
+    if hooks:
+        config["hooks"] = hooks
+    elif "hooks" in config and replaced:
+        config.pop("hooks")
+    return remaining, added, replaced
+
+
+def inspect_hook_wiring(
+    host: str, hook_bin: str, data_dir: Path, config_path: str
+) -> bool:
+    """Observe the exact required native blocks without modifying foreign hooks."""
+    path = _hook_path(host)
+    if str(path) != config_path:
+        return False
+    try:
+        raw, config = _read_hooks(path)
+        if raw is None:
+            return False
+        _, added, replaced = _reconcile_hook_blocks(
+            config, _hook_blocks(host, hook_bin, data_dir.resolve()), {}, path
         )
-        hooks[event] = group
-        added += 1
-    config["hooks"] = hooks
-    backup = settings_path.with_suffix(".json.bak-span")
-    if not backup.exists():
-        shutil.copy2(settings_path, backup)
-        print(f"claude settings backed up: {backup}")
-    settings_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
-    print(f"claude hooks updated ({added} entries).")
-    return {"status": "wired", "added": added, "replaced": replaced}
+    except (OSError, SystemExit):
+        return False
+    return not (added or replaced)
 
 
-def remove_codex_registration(dry_run=False):
-    """Remove the Span entry through the Codex CLI when it is present."""
-    if shutil.which("codex") is None:
-        return {"status": "absent", "reason": "codex CLI absent"}
+def inspect_plugin_identity(effect: dict[str, object]) -> bool:
+    """Compare the selected global artifact and actual registered path."""
+    directory, config = effect.get("plugin"), effect.get("config")
+    digest = effect.get("owned_digest", effect.get("digest"))
+    if not all(isinstance(value, str) for value in (directory, config, digest)):
+        return False
+    path, plugin = Path(str(config)), Path(str(directory))
+    try:
+        count, foreign = _plugin_entries(_plugin_config(path)[1], plugin)
+        return count == 1 and not foreign and _observed_plugin_digest(plugin) == digest
+    except (OSError, SystemExit):
+        return False
+
+
+def _hook_change(
+    host: str,
+    hook_bin: str | None,
+    data_dir: Path,
+    prior: dict[str, object],
+) -> tuple[dict[str, object], bytes | None]:
+    path = _hook_path(host)
+    data_dir = data_dir.resolve()
+    owned = _owned_hooks(prior, host, path, data_dir)
+    raw, config = _read_hooks(path)
+    result: dict[str, object] = {
+        "config": str(path),
+        "data_dir": str(data_dir),
+        "hook_bin": hook_bin,
+        "before": _hook_digest(raw),
+        "digest": _hook_digest(raw),
+        "owned_blocks": {},
+        "status": "absent",
+        "added": 0,
+        "replaced": 0,
+    }
+    if raw is None:
+        if hook_bin is not None:
+            if owned:
+                raise SystemExit(f"retained hook configuration missing: {path}")
+            result.update(
+                status="skipped", reason=f"missing hook configuration: {path}"
+            )
+        return result, raw
+    desired = {} if hook_bin is None else _hook_blocks(host, hook_bin, data_dir)
+    remaining, added, replaced = _reconcile_hook_blocks(config, desired, owned, path)
+    # Preserve exact bytes on convergence and on removal of no owned block.
+    encoded = (
+        (json.dumps(config, indent=2) + "\n").encode() if added or replaced else raw
+    )
+    status = (
+        ("removed" if replaced else "absent")
+        if hook_bin is None
+        else ("wired" if added or replaced else "converged")
+    )
+    result.update(
+        digest=_hook_digest(encoded),
+        owned_blocks=remaining,
+        status=status,
+        added=added,
+        replaced=replaced,
+    )
+    return result, encoded
+
+
+def prepare_hook_wiring(
+    host: str,
+    hook_bin: str,
+    data_dir: Path,
+    prior: dict[str, object],
+    saved: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Preflight the entire native hook effect before installer mutation."""
+    if saved is not None:
+        path = _hook_path(host)
+        raw, _ = _read_hooks(path)
+        if (
+            saved.get("config") != str(path)
+            or saved.get("data_dir") != str(data_dir.resolve())
+            or saved.get("hook_bin") != hook_bin
+            or _hook_digest(raw) not in (saved.get("before"), saved.get("digest"))
+        ):
+            raise SystemExit(f"hook recovery conflict: {path}")
+        if _hook_digest(raw) == saved.get("digest"):
+            expected = _hook_blocks(host, hook_bin, data_dir.resolve())
+            owned = saved.get("owned_blocks")
+            if not isinstance(owned, dict) or any(
+                expected.get(event) != block for event, block in owned.items()
+            ):
+                raise SystemExit(f"retained hook identity conflict: {path}")
+            if raw is not None:
+                _, config = _read_hooks(path)
+                _, added, replaced = _reconcile_hook_blocks(
+                    config, expected, owned, path
+                )
+                if added or replaced:
+                    raise SystemExit(f"hook recovery conflict: {path}")
+            elif saved.get("status") != "skipped":
+                raise SystemExit(f"hook recovery conflict: {path}")
+            return saved
+    result, _ = _hook_change(host, hook_bin, data_dir, prior)
+    if saved is not None and result != saved:
+        raise SystemExit(f"hook recovery conflict: {_hook_path(host)}")
+    return result
+
+
+def _apply_hook_change(
+    host: str,
+    hook_bin: str | None,
+    data_dir: Path,
+    prior: dict[str, object],
+    plan: dict[str, object],
+    *,
+    recovering: bool = False,
+) -> dict[str, object]:
+    path = _hook_path(host)
+    raw, _ = _read_hooks(path)
+    actual = _hook_digest(raw)
+    if recovering and actual == plan["digest"]:
+        return plan
+    result, encoded = _hook_change(host, hook_bin, data_dir, prior)
+    if result != plan or actual != plan["before"]:
+        raise SystemExit(f"hooks changed after preflight: {path}")
+    if encoded is not None and encoded != raw:
+        current, _ = _read_hooks(path)
+        if current != raw:
+            raise SystemExit(f"hooks changed after preflight: {path}")
+        from span.shell.install.receipt import publish_install_bytes
+
+        publish_install_bytes(path, encoded, replace=raw is not None)
+    if _hook_digest(_read_hooks(path)[0]) != plan["digest"]:
+        raise SystemExit(f"hook wiring could not be verified: {path}")
+    return result
+
+
+def _wire_host_hooks(
+    host: str,
+    hook_bin: str,
+    data_dir: str | Path,
+    dry_run: bool,
+    prior: dict[str, object] | None,
+    plan: dict[str, object] | None,
+    recovering: bool,
+) -> dict[str, object]:
     if dry_run:
         return {"status": "skipped", "reason": "dry-run"}
-    proc = subprocess.run(
-        ["codex", "mcp", "remove", "span"], capture_output=True, text=True
+    data_dir = Path(data_dir)
+    prior = prior or {}
+    if plan is None:
+        plan = prepare_hook_wiring(host, hook_bin, data_dir, prior)
+    return _apply_hook_change(
+        host, hook_bin, data_dir, prior, plan, recovering=recovering
     )
-    if proc.returncode != 0:
-        # An absent entry is the normal already-uninstalled case.
-        return {"status": "absent"}
-    return {"status": "removed"}
 
 
-def remove_claude_registration(dry_run=False) -> dict[str, object]:
-    """Remove only Span's user-scope Claude MCP registration."""
-    if shutil.which("claude") is None:
-        return {"status": "absent", "reason": "claude CLI absent"}
+def wire_codex_hooks(
+    hook_bin, data_dir, dry_run=False, *, prior=None, plan=None, recovering=False
+) -> dict[str, object]:
+    return _wire_host_hooks(
+        "codex", hook_bin, data_dir, dry_run, prior, plan, recovering
+    )
+
+
+def wire_claude_hooks(
+    hook_bin, data_dir, dry_run=False, *, prior=None, plan=None, recovering=False
+) -> dict[str, object]:
+    return _wire_host_hooks(
+        "claude", hook_bin, data_dir, dry_run, prior, plan, recovering
+    )
+
+
+def prepare_native_removal(
+    host: str, data_dir: Path, prior: dict[str, object]
+) -> dict[str, object]:
+    effect = receipt_native_effect(prior, host)
+    if effect.get("owned_digest") is None:
+        return {"status": "preserved", "reason": "no retained registration ownership"}
+    path, entry = read_native_registration(host)
+    owned = _native_owned_digest(host, path, data_dir, prior)
+    actual = _native_digest(entry)
+    if entry is not None and actual != owned:
+        raise SystemExit(f"{host} registration ownership conflict: {path}")
+    if entry is not None and shutil.which(host) is None:
+        raise SystemExit(
+            f"{host} CLI unavailable; cannot remove verified registration: {path}"
+        )
+    return {
+        "status": "absent" if entry is None else "ready",
+        "config": str(path),
+        "before": actual,
+    }
+
+
+def _remove_native(
+    host: str,
+    data_dir: Path,
+    prior: dict[str, object],
+    dry_run: bool,
+    plan: dict[str, object] | None,
+) -> dict[str, object]:
     if dry_run:
         return {"status": "skipped", "reason": "dry-run"}
-    proc = subprocess.run(
-        ["claude", "mcp", "remove", "span", "--scope", "user"],
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        return {"status": "absent"}
-    return {"status": "removed"}
+    if plan is None:
+        plan = prepare_native_removal(host, data_dir, prior)
+    if plan != prepare_native_removal(host, data_dir, prior):
+        raise SystemExit(f"{host} registration changed after removal preflight")
+    if plan["status"] != "ready":
+        return plan
+    _native_cli(host, "remove", [])
+    path, observed = read_native_registration(host)
+    if str(path) != plan["config"] or observed is not None:
+        raise SystemExit(f"{host} registration removal could not be verified: {path}")
+    return {"status": "removed", "config": str(path)}
+
+
+def remove_codex_registration(
+    dry_run=False, *, data_dir=None, prior=None, plan=None
+) -> dict[str, object]:
+    if data_dir is None or prior is None:
+        return {"status": "preserved", "reason": "no retained registration ownership"}
+    return _remove_native("codex", Path(data_dir), prior, dry_run, plan)
+
+
+def remove_claude_registration(
+    dry_run=False, *, data_dir=None, prior=None, plan=None
+) -> dict[str, object]:
+    if data_dir is None or prior is None:
+        return {"status": "preserved", "reason": "no retained registration ownership"}
+    return _remove_native("claude", Path(data_dir), prior, dry_run, plan)
 
 
 def _span_hook_command(command: object) -> bool:
@@ -707,82 +1336,45 @@ def _span_hook_command(command: object) -> bool:
     return Path(executable).name == "span-hooks"
 
 
-def _strip_span_hooks(config) -> int:
-    """Remove every Span hook entry from a parsed host configuration.
-
-    Returns the number of removed hooks. Foreign hooks, matchers, and every
-    other setting are preserved; an emptied event or ``hooks`` map is dropped
-    so a pre-install shape is restored.
-    """
-    hooks = config.get("hooks")
-    if not isinstance(hooks, dict):
-        return 0
-    removed = 0
-    for event in list(hooks):
-        group = hooks.get(event)
-        if not isinstance(group, list):
-            continue
-        kept_blocks = []
-        for block in group:
-            if not isinstance(block, dict):
-                kept_blocks.append(block)
-                continue
-            block_hooks = block.get("hooks", [])
-            if not isinstance(block_hooks, list):
-                kept_blocks.append(block)
-                continue
-            kept = [
-                hook
-                for hook in block_hooks
-                if not _span_hook_command(hook.get("command"))
-            ]
-            removed += len(block_hooks) - len(kept)
-            if kept:
-                kept_blocks.append({**block, "hooks": kept})
-        if kept_blocks:
-            hooks[event] = kept_blocks
-        else:
-            hooks.pop(event)
-    if not hooks:
-        config.pop("hooks", None)
-    return removed
+def prepare_hook_removal(
+    host: str, data_dir: Path, prior: dict[str, object]
+) -> dict[str, object]:
+    """Preflight only the exact retained installation's owned blocks."""
+    if not receipt_hook_effect(prior, host).get("owned_blocks"):
+        return {"status": "preserved", "reason": "no retained hook ownership"}
+    result, _ = _hook_change(host, None, data_dir, prior)
+    return result
 
 
-def _remove_span_hooks(path, dry_run=False):
-    """Strip Span hook entries from one host configuration file.
-
-    Span owns every command invoking the hook binary; foreign hooks,
-    matchers, and unrelated settings are preserved. An empty event or
-    ``hooks`` map is removed so a pre-install shape is restored.
-    """
+def _remove_span_hooks(
+    host: str,
+    data_dir: str | Path,
+    prior: dict[str, object],
+    dry_run: bool = False,
+    *,
+    plan: dict[str, object] | None = None,
+) -> dict[str, object]:
     if dry_run:
         return {"status": "skipped", "reason": "dry-run"}
-    if not path.is_file():
-        return {"status": "absent"}
-    try:
-        config = json.loads(path.read_text())
-    except ValueError as exc:
-        raise SystemExit(f"cannot parse {path}: {exc}")
-    removed = _strip_span_hooks(config)
-    if not removed:
-        return {"status": "absent"}
-    path.write_text(json.dumps(config, indent=2) + "\n")
-    backup = path.with_suffix(".json.bak-span")
-    if backup.exists():
-        backup.unlink()
-    print(f"span hooks removed from {path} ({removed} entries).")
-    return {"status": "removed", "removed": removed}
+    if plan is None:
+        plan = prepare_hook_removal(host, Path(data_dir), prior)
+    if plan["status"] == "preserved":
+        return plan
+    result = _apply_hook_change(host, None, Path(data_dir), prior, plan)
+    return {**result, "removed": result["replaced"]}
 
 
-def remove_codex_hooks(dry_run=False):
-    return _remove_span_hooks(
-        Path(os.path.expanduser("~")) / ".codex" / "hooks.json", dry_run=dry_run
-    )
+def remove_codex_hooks(
+    dry_run=False, *, data_dir=None, prior=None, plan=None
+) -> dict[str, object]:
+    if data_dir is None or prior is None:
+        return {"status": "preserved", "reason": "no retained hook ownership"}
+    return _remove_span_hooks("codex", data_dir, prior, dry_run, plan=plan)
 
 
-def remove_claude_hooks(dry_run=False):
-    """Remove only Span-owned Claude lifecycle hook entries."""
-    return _remove_span_hooks(
-        Path(os.path.expanduser("~")) / ".claude" / "settings.json",
-        dry_run=dry_run,
-    )
+def remove_claude_hooks(
+    dry_run=False, *, data_dir=None, prior=None, plan=None
+) -> dict[str, object]:
+    if data_dir is None or prior is None:
+        return {"status": "preserved", "reason": "no retained hook ownership"}
+    return _remove_span_hooks("claude", data_dir, prior, dry_run, plan=plan)

@@ -19,41 +19,20 @@ Follow [Install and connect](install.md), then verify the setup:
 span-install --verify-only
 ```
 
-Keep the reported repository ID. A successful installation means Span is ready
-to work with the repository; it does not mean the repository has already been
-semantically understood or that project governance is configured.
+Keep the reported repository ID. Ordinary installation verifies operational
+readiness, not semantic understanding or governed participation. Inspect the
+reported `activation_readiness`: a healthy ACTIVE instance requires no
+initialization; pending recovery takes precedence over adoption. Use the
+supported action and [recovery guidance](recovery.md#interrupted-governed-installation).
 
 ## 2. Resolve project guidance before governed work
 
-Repository installation and Functional Pyramid participation are separate.
+For governed work, follow [governed installation](install.md#governed-installation-beta-5).
+Supply the approved classification; repair any reported input defects and
+complete the returned semantic obligations before proceeding. The installed
+verification scope is recorded in [acceptance](acceptance.md).
 
-Check the repository's Functional Pyramid status before the first governed
-investigation.
-
-- **ACTIVE + VALID** — project governance is initialized; proceed.
-- **ACTIVE + DEGRADED** — repair the declared governance before relying on it.
-- **UNCONFIGURED** — if the repository should use project governance, complete
-  Functional Pyramid initialization/adoption before governed work.
-- **EXCLUDED** — proceed with the descriptive Span lifecycle without a governing
-  projection unless adoption is later intended.
-
-Initialization/adoption establishes the declared map from software scope to the
-canonical project goals, principles, contracts, functional design, and technical
-design. Span keeps their identity, applicability, relationships, and change
-effects; the canonical documents remain at their owning sources.
-
-For an UNCONFIGURED repository intended for governed use, the sequence is:
-
-1. inspect current Functional Pyramid status;
-2. discover the intended member repositories and declaration sources;
-3. add or repair repository-owned declarations where needed;
-4. validate the complete candidate;
-5. activate it;
-6. verify the accepted pyramid is ACTIVE + VALID; and
-7. dispose any dependent effects returned by the accepted write.
-
-The installed `span-functional-pyramid` skill guides that lifecycle. Exact
-selectors and write forms are in the [MCP reference](mcp.md).
+Follow [the participation status and next action](usage.md#before-governed-work-resolve-functional-pyramid-participation) for the repository's observed state.
 
 ## 3. Pick a real engineering task
 
@@ -77,10 +56,10 @@ Two outcomes are useful:
 Read the implementation and its consumers. Check tests, configuration, runtime
 behavior, and canonical project guidance when they matter.
 
-If source content selected through Span is needed, follow the evidence path
-returned by `ask`. Exact evidence-admission and continuation mechanics are in
-[Using Span](usage.md#start-a-task-with-what-is-already-known) and the
-[MCP reference](mcp.md#ask).
+Read source with your own tools. An explicit evidence `ask` binds the exact
+source reference as support; Span does not return source content. The binding
+mechanics are in [Using Span](usage.md#start-a-task-with-what-is-already-known)
+and the [MCP reference](mcp.md#ask).
 
 The investigation establishes the understanding the task actually requires.
 

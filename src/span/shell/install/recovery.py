@@ -12,7 +12,7 @@ The recovery artifact is one directory holding:
 - ``manifest.sha256`` binding the manifest itself.
 
 ``structural/`` and ``transitions/`` are excluded for stated reasons recorded in
-the manifest: the structural index is regenerable from the target tree, and
+the manifest: legacy managed navigation artifacts are not state of record, and
 transition archives are rollback copies of superseded stores rather than part
 of current recoverable state. The policy and operator runbook live in
 ``docs/recovery.md``.
@@ -23,6 +23,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -36,6 +37,7 @@ from span.shell.install.backup_io import (
     utc_stamp,
 )
 from span.shell.install.constants import INSTALL_VERSION
+from span.shell.install.receipt import fsync_directory, publish_install_bytes
 from span.shell.install.manifest import (
     BackupArtifact,
     BackupManifest,
@@ -56,8 +58,7 @@ SUPPORT_FILES = ("install.json", "structural-indexer.json")
 EXCLUDED_DIRECTORIES = (
     (
         "structural",
-        "regenerable structural index: rebuilt from the target tree; "
-        "not state of record",
+        "retired managed structural index; not state of record",
     ),
     (
         "transitions",
@@ -85,7 +86,16 @@ def _backup_root(data_dir, backup_root):
     return Path(backup_root) if backup_root is not None else Path(data_dir) / "backups"
 
 
-def create_backup(data_dir, backup_root=None, label="operator", dry_run=False):
+def create_backup(
+    data_dir,
+    backup_root=None,
+    label="operator",
+    dry_run=False,
+    *,
+    required_databases: tuple[str, ...] = (),
+    governed_files: dict[str, Path] | None = None,
+    locked_databases: dict[str, sqlite3.Connection] | None = None,
+):
     """Take one verified point-in-time backup and write its manifest.
 
     Returns the artifact directory, or ``None`` when the data dir or its
@@ -102,7 +112,7 @@ def create_backup(data_dir, backup_root=None, label="operator", dry_run=False):
             *([installation_db] if installation_db.is_file() else []),
         ]
     )
-    if not databases:
+    if not databases and not required_databases and not governed_files:
         return None
     root = _backup_root(data_dir, backup_root)
     destination = root / utc_stamp()
@@ -113,11 +123,21 @@ def create_backup(data_dir, backup_root=None, label="operator", dry_run=False):
     try:
         artifacts = []
         absent = []
+        present = {db.relative_to(data_dir).as_posix() for db in databases}
+        for name in required_databases:
+            if name not in present:
+                absent.append(ManifestReason(name, "not present at backup time"))
         for db in databases:
             relative = db.relative_to(data_dir)
+            if db.is_symlink():
+                raise SystemExit(f"database backup source is a symlink: {db}")
             copied = destination / relative
             copied.parent.mkdir(parents=True, exist_ok=True)
-            copy_database(db, copied)
+            copy_database(
+                db,
+                copied,
+                connection=(locked_databases or {}).get(relative.as_posix()),
+            )
             artifacts.append(
                 BackupArtifact(
                     path=str(relative),
@@ -126,14 +146,18 @@ def create_backup(data_dir, backup_root=None, label="operator", dry_run=False):
                     database=database_facts(copied),
                 )
             )
-        for name in SUPPORT_FILES:
-            source = data_dir / name
+        files = {name: data_dir / name for name in SUPPORT_FILES}
+        files.update(governed_files or {})
+        for name, source in sorted(files.items()):
+            if source.is_symlink() or (source.exists() and not source.is_file()):
+                raise SystemExit(f"invalid backup source: {source}")
             if not source.is_file():
                 absent.append(
                     ManifestReason(path=name, reason="not present at backup time")
                 )
                 continue
-            copied = destination / name
+            copied = _artifact_path(destination, name)
+            copied.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, copied)
             artifacts.append(
                 BackupArtifact(
@@ -159,11 +183,27 @@ def create_backup(data_dir, backup_root=None, label="operator", dry_run=False):
         manifest_bytes = (
             json.dumps(manifest.payload(), indent=2, sort_keys=True) + "\n"
         ).encode("utf-8")
-        (destination / BACKUP_MANIFEST).write_bytes(manifest_bytes)
+        for artifact in artifacts:
+            with (destination / artifact.path).open("rb") as handle:
+                os.fsync(handle.fileno())
         digest = hashlib.sha256(manifest_bytes).hexdigest()
-        (destination / BACKUP_MANIFEST_DIGEST).write_text(
-            f"{digest}  {BACKUP_MANIFEST}\n"
+        publish_install_bytes(
+            destination / BACKUP_MANIFEST, manifest_bytes, replace=False
         )
+        publish_install_bytes(
+            destination / BACKUP_MANIFEST_DIGEST,
+            f"{digest}  {BACKUP_MANIFEST}\n".encode("utf-8"),
+            replace=False,
+        )
+        for directory in sorted(
+            (path for path in destination.rglob("*") if path.is_dir()),
+            key=lambda path: len(path.parts),
+            reverse=True,
+        ):
+            fsync_directory(directory)
+        fsync_directory(destination)
+        fsync_directory(destination.parent)
+        fsync_directory(destination.parent.parent)
     except BaseException:
         shutil.rmtree(destination, ignore_errors=True)
         raise
@@ -172,35 +212,6 @@ def create_backup(data_dir, backup_root=None, label="operator", dry_run=False):
         f"({len(databases)} databases, {len(artifacts) - len(databases)} files)."
     )
     return str(destination)
-
-
-def _supported_schemas():
-    """Return the current schema and the offline-transition source schemas."""
-    try:
-        from span.shell.sqlite_store.lifecycle import SCHEMA_VERSION
-        from span.shell.store_transition import SUPPORTED_SOURCE_SCHEMAS
-    except Exception as exc:  # pragma: no cover - broken checkout only
-        raise SystemExit(
-            "cannot determine the supported store schema from this checkout: "
-            f"{exc}. Recovery verification needs an intact Span source tree."
-        )
-    return SCHEMA_VERSION, frozenset(SUPPORTED_SOURCE_SCHEMAS)
-
-
-def _database_schema_supported(
-    name: str,
-    version: int,
-    current: int,
-    supported: frozenset[int],
-) -> bool:
-    """Recognize repository lifecycle and installation-store schema identities."""
-    if name == "installation/functional-pyramid.db":
-        from span.shell.sqlite_store.functional_pyramid import (
-            INSTALLATION_SCHEMA_VERSION,
-        )
-
-        return version == INSTALLATION_SCHEMA_VERSION
-    return version == current or version in supported
 
 
 def _load_manifest(backup_dir):
@@ -237,16 +248,38 @@ def _load_manifest(backup_dir):
 
 def _artifact_path(backup_dir, name):
     candidate = Path(name)
-    if candidate.is_absolute() or ".." in candidate.parts:
+    if (
+        not candidate.parts
+        or candidate.is_absolute()
+        or ".." in candidate.parts
+        or candidate.as_posix() != name
+    ):
         raise SystemExit(f"recovery artifact path escapes the backup: {name}")
-    return Path(backup_dir) / candidate
+    path = Path(backup_dir)
+    for part in candidate.parts:
+        path = path / part
+        if path.is_symlink():
+            raise SystemExit(f"symlink in recovery artifact path: {path}")
+    return path
 
 
-def verify_backup(backup_dir):
-    """Verify artifact identity, database integrity and schema compatibility."""
+def verify_backup(backup_dir, *, offline_installation_source: bool = False):
+    """Verify recovery integrity and exact runtime/offline source compatibility."""
+    from span.shell.store_transition import (
+        TransitionError,
+        recovery_requires_transition,
+    )
+
     backup_dir = Path(backup_dir)
     manifest = _load_manifest(backup_dir)
-    current, supported = _supported_schemas()
+    names = [item.path for item in (*manifest.artifacts, *manifest.absent)]
+    if len(names) != len(set(names)):
+        raise SystemExit("duplicate recovery manifest path")
+    for name in names:
+        _artifact_path(backup_dir, name)
+    for item in manifest.absent:
+        if _artifact_path(backup_dir, item.path).exists():
+            raise SystemExit(f"recorded absent artifact exists: {item.path}")
     failures: list[str] = []
     results: list[VerifiedArtifact] = []
     for artifact in manifest.artifacts:
@@ -274,9 +307,22 @@ def verify_backup(backup_dir):
             failures.append(f"{name}: sha256 does not match the manifest")
         database = artifact.database
         unreadable = None
+        requires_transition = False
         if path.suffix == ".db":
             try:
                 database = database_facts(path)
+                installation = name == "installation/functional-pyramid.db"
+                requires_transition = recovery_requires_transition(
+                    path, installation=installation
+                )
+                if (
+                    installation
+                    and database.schema_version == 1
+                    and not offline_installation_source
+                ):
+                    failures.append(f"{name}: unsupported database schema 1")
+            except TransitionError as exc:
+                failures.append(f"{name}: {exc}")
             except sqlite3.Error as exc:
                 unreadable = f"unreadable: {exc}"
                 failures.append(f"{name}: unreadable database ({exc})")
@@ -285,11 +331,6 @@ def verify_backup(backup_dir):
                     failures.append(
                         f"{name}: integrity check reported {database.integrity}"
                     )
-                version = database.schema_version
-                if version is None:
-                    failures.append(f"{name}: no readable meta.schema_version")
-                elif not _database_schema_supported(name, version, current, supported):
-                    failures.append(f"{name}: unsupported database schema {version}")
         results.append(
             VerifiedArtifact(
                 path=name,
@@ -299,6 +340,7 @@ def verify_backup(backup_dir):
                 size_ok=size_ok,
                 database=database,
                 unreadable=unreadable,
+                requires_transition=requires_transition,
             )
         )
     return BackupVerification(
@@ -347,12 +389,33 @@ def _restore_artifact(backup_dir, data_dir, artifact):
     return destination
 
 
+def _restore_transition_actions(
+    report: BackupVerification, data_dir: Path
+) -> tuple[str, ...]:
+    pending = tuple(item for item in report.artifacts if item.requires_transition)
+    if not pending:
+        return ()
+    members: tuple[str, ...]
+    if any(
+        item.path == "installation/functional-pyramid.db" for item in report.artifacts
+    ):
+        members = ("<registered-repository-id>",)
+    else:
+        members = tuple(Path(item.path).stem for item in pending)
+    return tuple(
+        f"run `span-install --data-dir {data_dir} --transition-store "
+        f"{member} --transition-phase inspect --transition-root "
+        "<TARGET_REPO>` before using restored state"
+        for member in members
+    )
+
+
 def restore_backup(backup_dir, data_dir, confirm, backup_root=None, dry_run=False):
     """Restore one verified artifact into ``data_dir``.
 
     The caller must repeat the artifact directory name in ``confirm``. The
-    current data dir is snapshotted before anything is replaced. ``structural/``
-    is left in place because it is regenerable; the report says so.
+    current data dir is snapshotted before anything is replaced. Legacy managed
+    navigation artifacts are outside the restore boundary.
     """
     backup_dir = Path(backup_dir)
     data_dir = Path(data_dir)
@@ -366,43 +429,38 @@ def restore_backup(backup_dir, data_dir, confirm, backup_root=None, dry_run=Fals
         for failure in report.failures:
             print(f"  {failure}", file=sys.stderr)
         raise SystemExit(f"refusing to restore an unverified artifact: {backup_dir}")
-    _assert_quiescent(data_dir)
-    snapshot = create_backup(data_dir, backup_root=backup_root, label="pre-restore")
+    actions = _restore_transition_actions(report, data_dir)
     if dry_run:
         print(f"+ restore (dry-run, not executed): {backup_dir} -> {data_dir}")
         return RestoreResult(
-            restored=(), pre_restore_backup=snapshot, schema_actions=(), dry_run=True
+            restored=(), pre_restore_backup=None, schema_actions=actions, dry_run=True
         )
+    from span.shell.install.governed_recovery import pending_restore
+
+    pending = pending_restore(backup_dir, data_dir, backup_root)
+    if pending is not None:
+        return pending
+    if any(
+        item.path.startswith("governed-targets/") for item in report.artifacts
+    ) or _load_manifest(backup_dir).label.startswith("governed-"):
+        raise SystemExit(
+            "governed recovery backup requires its original pending intent"
+        )
+    _assert_quiescent(data_dir)
+    snapshot = create_backup(data_dir, backup_root=backup_root, label="pre-restore")
     restored = []
     for artifact in report.artifacts:
         destination = _restore_artifact(backup_dir, data_dir, artifact)
         restored.append(str(destination))
-    current, _ = _supported_schemas()
-    actions = []
-    for artifact in report.artifacts:
-        if artifact.database is None:
-            continue
-        if artifact.path == "installation/functional-pyramid.db":
-            continue
-        repository_id = Path(artifact.path).stem
-        if artifact.database.schema_version != current:
-            actions.append(
-                f"run `span-install --data-dir {data_dir} --transition-store "
-                f"{repository_id} --transition-phase inspect --transition-root "
-                "<TARGET_REPO>` before using this store"
-            )
     print(f"data dir restored: {backup_dir} -> {data_dir} ({len(restored)} files).")
     print(f"pre-restore snapshot: {snapshot}")
-    print(
-        "structural index left in place: it is regenerable and rebuilt from "
-        "the target tree when stale."
-    )
+    print("legacy navigation artifacts are outside restore; no index is rebuilt.")
     for action in actions:
         print(f"action: {action}")
     return RestoreResult(
         restored=tuple(restored),
         pre_restore_backup=snapshot,
-        schema_actions=tuple(actions),
+        schema_actions=actions,
     )
 
 

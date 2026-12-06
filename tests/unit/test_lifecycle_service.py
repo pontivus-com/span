@@ -80,6 +80,9 @@ class _CurrentEvidence:
     def list_inventory_entries(self, repository_id, scope, fingerprint_locators=()):
         return (), {locator: _SOURCE_DIGEST for locator in fingerprint_locators}
 
+    def fingerprints(self, repository_id, locators):
+        return {locator: _SOURCE_DIGEST for locator in locators}
+
 
 class _Authority:
     def __init__(self) -> None:
@@ -143,7 +146,10 @@ def _context_ref(
 
 
 def _receipt(
-    store: LifecycleStore, result: m.UnderstandingRecorded | m.VerificationRecorded
+    store: LifecycleStore,
+    result: (
+        m.UnderstandingRecorded | m.VerificationRecorded | m.AcceptedDetailUnavailable
+    ),
 ) -> m.RecordReceipt:
     selector = result.receipt_selector
     receipt = store.get_receipt(
@@ -198,7 +204,25 @@ class LifecycleServiceTest(unittest.TestCase):
             clock=lambda: self.clock[0],
             new_context_id=lambda: "ctx-1",
         )
+        from span.service.effects import DependencyEffectService
+        from span.shell.context import RepositoryRuntime
+
+        runtime = RepositoryRuntime(
+            repository_id="repo-1",
+            root="/repo/one",
+            evidence=_CurrentEvidence(),
+            store=self.store,
+        )
+        effects = DependencyEffectService(
+            repository_runtime=lambda _: runtime,
+            registered_repository_ids=lambda: ("repo-1",),
+            support_for_repository=lambda _: self.support,
+            functional_route_impacts=lambda *_: (),
+            clock=lambda: self.clock[0],
+            new_context_id=lambda: f"ctx-effect-{next(self._context_ids)}",
+        )
         self.service = LifecycleService(
+            effects=effects,
             store=self.store,
             authority=self.authority,
             support=self.support,
@@ -218,25 +242,38 @@ class LifecycleServiceTest(unittest.TestCase):
         self.store.add_context_evidence("ctx-1", "obs-1")
 
     def _mcp_context(self):
-        from span.ports.structural import StructuralSource
         from span.shell.context import RepositoryRuntime, compose_context
 
         runtime = RepositoryRuntime(
             repository_id="repo-1",
             root="/repo/one",
-            structural=mock.Mock(spec=StructuralSource),
             evidence=_CurrentEvidence(),
             store=self.store,
         )
-        functional_pyramid = mock.Mock()
-        participation = m.FunctionalPyramidParticipation(
-            m.FunctionalPyramidParticipationState.UNCONFIGURED
+        from span.service.functional_pyramid import FunctionalPyramidService
+        from span.shell.sqlite_store.functional_pyramid import (
+            FunctionalPyramidInstallationStore,
         )
-        functional_pyramid.orientation.return_value = participation
-        functional_pyramid.route.return_value = participation
-        functional_pyramid.support_route.return_value = (participation, None)
-        functional_pyramid.changed_route_identities.return_value = ()
-        functional_pyramid.registered_repository_ids.return_value = ("repo-1",)
+
+        install = FunctionalPyramidInstallationStore.create(
+            pathlib.Path(self._tmp.name) / "mcp-install.db",
+            retention=RETENTION,
+            clock=lambda: self.clock[0],
+        )
+        self.addCleanup(install.close)
+        roots = mock.Mock()
+        roots.repository_ids.return_value = ("repo-1",)
+        functional_pyramid = FunctionalPyramidService(
+            declarations=mock.Mock(),
+            authority=self.store,
+            state=install,
+            registered_roots=roots,
+            repository_paths=lambda repositories: tuple(
+                (repo, str(self.path)) for repo in repositories
+            ),
+            repository_runtime=lambda _repository_id: runtime,
+            clock=lambda: self.clock[0],
+        )
         return compose_context(
             runtime=runtime,
             functional_pyramid=functional_pyramid,
@@ -272,17 +309,15 @@ class LifecycleServiceTest(unittest.TestCase):
         self.assertIsInstance(result, m.UnderstandingRecorded)
         return result
 
-    def test_curate_accepts_exact_current_revision_and_replays(self) -> None:
-        self.service.record(_create_wire())
-        conclusion_id = self._version_conclusion_id("u:sub-create", 1)
-
-        result = self._update(
-            "sub-curate",
+    def _record_curation(
+        self, submission: str, conclusion_id: str, reasoning: str
+    ) -> m.UnderstandingRecorded:
+        return self._update(
+            submission,
             w.RecordActionsWire(
                 curate=(
                     w.CurateConclusionWire(
-                        conclusion_id=conclusion_id,
-                        reasoning="stable for shared reuse",
+                        conclusion_id=conclusion_id, reasoning=reasoning
                     ),
                 )
             ),
@@ -290,36 +325,34 @@ class LifecycleServiceTest(unittest.TestCase):
             provenance="reviewer-session",
         )
 
-        self.assertEqual(result.version.value, 2)
-        self.assertEqual(len(result.affected_revisions), 1)
-        self.assertEqual(
-            result.affected_revisions[0].conclusion_id.value, conclusion_id
+    def test_curate_accepts_exact_current_revision_and_replays(self) -> None:
+        self.service.record(_create_wire())
+        conclusion_id = self._version_conclusion_id("u:sub-create", 1)
+
+        result = self._record_curation(
+            "sub-curate", conclusion_id, "stable for shared reuse"
         )
-        self.assertEqual(result.affected_revisions[0].revision.value, 1)
+
+        self.assertEqual(result.version.value, 2)
+        self.assertEqual(len(result.revision_effects), 1)
+        self.assertEqual(
+            result.revision_effects[0].effect.ref.conclusion_id.value, conclusion_id
+        )
+        self.assertEqual(result.revision_effects[0].effect.ref.revision.value, 1)
         self.assertEqual(len(self.store.get_conclusions("u:sub-create")), 1)
-        disposition = self.store.find_curation(result.affected_revisions[0])
+        disposition = self.store.find_curation(result.revision_effects[0].effect.ref)
         self.assertIsNotNone(disposition)
         assert disposition is not None
         self.assertIs(disposition.origin, m.CurationOrigin.EXPLICIT)
         self.assertEqual(disposition.accepted_in_version.value, 2)
         self.assertEqual(disposition.provenance, "reviewer-session")
 
-        replay = self._update(
-            "sub-curate",
-            w.RecordActionsWire(
-                curate=(
-                    w.CurateConclusionWire(
-                        conclusion_id=conclusion_id,
-                        reasoning="stable for shared reuse",
-                    ),
-                )
-            ),
-            1,
-            provenance="reviewer-session",
+        replay = self._record_curation(
+            "sub-curate", conclusion_id, "stable for shared reuse"
         )
         self.assertEqual(replay.version, result.version)
         self.assertEqual(replay.committed_at, result.committed_at)
-        self.assertEqual(replay.affected_revisions, result.affected_revisions)
+        self.assertEqual(replay.revision_effects, result.revision_effects)
         self.assertEqual(
             self.store.get_understanding("u:sub-create").current_version.value, 2
         )
@@ -340,19 +373,7 @@ class LifecycleServiceTest(unittest.TestCase):
             return_value=non_current,
         ):
             with self.assertRaises(RecordingValidationError) as raised:
-                self._update(
-                    "sub-curate-stale",
-                    w.RecordActionsWire(
-                        curate=(
-                            w.CurateConclusionWire(
-                                conclusion_id=conclusion_id,
-                                reasoning="reviewed",
-                            ),
-                        )
-                    ),
-                    1,
-                    provenance="reviewer-session",
-                )
+                self._record_curation("sub-curate-stale", conclusion_id, "reviewed")
 
         self.assertIs(
             raised.exception.cause_kind,
@@ -367,32 +388,10 @@ class LifecycleServiceTest(unittest.TestCase):
     def test_curate_same_request_different_reasoning_is_replay_conflict(self) -> None:
         self.service.record(_create_wire())
         conclusion_id = self._version_conclusion_id("u:sub-create", 1)
-        self._update(
-            "sub-curate-conflict",
-            w.RecordActionsWire(
-                curate=(
-                    w.CurateConclusionWire(
-                        conclusion_id=conclusion_id,
-                        reasoning="first review",
-                    ),
-                )
-            ),
-            1,
-            provenance="reviewer-session",
-        )
+        self._record_curation("sub-curate-conflict", conclusion_id, "first review")
         with self.assertRaises(RecordingConflict) as raised:
-            self._update(
-                "sub-curate-conflict",
-                w.RecordActionsWire(
-                    curate=(
-                        w.CurateConclusionWire(
-                            conclusion_id=conclusion_id,
-                            reasoning="different review",
-                        ),
-                    )
-                ),
-                1,
-                provenance="reviewer-session",
+            self._record_curation(
+                "sub-curate-conflict", conclusion_id, "different review"
             )
         self.assertIs(
             raised.exception.cause_kind,
@@ -403,18 +402,8 @@ class LifecycleServiceTest(unittest.TestCase):
     def test_add_after_curation_starts_new_lineage_captured(self) -> None:
         self.service.record(_create_wire())
         conclusion_id = self._version_conclusion_id("u:sub-create", 1)
-        curated = self._update(
-            "sub-curate-before-add",
-            w.RecordActionsWire(
-                curate=(
-                    w.CurateConclusionWire(
-                        conclusion_id=conclusion_id,
-                        reasoning="stable for shared reuse",
-                    ),
-                )
-            ),
-            1,
-            provenance="reviewer-session",
+        curated = self._record_curation(
+            "sub-curate-before-add", conclusion_id, "stable for shared reuse"
         )
         self.assertEqual(curated.version.value, 2)
 
@@ -458,18 +447,8 @@ class LifecycleServiceTest(unittest.TestCase):
     def test_replace_after_curation_starts_replacement_captured(self) -> None:
         self.service.record(_create_wire())
         conclusion_id = self._version_conclusion_id("u:sub-create", 1)
-        self._update(
-            "sub-curate-before-replace",
-            w.RecordActionsWire(
-                curate=(
-                    w.CurateConclusionWire(
-                        conclusion_id=conclusion_id,
-                        reasoning="stable for shared reuse",
-                    ),
-                )
-            ),
-            1,
-            provenance="reviewer-session",
+        self._record_curation(
+            "sub-curate-before-replace", conclusion_id, "stable for shared reuse"
         )
 
         replaced = self._update(
@@ -502,18 +481,8 @@ class LifecycleServiceTest(unittest.TestCase):
     def test_withdrawn_curated_lineage_is_not_reusable(self) -> None:
         self.service.record(_create_wire())
         conclusion_id = self._version_conclusion_id("u:sub-create", 1)
-        self._update(
-            "sub-curate-before-withdraw",
-            w.RecordActionsWire(
-                curate=(
-                    w.CurateConclusionWire(
-                        conclusion_id=conclusion_id,
-                        reasoning="stable for shared reuse",
-                    ),
-                )
-            ),
-            1,
-            provenance="reviewer-session",
+        self._record_curation(
+            "sub-curate-before-withdraw", conclusion_id, "stable for shared reuse"
         )
 
         withdrawn = self._update(
@@ -764,7 +733,7 @@ class LifecycleServiceTest(unittest.TestCase):
         wire = _create_wire()
         receipt = _receipt(self.store, self.service.record(wire))
         self.assertEqual(
-            receipt.accepted_understanding_ids,
+            tuple(item.understanding_id for item in receipt.understanding_versions),
             (
                 understanding_identity(
                     m.RecordingIdentity(
@@ -775,7 +744,7 @@ class LifecycleServiceTest(unittest.TestCase):
                 ),
             ),
         )
-        self.assertEqual(receipt.accepted_understanding_versions[0].value, 1)
+        self.assertEqual(receipt.understanding_versions[0].version.value, 1)
         self.assertEqual(receipt.replay_expires_at, NOW + RETENTION.replay_retention)
         replay = _receipt(self.store, self.service.record(wire))
         self.assertEqual(replay.committed_at, receipt.committed_at)
@@ -807,8 +776,8 @@ class LifecycleServiceTest(unittest.TestCase):
                 _create_wire(submission="sub-authority", conclusion=conclusion)
             ),
         )
-        self.assertEqual(receipt.accepted_understanding_versions[0].value, 1)
-        self.assertEqual(self.authority.requests, [("repo-1", "auth-1")] * 4)
+        self.assertEqual(receipt.understanding_versions[0].version.value, 1)
+        self.assertEqual(self.authority.requests, [("repo-1", "auth-1")] * 3)
         with self.assertRaises(RecordingValidationError):
             self.service.record(
                 _create_wire(
@@ -853,7 +822,7 @@ class LifecycleServiceTest(unittest.TestCase):
                 )
             ),
         )
-        self.assertEqual(receipt.accepted_understanding_versions[0].value, 1)
+        self.assertEqual(receipt.understanding_versions[0].version.value, 1)
 
     def test_explicit_target_outside_context_scope_rejects(self) -> None:
         service = LifecycleService(
@@ -904,7 +873,7 @@ class LifecycleServiceTest(unittest.TestCase):
         self.service.record(_create_wire())
         target_id = self._version_conclusion_id("u:sub-create", 1)
         self.assertEqual(
-            self._record_add(1, "sub-add").accepted_understanding_versions[0].value,
+            self._record_add(1, "sub-add").understanding_versions[0].version.value,
             2,
         )
         version_two = self.store.get_version("u:sub-create", 2)
@@ -915,20 +884,20 @@ class LifecycleServiceTest(unittest.TestCase):
         )
         self.assertEqual(
             self._record_confirm(target_id, 2, "sub-confirm")
-            .accepted_understanding_versions[0]
-            .value,
+            .understanding_versions[0]
+            .version.value,
             2,
         )
         self.assertEqual(
             self._record_correct(target_id, 2, "sub-correct")
-            .accepted_understanding_versions[0]
-            .value,
+            .understanding_versions[0]
+            .version.value,
             3,
         )
         self.assertEqual(
             self._record_replace(target_id, 3, "sub-replace")
-            .accepted_understanding_versions[0]
-            .value,
+            .understanding_versions[0]
+            .version.value,
             4,
         )
         version_four = self.store.get_version("u:sub-create", 4)
@@ -939,8 +908,8 @@ class LifecycleServiceTest(unittest.TestCase):
         )
         self.assertEqual(
             self._record_withdraw(replacement_id, 4, "sub-withdraw")
-            .accepted_understanding_versions[0]
-            .value,
+            .understanding_versions[0]
+            .version.value,
             5,
         )
         version = self.store.get_version("u:sub-create", 5)
@@ -967,7 +936,7 @@ class LifecycleServiceTest(unittest.TestCase):
         self.service.record(_create_wire())
         target_id = self._version_conclusion_id("u:sub-create", 1)
         receipt = self._record_confirm(target_id, 1, "sub-confirm")
-        self.assertEqual(receipt.accepted_understanding_versions[0].value, 1)
+        self.assertEqual(receipt.understanding_versions[0].version.value, 1)
         self.assertEqual(
             self.store.get_understanding("u:sub-create").current_version.value,
             1,
@@ -998,7 +967,7 @@ class LifecycleServiceTest(unittest.TestCase):
         first = self._service("ctx-race-first")
         second = self._service("ctx-race-second")
         accepted: list[m.UnderstandingRecorded] = []
-        original_replay = first._replay
+        original_replay = first._replay_or_require_capacity
 
         def concurrent_accept(repository_id, request_id, digest):
             replay = original_replay(repository_id, request_id, digest)
@@ -1008,7 +977,9 @@ class LifecycleServiceTest(unittest.TestCase):
                 accepted.append(outcome)
             return replay
 
-        with mock.patch.object(first, "_replay", side_effect=concurrent_accept):
+        with mock.patch.object(
+            first, "_replay_or_require_capacity", side_effect=concurrent_accept
+        ):
             outcome = first.record(wire)
         assert isinstance(outcome, m.UnderstandingRecorded)
         self.assertEqual(
@@ -1047,7 +1018,7 @@ class LifecycleServiceTest(unittest.TestCase):
                 _create_wire(submission="sub-disc", conclusion=conclusion)
             ),
         )
-        self.assertEqual(receipt.accepted_understanding_versions[0].value, 1)
+        self.assertEqual(receipt.understanding_versions[0].version.value, 1)
 
     def test_challenge_disposition_advances_revision(self) -> None:
         self.service.record(_create_wire())
@@ -1097,10 +1068,10 @@ class LifecycleServiceTest(unittest.TestCase):
         )
         assert isinstance(result, m.UnderstandingRecorded)
         receipt = _receipt(self.store, result)
-        self.assertEqual(receipt.accepted_understanding_versions[0].value, 2)
+        self.assertEqual(receipt.understanding_versions[0].version.value, 2)
         updated = self.store.get_challenge("ch-1")
-        self.assertEqual(updated.challenge_revision.value, 2)
-        self.assertEqual(updated.state, m.ChallengeState.UNRESOLVED)
+        self.assertEqual(updated.facts.challenge_revision.value, 2)
+        self.assertEqual(updated.facts.state, m.ChallengeState.UNRESOLVED)
 
     def test_resolved_challenge_derives_resulting_revision(self) -> None:
         self.service.record(_create_wire())
@@ -1110,13 +1081,9 @@ class LifecycleServiceTest(unittest.TestCase):
                 challenge_id=m.ChallengeId("ch-resolve"),
                 understanding_id=m.UnderstandingId("u:sub-create"),
                 target_version=m.UnderstandingVersionNumber(1),
-                target_conclusions=(
-                    m.ConclusionRevisionRef(
-                        understanding_id=m.UnderstandingId("u:sub-create"),
-                        conclusion_id=m.ConclusionId(target_id),
-                        revision=m.ConclusionRevisionNumber(1),
-                    ),
-                ),
+                target_conclusions=self.store.get_version(
+                    "u:sub-create", 1
+                ).conclusions,
                 reason="the conclusion is disputed",
                 evidence=(),
                 provenance="test",
@@ -1151,9 +1118,9 @@ class LifecycleServiceTest(unittest.TestCase):
         assert isinstance(result, m.UnderstandingRecorded)
         self.assertEqual(result.version.value, 2)
         challenge = self.store.get_challenge("ch-resolve")
-        self.assertEqual(challenge.state, m.ChallengeState.RESOLVED)
+        self.assertEqual(challenge.facts.state, m.ChallengeState.RESOLVED)
         assert challenge.resolution is not None
-        self.assertEqual(challenge.resolution.resulting_version.value, 2)
+        self.assertEqual(challenge.resolution.facts.resulting_version.value, 2)
         self.assertEqual(len(challenge.resolution.conclusions), 1)
         self.assertEqual(
             challenge.resolution.conclusions[0].conclusion_id.value,
@@ -1164,59 +1131,86 @@ class LifecycleServiceTest(unittest.TestCase):
 
     def test_invalid_resolved_target_rolls_back_update_and_challenge(self) -> None:
         self.service.record(_create_wire())
-        target_id = self._version_conclusion_id("u:sub-create", 1)
-        self.store.create_challenge(
-            create_challenge(
-                challenge_id=m.ChallengeId("ch-reject"),
-                understanding_id=m.UnderstandingId("u:sub-create"),
-                target_version=m.UnderstandingVersionNumber(1),
-                target_conclusions=(
-                    m.ConclusionRevisionRef(
-                        understanding_id=m.UnderstandingId("u:sub-create"),
-                        conclusion_id=m.ConclusionId(target_id),
-                        revision=m.ConclusionRevisionNumber(1),
-                    ),
-                ),
-                reason="disputed",
-                evidence=(),
-                provenance="test",
-                now=NOW,
-            )
+        self._update(
+            "sub-second-target",
+            w.RecordActionsWire(
+                add=(w.AddConclusionWire(conclusion="B does X", locator="src/a.py"),)
+            ),
+            1,
         )
-        with self.assertRaises(RecordingValidationError):
-            self.service.record(
-                w.RecordRequestWire(
-                    request_id="sub-resolve-bad",
-                    context=_context_ref("ctx-1"),
-                    kind=m.RecordKind.UNDERSTANDING,
-                    understanding_id="u:sub-create",
-                    expected_version=1,
-                    actions=w.RecordActionsWire(
-                        correct=(
-                            w.CorrectConclusionWire(
-                                conclusion_id=target_id,
-                                conclusion="A changed.",
-                                locator="src/a.py",
-                            ),
-                        )
-                    ),
-                    challenge_dispositions=(
-                        w.ResolvedDispositionWire(
-                            challenge_id="ch-reject",
-                            expected_challenge_revision=1,
-                            reasoning="Attempted resolution.",
-                            target_conclusion_ids=("c:missing",),
-                        ),
+        owner = "u:sub-create"
+        targets = self.store.get_version(owner, 2).conclusions
+        ids = tuple(ref.conclusion_id.value for ref in targets)
+        challenge = create_challenge(
+            challenge_id=m.ChallengeId("ch-reject"),
+            understanding_id=m.UnderstandingId(owner),
+            target_version=m.UnderstandingVersionNumber(2),
+            target_conclusions=targets,
+            reason="disputed",
+            evidence=(),
+            provenance="test",
+            now=NOW,
+        )
+        self.store.create_challenge(challenge)
+        wire = w.RecordRequestWire(
+            request_id="sub-resolve-bad",
+            context=_context_ref("ctx-1"),
+            kind=m.RecordKind.UNDERSTANDING,
+            understanding_id=owner,
+            expected_version=2,
+            actions=w.RecordActionsWire(
+                correct=(
+                    w.CorrectConclusionWire(
+                        conclusion_id=ids[0],
+                        conclusion="A changed.",
+                        locator="src/a.py",
                     ),
                 )
+            ),
+        )
+        disposition = w.ResolvedDispositionWire("ch-reject", 1, "Attempted resolution.")
+        for invalid in (("c:missing",), ids[:1], (ids[0], "c:missing")):
+            with (
+                self.subTest(targets=invalid),
+                self.assertRaises(RecordingValidationError),
+            ):
+                self.service.record(
+                    dataclasses.replace(
+                        wire,
+                        challenge_dispositions=(
+                            dataclasses.replace(
+                                disposition, target_conclusion_ids=invalid
+                            ),
+                        ),
+                    )
+                )
+            self.assertEqual(
+                self.store.get_understanding(owner).current_version.value, 2
             )
-        self.assertEqual(
-            self.store.get_understanding("u:sub-create").current_version.value, 1
+            self.assertEqual(self.store.get_challenge("ch-reject"), challenge)
+            self.assertEqual(self.store.get_version(owner, 2).conclusions, targets)
+
+        accepted = dataclasses.replace(
+            wire,
+            request_id="sub-resolve-all",
+            challenge_dispositions=(
+                dataclasses.replace(disposition, target_conclusion_ids=ids),
+            ),
         )
+        result = self.service.record(accepted)
+        assert isinstance(result, m.UnderstandingRecorded)
+        self.assertEqual(result.version.value, 3)
+        settled = self.store.get_challenge("ch-reject")
+        self.assertEqual(settled.facts.state, m.ChallengeState.RESOLVED)
+        assert settled.resolution is not None
         self.assertEqual(
-            self.store.get_challenge("ch-reject").state,
-            m.ChallengeState.OPEN,
+            settled.resolution.conclusions,
+            self.store.get_version(owner, 3).conclusions,
         )
+        self.assertEqual(settled.resolution.withdrawn, ())
+        self.assertEqual(settled.resolution.facts.resulting_version.value, 3)
+        self.assertEqual(self.service.record(accepted), result)
+        self.assertEqual(self.store.get_challenge("ch-reject"), settled)
 
     def test_verification_requires_admitted_observation(self) -> None:
         def wire(submission: str, observation: str) -> w.RecordRequestWire:
@@ -1246,7 +1240,7 @@ class LifecycleServiceTest(unittest.TestCase):
         result = self.service.record(wire("sub-v", "obs-1"))
         assert isinstance(result, m.VerificationRecorded)
         run = self.store.get_verification_run(result.run_id.value)
-        self.assertEqual(run.outcome, m.VerificationOutcome.PASS)
+        self.assertEqual(run.facts.outcome, m.VerificationOutcome.PASS)
 
     def test_verification_accepts_evidence_only(self) -> None:
         wire = w.RecordRequestWire(
@@ -1312,7 +1306,7 @@ class LifecycleServiceTest(unittest.TestCase):
         self.clock[0] = NOW + RETENTION.context_lifetime + datetime.timedelta(minutes=1)
         self.store.reap_expired()
         self.assertIsNone(self.store.find_context_by_id("ctx-1"))
-        self.assertEqual(self.store.get_receipt(receipt.identity), receipt)
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
         replay = _receipt(self.store, self.service.record(_create_wire()))
         self.assertEqual(replay, receipt)
 
@@ -1343,8 +1337,10 @@ class LifecycleServiceTest(unittest.TestCase):
     def test_create_without_context_issues_one_internally(self) -> None:
         wire = self._context_free_create()
         receipt = _receipt(self.store, self._service("ctx-issued").record(wire))
-        self.assertEqual(receipt.identity.context_id.value, "ctx-issued")
-        self.assertEqual(receipt.accepted_understanding_ids[0].value, "u:sub-nc")
+        self.assertEqual(receipt.context.context_id.value, "ctx-issued")
+        self.assertEqual(
+            receipt.understanding_versions[0].understanding_id.value, "u:sub-nc"
+        )
         context = self.store.find_context_by_id("ctx-issued")
         self.assertIsNotNone(context)
         assert context is not None
@@ -1605,7 +1601,7 @@ class LifecycleServiceTest(unittest.TestCase):
         )
         receipt = self._record_correct(target_id, 1, "sub-correct-deps")
         self.assertEqual(
-            receipt.dependent_effects,
+            receipt.dependency_refs,
             (
                 m.ConclusionRevisionRef(
                     understanding_id=m.UnderstandingId("u:dependent"),
@@ -1617,7 +1613,7 @@ class LifecycleServiceTest(unittest.TestCase):
 
         # A confirming or additive transition invalidates no premise.
         add = self._record_add(2, "sub-add-after-correct")
-        self.assertEqual(add.dependent_effects, ())
+        self.assertEqual(add.dependency_refs, ())
 
     # -- retention policy --------------------------------------------------
 
@@ -1707,17 +1703,22 @@ class LifecycleServiceTest(unittest.TestCase):
             **flat,
         )
 
-    def test_record_create_through_the_one_request(self) -> None:
+    def _record_file_create(self, request_id: str) -> m.UnderstandingRecorded:
         result = self.service.record(
             self._record_request(
-                "sub-one-create",
+                request_id,
                 surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/a.py"),
                 conclusion=_conclusion(),
             )
         )
-        self.assertIsInstance(result, m.UnderstandingRecorded)
         assert isinstance(result, m.UnderstandingRecorded)
-        self.assertEqual(result.qualification.state, m.SupportState.CURRENT)
+        return result
+
+    def test_record_create_through_the_one_request(self) -> None:
+        result = self._record_file_create("sub-one-create")
+        self.assertEqual(
+            result.revision_effects[0].qualification.state, m.SupportState.CURRENT
+        )
 
     def test_record_create_accepts_a_question_context_without_reauthoring(
         self,
@@ -1732,9 +1733,10 @@ class LifecycleServiceTest(unittest.TestCase):
                 conclusion=_conclusion(),
             )
         )
-        self.assertIsInstance(result, m.UnderstandingRecorded)
         assert isinstance(result, m.UnderstandingRecorded)
-        self.assertEqual(result.qualification.state, m.SupportState.CURRENT)
+        self.assertEqual(
+            result.revision_effects[0].qualification.state, m.SupportState.CURRENT
+        )
 
     def test_context_bound_create_rejects_an_explicit_target(self) -> None:
         with self.assertRaises(Rejection) as raised:
@@ -1837,9 +1839,8 @@ class LifecycleServiceTest(unittest.TestCase):
                 ),
             )
         )
-        self.assertIsInstance(created, m.SurfaceDeclared)
         assert isinstance(created, m.SurfaceDeclared)
-        self.assertEqual(created.surface.boundary_version, 1)
+        self.assertEqual(created.boundary_version, 1)
 
         updated = self.service.record(
             self._record_request(
@@ -1855,10 +1856,11 @@ class LifecycleServiceTest(unittest.TestCase):
                 ),
             )
         )
-        self.assertIsInstance(updated, m.SurfaceDeclared)
         assert isinstance(updated, m.SurfaceDeclared)
-        self.assertEqual(updated.surface.boundary_version, 2)
-        self.assertEqual(updated.surface.boundary.paths, ("src", "tests"))
+        self.assertEqual(updated.boundary_version, 2)
+        self.assertEqual(
+            self.store.get_surface(updated.surface).boundary.paths, ("src", "tests")
+        )
 
     def test_discovery_boundary_is_observed_inside_record(self) -> None:
         result = self.service.record(
@@ -1880,14 +1882,7 @@ class LifecycleServiceTest(unittest.TestCase):
         self.assertEqual(observations[0].scope.paths, ("src",))
 
     def test_record_update_through_actions(self) -> None:
-        created = self.service.record(
-            self._record_request(
-                "sub-one-create",
-                surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/a.py"),
-                conclusion=_conclusion(),
-            )
-        )
-        assert isinstance(created, m.UnderstandingRecorded)
+        created = self._record_file_create("sub-one-create")
         understanding_id = created.understanding_id.value
         target_id = self._version_conclusion_id(understanding_id, 1)
 
@@ -1908,7 +1903,6 @@ class LifecycleServiceTest(unittest.TestCase):
                 expected_version=1,
             )
         )
-        self.assertIsInstance(updated, m.UnderstandingRecorded)
         assert isinstance(updated, m.UnderstandingRecorded)
         self.assertEqual(updated.version.value, 2)
 
@@ -1931,19 +1925,11 @@ class LifecycleServiceTest(unittest.TestCase):
                 ),
             )
         )
-        self.assertIsInstance(result, m.VerificationRecorded)
         assert isinstance(result, m.VerificationRecorded)
         self.assertEqual(result.outcome, m.VerificationOutcome.PASS)
 
     def test_record_actions_apply_atomically(self) -> None:
-        created = self.service.record(
-            self._record_request(
-                "sub-atomic-create",
-                surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/a.py"),
-                conclusion=_conclusion(),
-            )
-        )
-        assert isinstance(created, m.UnderstandingRecorded)
+        created = self._record_file_create("sub-atomic-create")
         understanding_id = created.understanding_id.value
         target_id = self._version_conclusion_id(understanding_id, 1)
         updated = self.service.record(
@@ -1988,6 +1974,63 @@ class LifecycleServiceTest(unittest.TestCase):
             revisions[(target_id, 2)].content.statement, "A emits line1 first."
         )
 
+        confirms = tuple(
+            w.ConfirmConclusionWire(conclusion_id=cid, locator="src/a.py")
+            for cid in (target_id, added_id)
+        )
+        wire = self._record_request(
+            "sub-atomic-confirm",
+            understanding_id=understanding_id,
+            expected_version=2,
+            actions=w.RecordActionsWire(confirm=confirms),
+        )
+        from span.shell.mcp.adapter import McpAdapter
+
+        adapter = McpAdapter(contexts={"repo-1": self._mcp_context()})
+        rejected = adapter.dispatch(
+            "record",
+            {
+                "repository_id": "repo-1",
+                "request_id": wire.request_id,
+                "kind": "understanding",
+                "understanding_id": understanding_id,
+                "expected_version": 2,
+                "actions": {
+                    "confirm": [
+                        {"conclusion_id": cid, "locator": "src/a.py"}
+                        for cid in (target_id, "c:missing")
+                    ]
+                },
+            },
+        )
+        self.assertFalse(rejected.is_error)
+        self.assertEqual(rejected.structured_content["$type"], "Rejected")
+        self.assertEqual(rejected.structured_content["identity"], "c:missing")
+        self.assertIn("record.actions.confirm", rejected.structured_content["cause"])
+        key = m.RecordingKey("repo-1", m.RequestId(wire.request_id))
+        self.assertIsNone(self.store.get_receipt(key))
+        self.assertEqual(
+            self.store.get_understanding(understanding_id).current_version.value, 2
+        )
+        self.assertEqual(self.store.get_version(understanding_id, 2), version)
+        with (
+            mock.patch.object(
+                self.service, "replay", side_effect=RuntimeError("postcommit")
+            ),
+            self.assertLogs("span.service.continuation", level="ERROR"),
+        ):
+            unavailable = self.service.record(wire)
+        assert isinstance(unavailable, m.AcceptedDetailUnavailable)
+        receipt = _receipt(self.store, unavailable)
+        replay = self.service.record(wire)
+        assert isinstance(replay, m.UnderstandingRecorded)
+        self.assertEqual(replay.receipt_selector, receipt.selector)
+        self.assertEqual(self.store.get_receipt(key), receipt)
+        self.assertEqual(
+            {item.effect.ref.conclusion_id.value for item in replay.revision_effects},
+            {target_id, added_id},
+        )
+
     def test_replay_and_new_request_derive_add_identity_consistently(self) -> None:
         self.service.record(_create_wire())
         target_id = self._version_conclusion_id("u:sub-create", 1)
@@ -2014,14 +2057,7 @@ class LifecycleServiceTest(unittest.TestCase):
         self.assertIn(first_id, new_ids)
 
     def test_record_actions_replace_and_withdraw(self) -> None:
-        created = self.service.record(
-            self._record_request(
-                "sub-replace-create",
-                surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/a.py"),
-                conclusion=_conclusion(),
-            )
-        )
-        assert isinstance(created, m.UnderstandingRecorded)
+        created = self._record_file_create("sub-replace-create")
         understanding_id = created.understanding_id.value
         target_id = self._version_conclusion_id(understanding_id, 1)
 
@@ -2086,14 +2122,7 @@ class LifecycleServiceTest(unittest.TestCase):
         self.assertIsInstance(withdrawn_revision.content, m.WithdrawnConclusion)
 
     def test_record_settles_a_challenge_through_dispositions(self) -> None:
-        created = self.service.record(
-            self._record_request(
-                "sub-challenge-create",
-                surface=w.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/a.py"),
-                conclusion=_conclusion(),
-            )
-        )
-        assert isinstance(created, m.UnderstandingRecorded)
+        created = self._record_file_create("sub-challenge-create")
         understanding_id = created.understanding_id.value
         target_id = self._version_conclusion_id(understanding_id, 1)
         self.store.create_challenge(
@@ -2142,8 +2171,8 @@ class LifecycleServiceTest(unittest.TestCase):
         assert isinstance(settled, m.UnderstandingRecorded)
         self.assertEqual(settled.version.value, 2)
         updated = self.store.get_challenge("ch-1")
-        self.assertEqual(updated.challenge_revision.value, 2)
-        self.assertEqual(updated.state, m.ChallengeState.UNRESOLVED)
+        self.assertEqual(updated.facts.challenge_revision.value, 2)
+        self.assertEqual(updated.facts.state, m.ChallengeState.UNRESOLVED)
 
     def test_record_accepts_every_support_kind(self) -> None:
         context = self.service.start_context(
@@ -2434,9 +2463,76 @@ class LifecycleServiceTest(unittest.TestCase):
         self.assertEqual(version.scope, scope)
         self.assertEqual(conclusion.content.scope, scope)
         self.assertEqual(understanding.surface.locator, locator)
-        self.assertIsInstance(result.status, m.SurfaceStatus)
-        self.assertEqual(result.status.surface, understanding.surface)
+        self.assertIsInstance(result.surface, m.SurfaceKey)
+        self.assertEqual(result.surface, understanding.surface)
         return uid
+
+    def test_minimum_acceptance_preflight_precedes_new_write_admission(self):
+        from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+
+        self.service._policy = dataclasses.replace(
+            DEFAULT_SERVICE_BOUNDS_POLICY, max_response_bytes=1
+        )
+        wires = (
+            self._scope_create(request="budget-create", locator="src/a.py"),
+            w.RecordRequestWire(
+                repository_id="repo-1",
+                request_id="budget-surface",
+                kind=m.RecordKind.SURFACE,
+                action=m.SurfaceAction.CREATE,
+                surface=w.SurfaceWire(
+                    kind=m.SurfaceKind.SERVICE,
+                    locator="budget-service",
+                    boundary=w.SurfaceBoundaryWire(paths=("src",)),
+                ),
+            ),
+            w.RecordRequestWire(
+                request_id="budget-verification",
+                context=_context_ref("ctx-1"),
+                kind=m.RecordKind.VERIFICATION,
+                run=w.VerificationRunWire(
+                    scope_description="source test",
+                    scope_paths=("src",),
+                    command="test",
+                    scenario=None,
+                    outcome=m.VerificationOutcome.PASS,
+                    observed_at=NOW,
+                    observer="test",
+                    observations=("obs-1",),
+                ),
+            ),
+        )
+        for wire in wires:
+            with (
+                self.subTest(kind=wire.kind),
+                mock.patch.object(self.store, "put_context") as issue,
+                mock.patch.object(self.store, "record_understanding") as write,
+                mock.patch.object(self.store, "record_surface") as surface,
+                mock.patch.object(self.store, "record_verification") as verification,
+            ):
+                with self.assertRaisesRegex(
+                    RecordingValidationError, "minimum accepted receipt"
+                ):
+                    self.service.record(wire)
+                for effect in (issue, write, surface, verification):
+                    effect.assert_not_called()
+                self.assertIsNone(
+                    self.store.get_receipt(
+                        m.RecordingKey("repo-1", m.RequestId(wire.request_id))
+                    )
+                )
+
+    def test_retained_write_replay_precedes_new_write_capacity_check(self):
+        from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+
+        wire = self._scope_create(request="capacity-replay", locator="src/a.py")
+        result = self.service.record(wire)
+        self.service._policy = dataclasses.replace(
+            DEFAULT_SERVICE_BOUNDS_POLICY, max_response_bytes=1
+        )
+        replay = self.service.record(wire)
+        self.assertEqual(replay.receipt_selector, result.receipt_selector)
+        self.assertEqual(replay.committed_at, result.committed_at)
 
     def test_scope_create_forms_preserve_target_version_and_conclusion(self):
         forms = (
@@ -2474,7 +2570,7 @@ class LifecycleServiceTest(unittest.TestCase):
         self._assert_scopes(result, m.EvidenceScope(paths=("src/a.py",)), "src/a.py")
         receipt = _receipt(self.store, result)
         observations = self.store.list_context_evidence(
-            receipt.identity.context_id.value
+            receipt.context.context_id.value
         )
         self.assertEqual(len(observations), 1)
         self.assertEqual(observations[0].delivered_ranges, (m.SourceRange(1, 1),))
@@ -2507,7 +2603,7 @@ class LifecycleServiceTest(unittest.TestCase):
         observation = self.store.list_discovery_observations("repo-1")[0]
         self.assertEqual(observation.scope, m.EvidenceScope())
         identity_context = self.store.get_context(
-            _receipt(self.store, result).identity.context_id.value
+            _receipt(self.store, result).context.context_id.value
         )
         self.assertEqual(identity_context.scope, m.EvidenceScope())
 
@@ -2666,25 +2762,99 @@ class LifecycleServiceTest(unittest.TestCase):
             dataclasses.replace(wire, request_id="corrected", locator="src/a.py")
         )
 
-    def test_status_failure_preserves_committed_receipt_and_owner(self):
+    def test_record_does_not_evaluate_owner_wide_status(self) -> None:
         wire = self._scope_create(locator="src/a.py")
         with mock.patch(
-            "span.service.lifecycle.compose_surface_status",
-            side_effect=OSError("inventory unavailable"),
+            "span.service.surface_status.compose_surface_status",
+            side_effect=AssertionError("record must not evaluate owner-wide status"),
         ):
             result = self.service.record(wire)
-        self.assertIsInstance(result.status, m.SurfaceStatusUnavailable)
-        self.assertEqual(result.status.surface.locator, "src/a.py")
-        self.assertEqual(
-            _receipt(self.store, self.service.record(wire)),
-            _receipt(self.store, result),
+            self.assertIsInstance(result, m.UnderstandingRecorded)
+            self.assertEqual(result.surface.locator, "src/a.py")
+            self.assertEqual(
+                _receipt(self.store, self.service.record(wire)),
+                _receipt(self.store, result),
+            )
+
+    def test_retained_replacement_successor_uses_exact_acceptance(self) -> None:
+        from span.core import support_rules
+
+        result = self.service.record(_create_wire())
+        original = self.store.get_version("u:sub-create", 1).conclusions[0]
+        replacement = self._update(
+            "sub-replace-pinned",
+            w.RecordActionsWire(
+                replace=(
+                    w.ReplaceActionWire(
+                        conclusion_id=original.conclusion_id.value,
+                        conclusion="A replacement statement.",
+                        reason="Superseded behavior",
+                        locator="src/a.py",
+                    ),
+                )
+            ),
+            1,
         )
-        with mock.patch(
-            "span.service.lifecycle.compose_surface_status",
-            side_effect=ValueError("programming defect"),
+        membership = self.store.get_version(
+            "u:sub-create", replacement.version.value
+        ).conclusions
+        accepted = self.store.accepted_understanding_effects(result.understanding_id)
+        self.assertEqual(
+            support_rules.retained_successor(original, membership, accepted),
+            membership[0],
+        )
+        self.assertIsNone(support_rules.retained_successor(original, membership, ()))
+        self.assertIsNone(
+            support_rules.retained_successor(original, (original,), accepted)
+        )
+        surfaces, _ = self.service._effects.retained_effects(
+            m.AcceptedDependencyEffects(
+                (
+                    m.AcceptedDependencyEffect(
+                        result.surface, original, (m.ChangeReason.DIRECT,)
+                    ),
+                )
+            )
+        )
+        self.assertEqual(len(surfaces), 1)
+        disposition = surfaces[0].conclusions[0]
+        self.assertIsInstance(disposition, m.EffectDisposition)
+        self.assertEqual(disposition.ref, original)
+        self.assertEqual(disposition.state, m.EffectDispositionState.SUPERSEDED)
+
+    def test_revision_support_failure_preserves_committed_receipt_and_owner(self):
+        wire = self._scope_create(locator="src/a.py")
+        result = self.service.record(wire)
+        with mock.patch.object(
+            self.support,
+            "evaluate_revision",
+            side_effect=OSError("inventory unavailable"),
+        ):
+            replay = self.service.record(wire)
+        self.assertIsInstance(replay, m.UnderstandingRecorded)
+        self.assertIsInstance(
+            replay.revision_effects[0].qualification, m.SupportUnavailable
+        )
+        self.assertEqual(replay.surface, result.surface)
+        self.assertEqual(_receipt(self.store, replay), _receipt(self.store, result))
+        receipt = _receipt(self.store, result)
+        with (
+            mock.patch.object(
+                self.support,
+                "evaluate_revision",
+                side_effect=ValueError("programming defect"),
+            ),
+            self.assertLogs("span.service.continuation", level="ERROR") as logs,
         ):
             with self.assertRaisesRegex(ValueError, "programming defect"):
-                self.service.record(wire)
+                self.service.qualify_understanding(receipt)
+            replay = self.service.record(wire)
+        assert isinstance(replay, m.AcceptedDetailUnavailable)
+        self.assertEqual(replay.receipt_selector, receipt.selector)
+        self.assertEqual(replay.committed_at, receipt.committed_at)
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
+        self.assertIn("programming defect", "\n".join(logs.output))
+        self.assertNotIn("programming defect", str(replay))
 
     def test_owner_read_failure_reports_unavailable_without_rejecting_acceptance(self):
         result = self.service.record(self._scope_create(locator="src/a.py"))
@@ -2693,12 +2863,14 @@ class LifecycleServiceTest(unittest.TestCase):
         ):
             qualified = self.service.qualify_understanding(_receipt(self.store, result))
         self.assertEqual(_receipt(self.store, qualified), _receipt(self.store, result))
-        self.assertIsInstance(qualified.qualification, m.SupportUnavailable)
-        self.assertNotIn("store unavailable", qualified.qualification.reason)
-        self.assertNotIn("OSError", qualified.qualification.reason)
-        self.assertIsInstance(qualified.status, m.SurfaceStatusUnavailable)
-        self.assertNotIn("store unavailable", qualified.status.reason)
-        self.assertIsNone(qualified.status.surface)
+        self.assertIsInstance(qualified, m.AcceptedDetailUnavailable)
+        self.assertNotIn("store unavailable", qualified.reason)
+        self.assertNotIn("OSError", qualified.reason)
+        self.assertEqual(qualified.receipt_selector, result.receipt_selector)
+        self.assertEqual(qualified.committed_at, result.committed_at)
+        self.assertEqual(
+            qualified.reason, "accepted detail cannot currently be delivered"
+        )
 
     def test_complete_question_context_scope_refs_are_preserved(self):
         scope = m.EvidenceScope(evidence_refs=(_evidence(),))
@@ -2809,24 +2981,26 @@ class LifecycleServiceTest(unittest.TestCase):
                     "locator": "src/a.py",
                 }
                 with mock.patch.object(
-                    self.store, "list_understandings", side_effect=error
+                    context.lifecycle._support,
+                    "evaluate_revision",
+                    side_effect=error,
                 ):
                     result = adapter.dispatch("record", payload)
                 self.assertFalse(result.is_error)
                 response = result.structured_content
                 self.assertEqual(response["$type"], "UnderstandingRecorded")
+                self.assertEqual(response["surface"]["locator"], "src/a.py")
                 self.assertEqual(
-                    response["status"]["$type"], "SurfaceStatusUnavailable"
-                )
-                self.assertEqual(response["status"]["surface"]["locator"], "src/a.py")
-                self.assertEqual(
-                    response["qualification"]["$type"], "UnderstandingQualification"
+                    response["revision_effects"][0]["qualification"]["$type"],
+                    "SupportUnavailable",
                 )
                 retry = adapter.dispatch("record", payload).structured_content
                 self.assertEqual(
                     retry["receipt_selector"], response["receipt_selector"]
                 )
-                self.assertEqual(retry["status"]["$type"], "SurfaceStatus")
+                self.assertEqual(
+                    retry["revision_effects"][0]["qualification"]["state"], "CURRENT"
+                )
 
     def test_verification_store_failure_preserves_accepted_receipt(self):
         wire = w.RecordRequestWire(
@@ -2863,13 +3037,24 @@ class LifecycleServiceTest(unittest.TestCase):
                 )
                 self.assertIsInstance(replay.qualification, m.SupportUnavailable)
                 self.assertNotIn(str(error), replay.qualification.reason)
-        with mock.patch.object(
-            self.support,
-            "evaluate_verification",
-            side_effect=ValueError("contract defect"),
+        receipt = _receipt(self.store, result)
+        with (
+            mock.patch.object(
+                self.support,
+                "evaluate_verification",
+                side_effect=ValueError("contract defect"),
+            ),
+            self.assertLogs("span.service.continuation", level="ERROR") as logs,
         ):
             with self.assertRaisesRegex(ValueError, "contract defect"):
-                self.service.record(wire)
+                self.service.qualify_verification(receipt)
+            replay = self.service.record(wire)
+        assert isinstance(replay, m.AcceptedDetailUnavailable)
+        self.assertEqual(replay.receipt_selector, receipt.selector)
+        self.assertEqual(replay.committed_at, receipt.committed_at)
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
+        self.assertIn("contract defect", "\n".join(logs.output))
+        self.assertNotIn("contract defect", str(replay))
 
     def _governed_lifecycle(
         self,
@@ -2883,6 +3068,8 @@ class LifecycleServiceTest(unittest.TestCase):
         def support_route(dependency, surface):
             self.assertEqual(surface.repository_id, "repo-1")
             current = route_for_scope(dependency.semantic_scope)
+            if isinstance(current, m.FunctionalPyramidResolution):
+                return current.view, current.identity
             if isinstance(current, tuple):
                 return current
             return current, None
@@ -2904,26 +3091,78 @@ class LifecycleServiceTest(unittest.TestCase):
             functional_pyramid_route=lifecycle_route,
         )
 
+    def _document_route(
+        self, authority: m.AuthorityBinding
+    ) -> m.FunctionalDocumentRoute:
+        placement = m.FunctionalDocumentPlacement(
+            declaring_repository_id="repo-1",
+            document=m.FunctionalDocumentRef(
+                repository_id=authority.evidence_ref.repository_id,
+                document_ref=authority.evidence_ref.locator,
+                layer=m.FunctionalPyramidLayer.P0,
+            ),
+            scope=".",
+        )
+        return m.FunctionalDocumentRoute(
+            placement=placement,
+            authority=authority,
+            governing_placements=("ROOT",),
+        )
+
     def _resolved_route(
         self,
         scope: m.EvidenceScope,
         *,
         route_id: str = "route-1",
-        relation: m.FunctionalScopeRelation = m.FunctionalScopeRelation.COVERED,
-        rules: tuple[m.FunctionalRuleRoute, ...] = (),
+        routes: tuple[m.FunctionalDocumentRoute, ...] = (),
+        status: m.FunctionalPyramidRouteStatus = m.FunctionalPyramidRouteStatus.RESOLVED,
+        unresolved: tuple[m.FunctionalPyramidFinding, ...] = (),
     ):
-        return (
-            m.FunctionalPyramidView(
+        placements = tuple(route.placement for route in routes)
+        identities = {
+            identity
+            for placement in placements
+            for identity in (
+                placement.declaring_repository_id,
+                placement.document.repository_id,
+            )
+        }
+        roots = {identity: f"/repos/{identity}" for identity in identities}
+        declared_layers = tuple(
+            layer
+            for layer in m.FunctionalPyramidLayer
+            if any(placement.document.layer is layer for placement in placements)
+        )
+        absent_layers = tuple(
+            layer for layer in m.FunctionalPyramidLayer if layer not in declared_layers
+        )
+        return m.FunctionalPyramidResolution(
+            view=m.FunctionalPyramidView(
                 pyramid_id=m.FunctionalPyramidId("fp-1"),
                 version=m.FunctionalPyramidVersion(1),
-                health=m.FunctionalPyramidHealth.VALID,
-                coverage=m.FunctionalPyramidCoverage.PARTIAL,
-                scope_relation=relation,
-                status=m.FunctionalPyramidRouteStatus.RESOLVED,
+                status=status,
                 semantic_scope=scope,
-                rules=rules,
+                placements=tuple(
+                    m.public_pyramid_placement(
+                        (
+                            m.FunctionalDocumentDeclaration(
+                                placement=route.placement,
+                                governing_placements=route.governing_placements,
+                                excluded_subtrees=(),
+                            ),
+                        ),
+                        roots,
+                    )
+                    for route in routes
+                ),
+                unresolved=tuple(
+                    m.public_pyramid_finding(item, roots, {}) for item in unresolved
+                ),
+                declared_layers=declared_layers,
+                absent_layers=absent_layers,
             ),
-            m.FunctionalRouteIdentity(route_id),
+            identity=m.FunctionalRouteIdentity(route_id),
+            routes=routes,
         )
 
     def _latest_supported_content(
@@ -2940,14 +3179,9 @@ class LifecycleServiceTest(unittest.TestCase):
         return revision.content
 
     def test_normative_create_derives_route_and_all_applicable_authorities(self):
-        rule = m.FunctionalRuleRoute(
-            rule_id="rule-1",
-            layer=m.FunctionalPyramidLayer.P1,
-            authority=self.authority.bindings["auth-1"],
-            governing_rule_ids=("ROOT",),
-        )
+        route = self._document_route(self.authority.bindings["auth-1"])
         service = self._governed_lifecycle(
-            lambda scope: self._resolved_route(scope, rules=(rule,))
+            lambda scope: self._resolved_route(scope, routes=(route,))
         )
         result = service.record(
             _create_wire(
@@ -2955,7 +3189,9 @@ class LifecycleServiceTest(unittest.TestCase):
             )
         )
         self.assertIsInstance(result, m.UnderstandingRecorded)
-        self.assertEqual(result.qualification.state, m.SupportState.CURRENT)
+        self.assertEqual(
+            result.revision_effects[0].qualification.state, m.SupportState.CURRENT
+        )
         content = self._latest_supported_content()
         self.assertEqual(content.assertion_nature, m.AssertionNature.NORMATIVE)
         self.assertEqual(
@@ -2969,6 +3205,30 @@ class LifecycleServiceTest(unittest.TestCase):
                 if isinstance(item, m.AuthoritySupportDependency)
             ),
             (self.authority.bindings["auth-1"],),
+        )
+
+    def test_conformance_uses_existing_normative_assertion_contract(self):
+        self.assertEqual(
+            set(m.AssertionNature),
+            {m.AssertionNature.DESCRIPTIVE, m.AssertionNature.NORMATIVE},
+        )
+        route = self._document_route(self.authority.bindings["auth-1"])
+        service = self._governed_lifecycle(
+            lambda scope: self._resolved_route(scope, routes=(route,))
+        )
+        result = service.record(
+            _create_wire(
+                "sub-conformance",
+                conclusion=_conclusion(
+                    statement="Implementation conforms to the governing design.",
+                    assertion_nature=m.AssertionNature.NORMATIVE,
+                ),
+            )
+        )
+        self.assertIsInstance(result, m.UnderstandingRecorded)
+        content = self._latest_supported_content("u:sub-conformance")
+        self.assertTrue(
+            any(isinstance(item, m.FunctionalRouteSupport) for item in content.support)
         )
 
     def test_descriptive_recording_does_not_gain_route_support(self):
@@ -2998,59 +3258,57 @@ class LifecycleServiceTest(unittest.TestCase):
             any(isinstance(item, m.FunctionalRouteSupport) for item in content.support)
         )
 
-    def test_outside_functional_scope_records_resolved_empty_route_only(self):
+    def test_governed_normative_record_never_uses_empty_uncovered_route(self):
+        route = self._document_route(self.authority.bindings["auth-1"])
         service = self._governed_lifecycle(
             lambda scope: self._resolved_route(
                 scope,
-                route_id="route-empty",
-                relation=m.FunctionalScopeRelation.OUTSIDE_FUNCTIONAL_SCOPE,
+                route_id="route-root",
+                routes=(route,),
             )
         )
         result = service.record(
             _create_wire(
-                "sub-outside",
+                "sub-governed-root",
                 conclusion=_conclusion(assertion_nature=m.AssertionNature.NORMATIVE),
             )
         )
         self.assertIsInstance(result, m.UnderstandingRecorded)
-        self.assertEqual(result.qualification.state, m.SupportState.CURRENT)
-        content = self._latest_supported_content("u:sub-outside")
+        self.assertEqual(
+            result.revision_effects[0].qualification.state, m.SupportState.CURRENT
+        )
+        content = self._latest_supported_content("u:sub-governed-root")
         self.assertEqual(
             tuple(
                 item.route_identity.value
                 for item in content.support
                 if isinstance(item, m.FunctionalRouteSupport)
             ),
-            ("route-empty",),
+            ("route-root",),
         )
-        self.assertFalse(
-            any(
-                isinstance(item, m.AuthoritySupportDependency)
+        self.assertEqual(
+            tuple(
+                item.authority
                 for item in content.support
-            )
+                if isinstance(item, m.AuthoritySupportDependency)
+            ),
+            (self.authority.bindings["auth-1"],),
         )
 
     def test_unresolved_governance_is_retained_but_qualified_unverifiable(self):
         finding = m.FunctionalPyramidFinding(
-            reason=m.FunctionalPyramidFindingReason.UNCOVERED_PATH,
+            reason=m.FunctionalPyramidFindingReason.DOCUMENT_UNAVAILABLE,
             repository_id="repo-1",
-            detail="functional scope is uncovered",
-            recovery="declare applicable Functional Context coverage",
+            detail="canonical governing document is unavailable",
+            recovery="restore the declared canonical document",
         )
 
         def unresolved(scope):
-            return (
-                m.FunctionalPyramidView(
-                    pyramid_id=m.FunctionalPyramidId("fp-1"),
-                    version=m.FunctionalPyramidVersion(1),
-                    health=m.FunctionalPyramidHealth.VALID,
-                    coverage=m.FunctionalPyramidCoverage.PARTIAL,
-                    scope_relation=m.FunctionalScopeRelation.UNCOVERED,
-                    status=m.FunctionalPyramidRouteStatus.UNRESOLVED,
-                    semantic_scope=scope,
-                    unresolved=(finding,),
-                ),
-                m.FunctionalRouteIdentity("route-unresolved"),
+            return self._resolved_route(
+                scope,
+                route_id="route-unresolved",
+                status=m.FunctionalPyramidRouteStatus.UNRESOLVED,
+                unresolved=(finding,),
             )
 
         service = self._governed_lifecycle(unresolved)
@@ -3061,7 +3319,9 @@ class LifecycleServiceTest(unittest.TestCase):
             )
         )
         self.assertIsInstance(result, m.UnderstandingRecorded)
-        self.assertEqual(result.qualification.state, m.SupportState.UNVERIFIABLE)
+        self.assertEqual(
+            result.revision_effects[0].qualification.state, m.SupportState.UNVERIFIABLE
+        )
         self.assertEqual(len(self.store.list_understandings("repo-1")), 1)
         content = self._latest_supported_content("u:sub-unresolved")
         self.assertTrue(
@@ -3170,17 +3430,12 @@ class LifecycleServiceTest(unittest.TestCase):
 
     def test_normative_confirm_reestablishes_changed_server_route_support(self):
         route_id = ["route-1"]
-        rule = m.FunctionalRuleRoute(
-            rule_id="rule-1",
-            layer=m.FunctionalPyramidLayer.P1,
-            authority=self.authority.bindings["auth-1"],
-            governing_rule_ids=("ROOT",),
-        )
+        route = self._document_route(self.authority.bindings["auth-1"])
         service = self._governed_lifecycle(
             lambda scope: self._resolved_route(
                 scope,
                 route_id=route_id[0],
-                rules=(rule,),
+                routes=(route,),
             )
         )
         created = service.record(
@@ -3244,7 +3499,9 @@ class LifecycleServiceTest(unittest.TestCase):
         )
         self.assertIsInstance(confirmed, m.UnderstandingRecorded)
         self.assertEqual(confirmed.version.value, 3)
-        self.assertEqual(confirmed.qualification.state, m.SupportState.CURRENT)
+        self.assertEqual(
+            confirmed.revision_effects[0].qualification.state, m.SupportState.CURRENT
+        )
         content = self._latest_supported_content(understanding_id)
         self.assertEqual(
             tuple(
@@ -3284,9 +3541,97 @@ class LifecycleServiceTest(unittest.TestCase):
                 self.assertEqual(
                     _receipt(self.store, qualified), _receipt(self.store, result)
                 )
-                self.assertIsInstance(qualified.qualification, m.SupportUnavailable)
-                self.assertIsInstance(qualified.status, m.SurfaceStatusUnavailable)
-                self.assertIsNone(qualified.status.surface)
+                self.assertIsInstance(qualified, m.AcceptedDetailUnavailable)
+                self.assertEqual(qualified.receipt_selector, result.receipt_selector)
+                self.assertEqual(qualified.committed_at, result.committed_at)
+
+    def test_addressed_acceptance_commits_before_semantic_projection(self):
+        from span.shell.installation_runtime import open_installation_runtime
+        from span.shell.sqlite_store.functional_pyramid import (
+            FunctionalPyramidInstallationStore,
+            functional_pyramid_installation_path,
+        )
+
+        base = pathlib.Path(self._tmp.name)
+        root = base / "repo-1"
+        (root / "src").mkdir(parents=True)
+        (root / "src/a.py").write_text("a\n", encoding="utf-8")
+        data = base / "addressed"
+        data.mkdir()
+        repository = LifecycleStore(data / "repo-1.db", retention=RETENTION)
+        repository.register_repository("repo-1", str(root))
+        repository.close()
+        FunctionalPyramidInstallationStore.create(
+            functional_pyramid_installation_path(data), retention=RETENTION
+        ).close()
+        wire = self._scope_create(request="addressed-commit", locator="src/a.py")
+        key = m.RecordingKey("repo-1", m.RequestId("addressed-commit"))
+        with open_installation_runtime(
+            data,
+            repository_locator=lambda _: str(root),
+            registered_repository_ids=lambda: ("repo-1",),
+        ) as runtime:
+            with (
+                mock.patch.object(
+                    LifecycleService,
+                    "qualify_understanding",
+                    side_effect=RuntimeError("evaluator programming defect"),
+                ),
+                self.assertLogs("span.service.continuation", level="ERROR") as logs,
+            ):
+                outcome = runtime.addressed_operation(wire)
+            store = runtime.repository_runtime("repo-1").store
+            receipt = store.get_receipt(key)
+            assert receipt is not None
+            assert isinstance(outcome, m.AcceptedDetailUnavailable)
+            self.assertEqual(outcome.receipt_selector, receipt.selector)
+            self.assertEqual(outcome.committed_at, receipt.committed_at)
+            self.assertIn("evaluator programming defect", "\n".join(logs.output))
+            self.assertNotIn("evaluator programming defect", str(outcome))
+            replay = runtime.addressed_operation(wire)
+            assert isinstance(replay, m.UnderstandingRecorded)
+            self.assertEqual(replay.receipt_selector, receipt.selector)
+            self.assertEqual(replay.committed_at, receipt.committed_at)
+            self.assertEqual(store.get_receipt(key), receipt)
+
+    def test_direct_record_preserves_commit_but_not_precommit_defect(self):
+        wire = self._scope_create(request="direct-commit", locator="src/a.py")
+        key = m.RecordingKey("repo-1", m.RequestId("direct-commit"))
+        with mock.patch.object(
+            self.service, "accept_record", side_effect=RuntimeError("precommit")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "precommit"):
+                self.service.record(wire)
+        self.assertIsNone(self.store.get_receipt(key))
+        with (
+            mock.patch.object(
+                self.service, "replay", side_effect=RuntimeError("postcommit")
+            ),
+            self.assertLogs("span.service.continuation", level="ERROR") as logs,
+        ):
+            result = self.service.record(wire)
+        receipt = self.store.get_receipt(key)
+        assert receipt is not None
+        assert isinstance(result, m.AcceptedDetailUnavailable)
+        self.assertEqual(result.receipt_selector, receipt.selector)
+        self.assertEqual(result.committed_at, receipt.committed_at)
+        self.assertIn("postcommit", "\n".join(logs.output))
+        replay = self.service.record(wire)
+        assert isinstance(replay, m.UnderstandingRecorded)
+        self.assertEqual(self.store.get_receipt(key), receipt)
+        self.assertEqual(replay.receipt_selector, receipt.selector)
+
+    def test_postcommit_programming_defect_does_not_erase_accepted_receipt(self):
+        result = self.service.record(self._scope_create(locator="src/a.py"))
+        receipt = _receipt(self.store, result)
+        for error in (ValueError("bad contract"), TypeError("bad projection")):
+            with (
+                self.subTest(error=type(error).__name__),
+                mock.patch.object(self.store, "get_understanding", side_effect=error),
+            ):
+                with self.assertRaises(type(error)):
+                    self.service.qualify_understanding(receipt)
+                self.assertEqual(self.store.get_receipt(receipt.key), receipt)
 
     def test_postcommit_programming_failures_are_not_operational_unavailability(self):
         result = self.service.record(self._scope_create(locator="src/a.py"))
@@ -3299,7 +3644,7 @@ class LifecycleServiceTest(unittest.TestCase):
                 self.subTest(error=type(error).__name__),
                 mock.patch.object(
                     self.store,
-                    "list_understandings",
+                    "get_understanding",
                     side_effect=error,
                 ),
             ):
@@ -3309,6 +3654,7 @@ class LifecycleServiceTest(unittest.TestCase):
     def test_refs_only_semantic_scope_does_not_examine_unrelated_files(self):
         from span.service.surface_status import compose_surface_status
         from span.service.answer import AnswerService
+        from span.service.understand import UnderstandService
 
         context = self.service.start_context(
             m.StartContextRequest(
@@ -3343,7 +3689,7 @@ class LifecycleServiceTest(unittest.TestCase):
                         conclusion_id=ref.conclusion_id,
                         reasoning="reviewed for shared reuse",
                     )
-                    for ref in created.affected_revisions
+                    for ref in (item.effect.ref for item in created.revision_effects)
                 ),
                 provenance="test-reviewer",
             )
@@ -3355,6 +3701,7 @@ class LifecycleServiceTest(unittest.TestCase):
         answer = AnswerService(
             store=self.store,
             support=self.support,
+            understand=UnderstandService(store=self.store, support=self.support),
             evidence=self.evidence_service,
             functional_pyramid_orientation=lambda _repository_id, _surface, _scope: (
                 m.FunctionalPyramidParticipation(
@@ -3368,7 +3715,7 @@ class LifecycleServiceTest(unittest.TestCase):
             return_value=("src/a.py", "src/unexamined.py"),
         ):
             status = compose_surface_status(
-                service_key,
+                m.SurfaceStatusSubject(service_key),
                 store=self.store,
                 support=self.support,
                 evidence=self.evidence_service,
@@ -3385,14 +3732,18 @@ class LifecycleServiceTest(unittest.TestCase):
             self.assertIsInstance(answer_result, m.Answer)
             self.assertEqual(answer_result.status.unexamined, 0)
         unrelated = compose_surface_status(
-            m.SurfaceKey("repo-1", m.SurfaceKind.FILE, "src/unexamined.py"),
+            m.SurfaceStatusSubject(
+                m.SurfaceKey("repo-1", m.SurfaceKind.FILE, "src/unexamined.py")
+            ),
             store=self.store,
             support=self.support,
             evidence=self.evidence_service,
         )
         self.assertEqual(unrelated.unexamined, 1)
         covered = compose_surface_status(
-            m.SurfaceKey("repo-1", m.SurfaceKind.FILE, "src/a.py"),
+            m.SurfaceStatusSubject(
+                m.SurfaceKey("repo-1", m.SurfaceKind.FILE, "src/a.py")
+            ),
             store=self.store,
             support=self.support,
             evidence=self.evidence_service,
@@ -3482,7 +3833,7 @@ class LifecycleServiceTest(unittest.TestCase):
             )
         )
         self._assert_scopes(result, m.EvidenceScope(paths=(symbol,)), symbol)
-        self.assertEqual(result.status.surface.kind, m.SurfaceKind.SYMBOL)
+        self.assertEqual(result.surface.kind, m.SurfaceKind.SYMBOL)
 
 
 if __name__ == "__main__":

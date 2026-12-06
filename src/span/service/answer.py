@@ -14,25 +14,27 @@ from __future__ import annotations
 
 import dataclasses as _dataclasses
 import datetime as _datetime
+import hashlib as _hashlib
+import json as _json
 import typing as _typing
 
 from span.core import containment
 from span.core import model as m
-from span.core import support_rules
+from span.core import support_rules, selection
 from span.core.recording import RecordingValidationError
-from span.core.rejection import RejectionCauseKind
 from span.ports.lifecycle import LifecycleStorePort
-from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
-from span.service.contexts import context_binding, issue_context
-from span.service.continuation import (
-    ContinuationCursor,
-    decode_continuation,
-    encode_continuation,
+from span.service.addressing import AddressingService, resolve_surface_reference
+from span.service.bounds import (
+    DEFAULT_SERVICE_BOUNDS_POLICY,
+    encoded_size as _encoded_size,
 )
+from span.service.contexts import build_context, context_binding
+from span.service.continuation import ContinuationService
 from span.service.evidence import EvidenceService
 from span.service.ids import server_context_id
 from span.service.support import SupportService
-from span.service.surface_status import compose_surface_status, covers_path
+from span.service.understand import UnderstandService
+from span.service.surface_status import compose_surface_status
 
 __all__ = ["AnswerService", "gap_recovery"]
 
@@ -54,23 +56,47 @@ def gap_recovery(reason: m.GapReason) -> str:
     describes other questions.
     """
     if reason is m.GapReason.UNASSESSED:
-        return "read the cited evidence, then record the conclusion"
+        return "inspect the cited evidence; record only if a conclusion is established"
+    if reason is m.GapReason.DISPUTED:
+        return (
+            "inspect the named challenges in target-version snapshots "
+            "and record a resolving disposition"
+        )
     if reason is m.GapReason.PENDING_CURATION:
         return (
             "review the captured exact revision and record actions.curate "
             "when the meaning is stable for shared reuse"
         )
-    return "re-read the cited evidence, then record against the current revision"
+    return "reassess the cited evidence; record against the current revision only if established"
 
 
-def _encoded_size(value: object) -> int:
-    """The exact MCP wire size: the budget is measured on delivered bytes."""
-    import json
+def _read_fingerprint(
+    answer: m.AskResult, history: tuple[m.VerificationView, ...]
+) -> m.ContentDigest:
+    """Ignore only live evaluation clocks; preserve recorded execution times."""
 
-    from span.core.schema import to_wire_root
+    def normalized(value: object) -> object:
+        if isinstance(value, dict):
+            live = value.get("$type") in {
+                "SupportQualification",
+                "VerificationQualification",
+                "UnderstandingQualification",
+            }
+            return {
+                key: normalized(item)
+                for key, item in value.items()
+                if not (live and key == "observed_at")
+            }
+        if isinstance(value, list):
+            return [normalized(item) for item in value]
+        return value
 
-    payload = to_wire_root(type(value), m.to_canonical(value))
-    return len(json.dumps(payload, sort_keys=True).encode("utf-8"))
+    encoded = _json.dumps(
+        normalized(m.to_canonical((answer, history))),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return m.ContentDigest("sha256:" + _hashlib.sha256(encoded.encode()).hexdigest())
 
 
 class AnswerService:
@@ -81,6 +107,7 @@ class AnswerService:
         *,
         store: LifecycleStorePort,
         support: SupportService,
+        understand: UnderstandService,
         evidence: EvidenceService,
         policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
         clock: _typing.Callable[[], _datetime.datetime] | None = None,
@@ -88,27 +115,104 @@ class AnswerService:
         functional_pyramid_orientation: (
             _FunctionalPyramidOrientationLookup | None
         ) = None,
+        continuation: ContinuationService | None = None,
+        governance_continuation: _typing.Callable[[str], object] | None = None,
+        addressing: AddressingService | None = None,
     ) -> None:
         self._store = store
         self._support = support
+        self._understand = understand
         self._evidence = evidence
         self._policy = policy
+        self._continuation = continuation
+        self._governance_continuation = governance_continuation
+        self._addressing = addressing
         self._clock = clock or (lambda: _datetime.datetime.now(_datetime.timezone.utc))
         self._new_context_id = new_context_id or server_context_id
         self._functional_pyramid_orientation = functional_pyramid_orientation
 
-    def ask(self, request: m.AskRequest) -> m.AskResult:
+    def ask(
+        self,
+        request: m.AskRequest,
+        *,
+        addressing: m.RequestBinding | None = None,
+        original_selection: m.AskRequest | None = None,
+    ) -> m.AskResult:
         if request.continuation is not None:
-            return self._evidence_page(request)
+            if self._continuation is None:
+                raise RecordingValidationError.continuation_invalid(
+                    "bound delivery is not configured"
+                )
+            selection, position = self._continuation.load(request.continuation)
+            if isinstance(selection.binding, m.OrdinaryReadBinding):
+                return self.resume_ordinary(selection, position)
+            if isinstance(
+                selection.binding,
+                (
+                    m.DirectoryReadBinding,
+                    m.PyramidStatusReadBinding,
+                    m.PyramidCandidateReadBinding,
+                    m.PyramidReceiptReadBinding,
+                ),
+            ):
+                if self._governance_continuation is None:
+                    raise RecordingValidationError.continuation_invalid(
+                        "governance delivery is not configured"
+                    )
+                return _typing.cast(
+                    m.AskResult, self._governance_continuation(request.continuation)
+                )
+            raise RecordingValidationError.continuation_invalid(
+                "the continuation does not bind a supported result"
+            )
+        result, history = self._obtain(request)
+        if request.evidence is None:
+            return self._fit(original_selection or request, result, history)
+        if isinstance(result, (m.Answer, m.Gap)):
+            return self._with_admission(request, result, history, addressing)
+        return self._fit(original_selection or request, result)
+
+    def recover_admission(self, context: m.InvestigationContext) -> m.AskResult:
+        """Recover the exact bound surface and outcomes without fresh routing."""
+
+        def fit(view: m.EvidenceAdmissionView) -> m.AskResult:
+            surface = context.admission_surface
+            if surface is None:
+                return m.Unavailable(
+                    operation="ask",
+                    failure="historical admission has no verified original surface",
+                    recovery="use a new explicit admission identity",
+                )
+            request = m.AskRequest(
+                repository_id=surface.repository_id,
+                surface=m.SurfaceReference(surface.kind, surface.locator),
+            )
+            result, history = self._obtain(request)
+            if not isinstance(result, (m.Answer, m.Gap)):
+                return m.Unavailable(
+                    operation="ask",
+                    failure="the original admission surface cannot be obtained",
+                    recovery="restore the bound surface and retry",
+                )
+            return self._fit_with_history(
+                request, _dataclasses.replace(result, admission=view), history
+            )
+
+        return self._evidence.recover_admission(context, fit)
+
+    def _obtain(
+        self, request: m.AskRequest
+    ) -> tuple[m.AskResult, tuple[m.VerificationView, ...]]:
+        """Evaluate the entire pure selection before fitting or admitting evidence."""
         selected_question: str | None = None
         selected_understanding: m.Understanding | None = None
         if isinstance(
             request.selector,
             (m.UnderstandingSnapshotSelector, m.ReceiptRetrievalSelector),
         ):
-            return self._exact_reference(request.selector)
+            return self._exact_reference(request.selector), ()
         if isinstance(request.selector, m.PendingCurationSelector):
-            return self._pending_curation(request.selector)
+            return self._pending_curation(request.selector), ()
         if isinstance(request.selector, m.RecordedQuestionSelector):
             repository_id = request.selector.repository_id
             selected_question = request.selector.question
@@ -151,56 +255,83 @@ class AnswerService:
                     )
                 resolved = self._resolve(repository_id, request.reference)
                 if isinstance(resolved, m.AmbiguousSurface):
-                    return self._fit(request, resolved)
+                    return resolved, ()
                 surface = resolved
         self._store.require_repository(repository_id)
-        all_understandings = tuple(self._store.list_understandings(repository_id))
         understandings = (
             (selected_understanding,)
             if selected_understanding is not None
-            else tuple(item for item in all_understandings if item.surface == surface)
+            else tuple(
+                item
+                for item in self._store.list_understandings(repository_id)
+                if item.surface == surface
+            )
+        )
+        if selected_question is not None:
+            understandings = tuple(
+                item for item in understandings if item.question == selected_question
+            )
+        subject: m.StatusSubject
+        if selected_understanding is not None:
+            subject = m.UnderstandingStatusSubject(
+                surface,
+                selected_understanding.understanding_id,
+                selected_understanding.current_version,
+            )
+        elif selected_question is not None:
+            subject = m.QuestionStatusSubject(surface, selected_question)
+        else:
+            subject = m.SurfaceStatusSubject(surface)
+        evaluations = tuple(
+            self._support.evaluate_version(
+                item.understanding_id.value, item.current_version.value
+            )
+            for item in understandings
         )
         status = compose_surface_status(
-            surface, store=self._store, support=self._support, evidence=self._evidence
+            subject,
+            store=self._store,
+            support=self._support,
+            evidence=self._evidence,
+            selected=understandings,
+            evaluations=evaluations,
         )
         if selected_question is None:
             functional_pyramid = self._functional_pyramid_projection(
                 repository_id,
                 surface,
             )
-            result = self._document(
-                request,
+            return self._document(
                 surface,
                 understandings,
+                evaluations,
                 status,
                 functional_pyramid,
             )
-            return self._with_admission(request, surface, result)
         return self._question_result(
-            request,
             repository_id,
             surface,
             selected_question,
             understandings,
+            evaluations,
             status,
         )
 
     def _question_result(
         self,
-        request: m.AskRequest,
         repository_id: str,
         surface: m.SurfaceKey,
         selected_question: str,
         understandings: tuple[m.Understanding, ...],
+        evaluations: tuple[m.UnderstandingSupport, ...],
         status: m.SurfaceStatus,
-    ) -> m.AskResult:
-        matched = tuple(
-            item for item in understandings if item.question == selected_question
-        )
+    ) -> tuple[m.Answer | m.Gap, tuple[m.VerificationView, ...]]:
+        matched = understandings
+        semantic_scope = self._matched_semantic_scope(matched) if matched else None
         functional_pyramid = self._functional_pyramid_projection(
             repository_id,
             surface,
-            self._matched_semantic_scope(matched) if matched else None,
+            semantic_scope,
         )
         if not matched:
             result = self._cold_gap(
@@ -210,17 +341,14 @@ class AnswerService:
                 m.GapReason.UNASSESSED,
                 missing=(selected_question,),
             )
-            return self._with_admission(request, surface, result)
+            return result, ()
 
         current: list[m.ConclusionView] = []
         historical: list[m.HistoricalConclusion] = []
         gaps: list[m.RecordedQuestionGap] = []
         states: list[m.SupportState] = []
-        pending = False
-        for understanding in matched:
-            support = self._support.evaluate_version(
-                understanding.understanding_id.value
-            )
+        pending = {item.ref for item in status.pending_refs}
+        for understanding, support in zip(matched, evaluations, strict=True):
             states.append(support.state)
             version = self._store.get_version(
                 understanding.understanding_id.value,
@@ -235,39 +363,36 @@ class AnswerService:
             }
             for item in support.conclusions:
                 if item.evaluation.state is m.SupportState.CURRENT:
-                    curated = self._store.find_curation(
-                        item.ref,
-                        as_of_version=understanding.current_version,
-                    )
-                    if curated is not None:
+                    if item.ref not in pending:
                         current.append(self._view(item, revisions))
-                    else:
-                        pending = True
                 else:
                     historical.extend(
                         self._historical(item, revisions, understanding.current_version)
                     )
         if current:
-            return self._fit(
-                request,
-                m.Answer(
-                    surface=surface,
-                    status=status,
-                    functional_pyramid=functional_pyramid,
-                    conclusions=tuple(current),
-                    gaps=tuple(gaps),
-                    verification=self._verification(surface),
-                ),
+            selected, history = self._verification(surface, semantic_scope)
+            answer = m.Answer(
+                surface=surface,
+                status=status,
+                functional_pyramid=functional_pyramid,
+                conclusions=tuple(current),
+                gaps=tuple(gaps),
+                verification=selected,
             )
+            return answer, history
 
         combined = support_rules.combine_states(tuple(states))
         reason = (
-            m.GapReason.PENDING_CURATION
-            if pending
+            m.GapReason.DISPUTED
+            if status.disputed
             else (
-                m.GapReason.INVALIDATED
-                if combined is m.SupportState.REASSESSMENT_REQUIRED
-                else m.GapReason.UNVERIFIABLE
+                m.GapReason.PENDING_CURATION
+                if pending
+                else (
+                    m.GapReason.INVALIDATED
+                    if combined is m.SupportState.REASSESSMENT_REQUIRED
+                    else m.GapReason.UNVERIFIABLE
+                )
             )
         )
         result = m.Gap(
@@ -287,7 +412,7 @@ class AnswerService:
             missing=(selected_question,),
             source_pointers=self._source_pointers(surface),
         )
-        return self._with_admission(request, surface, result)
+        return result, ()
 
     def _surface_semantic_scope(self, surface: m.SurfaceKey) -> m.EvidenceScope:
         """Return the semantic scope selected by an ordinary surface obtain."""
@@ -302,7 +427,12 @@ class AnswerService:
             return m.EvidenceScope(paths=(path,))
         declared = self._store.find_surface(surface)
         if declared is None:
-            raise RecordingValidationError("selected declared surface does not exist")
+            raise RecordingValidationError(
+                "selected declared surface does not exist",
+                public_identity=f"{surface.repository_id}/{surface.locator}",
+                public_cause="surface locator does not identify a declared surface",
+                required_action="select an existing declared surface or obtain a file reference",
+            )
         semantic_members = (
             *declared.boundary.paths,
             *declared.boundary.symbols,
@@ -348,24 +478,17 @@ class AnswerService:
     def _resolve(
         self, repository_id: str, reference: str
     ) -> m.SurfaceKey | m.AmbiguousSurface:
-        surfaces = self._store.list_surfaces(repository_id)
-        for surface in surfaces:
-            if surface.key.kind.is_declared and surface.key.locator == reference:
-                return surface.key
+        if self._addressing is not None:
+            return self._addressing.resolve_reference(repository_id, reference)
+        surfaces = tuple(self._store.list_surfaces(repository_id))
         member = containment.path_surface(repository_id, reference)
-        candidates = containment.containing_surfaces(surfaces, member)
-        if len(candidates) > 1:
-            return m.AmbiguousSurface(
-                reference=reference,
-                candidates=tuple(
-                    m.SurfaceReference(kind=item.kind, locator=item.locator)
-                    for item in candidates
-                ),
-                missing_decision=(
-                    "choose the file, symbol, service, or domain surface"
-                ),
-            )
-        return candidates[0]
+        return resolve_surface_reference(
+            reference,
+            member,
+            surfaces,
+            surfaces,
+            self._evidence.is_servable(repository_id, reference),
+        )
 
     def _view(
         self,
@@ -385,7 +508,7 @@ class AnswerService:
             statement=content.statement,
             assertion_nature=content.assertion_nature,
             scope=content.scope,
-            support=m.compact_support(support.evaluation),
+            support=self._support.qualify_support(support.evaluation),
             evidence=self._evidence_refs(content.support),
         )
 
@@ -421,17 +544,15 @@ class AnswerService:
     def _evidence_refs(
         self, dependencies: tuple[m.SupportDependency, ...]
     ) -> tuple[m.EvidenceRef, ...]:
-        refs: list[m.EvidenceRef] = []
-        for dependency in dependencies:
-            if isinstance(dependency, m.SourceSupport):
-                record = self._store.find_source_observation(
-                    dependency.observation_id.value
+        return m.basis_evidence(
+            tuple(
+                self._support.support_basis(dependency)
+                for dependency in dependencies
+                if isinstance(
+                    dependency, (m.SourceSupport, m.AuthoritySupportDependency)
                 )
-                if record is not None:
-                    refs.append(record.evidence)
-            elif isinstance(dependency, m.AuthoritySupportDependency):
-                refs.append(dependency.authority.evidence_ref)
-        return tuple({ref.evidence_id.value: ref for ref in refs}.values())
+            )
+        )
 
     def _cold_gap(
         self,
@@ -453,259 +574,174 @@ class AnswerService:
         )
 
     def _source_pointers(self, surface: m.SurfaceKey) -> tuple[m.EvidenceRequest, ...]:
-        return tuple(m.EvidenceRequest(path) for path in self._surface_paths(surface))
+        return tuple(
+            m.EvidenceRequest(path)
+            for path in self._surface_paths(surface, required=False)
+            if self._evidence.is_servable(surface.repository_id, path)
+        )
 
     def _with_admission(
         self,
         request: m.AskRequest,
-        surface: m.SurfaceKey,
         result: m.Answer | m.Gap,
+        history: tuple[m.VerificationView, ...],
+        addressing: m.RequestBinding | None,
     ) -> m.AskResult:
         evidence = request.evidence
         if evidence is None:
-            return self._fit(request, result)
+            return self._fit_with_history(request, result, history)
+        surface = result.surface
         repository_id = request.repository_id
         request_id = request.request_id
         assert repository_id is not None
         assert request_id is not None
-        context = issue_context(
-            self._store,
-            binding=context_binding(
-                scope=m.EvidenceScope(paths=self._surface_paths(surface)),
-                origin=m.ContextOrigin.EVIDENCE_ONLY,
-                source_requests=evidence,
+        paths = self._surface_paths(surface)
+        binding = context_binding(
+            scope=m.EvidenceScope(paths=() if "." in paths else paths),
+            origin=m.ContextOrigin.EVIDENCE_ONLY,
+            source_requests=evidence,
+        )
+        return self._evidence.bind_admission(
+            binding,
+            repository_id,
+            m.RequestId(request_id),
+            lambda: _dataclasses.replace(
+                build_context(
+                    retention=self._store.retention,
+                    binding=binding,
+                    repository_id=repository_id,
+                    request_id=m.RequestId(request_id),
+                    clock=self._clock,
+                    new_context_id=self._new_context_id,
+                ),
+                addressing=addressing,
+                admission_surface=surface if addressing is not None else None,
             ),
-            repository_id=repository_id,
-            request_id=m.RequestId(request_id),
-            clock=self._clock,
-            new_context_id=self._new_context_id,
+            lambda view: self._fit_with_history(
+                request, _dataclasses.replace(result, admission=view), history
+            ),
         )
-        admitted = self._evidence.admit(
-            context,
-            evidence,
-            self._policy.default_query_bounds,
-        )
-        records = {
-            record.observation_id: record
-            for record in self._evidence.context_observations(context.context_id.value)
-        }
-        deliveries: list[m.EvidenceDelivery] = []
-        seen: set[m.SourceObservationId] = set()
-        for outcome in admitted.outcomes:
-            if not isinstance(outcome, (m.AdmittedEvidence, m.AlreadyAdmittedEvidence)):
-                continue
-            if outcome.observation_id in seen or outcome.observation_id not in records:
-                continue
-            seen.add(outcome.observation_id)
-            deliveries.extend(
-                self._evidence.context_deliveries(records[outcome.observation_id])
-            )
-        omitted = tuple(
-            outcome.request.locator
-            for outcome in admitted.outcomes
-            if isinstance(outcome, m.OmittedEvidence)
-        )
-        context_ref = m.InvestigationContextRef(
-            repository_id=context.repository_id,
-            context_id=context.context_id,
-        )
-        full_view = m.EvidenceAdmissionView(
-            context=context_ref,
-            outcomes=admitted.outcomes,
-            deliveries=tuple(deliveries),
-            continuation=None,
-            omitted=omitted,
-            truncated=False,
-        )
-        full_result = _dataclasses.replace(result, admission=full_view)
-        if _encoded_size(full_result) <= self._policy.max_response_bytes:
-            return full_result
-        continuation = (
-            encode_continuation(
-                ContinuationCursor(
-                    repository_id=context.repository_id,
-                    context_id=context.context_id.value,
-                    request_id=context.request_id,
-                    binding_digest=context.binding_digest,
-                )
-            )
-            if deliveries
-            else None
-        )
-        deferred_view = m.EvidenceAdmissionView(
-            context=context_ref,
-            outcomes=admitted.outcomes,
-            deliveries=(),
-            continuation=continuation,
-            omitted=omitted + tuple(_delivery_label(item) for item in deliveries),
-            truncated=continuation is not None,
-        )
-        return self._fit(request, _dataclasses.replace(result, admission=deferred_view))
 
-    def _surface_paths(self, surface: m.SurfaceKey) -> tuple[str, ...]:
+    def _surface_paths(
+        self, surface: m.SurfaceKey, *, required: bool = True
+    ) -> tuple[str, ...]:
+        """Project physical paths without interpreting typed paths as symbols."""
         if surface.kind is m.SurfaceKind.FILE:
             return (surface.locator,)
-        declared = self._store.find_surface(surface)
-        return () if declared is None else declared.boundary.paths
-
-    def _verification_members(self, surface: m.SurfaceKey) -> tuple[str, ...] | None:
-        """The file members the asked surface denotes, or None when unresolvable.
-
-        A file is itself. A symbol is matched through its containing file; a
-        symbol identity with no file prefix is excluded explicitly. A declared
-        surface denotes its boundary paths and the containing files of its
-        declared symbols.
-        """
-        if surface.kind is m.SurfaceKind.FILE:
-            return (surface.locator,)
+        symbols: tuple[str, ...]
         if surface.kind is m.SurfaceKind.SYMBOL:
-            containing = containment.surface_file_locator(surface.locator)
-            return None if containing is None else (containing,)
-        declared = self._store.find_surface(surface)
-        if declared is None:
-            return None
-        members = list(declared.boundary.paths)
-        for symbol in declared.boundary.symbols:
-            containing = containment.surface_file_locator(symbol)
-            if containing is not None:
-                members.append(containing)
-        return tuple(dict.fromkeys(members))
+            paths: set[str] = set()
+            symbols = (surface.locator,)
+        else:
+            declared = self._store.find_surface(surface)
+            boundary = (
+                declared.boundary if declared is not None else m.SurfaceBoundary()
+            )
+            paths, symbols = set(boundary.paths), boundary.symbols
+        for symbol in symbols:
+            owner = containment.surface_file_locator(symbol)
+            if owner is not None:
+                paths.add(owner)
+            elif required:
+                raise RecordingValidationError(
+                    "selected symbol has no canonical owning path"
+                )
+        if required and not paths:
+            raise RecordingValidationError("selected surface has no source scope")
+        return tuple(sorted(paths))
 
-    def _run_scope_covers(
-        self,
-        scope: m.EvidenceScope,
-        repository_id: str,
-        members: tuple[str, ...],
-    ) -> bool:
-        """True when the run's declared scope covers every surface member.
-
-        A run scope path covers a member when it is equal or an ancestor
-        (FD-5, FD-17). Declared evidence references are scope members too; a
-        reference from another repository cannot cover this surface.
-        """
-        atoms: list[str] = list(scope.paths)
-        for ref in scope.evidence_refs:
-            if ref.repository_id != repository_id:
-                return False
-            atoms.append(containment.surface_file_locator(ref.locator) or ref.locator)
-        if not atoms:
-            return False
-        covered = set(atoms)
-        return all(covers_path(member, covered) for member in members)
-
-    def _verification(self, surface: m.SurfaceKey) -> tuple[m.VerificationView, ...]:
-        members = self._verification_members(surface)
-        if not members:
-            return ()
-        selected: list[m.VerificationView] = []
+    def _verification(
+        self, surface: m.SurfaceKey, semantic_scope: m.EvidenceScope | None = None
+    ) -> tuple[tuple[m.VerificationView, ...], tuple[m.VerificationView, ...]]:
+        """Return (selected, remaining history) under FD-28's one decision owner."""
+        empty: tuple[tuple[m.VerificationView, ...], tuple[m.VerificationView, ...]] = (
+            (),
+            (),
+        )
+        if (
+            surface.kind is m.SurfaceKind.SYMBOL
+            and containment.surface_file_locator(surface.locator) is None
+        ):
+            return empty
+        if semantic_scope is None:
+            try:
+                semantic_scope = self._surface_semantic_scope(surface)
+            except RecordingValidationError:
+                return empty
+        candidates: list[m.VerificationView] = []
         for run in self._store.list_verification_runs(surface.repository_id):
-            if not self._run_scope_covers(
-                run.scope.scope, surface.repository_id, members
+            if not selection.verification_covers(
+                run, surface.repository_id, semantic_scope
             ):
                 continue
             try:
-                detailed = self._support.evaluate_verification(run.run_id.value)
+                detailed = self._support.evaluate_verification(run.facts.run_id.value)
                 qualification: m.VerificationQualification | m.SupportUnavailable = (
-                    m.compact_verification(detailed)
+                    self._support.qualify_verification(detailed)
                 )
-            except (OSError, ValueError):
+            except (OSError,) + self._store.operational_errors:
                 qualification = m.SupportUnavailable(
                     "verification support evaluation is unavailable"
                 )
-            selected.append(m.VerificationView(run=run, qualification=qualification))
-        return tuple(selected)
+            candidates.append(m.verification_view(run, qualification))
+        return selection.select_verification(tuple(candidates))
+
+    def _fit_with_history(
+        self,
+        request: m.AskRequest,
+        result: m.Answer | m.Gap,
+        history: tuple[m.VerificationView, ...],
+    ) -> m.AskResult:
+        return self._fit(request, result, history)
+
+    def resume_ordinary(
+        self, selection: m.DeliverySelection, position: m.DeliveryPosition
+    ) -> m.AskResult:
+        binding = selection.binding
+        if not isinstance(binding, m.OrdinaryReadBinding):
+            raise RecordingValidationError.continuation_invalid(
+                "the continuation does not bind an ordinary obtain"
+            )
+        self._store.require_repository(binding.repository_id)
+        assert self._continuation is not None
+        try:
+            request = binding.request
+            if self._addressing is not None:
+                request = self._addressing.obtain(request)
+                owner = request.repository_id
+                if isinstance(request.selector, m.RecordedQuestionSelector):
+                    owner = request.selector.repository_id
+                if owner is not None and owner != binding.repository_id:
+                    raise self._continuation.stale(selection)
+            result, history = self._obtain(request)
+        except RecordingValidationError as exc:
+            raise self._continuation.stale(selection) from exc
+        if not isinstance(
+            result,
+            (
+                m.Answer,
+                m.Gap,
+                m.AmbiguousSurface,
+                m.RetrievedUnderstanding,
+                m.RetrievedReceipt,
+            ),
+        ):
+            raise self._continuation.stale(selection)
+        return self._continuation.resume_ordinary(
+            (selection, position),
+            result,
+            history,
+            _read_fingerprint(result, history),
+            self._policy.max_response_bytes,
+        )
 
     def _exact_reference(
         self,
         selector: m.UnderstandingSnapshotSelector | m.ReceiptRetrievalSelector,
     ) -> m.AskResult:
-        self._store.require_repository(selector.repository_id)
         if isinstance(selector, m.UnderstandingSnapshotSelector):
-            understanding = self._store.find_understanding(selector.understanding_id)
-            if understanding is None:
-                raise RecordingValidationError(
-                    f"unknown understanding: {selector.understanding_id!r}",
-                    public_identity=selector.understanding_id,
-                    public_cause=(
-                        "the exact understanding "
-                        f"{selector.understanding_id!r} does not exist"
-                    ),
-                )
-            version_number = (
-                understanding.current_version.value
-                if selector.version is None
-                else selector.version
-            )
-            if selector.version is None:
-                # A missing current row is retained-state unavailability.
-                version = self._store.get_version(
-                    selector.understanding_id, version_number
-                )
-            else:
-                selected_version = self._store.find_version(
-                    selector.understanding_id, version_number
-                )
-                if selected_version is None:
-                    identity = f"{selector.understanding_id}@{version_number}"
-                    raise RecordingValidationError(
-                        f"unknown understanding version: {identity}",
-                        public_identity=identity,
-                        public_cause=(
-                            f"the exact understanding version {identity!r} "
-                            "does not exist"
-                        ),
-                    )
-                version = selected_version
-            try:
-                support: m.UnderstandingSupport | m.SupportUnavailable = (
-                    self._support.evaluate_version(
-                        selector.understanding_id, version_number
-                    )
-                )
-            except (OSError, ValueError):
-                support = m.SupportUnavailable(
-                    "understanding support evaluation is unavailable"
-                )
-            return m.RetrievedUnderstanding(
-                understanding=understanding,
-                version=version,
-                conclusions=self._store.get_version_conclusions(
-                    selector.understanding_id, version_number
-                ),
-                support=support,
-                challenges=self._store.get_challenges(selector.understanding_id),
-                curations=self._store.get_curations(
-                    selector.understanding_id,
-                    as_of_version=m.UnderstandingVersionNumber(version_number),
-                ),
-            )
-        key = m.RecordingKey(
-            repository_id=selector.repository_id,
-            request_id=m.RequestId(selector.request_id),
-        )
-        receipt = self._store.get_receipt(key)
-        if receipt is None:
-            raise RecordingValidationError(
-                f"no receipt for request {selector.request_id!r}"
-            )
-        try:
-            verification_runs = tuple(
-                self._store.get_verification_run(run_id.value)
-                for run_id in receipt.accepted_verification_run_ids
-            )
-        except self._store.operational_errors:
-            return m.Unavailable(
-                operation="ask",
-                failure="accepted receipt references unavailable retained history",
-                recovery=(
-                    "report the unavailable history and preserve the receipt; "
-                    "do not repeat the historical write"
-                ),
-            )
-        return m.RetrievedReceipt(
-            receipt=receipt,
-            verification_runs=verification_runs,
-        )
+            return self._understand.snapshot(selector)
+        return self._understand.receipt(selector)
 
     def _pending_curation(
         self,
@@ -720,6 +756,7 @@ class AnswerService:
                 after=selector.after,
             )
             if self._support.evaluate_revision(item.ref).state is m.SupportState.CURRENT
+            and not self._support.unsettled_challenges(item.ref)
         )
         if not eligible:
             return m.PendingCuration(repository_id=selector.repository_id, items=())
@@ -755,194 +792,28 @@ class AnswerService:
         return m.Unavailable(
             operation="ask",
             failure=(
-                "one pending-curation item plus the response envelope exceeds "
-                f"the {response_limit}-byte budget"
+                f"Pending-curation revision {eligible[0].ref.label} and its "
+                "minimum result cannot fit the response budget"
             ),
             recovery=(
-                "use a server configuration with a response budget large enough "
-                "to carry one exact pending-curation reference"
+                "report the named indivisible delivery blocker; "
+                "do not advance the pending-curation selection"
             ),
         )
 
-    def _evidence_page(self, request: m.AskRequest) -> m.AskResult:
-        try:
-            cursor = decode_continuation(request.continuation or "")
-        except ValueError:
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation is malformed"
-            ) from None
-        context = self._store.find_context_by_id(cursor.context_id)
-        if context is None:
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation context is unavailable"
-            )
-        if (
-            context.repository_id != cursor.repository_id
-            or context.request_id != cursor.request_id
-            or context.binding_digest != cursor.binding_digest
-        ):
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation does not match its context"
-            )
-        if context.state is not m.ContextState.LIVE:
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation context is not live"
-            )
-        if context.expires_at is not None and context.expires_at < self._clock():
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation context is expired"
-            )
-        try:
-            deliveries = tuple(
-                delivery
-                for record in self._evidence.context_observations(
-                    context.context_id.value
-                )
-                for delivery in self._evidence.context_deliveries(record)
-            )
-        except RecordingValidationError as exc:
-            if exc.cause_kind is RejectionCauseKind.SOURCE_DRIFT:
-                raise RecordingValidationError.continuation_invalid(
-                    "the admitted evidence changed; start a new admission"
-                ) from None
-            raise
-        if cursor.unit_index > len(deliveries):
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation position is outside its context"
-            )
-        return self._fit_evidence_page(deliveries, cursor)
-
-    def _fit_evidence_page(
-        self,
-        deliveries: tuple[m.EvidenceDelivery, ...],
-        cursor: ContinuationCursor,
-    ) -> m.AskResult:
-        """Fit one evidence page while preserving exact original positions."""
-        pages: list[m.EvidenceDelivery] = []
-        next_index = cursor.unit_index
-        next_line = cursor.line_offset
-        omitted: list[str] = []
-        committed: list[tuple[list[m.EvidenceDelivery], list[str], int, int]] = []
-        limit = self._policy.max_response_bytes
-
-        def build(
-            values: list[m.EvidenceDelivery],
-            labels: list[str],
-            unit_index: int,
-            line_offset: int,
-        ) -> m.EvidencePage:
-            continuation = None
-            if unit_index < len(deliveries):
-                continuation = encode_continuation(
-                    ContinuationCursor(
-                        repository_id=cursor.repository_id,
-                        context_id=cursor.context_id,
-                        request_id=cursor.request_id,
-                        binding_digest=cursor.binding_digest,
-                        unit_index=unit_index,
-                        line_offset=line_offset,
-                    )
-                )
-            return m.EvidencePage(
-                deliveries=tuple(values),
-                continuation=continuation,
-                omitted=tuple(labels),
-                truncated=continuation is not None,
-            )
-
-        while next_index < len(deliveries):
-            delivery = deliveries[next_index]
-            lines = delivery.unit.content.splitlines(keepends=True)
-            if next_line >= len(lines):
-                next_index += 1
-                next_line = 0
-                continue
-            remaining = lines[next_line:]
-            candidate_delivery = _slice_delivery(delivery, next_line, len(remaining))
-            candidate = build([*pages, candidate_delivery], omitted, next_index + 1, 0)
-            if _encoded_size(candidate) <= limit:
-                committed.append((list(pages), list(omitted), next_index, next_line))
-                pages.append(candidate_delivery)
-                next_index += 1
-                next_line = 0
-                continue
-            fit = 0
-            for count in range(1, len(remaining) + 1):
-                end = next_line + count
-                trial_index = next_index
-                trial_line = end
-                trial_omitted = list(omitted)
-                if end >= len(lines):
-                    trial_index += 1
-                    trial_line = 0
-                else:
-                    trial_omitted.append(_delivery_label(delivery))
-                trial = build(
-                    [*pages, _slice_delivery(delivery, next_line, count)],
-                    trial_omitted,
-                    trial_index,
-                    trial_line,
-                )
-                if _encoded_size(trial) <= limit:
-                    fit = count
-                else:
-                    break
-            if fit == 0:
-                if pages:
-                    omitted.append(_delivery_label(delivery))
-                    break
-                return m.Unavailable(
-                    operation="ask",
-                    failure=(
-                        "one evidence line plus the response envelope exceeds "
-                        f"the {limit}-byte budget"
-                    ),
-                    recovery="ask again with a narrower surface",
-                )
-            committed.append((list(pages), list(omitted), next_index, next_line))
-            pages.append(_slice_delivery(delivery, next_line, fit))
-            next_line += fit
-            if next_line >= len(lines):
-                next_index += 1
-                next_line = 0
-            else:
-                omitted.append(_delivery_label(delivery))
-            break
-        if not pages:
-            raise RecordingValidationError.continuation_invalid(
-                "the continuation has no remaining evidence"
-            )
-        final = build(pages, omitted, next_index, next_line)
-        while _encoded_size(final) > limit and committed:
-            pages, omitted, next_index, next_line = committed.pop()
-            omitted.append(_delivery_label(deliveries[next_index]))
-            final = build(pages, omitted, next_index, next_line)
-        if not pages:
-            return m.Unavailable(
-                operation="ask",
-                failure=(
-                    "the response budget cannot carry the minimum evidence page "
-                    f"within {limit} bytes"
-                ),
-                recovery="ask again with a narrower surface",
-            )
-        return final
-
     def _document(
         self,
-        request: m.AskRequest,
         surface: m.SurfaceKey,
         understandings: tuple[m.Understanding, ...],
+        evaluations: tuple[m.UnderstandingSupport, ...],
         status: m.SurfaceStatus,
         functional_pyramid: _FunctionalPyramidOrientation,
-    ) -> m.Answer | m.Gap:
+    ) -> tuple[m.Answer | m.Gap, tuple[m.VerificationView, ...]]:
         grouped: dict[str, list[m.ConclusionView]] = {}
         gaps: list[m.RecordedQuestionGap] = []
         historical: list[m.HistoricalConclusion] = []
-        for understanding in understandings:
-            support = self._support.evaluate_version(
-                understanding.understanding_id.value
-            )
+        pending = {item.ref for item in status.pending_refs}
+        for understanding, support in zip(understandings, evaluations, strict=True):
             version = self._store.get_version(
                 understanding.understanding_id.value,
                 understanding.current_version.value,
@@ -958,11 +829,7 @@ class AnswerService:
                 self._view(item, revisions)
                 for item in support.conclusions
                 if item.evaluation.state is m.SupportState.CURRENT
-                and self._store.find_curation(
-                    item.ref,
-                    as_of_version=understanding.current_version,
-                )
-                is not None
+                and item.ref not in pending
             ]
             historical.extend(
                 content
@@ -979,26 +846,34 @@ class AnswerService:
                 m.GapReason.UNASSESSED
                 if not understandings
                 else (
-                    m.GapReason.PENDING_CURATION
-                    if status.pending
+                    m.GapReason.DISPUTED
+                    if status.disputed
                     else (
-                        m.GapReason.INVALIDATED
-                        if status.stale
-                        else m.GapReason.UNVERIFIABLE
+                        m.GapReason.PENDING_CURATION
+                        if status.pending
+                        else (
+                            m.GapReason.INVALIDATED
+                            if status.stale
+                            else m.GapReason.UNVERIFIABLE
+                        )
                     )
                 )
             )
-            return m.Gap(
-                surface=surface,
-                reason=reason,
-                status=status,
-                functional_pyramid=functional_pyramid,
-                recovery=gap_recovery(reason),
-                historical=tuple(historical),
-                missing=("no current conclusion on this surface",),
-                source_pointers=self._source_pointers(surface),
+            return (
+                m.Gap(
+                    surface=surface,
+                    reason=reason,
+                    status=status,
+                    functional_pyramid=functional_pyramid,
+                    recovery=gap_recovery(reason),
+                    historical=tuple(historical),
+                    missing=("no current conclusion on this surface",),
+                    source_pointers=self._source_pointers(surface),
+                ),
+                (),
             )
-        return m.Answer(
+        selected, history = self._verification(surface)
+        answer = m.Answer(
             surface=surface,
             status=status,
             functional_pyramid=functional_pyramid,
@@ -1007,90 +882,54 @@ class AnswerService:
                 for question, views in sorted(grouped.items())
             ),
             gaps=tuple(gaps),
-            verification=self._verification(surface),
+            verification=selected,
         )
+        return answer, history
 
     # -- bounded response (FD-54–FD-57) -----------------------------------
 
-    def _fit(self, request: m.AskRequest, result: m.AskResult) -> m.AskResult:
-        """Fit one canonical result, stating every omission and refusal."""
+    def _fit(
+        self,
+        request: m.AskRequest,
+        result: m.AskResult,
+        history: tuple[m.VerificationView, ...] = (),
+    ) -> m.AskResult:
+        """Fit the complete selection before evidence binding or publication."""
         limit = self._policy.max_response_bytes
-        if _encoded_size(result) <= limit:
+        if not history and _encoded_size(result) <= limit:
             return result
-        if isinstance(result, m.Answer):
-            return self._fit_answer(result, limit)
-        if isinstance(result, m.Gap):
-            return self._fit_gap(result, limit)
+        if self._continuation is not None and isinstance(
+            result,
+            (
+                m.Answer,
+                m.Gap,
+                m.AmbiguousSurface,
+                m.RetrievedUnderstanding,
+                m.RetrievedReceipt,
+            ),
+        ):
+            pure = _dataclasses.replace(request, evidence=None, request_id=None)
+            repository_id = request.repository_id
+            if isinstance(result, (m.Answer, m.Gap, m.RetrievedUnderstanding)):
+                repository_id = result.surface.repository_id
+            elif isinstance(result, m.RetrievedReceipt):
+                repository_id = result.receipt_selector.repository_id
+            if repository_id is None:
+                raise ValueError("ordinary selection requires a repository owner")
+            selected = (
+                _dataclasses.replace(result, admission=None)
+                if isinstance(result, (m.Answer, m.Gap))
+                else result
+            )
+            return self._continuation.initial_ordinary(
+                pure,
+                repository_id,
+                result,
+                history,
+                _read_fingerprint(selected, history),
+                limit,
+            )
         return self._refuse(result, limit)
-
-    def _fit_answer(self, answer: m.Answer, limit: int) -> m.AskResult:
-        conclusions = list(answer.conclusions)
-        groups = list(answer.groups)
-        omitted: list[str] = []
-        references = list(answer.references)
-        while True:
-            if not conclusions and not groups:
-                return self._refuse(answer, limit)
-            candidate = _replace_answer(
-                answer,
-                conclusions=tuple(conclusions),
-                groups=tuple(groups),
-                omitted=tuple(omitted),
-                references=tuple(sorted(set(references))),
-                truncated=True,
-            )
-            if _encoded_size(candidate) <= limit:
-                return candidate
-            if groups:
-                group = groups[-1]
-                dropped = group.conclusions[-1]
-                remaining = group.conclusions[:-1]
-                if remaining:
-                    groups[-1] = _dataclasses.replace(group, conclusions=remaining)
-                else:
-                    groups.pop()
-                omitted.append(_group_label(dropped))
-                references.append(dropped.ref.understanding_id.value)
-                continue
-            dropped = conclusions.pop()
-            omitted.append(dropped.ref.label)
-            references.append(dropped.ref.understanding_id.value)
-
-    def _fit_gap(self, gap: m.Gap, limit: int) -> m.AskResult:
-        historical = list(gap.historical)
-        source_pointers = list(gap.source_pointers)
-        omitted = list(gap.omitted)
-        candidate = gap
-        recovery = gap.recovery
-        while _encoded_size(candidate) > limit and historical:
-            omitted.append(historical.pop().ref.label)
-            if "UnderstandingSnapshotSelector" not in recovery:
-                recovery += (
-                    "; retrieve omitted historical content with "
-                    "UnderstandingSnapshotSelector{repository_id, "
-                    "understanding_id, version}"
-                )
-            candidate = _dataclasses.replace(
-                gap,
-                historical=tuple(historical),
-                omitted=tuple(omitted),
-                recovery=recovery,
-                truncated=True,
-            )
-        if _encoded_size(candidate) > limit and source_pointers:
-            omitted.extend(pointer.locator for pointer in source_pointers)
-            source_pointers.clear()
-            recovery += "; omitted pointers: EvidenceRequest"
-            candidate = _dataclasses.replace(
-                candidate,
-                source_pointers=(),
-                omitted=tuple(omitted),
-                recovery=recovery,
-                truncated=True,
-            )
-        if _encoded_size(candidate) <= limit:
-            return candidate
-        return self._refuse(gap, limit)
 
     def _refuse(self, result: m.AskResult, limit: int) -> m.AskResult:
         """FD-57: refuse rather than return a misleading fragment."""
@@ -1100,70 +939,5 @@ class AnswerService:
                 "the server response budget cannot carry the minimum result "
                 f"for this surface within {limit} bytes"
             ),
-            recovery=("ask for a narrower surface or follow a gap continuation"),
+            recovery="ask for a narrower surface or follow a bound continuation",
         )
-
-
-def _replace_answer(
-    answer: m.Answer,
-    *,
-    conclusions: tuple[m.ConclusionView, ...],
-    groups: tuple[m.AnswerGroup, ...],
-    omitted: tuple[str, ...],
-    references: tuple[str, ...],
-    truncated: bool,
-) -> m.Answer:
-    return m.Answer(
-        surface=answer.surface,
-        status=answer.status,
-        functional_pyramid=answer.functional_pyramid,
-        conclusions=conclusions,
-        groups=groups,
-        gaps=answer.gaps,
-        verification=answer.verification,
-        references=references,
-        admission=answer.admission,
-        omitted=omitted,
-        truncated=truncated,
-    )
-
-
-def _group_label(view: m.ConclusionView) -> str:
-    return view.ref.label
-
-
-def _delivery_label(delivery: m.EvidenceDelivery) -> str:
-    content_range = delivery.unit.content_range
-    if content_range is None:
-        return f"observation:{delivery.observation_id.value}"
-    return (
-        f"observation:{delivery.observation_id.value}:"
-        f"lines:{content_range.start_line}-{content_range.end_line}"
-    )
-
-
-def _slice_delivery(
-    delivery: m.EvidenceDelivery,
-    line_offset: int,
-    line_count: int,
-) -> m.EvidenceDelivery:
-    unit = delivery.unit
-    lines = unit.content.splitlines(keepends=True)
-    selected = "".join(lines[line_offset : line_offset + line_count])
-    base_line = unit.content_range.start_line if unit.content_range is not None else 1
-    total_lines = (
-        unit.content_range.total_lines if unit.content_range is not None else len(lines)
-    )
-    return m.EvidenceDelivery(
-        observation_id=delivery.observation_id,
-        unit=m.EvidenceUnit(
-            evidence_ref=unit.evidence_ref,
-            content=selected,
-            content_fingerprint=unit.content_fingerprint,
-            content_range=m.EvidenceLineRange(
-                start_line=base_line + line_offset,
-                end_line=base_line + line_offset + line_count - 1,
-                total_lines=total_lines,
-            ),
-        ),
-    )

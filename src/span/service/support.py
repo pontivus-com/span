@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as _datetime
 import typing as _typing
+from dataclasses import replace as _replace
 
 from span.core import model as m
 from span.core import support_rules as _rules
@@ -27,6 +28,28 @@ __all__ = ["SupportService"]
 
 def _same_fingerprint(left: str, right: str) -> bool:
     return left.split(":", 1)[-1] == right.split(":", 1)[-1]
+
+
+def revision_owner(
+    ref: m.ConclusionRevisionRef,
+    repository_ids: tuple[str, ...],
+    store_for_repository: _typing.Callable[[str], LifecycleStorePort],
+) -> str | None:
+    """Resolve the exact immutable revision in one registered owner."""
+    owners = [
+        repo
+        for repo in repository_ids
+        if store_for_repository(repo).has_conclusion_revision(
+            ref.understanding_id.value,
+            ref.conclusion_id.value,
+            ref.revision.value,
+        )
+    ]
+    if len(owners) > 1:
+        raise RecordingValidationError(
+            f"revision resolves to more than one registered repository: {ref.label}"
+        )
+    return owners[0] if owners else None
 
 
 class SupportService:
@@ -55,7 +78,13 @@ class SupportService:
         repository_runtime: (
             _typing.Callable[[str], FunctionalPyramidRepositoryRuntime] | None
         ) = None,
+        store_for_repository: _typing.Callable[[str], LifecycleStorePort] | None = None,
+        premise_service: (
+            _typing.Callable[[m.ConclusionRevisionRef], SupportService | None] | None
+        ) = None,
     ) -> None:
+        self._premise_service = premise_service
+        self._store_for_repository = store_for_repository
         self._store = store
         self._evidence = evidence
         self._authority = authority
@@ -74,9 +103,30 @@ class SupportService:
         snapshot = self._store.get_version(understanding_id, selected)
         evaluations: list[m.ConclusionSupport] = []
         limitations: list[str] = []
+        challenges = self._store.get_challenges(understanding_id)
+        revisions = self._store.get_conclusions(understanding_id) if challenges else ()
+        accepted = (
+            self._store.accepted_understanding_effects(understanding.understanding_id)
+            if challenges
+            else ()
+        )
         for ref in snapshot.conclusions:
             evaluation = self.evaluate_revision(ref)
-            evaluations.append(m.ConclusionSupport(ref=ref, evaluation=evaluation))
+            disputes = _rules.unsettled_challenges(
+                ref, challenges, revisions, snapshot, accepted
+            )
+            evaluations.append(
+                m.ConclusionSupport(
+                    ref=ref,
+                    evaluation=evaluation,
+                    challenges=tuple(
+                        m.ChallengeTargetRef(
+                            item.facts.challenge_id, item.facts.target_version
+                        )
+                        for item in disputes
+                    ),
+                )
+            )
             if evaluation.state is not m.SupportState.CURRENT:
                 limitations.append(
                     f"{ref.conclusion_id.value}@{ref.revision.value}: "
@@ -94,6 +144,24 @@ class SupportService:
 
     def evaluate_revision(self, ref: m.ConclusionRevisionRef) -> m.SupportEvaluation:
         return self._revision_eval(ref, frozenset())
+
+    def unsettled_challenges(
+        self, ref: m.ConclusionRevisionRef
+    ) -> tuple[m.Challenge, ...]:
+        challenges = self._store.get_challenges(ref.understanding_id.value)
+        if not challenges:
+            return ()
+        understanding = self._store.get_understanding(ref.understanding_id.value)
+        snapshot = self._store.get_version(
+            ref.understanding_id.value, understanding.current_version.value
+        )
+        return _rules.unsettled_challenges(
+            ref,
+            challenges,
+            self._store.get_conclusions(ref.understanding_id.value),
+            snapshot,
+            self._store.accepted_understanding_effects(ref.understanding_id),
+        )
 
     def evaluate_command(
         self,
@@ -165,6 +233,61 @@ class SupportService:
             limitations=limitations,
         )
 
+    def support_basis(self, dependency: m.SupportDependency) -> m.SupportBasis:
+        """Load only the exact immutable facts required by the core projection."""
+        observation: m.SourceObservation | m.DiscoveryObservation | None = None
+        try:
+            if isinstance(dependency, m.SourceSupport):
+                observation = self._store.find_source_observation(
+                    dependency.observation_id.value
+                )
+            elif isinstance(dependency, m.DiscoverySupport):
+                observation = self._store.find_discovery_observation(
+                    dependency.observation_id.value
+                )
+        except (OSError,) + self._store.operational_errors:
+            observation = None
+        return m.project_support_basis(dependency, observation)
+
+    def qualify_support(self, value: m.SupportEvaluation) -> m.SupportQualification:
+        bases = tuple(
+            self.support_basis(finding.dependency)
+            for finding in value.findings
+            if finding.state is not m.SupportState.CURRENT
+        )
+        return m.compact_support(value, bases)
+
+    def qualify_understanding(
+        self, value: m.UnderstandingSupport
+    ) -> m.UnderstandingQualification:
+        return m.UnderstandingQualification(
+            state=value.state,
+            observed_at=value.observed_at,
+            limitations=value.limitations,
+            conclusions=tuple(
+                m.ConclusionQualification(
+                    ref=item.ref, evaluation=self.qualify_support(item.evaluation)
+                )
+                for item in value.conclusions
+            ),
+        )
+
+    def qualify_verification(
+        self, value: m.VerificationSupport
+    ) -> m.VerificationQualification:
+        return m.VerificationQualification(
+            state=value.state,
+            observed_at=value.observed_at,
+            limitations=value.limitations,
+            observations=tuple(
+                m.ObservationQualification(
+                    observation_id=item.observation_id,
+                    evaluation=self.qualify_support(item.evaluation),
+                )
+                for item in value.observations
+            ),
+        )
+
     # -- dependency evaluation --------------------------------------------
 
     def _revision_eval(
@@ -234,6 +357,13 @@ class SupportService:
             "; ".join(reasons),
             dependencies=dependencies,
             findings=findings,
+            limitations=tuple(
+                dict.fromkeys(
+                    limitation
+                    for _, evaluation in evaluations
+                    for limitation in evaluation.limitations
+                )
+            ),
         )
 
     def _dependency_eval(
@@ -289,12 +419,9 @@ class SupportService:
         if record is not None:
             locator = record.evidence.locator
             if record.whole_file or not record.delivered_ranges:
-                _, fingerprints = self._evidence.list_inventory_entries(
-                    record.repository_id,
-                    m.EvidenceScope(),
-                    (locator,),
-                )
-                observed = fingerprints.get(locator)
+                observed = self._evidence.fingerprints(
+                    record.repository_id, (locator,)
+                ).get(locator)
                 expected = record.content_digest.value
             else:
                 unit = self._evidence.read_exact(
@@ -327,11 +454,25 @@ class SupportService:
                     else:
                         observed = ranged
                         expected = record.content_digest.value
-        return _rules.source_state(
+        evaluation = _rules.source_state(
             record=record,
             observed_fingerprint=observed,
             expected_fingerprint=expected,
             observed_at=self._clock(),
+        )
+        dependency = m.SourceSupport(
+            observation_id=m.SourceObservationId(observation_id)
+        )
+        return _replace(
+            evaluation,
+            dependencies=(dependency,),
+            findings=(
+                m.DependencyFinding(
+                    dependency=dependency,
+                    state=evaluation.state,
+                    reason=evaluation.reason,
+                ),
+            ),
         )
 
     def _discovery_eval(self, observation_id: str) -> m.SupportEvaluation:
@@ -358,7 +499,11 @@ class SupportService:
         evidence = self._evidence
         if self._repository_runtime is not None:
             runtime = self._repository_runtime(reference.repository_id)
-            authority = runtime.store
+            authority = (
+                runtime.store
+                if self._store_for_repository is None
+                else self._store_for_repository(reference.repository_id)
+            )
             evidence = runtime.evidence
         elif surface is not None and reference.repository_id != surface.repository_id:
             raise RuntimeError(
@@ -372,18 +517,32 @@ class SupportService:
             declared = None
         observed: str | None = None
         if declared is not None:
-            _, fingerprints = evidence.list_inventory_entries(
-                reference.repository_id,
-                m.EvidenceScope(),
-                (declared.evidence_ref.locator,),
+            locator = declared.evidence_ref.locator
+            observed = evidence.fingerprints(reference.repository_id, (locator,)).get(
+                locator
             )
-            observed = fingerprints.get(declared.evidence_ref.locator)
         return _rules.authority_state(
             recorded=binding,
             declared=declared,
             observed_fingerprint=observed,
             observed_at=self._clock(),
         )
+
+    def _premise_owner(self, premise: m.ConclusionRevisionRef) -> SupportService | None:
+        if self._premise_service is not None:
+            return self._premise_service(premise)
+        return (
+            self
+            if self._store.has_conclusion_revision(
+                premise.understanding_id.value,
+                premise.conclusion_id.value,
+                premise.revision.value,
+            )
+            else None
+        )
+
+    def premise_exists(self, premise: m.ConclusionRevisionRef) -> bool:
+        return self._premise_owner(premise) is not None
 
     def _premise_eval(
         self,
@@ -394,6 +553,26 @@ class SupportService:
             return _rules.evaluation(
                 m.SupportState.UNVERIFIABLE, self._clock(), "premise cycle"
             )
+        try:
+            owner = self._premise_owner(premise)
+        except RecordingValidationError:
+            return _rules.evaluation(
+                m.SupportState.UNVERIFIABLE, self._clock(), "premise owner is ambiguous"
+            )
+        if owner is None:
+            return _rules.premise_membership_state(
+                exists=False,
+                in_current_membership=False,
+                withdrawn=False,
+                observed_at=self._clock(),
+            )
+        return owner._premise_membership_eval(premise, visited)
+
+    def _premise_membership_eval(
+        self,
+        premise: m.ConclusionRevisionRef,
+        visited: frozenset[tuple[str, str, int]],
+    ) -> m.SupportEvaluation:
         exists = self._store.has_conclusion_revision(
             premise.understanding_id.value,
             premise.conclusion_id.value,
@@ -443,4 +622,23 @@ class SupportService:
         )
         if membership.state is not m.SupportState.CURRENT:
             return membership
-        return self._revision_eval(premise, visited)
+        evaluation = self._revision_eval(premise, visited)
+        disputes = self.unsettled_challenges(premise)
+        if not disputes:
+            return evaluation
+        repository = self._store.get_understanding(
+            premise.understanding_id.value
+        ).surface.repository_id
+        return _replace(
+            evaluation,
+            limitations=(
+                *evaluation.limitations,
+                *(
+                    f"Premise {premise.label} in repository {repository} "
+                    f"has unsettled challenge {item.facts.challenge_id.value}; "
+                    f"inspect target version {item.facts.target_version.value} "
+                    "and resolve before unqualified reliance"
+                    for item in disputes
+                ),
+            ),
+        )

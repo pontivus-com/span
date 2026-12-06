@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import datetime
 import json
 import pathlib
 import unittest
@@ -27,7 +29,6 @@ def _context():
     return ServiceContext(
         repository_id=REPO,
         root="/repo",
-        structural=mock.Mock(),
         evidence=mock.Mock(),
         store=mock.Mock(),
         lifecycle=mock.Mock(),
@@ -41,6 +42,211 @@ def _context():
 
 def _adapter(context):
     return McpAdapter(contexts={REPO: context})
+
+
+class AcceptedEgressTest(unittest.TestCase):
+    def _accepted(self, command="pytest"):
+        return m.VerificationRecorded(
+            receipt_selector=m.ReceiptRetrievalSelector("repo", "request"),
+            committed_at=datetime.datetime(2026, 11, 29, tzinfo=datetime.timezone.utc),
+            run_id=m.VerificationRunId("run"),
+            command=command,
+            scenario=None,
+            outcome=m.VerificationOutcome.PASS,
+            qualification=m.SupportUnavailable("support unavailable"),
+        )
+
+    def _assert_handoff(self, result, accepted):
+        self.assertFalse(result.is_error)
+        payload = json.loads(result.content)
+        self.assertEqual(result.structured_content, payload)
+        self.assertEqual(payload["$type"], "AcceptedDetailUnavailable")
+        request = decode_request("ask", {"selector": payload["receipt_selector"]})
+        self.assertEqual(request.selector, accepted.receipt_selector)
+        self.assertEqual(payload["committed_at"], accepted.committed_at.isoformat())
+        self.assertEqual(
+            set(payload),
+            {"$type", "receipt_selector", "committed_at", "reason", "recovery"},
+        )
+        self.assertNotIn("private failure", result.content)
+
+    def test_oversized_accepted_detail_preserves_receipt_identity(self):
+        accepted = self._accepted(command="x" * 4096)
+        result = adapter_module._encoded_result(
+            accepted, grammar=m.RecordResult, limit=512
+        )
+        self._assert_handoff(result, accepted)
+        self.assertLessEqual(len(result.content.encode("utf-8")), 512)
+
+    def test_accepted_projection_failure_uses_identity_only(self):
+        accepted = self._accepted()
+        original = adapter_module.canonical_result_payload
+
+        def project(value, grammar):
+            if value is accepted:
+                raise ValueError("private failure")
+            return original(value, grammar)
+
+        with mock.patch.object(
+            adapter_module, "canonical_result_payload", side_effect=project
+        ):
+            result = adapter_module._encoded_result(accepted, grammar=m.RecordResult)
+        self._assert_handoff(result, accepted)
+
+    def test_accepted_serialization_failure_uses_identity_only(self):
+        accepted = self._accepted()
+        original = adapter_module.encode_result_payload
+
+        def encode(payload):
+            if payload["$type"] == "VerificationRecorded":
+                raise RuntimeError("private failure")
+            return original(payload)
+
+        with mock.patch.object(
+            adapter_module, "encode_result_payload", side_effect=encode
+        ):
+            result = adapter_module._encoded_result(accepted, grammar=m.RecordResult)
+        self._assert_handoff(result, accepted)
+
+    def test_uncommitted_encoding_defect_is_not_acceptance(self):
+        with (
+            mock.patch.object(
+                adapter_module,
+                "canonical_result_payload",
+                side_effect=RuntimeError("private failure"),
+            ),
+            self.assertLogs("span.service.continuation", level="ERROR"),
+        ):
+            result = adapter_module._encoded_result(
+                m.Unavailable("ask", "unavailable", "retry"), grammar=m.AskResult
+            )
+        self.assertTrue(result.is_error)
+        self.assertNotIn("private failure", result.content)
+        self.assertNotIn("AcceptedDetailUnavailable", result.content)
+
+    def test_wrong_operation_result_is_not_delivered_as_acceptance(self):
+        context = _context()
+        context.answer.ask.return_value = self._accepted()
+        with self.assertLogs("span.shell.mcp.adapter", level="ERROR"):
+            result = _adapter(context).dispatch(
+                "ask", {"repository_id": REPO, "reference": "src/a.py"}
+            )
+        self.assertTrue(result.is_error)
+        self.assertNotIn("VerificationRecorded", result.content)
+        self.assertNotIn("AcceptedDetailUnavailable", result.content)
+
+    def test_private_nested_result_is_not_delivered(self):
+        accepted = self._accepted()
+        object.__setattr__(accepted, "qualification", m.VerificationRunId("private"))
+        with self.assertLogs("span.service.continuation", level="ERROR"):
+            result = adapter_module._encoded_result(accepted, grammar=m.RecordResult)
+        self._assert_handoff(result, accepted)
+        self.assertNotIn("private", result.content)
+
+    def test_accepted_detail_that_fits_is_not_replaced(self):
+        accepted = self._accepted()
+        result = adapter_module._encoded_result(accepted, grammar=m.RecordResult)
+        self.assertFalse(result.is_error)
+        self.assertEqual(json.loads(result.content)["$type"], "VerificationRecorded")
+
+
+class BoundContinuationRoutingTest(unittest.TestCase):
+    def _bound(self, binding):
+        now = datetime.datetime(2026, 11, 29, tzinfo=datetime.timezone.utc)
+        fingerprint = m.ContentDigest("fingerprint")
+        selection = m.DeliverySelection(
+            "selection",
+            now,
+            now + datetime.timedelta(hours=1),
+            fingerprint,
+            binding,
+        )
+        position = m.DeliveryPosition(m.delivery_extents(binding)[0][0], 0, fingerprint)
+        return selection, position
+
+    def test_history_routes_to_exact_bound_owner_before_context_open(self):
+        owner = "z-owner"
+        bound = self._bound(
+            m.OrdinaryReadBinding(
+                owner,
+                m.AskRequest(repository_id=owner, reference="src/a.py"),
+                m.ResultKind.ANSWER,
+                (m.DeliveryRange(m.DeliveryCollection.VERIFICATION_HISTORY, 0, 1),),
+                (m.VerificationRunId("run-1"),),
+            )
+        )
+        selected = dataclasses.replace(_context(), repository_id=owner)
+        selected.answer.resume_ordinary.return_value = m.Unavailable(
+            "ask", "fixture result", "retry"
+        )
+        installation = mock.Mock()
+        installation.continuation_service.return_value.load.return_value = bound
+        loader = mock.Mock(side_effect=AssertionError("unrelated repository opened"))
+        adapter = McpAdapter(
+            contexts={owner: selected},
+            repository_locators={"a-first": "/first"},
+            context_loader=loader,
+            functional_pyramid=installation,
+        )
+        result = adapter.dispatch("ask", {"continuation": "issued-token"})
+        self.assertFalse(result.is_error)
+        selected.answer.resume_ordinary.assert_called_once_with(*bound)
+        installation.continuation_service.return_value.load.assert_called_once_with(
+            "issued-token"
+        )
+        loader.assert_not_called()
+        installation.resume_delivery.assert_not_called()
+
+    def test_installation_continuation_needs_no_repository_context(self):
+        bound = self._bound(
+            m.PyramidStatusReadBinding(
+                m.FunctionalPyramidSelector(repository_id="repo-a"),
+                m.FunctionalPyramidId("pyramid"),
+                m.FunctionalPyramidVersion(1),
+                ("repo-a",),
+                1,
+            )
+        )
+        installation = mock.Mock()
+        installation.continuation_service.return_value.load.return_value = bound
+        installation.resume_delivery.return_value = m.FunctionalPyramidUnavailable(
+            failure="fixture result", recovery="retry"
+        )
+        loader = mock.Mock(side_effect=AssertionError("repository opened"))
+        adapter = McpAdapter(
+            repository_locators={"a-first": "/first"},
+            context_loader=loader,
+            functional_pyramid=installation,
+        )
+        result = adapter.dispatch("ask", {"continuation": "issued-token"})
+        self.assertFalse(result.is_error)
+        installation.resume_delivery.assert_called_once_with(bound)
+        loader.assert_not_called()
+
+    def test_unknown_bound_owner_does_not_fall_back_to_another_repository(self):
+        bound = self._bound(
+            m.OrdinaryReadBinding(
+                "missing",
+                m.AskRequest(repository_id="missing", reference="src/a.py"),
+                m.ResultKind.ANSWER,
+                (m.DeliveryRange(m.DeliveryCollection.VERIFICATION_HISTORY, 0, 1),),
+                (m.VerificationRunId("run-1"),),
+            )
+        )
+        installation = mock.Mock()
+        installation.continuation_service.return_value.load.return_value = bound
+        loader = mock.Mock(side_effect=AssertionError("wrong owner opened"))
+        adapter = McpAdapter(
+            repository_locators={"a-first": "/first"},
+            context_loader=loader,
+            functional_pyramid=installation,
+        )
+        result = adapter.dispatch("ask", {"continuation": "issued-token"})
+        self.assertFalse(result.is_error)
+        self.assertEqual(
+            json.loads(result.content)["cause_kind"], "continuation_invalid"
+        )
+        loader.assert_not_called()
 
 
 class ToolListTest(unittest.TestCase):
@@ -70,16 +276,31 @@ class ToolListTest(unittest.TestCase):
     def test_record_exposes_the_closed_result_union(self):
         text = json.dumps(TOOL_OUTPUT_SCHEMAS["record"])
         for variant in (
-            "UnderstandingRecorded",
-            "VerificationRecorded",
             "SurfaceDeclared",
+            "VerificationRecorded",
+            "AcceptedDetailUnavailable",
             "Rejected",
             "Unavailable",
         ):
             self.assertIn(variant, text)
         ask = json.dumps(TOOL_OUTPUT_SCHEMAS["ask"])
-        for variant in ("Answer", "Gap", "EvidencePage", "RetrievedUnderstanding"):
+        # The ask union follows lifecycle §4.1 as amended: no EvidencePage,
+        # no source-content result and no effect-family restart result.
+        for variant in (
+            "ResultPage",
+            "Answer",
+            "Gap",
+            "UnderstandingRecorded",
+            "RetrievedUnderstanding",
+        ):
             self.assertIn(variant, ask)
+        for variant in (
+            "EvidencePage",
+            "VerificationRecorded",
+            "SurfaceDeclared",
+            "AcceptedDetailUnavailable",
+        ):
+            self.assertNotIn(variant, ask)
         reconsider = json.dumps(TOOL_OUTPUT_SCHEMAS["reconsider"])
         for variant in ("Changed", "Challenged", "Rejected", "Unavailable"):
             self.assertIn(variant, reconsider)
@@ -101,9 +322,11 @@ class ToolListTest(unittest.TestCase):
         context.answer.ask.assert_not_called()
 
     def test_unknown_tool_rejects(self):
-        result = _adapter(_context()).dispatch("nope", {})
-        self.assertTrue(result.is_error)
-        self.assertEqual(json.loads(result.content)["kind"], "unknown_tool")
+        for name in ("nope", "locate", "neighbors"):
+            with self.subTest(name=name):
+                result = _adapter(_context()).dispatch(name, {})
+                self.assertTrue(result.is_error)
+                self.assertEqual(json.loads(result.content)["kind"], "unknown_tool")
 
 
 class ResponseBudgetTest(unittest.TestCase):
@@ -159,7 +382,6 @@ class RoutingTest(unittest.TestCase):
                 "surface": {"kind": "FILE", "locator": "src/a.py"},
             },
         )
-        self.assertIsInstance(request, m.AskRequest)
         assert isinstance(request, m.AskRequest)
         self.assertEqual(request.surface.kind, m.SurfaceKind.FILE)
         self.assertEqual(request.surface.locator, "src/a.py")
@@ -310,6 +532,14 @@ class ErrorEnvelopeTest(unittest.TestCase):
         self.assertEqual(payload["cause_kind"], "surface_conflict")
         self.assertEqual(payload["current_boundary_version"], 2)
         self.assertIsNone(payload["current_version"])
+
+    def test_untyped_programming_value_error_is_internal(self):
+        sentinel = "private semantic evaluator contract defect"
+        result = self._dispatch(_context(), ValueError(sentinel))
+        payload = json.loads(result.content)
+        self.assertTrue(result.is_error)
+        self.assertEqual(payload["kind"], "internal")
+        self.assertNotIn(sentinel, result.content)
 
     def test_store_invariant_is_internal_not_unavailable(self):
         from span.shell.sqlite_store.lifecycle import LifecycleStoreInvariantError
@@ -464,12 +694,10 @@ class ErrorEnvelopeTest(unittest.TestCase):
 
     def test_malformed_ingress_is_a_transport_error(self):
         adapter = _adapter(_context())
-        with mock.patch.object(
-            adapter_module, "decode_request", side_effect=ValueError("unknown fields")
-        ):
-            result = adapter.dispatch("record", {})
+        result = adapter.dispatch("record", json.loads("[]"))
         self.assertTrue(result.is_error)
         self.assertEqual(json.loads(result.content)["kind"], "ingress")
+        self.assertIn("must be an object", result.content)
 
     def test_ingress_reason_names_no_internal_carrier(self):
         with self.assertRaises(ValueError) as raised:

@@ -12,6 +12,7 @@ from span.core.model.canonical import to_canonical
 from span.core.model.commands import RecordCommand
 from span.core.model.investigation import SourceRange
 from span.core.model.primitives import (
+    ContentDigest,
     ChallengeId,
     ConclusionId,
     DiscoveryObservationId,
@@ -20,9 +21,14 @@ from span.core.model.primitives import (
     SourceObservationId,
     UnderstandingId,
 )
-from span.core.model.functional_pyramid import FunctionalPyramidId
+from span.core.model.functional_pyramid import (
+    FunctionalPyramidAction,
+    FunctionalPyramidCandidateSelector,
+    FunctionalPyramidId,
+    FunctionalPyramidMemberIntent,
+    FunctionalPyramidVersion,
+)
 from span.core.model.recording import (
-    ContentDigest,
     RecordingIdentity,
     RecordingKey,
     RequestBinding,
@@ -63,6 +69,28 @@ def record_content_digest(command: RecordCommand) -> ContentDigest:
     return payload_digest(content)
 
 
+def functional_pyramid_record_digest(
+    *,
+    action: FunctionalPyramidAction,
+    members: tuple[FunctionalPyramidMemberIntent, ...],
+    pyramid_id: FunctionalPyramidId | None,
+    expected_version: FunctionalPyramidVersion | None,
+    repository_id: str | None,
+) -> ContentDigest:
+    """Hash the exact canonical participation command at its receipt key."""
+    return payload_digest(
+        {
+            "action": action.value,
+            "members": [to_canonical(item) for item in members],
+            "pyramid_id": None if pyramid_id is None else pyramid_id.value,
+            "expected_version": (
+                None if expected_version is None else expected_version.value
+            ),
+            "repository_id": repository_id,
+        }
+    )
+
+
 def recording_key(identity: RecordingIdentity) -> RecordingKey:
     """Project one recording identity into its unique request key (FD-3)."""
     return RecordingKey(
@@ -84,6 +112,19 @@ def understanding_identity(identity: RecordingIdentity) -> UnderstandingId:
 def functional_pyramid_identity(request_id: RequestId) -> FunctionalPyramidId:
     """Derive the stable server-owned instance identity of one activation request."""
     return FunctionalPyramidId(f"fp:{request_id.value}")
+
+
+def functional_pyramid_candidate_coordinate(
+    request_id: RequestId, candidate: FunctionalPyramidCandidateSelector
+) -> tuple[FunctionalPyramidId, FunctionalPyramidVersion]:
+    """Derive the exact version addressed by an original participation intent."""
+    if candidate.action is FunctionalPyramidAction.ACTIVATE:
+        return functional_pyramid_identity(request_id), FunctionalPyramidVersion(1)
+    assert candidate.pyramid_id is not None and candidate.expected_version is not None
+    return (
+        candidate.pyramid_id,
+        FunctionalPyramidVersion(candidate.expected_version.value + 1),
+    )
 
 
 def challenge_identity(identity: RecordingIdentity) -> ChallengeId:

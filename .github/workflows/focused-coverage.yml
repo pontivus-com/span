@@ -1,0 +1,47 @@
+name: Focused qualified coverage verification
+
+on:
+  push:
+    branches:
+      - release/1.0.0-beta5
+    paths:
+      - 'docs/implementation-plans/functional-pyramid-governance-implementation-plan.md'
+      - 'src/span/core/functional_pyramid.py'
+      - 'src/span/core/model/functional_pyramid.py'
+      - 'src/span/core/model/classification.py'
+      - 'tests/unit/test_functional_pyramid.py'
+      - 'tests/unit/test_functional_pyramid_resolution.py'
+      - 'tests/unit/test_invariant_matrix.py'
+      - 'tests/unit/test_release_notes.py'
+      - 'docs/functional-acceptance.md'
+      - 'docs/functional-design.md'
+      - 'CHANGELOG.md'
+      - '.github/workflows/focused-coverage.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e '.[test,dev]'
+      - name: Focused lint and format
+        run: |
+          ruff check src/span/core/functional_pyramid.py tests/unit/test_functional_pyramid.py
+          black --check --diff src/span/core/functional_pyramid.py tests/unit/test_functional_pyramid.py
+      - name: Qualified scope and existing consumers
+        run: |
+          python -m pytest -q \
+            tests/unit/test_functional_pyramid.py \
+            tests/unit/test_functional_pyramid_resolution.py \
+            tests/unit/test_functional_pyramid_v3_validation.py \
+            tests/unit/test_functional_pyramid_service.py \
+            tests/unit/test_code_budget.py::CodeBudgetGateTest::test_no_metric_regresses \
+            tests/unit/test_invariant_matrix.py::FunctionalAcceptanceMatrixTest \
+            tests/unit/test_release_notes.py::ReleaseNotesTest::test_the_shipped_version_has_release_notes

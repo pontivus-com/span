@@ -40,22 +40,29 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         "Call this before reading or grepping source to reuse maintained knowledge. "
         "Ordinary obtain is surface-first: supply repository_id plus surface or "
         "reference, with no question, request_id, or context. It returns CURRENT + "
-        "CURATED shared Answer content grouped by recorded question, plus pending/"
-        "stale status and applicable verification. CURRENT captured-only meaning is "
-        "pending knowledge, not ordinary Answer content. For reviewer discovery, use "
-        "PendingCurationSelector with repository_id; it returns deterministic CURRENT "
-        "captured exact revisions. For one exact recorded question, use "
+        "CURATED, undisputed shared Answer content grouped by recorded question, "
+        "plus pending/stale status and applicable verification. Captured-only or "
+        "directly disputed meaning is not ordinary Answer content. Gap/disputed "
+        "names challenge and target snapshot coordinates for explicit settlement. "
+        "Resolve named premise limitations before unqualified reliance. For reviewer "
+        "discovery, use PendingCurationSelector with repository_id; it returns "
+        "deterministic CURRENT, undisputed captures. Pass next_after unchanged as selector.after "
+        "(a ConclusionRevisionRef object, not a string). For an exact question, use "
         "RecordedQuestionSelector; matching is exact and surface-scoped, never "
         "semantic or paraphrase matching. For a known understanding, use "
         "CurrentUnderstandingSelector. Exact selectors, including "
         "PendingCurationSelector, carry their own repository identity. A genuinely "
         "unassessed surface returns a "
-        "small Gap with source_pointers; to fetch source bytes, repeat the "
-        "surface/reference form with non-empty evidence and a request_id. "
+        "small Gap with source_pointers. Read the selected source with your "
+        "own tools; repeat the surface/reference form with non-empty evidence "
+        "and a request_id to bind those exact references as support. Span does "
+        "not return source content. "
         "Continuation and exact selectors carry their own namespace and therefore "
         "take no repository override. FunctionalPyramidSelector, "
-        "FunctionalPyramidCandidateSelector and FunctionalPyramidReceiptSelector "
-        "use the same ask tool for installation-scoped governance lifecycle state. "
+        "FunctionalPyramidDirectorySelector, FunctionalPyramidCandidateSelector "
+        "and FunctionalPyramidReceiptSelector use the same ask tool for "
+        "installation-scoped governance lifecycle state. Use the directory selector "
+        "for one exact existing repository-relative directory; '.' selects root. "
         "ASK TEMPLATE: "
         '{"repository_id":"<id>","surface":{"kind":"FILE","locator":"<path>"}}',
         m.AskRequest,
@@ -77,8 +84,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         "is installation-scoped and uses activate/revise/deactivate/exclude without "
         "an investigation context. State the evidence you already hold; Span "
         "derives context, ids, and revisions. "
-        "A create may use the context reference returned by explicit evidence admission "
-        "or reconsider instead of question and scope_paths; do not send both. "
+        "Explicit evidence admission returns an evidence-only context. Use that "
+        "context with question and semantic scope; omit top-level repository_id. "
         "CREATE TEMPLATE (copy and fill): "
         '{"repository_id":"<id>","request_id":"<new id>",'
         '"kind":"understanding","question":"<exact question>",'
@@ -90,8 +97,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         "observation_id when explicit evidence admission returned one; it is "
         "exclusive with locator/support. Use support when you already hold the "
         "complete dependency set. Omit surface; Span derives it from one "
-        "scope_path, or from the context. With a context, omit question and "
-        "scope_paths. "
+        "scope_path. Only an existing question-origin context binds the semantic "
+        "target; omit question and scope_paths only for that context. "
         "Semantic scope describes the conclusion's subject; support names what "
         "established it. Multiple support files do not create owners. A supplied "
         "context has fixed complete scope: new in-scope evidence may be admitted "
@@ -121,12 +128,15 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         '"kind":"understanding","understanding_id":"<returned id>",'
         '"expected_version":2,"actions":{"curate":[{"conclusion_id":"<returned id>",'
         '"reasoning":"<review reasoning>"}]},"provenance":"<reviewer>"} '
-        "Curation requires CURRENT support, changes no semantic content/support or "
-        "Functional Pyramid authority, and does not certify semantic truth. Challenge "
-        "settlement may be included atomically "
-        "in challenge_dispositions: a resolved disposition supplies challenge_id, "
+        "Curation requires CURRENT support and no unresolved direct challenge, "
+        "changes no semantic content/support or Functional Pyramid authority, "
+        "and does not certify semantic truth. Challenge settlement uses "
+        "challenge_dispositions; for disposition-only settlement supply actions: {} "
+        "with understanding_id and expected_version. A resolved disposition supplies challenge_id, "
         "expected_challenge_revision, reasoning, optional target_conclusion_ids, "
-        "and optional context-bound evidence_refs. Span derives resulting "
+        "and optional context-bound evidence_refs. Omit targets or supply the complete "
+        "original challenged lineage set; use an unresolved disposition for partial "
+        "settlement. Span follows accepted successor relationships and derives resulting "
         "understanding/version/revision coordinates; never send them. "
         "FUNCTIONAL PYRAMID TEMPLATE (explicit exclusion): "
         '{"request_id":"<new id>","kind":"functional_pyramid",'
@@ -217,6 +227,13 @@ TOOL_EXAMPLES: dict[str, list[dict]] = {
             "selector": {
                 "$type": "FunctionalPyramidSelector",
                 "repository_id": "repo-1",
+            }
+        },
+        {
+            "selector": {
+                "$type": "FunctionalPyramidDirectorySelector",
+                "repository_id": "repo-1",
+                "directory": ".",
             }
         },
     ],
@@ -329,6 +346,22 @@ TOOL_EXAMPLES: dict[str, list[dict]] = {
                 ]
             },
             "provenance": "reviewer-session",
+        },
+        {
+            "repository_id": "repo-1",
+            "request_id": "settle-1",
+            "kind": "understanding",
+            "understanding_id": "u:rec-1",
+            "expected_version": 3,
+            "actions": {},
+            "challenge_dispositions": [
+                {
+                    "$type": "resolved",
+                    "challenge_id": "ch-1",
+                    "expected_challenge_revision": 1,
+                    "reasoning": "The reviewed evidence supports the unchanged meaning.",
+                }
+            ],
         },
         {
             "repository_id": "repo-1",

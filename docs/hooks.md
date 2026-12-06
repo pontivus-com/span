@@ -72,7 +72,7 @@ Hooks do not:
 - activate or revise Functional Pyramid participation;
 - run tests;
 - invoke a model; or
-- rebuild the structural index.
+- build, load or maintain a navigation index on behalf of the host.
 
 When a hook reports that something may need attention, the agent follows the
 normal lifecycle to investigate and record the result.

@@ -10,7 +10,8 @@ semantic behavior in their owning later phase.
 import datetime
 import unittest
 
-from span.core import model as m
+from span.core import model as m, selection
+from span.core.schema.wire import public_schema_name, public_type_tag
 
 
 def _subject_id(kind=m.SubjectKind.COMPONENT, locator="src/example.py"):
@@ -39,18 +40,6 @@ def _authority_binding():
             subject_scope=(_subject_id(),), description="owns example"
         ),
         declared_precedence=None,
-    )
-
-
-def _repository_state():
-    return m.RepositoryState(
-        repository_id="repo-1",
-        revision_id="rev-1",
-        dirty=False,
-        state_fingerprint="fp-1",
-        observed_at=datetime.datetime(
-            2026, 10, 7, 12, 0, 0, tzinfo=datetime.timezone.utc
-        ),
     )
 
 
@@ -214,7 +203,6 @@ class ClosedVocabularyTest(unittest.TestCase):
             {member.value for member in m.DerivedCurrency},
             {"CURRENT_PASS", "CURRENT_FAIL", "STALE", "UNKNOWN"},
         )
-        self.assertEqual(len(m.StructuralEdgeKind), 5)
         self.assertEqual(len(m.LifecyclePhase), 12)
         self.assertEqual(len(m.CandidateRankBasis), 5)
         self.assertEqual(
@@ -324,51 +312,6 @@ class ConstructionValidationTest(unittest.TestCase):
                 state_fingerprint="fp",
                 observed_at=datetime.datetime(2026, 10, 7, 12, 0, 0),
             )
-
-    def test_unsupported_page_requires_empty_items(self):
-        edge = m.StructuralEdge(
-            source=_subject_id(),
-            kind=m.StructuralEdgeKind.CALLS,
-            target=_subject_id(),
-            evidence=_evidence_ref(),
-        )
-        with self.assertRaises(ValueError):
-            m.StructuralResult(
-                items=(edge,),
-                repository_state=_repository_state(),
-                bound_info=_bound_info(),
-                unsupported=True,
-            )
-
-    def test_coverage_detail_accepts_closed_tokens_in_order(self):
-        report = m.StructuralFreshnessReport(
-            stale_files=("a.py",),
-            unverifiable_files=(),
-            coverage=m.ScopeCoverage.UNVERIFIED,
-            coverage_detail="dirty-tree+touched-file-mismatch",
-        )
-        self.assertEqual(report.coverage_detail, "dirty-tree+touched-file-mismatch")
-        clean = m.StructuralFreshnessReport(
-            coverage=m.ScopeCoverage.VERIFIED,
-            coverage_detail="clean-verified",
-        )
-        self.assertEqual(clean.coverage_detail, "clean-verified")
-
-    def test_coverage_detail_rejects_bad_shapes(self):
-        for bad in (
-            "",
-            "clean-verified+dirty-tree",
-            "dirty-tree+dirty-tree",
-            "bogus-token",
-            "dirty-tree +touched-file-mismatch",
-            "unverifiable-file+dirty-tree",
-            " dirty-tree",
-        ):
-            with self.assertRaises(ValueError, msg=bad):
-                m.StructuralFreshnessReport(
-                    coverage=m.ScopeCoverage.UNVERIFIED,
-                    coverage_detail=bad,
-                )
 
 
 class SerializationRoundTripTest(unittest.TestCase):
@@ -596,22 +539,70 @@ class IngressFaultAggregationTest(unittest.TestCase):
         self.assertIn("missing field 'subject_kind'", text)
 
     def test_single_fault_text_is_unchanged(self):
-        try:
-            m.from_canonical(
-                m.EvidenceLineRange,
-                {
-                    "$type": "EvidenceLineRange",
-                    "start_line": 1,
-                    "end_line": 2,
-                },
-            )
-        except m.CanonicalDecodeError as exc:
-            self.assertEqual(
-                str(exc),
-                "missing field 'total_lines' for EvidenceLineRange",
-            )
-        else:
-            self.fail("expected CanonicalDecodeError")
+        with self.assertRaises(m.CanonicalDecodeError) as raised:
+            m.from_canonical(m.SourceRange, {"$type": "SourceRange", "start_line": 1})
+        self.assertEqual(
+            str(raised.exception), "missing field 'end_line' for SourceRange"
+        )
+
+    def test_transient_evidence_has_no_public_schema_identity(self) -> None:
+        with self.assertRaises(TypeError):
+            public_schema_name(m.EvidenceUnit)
+        with self.assertRaises(TypeError):
+            public_type_tag(m.EvidenceUnit)
+
+
+class VerificationSelectionTest(unittest.TestCase):
+    """FD-28: one exact verification run appears once in the selection."""
+
+    def _view(
+        self,
+        run_id: str,
+        age: int = 0,
+        outcome: m.VerificationOutcome = m.VerificationOutcome.PASS,
+        state: m.SupportState = m.SupportState.CURRENT,
+    ) -> m.VerificationView:
+        moment = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+        facts = m.VerificationRunFacts(
+            run_id=m.VerificationRunId(run_id),
+            repository_id="repo-1",
+            scope=m.VerificationScope("scope", m.EvidenceScope(paths=("src",))),
+            command="pytest",
+            scenario=None,
+            outcome=outcome,
+            observed_at=moment - datetime.timedelta(minutes=age),
+            observer="operator",
+            provenance="recorded",
+        )
+        return m.verification_view(
+            m.VerificationRun(facts, (m.SourceObservationId("obs-1"),)),
+            m.VerificationQualification(state, moment, (), ()),
+        )
+
+    def test_duplicate_run_is_selected_once(self):
+        latest = self._view("run-1")
+        older = self._view("run-2", age=1)
+        primary, history = selection.select_verification((older, latest, older, latest))
+        self.assertEqual(primary, (latest,))
+        self.assertEqual(history, (older,))
+
+    def test_conflicting_run_identity_is_not_arbitrarily_selected(self):
+        first = self._view("run-1")
+        conflicting = self._view("run-1", outcome=m.VerificationOutcome.FAIL)
+        for candidates in ((first, conflicting), (conflicting, first)):
+            with self.assertRaisesRegex(ValueError, "conflicting facts"):
+                selection.select_verification(candidates)
+
+    def test_later_noncurrent_pass_preserves_current_failure_and_ties(self):
+        latest = self._view("run-3", state=m.SupportState.UNVERIFIABLE)
+        failure_a = self._view("run-1", age=1, outcome=m.VerificationOutcome.FAIL)
+        failure_b = self._view("run-2", age=1, outcome=m.VerificationOutcome.FAIL)
+        older = self._view("run-4", age=2, outcome=m.VerificationOutcome.FAIL)
+        primary, history = selection.select_verification(
+            (failure_b, older, latest, failure_a, failure_b)
+        )
+        self.assertEqual(primary, (latest, failure_a, failure_b))
+        self.assertEqual(history, (older,))
 
 
 class CorePurityTest(unittest.TestCase):

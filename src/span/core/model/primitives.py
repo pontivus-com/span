@@ -31,6 +31,24 @@ def _require_non_negative_int(name: str, value: int) -> int:
     return value
 
 
+@_dataclass(frozen=True)
+class ContentDigest:
+    """Canonical content digest; the server owns its derivation."""
+
+    value: str
+
+    def __post_init__(self) -> None:
+        _require_non_empty("ContentDigest", self.value)
+
+
+class SupportState(_enum.Enum):
+    """Support currency, independent of retrieval/page availability."""
+
+    CURRENT = "CURRENT"
+    REASSESSMENT_REQUIRED = "REASSESSMENT_REQUIRED"
+    UNVERIFIABLE = "UNVERIFIABLE"
+
+
 class SubjectKind(_enum.Enum):
     REPOSITORY = "REPOSITORY"
     SUBSYSTEM = "SUBSYSTEM"
@@ -348,6 +366,25 @@ class RequestId:
 
 
 @_dataclass(frozen=True)
+class RequestBinding:
+    """One initial request identity plus the canonical input digest."""
+
+    repository_id: str
+    request_id: RequestId
+    content_digest: ContentDigest
+
+    def __post_init__(self) -> None:
+        _require_non_empty("RequestBinding.repository_id", self.repository_id)
+
+
+class AddressBindingKind(_enum.Enum):
+    """The existing canonical owner of an addressed request key."""
+
+    ADMISSION = "admission"
+    RECORD = "record"
+
+
+@_dataclass(frozen=True)
 class SourceObservationId:
     """Identity of one immutable source-content observation."""
 
@@ -375,6 +412,19 @@ class UnderstandingVersionNumber:
 
     def __post_init__(self) -> None:
         _require_positive_int("UnderstandingVersionNumber", self.value)
+
+
+@_dataclass(frozen=True)
+class ChallengeTargetRef:
+    """An indivisible applicable challenge and its original target snapshot."""
+
+    challenge_id: ChallengeId
+    target_version: UnderstandingVersionNumber
+
+
+def _require_distinct_challenges(challenges: tuple[ChallengeTargetRef, ...]) -> None:
+    if len({item.challenge_id for item in challenges}) != len(challenges):
+        raise ValueError("challenge references require distinct challenge identities")
 
 
 @_dataclass(frozen=True)
@@ -724,3 +774,25 @@ class CanonicalDecodeError(ValueError):
     def with_segment(self, segment: str) -> CanonicalDecodeError:
         """Return a copy with one outer path segment prepended (pure)."""
         return CanonicalDecodeError(self.reason, path=(segment,) + self.path)
+
+
+@_dataclass(frozen=True)
+class UnderstandingVersionRef:
+    understanding_id: UnderstandingId
+    version: UnderstandingVersionNumber
+
+
+@_dataclass(frozen=True)
+class HistoricalAcceptanceDetailUnavailable:
+    """Retained acceptance coordinates whose original effect detail was not stored."""
+
+    understanding_versions: tuple[UnderstandingVersionRef, ...]
+    verification_run_ids: tuple[VerificationRunId, ...]
+    challenge_ids: tuple[ChallengeId, ...]
+    dependent_effect_refs: tuple[ConclusionRevisionRef, ...]
+    reason: str
+    recovery: str
+
+    def __post_init__(self) -> None:
+        _require_non_empty("historical acceptance reason", self.reason)
+        _require_non_empty("historical acceptance recovery", self.recovery)

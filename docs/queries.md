@@ -63,22 +63,19 @@ Depending on the situation, the agent may need to:
 The important point is that Span reports the limitation instead of filling it
 with plausible text.
 
-## Source retrieval is separate from semantic knowledge
+## Source retrieval belongs to the agent
 
 Sometimes the maintained answer is not enough and the investigator needs exact
-source content.
+source content. The agent reads that source with its own tools; Span does not
+return source code.
 
-That is a different operation from asking what Span already knows.
+Explicit evidence binds the exact source pointers and ranges as support for the
+surface being investigated. It keeps that support separate from the semantic
+answer. Span records the references and checks their identity and currency; it
+does not ingest, copy or page the source text. There is no source-content
+continuation and no line-level source pager.
 
-Explicit evidence admission lets the agent request selected source material for
-the investigation while keeping that evidence separate from the semantic answer.
-
-When selected evidence does not fit in one response, Span can return a
-continuation so the agent can retrieve the remaining selected content without
-changing the original selection.
-
-The exact evidence and continuation contract is in
-[MCP reference — ask](mcp.md#ask).
+The exact evidence contract is in [MCP reference — ask](mcp.md#ask).
 
 ## Historical detail is not current knowledge
 
@@ -125,13 +122,13 @@ exist outside the inspected boundary.
 This is part of a broader rule: **bounded investigation must not become an
 unbounded claim.**
 
-## Continuations continue one selected investigation
+## Continuations continue one selected result
 
-A continuation is used to retrieve the next part of evidence already selected
-for an investigation.
+A continuation delivers the next part of a selected result, such as deferred
+verification history or a large status listing.
 
-It is not a general repository cursor and it is not interchangeable with other
-references.
+It is not a source-content cursor, not a general repository cursor, and not
+interchangeable with other references.
 
 Treat continuation tokens as opaque. Pass them back to Span as returned rather
 than constructing or editing them.
@@ -157,7 +154,7 @@ semantic understanding are kept separate.
 For ordinary work:
 
 > **Start from the software surface. Use exact identities for exact history.
-> Request source evidence explicitly when you need it. Treat bounds and gaps as
+> Read source with your own tools and bind its exact reference in Span. Treat bounds and gaps as
 > information, not as permission to guess.**
 
 For exact result types, selectors, continuations, and error behavior, use the

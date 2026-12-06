@@ -19,6 +19,7 @@ import typing as _typing
 from dataclasses import dataclass as _dataclass, field as _field
 
 from span.core.identity import conclusion_identity, payload_digest
+from span.core.recording import RecordingValidationError
 from span.core.schema import constraints as _constraints
 from span.core.model.canonical import to_canonical
 from span.core.model import commands as _c
@@ -31,7 +32,7 @@ from span.core.model.investigation import (
     InvestigationContextRef as _InvestigationContextRef,
     SourceRange as _SourceRange,
 )
-from span.core.model.recording import ContentDigest
+from span.core.model.primitives import ContentDigest
 from span.core.model.claims import AssertionNature
 from span.core.model.understanding import (
     ConclusionRevision as _ConclusionRevision,
@@ -977,7 +978,7 @@ class RecordRequestWire:
             maximum=1,
             when=(
                 _constraints.EqualsCondition("kind", _c.RecordKind.SURFACE),
-                _constraints.EqualsCondition("action", _c.SurfaceAction.UPDATE),
+                _constraints.EqualsCondition("action", _surfaces.SurfaceAction.UPDATE),
             ),
             label="surface update boundary version",
         ),
@@ -987,7 +988,7 @@ class RecordRequestWire:
             maximum=0,
             when=(
                 _constraints.EqualsCondition("kind", _c.RecordKind.SURFACE),
-                _constraints.EqualsCondition("action", _c.SurfaceAction.CREATE),
+                _constraints.EqualsCondition("action", _surfaces.SurfaceAction.CREATE),
             ),
             label="surface create boundary version",
         ),
@@ -1018,11 +1019,13 @@ class RecordRequestWire:
         metadata={
             "description": "Understanding update: an object of action lists, e.g. "
             '{"correct":[{"conclusion_id":"<returned id>","conclusion":"<statement>","locator":"<path>"}]}. '
-            "Use understanding_id and expected_version; omit top-level action."
+            "Use understanding_id and expected_version; omit top-level action. "
+            "For a disposition-only update use an empty actions object with non-empty "
+            "challenge_dispositions."
         },
     )
     run: VerificationRunWire | None = None
-    action: _c.SurfaceAction | _fp.FunctionalPyramidAction | None = _field(
+    action: _surfaces.SurfaceAction | _fp.FunctionalPyramidAction | None = _field(
         default=None,
         metadata={
             "description": "For kind=surface use create/update. For "
@@ -1192,9 +1195,12 @@ def _add_scope(
         paths = _support_source_paths(value.support, resolver)
     unique = tuple(dict.fromkeys(path for path in paths if path))
     if len(unique) != 1:
-        raise ValueError(
+        raise RecordingValidationError(
             "record.actions.add requires scope_paths: the supplied evidence "
-            "does not identify exactly one source path"
+            "does not identify exactly one source path",
+            public_identity="record.actions.add.scope_paths",
+            public_cause="the supplied evidence does not identify one source path",
+            required_action="supply the intended semantic scope_paths and retry",
         )
     return _scope(unique, (), resolver)
 
@@ -1207,10 +1213,13 @@ def _current_revision(
     for revision in current_revisions:
         if revision.conclusion_id.value == conclusion_id:
             return revision
-    raise ValueError(
+    raise RecordingValidationError(
         f"record.actions.{action} targets conclusion {conclusion_id!r}, which "
         "is not a member of expected_version; name a conclusion in the current "
-        "membership"
+        "membership",
+        public_identity=conclusion_id,
+        public_cause=f"record.actions.{action} target is not a member of expected_version",
+        required_action="retrieve current membership and name an existing conclusion",
     )
 
 
@@ -1220,9 +1229,12 @@ def _supported_content(
 ) -> _SupportedConclusion:
     content = current.content
     if not isinstance(content, _SupportedConclusion):
-        raise ValueError(
+        raise RecordingValidationError(
             f"record.actions.{action} targets conclusion "
-            f"{current.conclusion_id.value!r}, which is withdrawn"
+            f"{current.conclusion_id.value!r}, which is withdrawn",
+            public_identity=current.conclusion_id.value,
+            public_cause=f"record.actions.{action} target is withdrawn",
+            required_action="name a supported current conclusion or add a new conclusion",
         )
     return content
 
@@ -1443,7 +1455,7 @@ def surface_declaration(value: RecordRequestWire) -> _surfaces.Surface:
     )
     version = (
         1
-        if value.action is _c.SurfaceAction.CREATE
+        if value.action is _surfaces.SurfaceAction.CREATE
         else _typing.cast(int, value.expected_boundary_version) + 1
     )
     return _surfaces.Surface(

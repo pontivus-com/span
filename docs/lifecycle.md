@@ -40,12 +40,11 @@ governance repair before the repository is treated as governance-ready.
 ## Initialize governing context before governed runtime
 
 Functional Pyramid initialization/adoption establishes or revises the explicit
-relationship from software scope to canonical project goals, principles,
-contracts, functional design, and technical design.
-
-Only explicit lifecycle actions change durable participation. Span does not
-infer governance from repository layout, filenames, or semantic similarity, and
-it does not copy governing prose into a second authority store.
+relationship from software scope to canonical project governance. Supply the
+Functional Pyramid classification for each selected member and request governed
+initialization through [installation](install.md). Span performs the mechanical
+setup and verifies the outcome; ordinary registration alone is not activation.
+No inferred authority or competing documentation corpus is created.
 
 Once a repository is ACTIVE + VALID, ordinary `ask` resolves the governing
 projection for the same software scope as the semantic request. UNCONFIGURED and
@@ -88,17 +87,20 @@ A separate reviewer decides whether the captured revision is suitable for reuse.
 Wrong, incomplete, duplicated, disputed, or badly scoped meaning is repaired
 through the ordinary semantic lifecycle first.
 
-Once a stable revision is accepted for reuse, later agents can receive it while
-its required support still holds.
+Ordinary shared Answer content requires the exact revision to be CURATED,
+its required support to remain CURRENT, and no applicable unresolved direct
+challenge. A premise dispute qualifies otherwise eligible reuse without
+changing support currency.
 
 **Working agents capture. Reviewers curate. Span maintains the lifecycle.**
 
-Review and support answer different questions:
+Review, support, and disputes answer different questions:
 
 - review asks whether this exact semantic revision is suitable for shared reuse;
-- support asks whether the things that revision depends on still hold.
+- support asks whether the things that revision depends on still hold;
+- dispute status records whether contested meaning remains unresolved.
 
-Neither is a claim that Span independently proved the interpretation true.
+None is a claim that Span independently proved the interpretation true.
 
 ## Reuse in later work
 
@@ -109,7 +111,7 @@ If reviewed knowledge is still usable, it becomes part of the new task's
 starting context. For ACTIVE repositories, governing applicability is resolved
 again from current declarations.
 
-Pending review, lost support, and unassessed scope remain explicit.
+Pending review, disputed meaning, lost support, and unassessed scope remain explicit.
 
 ## Change creates reassessment work
 

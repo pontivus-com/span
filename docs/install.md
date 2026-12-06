@@ -2,35 +2,38 @@
 
 For a new repository:
 
-1. install the package;
-2. run `span-install` for the repository;
-3. verify the installation;
-4. reconnect your coding agent;
-5. resolve Functional Pyramid participation for governed use; and
-6. start a real task with [First investigation](onboarding-runbook.md).
+1. install the selected package or source build;
+2. run `span-install` for ordinary use, or use [governed installation](#governed-installation-beta-5)
+   with the approved classification for governed use;
+3. verify the installation and reconnect your coding agent;
+4. resolve any returned semantic obligations before governed work; and
+5. start a real task with [First investigation](onboarding-runbook.md).
 
-Functional Pyramid participation is separate from repository installation. A
-registered, ready repository starts UNCONFIGURED. Governed use proceeds after
-activation reaches ACTIVE + VALID; a repository intentionally outside project
-governance can be explicitly EXCLUDED.
+Ordinary registration leaves a new repository UNCONFIGURED. For the required
+participation state and next action, see [Using Span](usage.md#before-governed-work-resolve-functional-pyramid-participation).
 
 ## Requirements
 
-The currently verified installation path requires:
-
-- Python 3.12 or newer;
-- Node.js plus npm; and
-- Linux.
+The verified runtime platform is Linux with Python 3.12 or newer. The
+installer no longer requires a structural indexing provider or Node/npm for
+ordinary Span setup. Supply any prerequisites required by your selected coding
+agent; Node and npm are also used by contributor verification lanes.
 
 macOS and Windows paths are reserved but are not currently verified.
 
 ## Install Span
 
-Install the package:
+Install the published package (use a source checkout below for an unreleased
+candidate):
 
 ```bash
 pipx install span-mcp        # or: pip install span-mcp
 ```
+
+For a published beta, select the exact package version from the
+[changelog](../CHANGELOG.md) instead of relying on default stable-version
+selection, for example `pipx install 'span-mcp==1.0.0b5'` once that version is
+published. For an existing pipx installation, upgrade to the selected version.
 
 Then register and provision the repository:
 
@@ -79,8 +82,12 @@ python3 scripts/install-span.py \
   --data-dir <DATA_DIR>
 ```
 
-A source checkout installs the runtime from that checkout. A package install
-uses the released package and its bundled lifecycle guidance.
+A source checkout installs the runtime from that checkout. Select the intended
+commit or release tag before running the installer. A package install uses the
+released package and its bundled lifecycle guidance. Verification
+reports the revision observed in the installed build. Matching version numbers
+alone do not establish that two builds are identical. If the build cannot be
+verified, reinstall the requested revision and verify again.
 
 ## Verify the installation
 
@@ -94,11 +101,35 @@ span-mcp --help
 `--verify-only` is read-only. It reports runtime/store readiness and the host
 registration information Span can inspect without changing the installation.
 
-When run without `--repo`, it uses the repository bindings retained in the
-current install receipt when those bindings are available.
+When run without `--repo`, readiness uses the repository bindings retained in
+the current install receipt. An explicit repository selection narrows the
+readiness observation, not the installed host command's retained repository
+bindings. For a custom installation, supply the same `--bin-dir`, `--venv-dir` and `--data-dir` used
+during installation. Managed host entries use the configured absolute
+executable location, not another Span executable earlier on `PATH`. Verification
+checks that this location identifies the requested runtime.
 
-A successful verification means Span is operational for the repository. It does
-**not** mean Span already understands the repository.
+After installer-driven MCP registration changes, reconnect or restart the
+coding-agent host. If the complete Span tool set is not available, start a
+fresh session. Registration alone is not proof of live tool availability.
+
+Verification reports the observed runtime, repository/governance readiness and
+requested integration assets separately. A failed required integration is an
+outstanding operational action even if participation was accepted. Required
+effect failure prevents successful completion and makes verification exit
+unsuccessfully. Incomplete ordinary setup retains its exact build, input and
+artifact decisions in the existing receipt; resume the same installation
+before changing the selection, removing integration assets or restoring data.
+Excluded integrations are not required. Native reconnection remains a separate
+check.
+Successful verification does not mean Span already understands the repository.
+
+The `activation_readiness` diagnostic distinguishes healthy participation or
+ordinary descriptive use (`not_required`), intended governed initialization
+(`requires_governed_install`), observed defects (`requires_repair`), incomplete
+observation (`unavailable`) and pending setup/restore (`pending_recovery`).
+A healthy ACTIVE instance does not need another initialization. Verification
+of a selected ACTIVE member observes its complete retained instance.
 
 Continue with [First investigation](onboarding-runbook.md). After the first
 end-to-end workflow, use [Using Span](usage.md) for ordinary work.
@@ -133,6 +164,12 @@ codex mcp list
 ```
 
 Use the absolute path to `span-mcp` if it is not on Codex's `PATH`.
+The installer and doctor inspect the documented user-level
+`mcp_servers.span` entry in `$CODEX_HOME/config.toml` (default
+`~/.codex/config.toml`) without invoking a connected agent. An exact matching
+owner-managed entry is read-only; replacement and removal require the
+selected installation's retained command and artifact identity. This
+observation does not prove project-level overrides or native connection.
 
 ### Claude Code
 
@@ -149,12 +186,13 @@ claude mcp add --scope user --transport stdio span -- \
 `span-install` selects Claude automatically when its CLI or host footprint is
 present. Use `--with-claude` or `--no-claude` to make that choice explicit.
 
-Report-only lifecycle hooks are written only to an existing
-`~/.claude/settings.json`. Foreign settings and hooks are preserved. Existing
+Report-only lifecycle hooks require an existing
+`~/.claude/settings.json` when selected; prepare that configuration or explicitly
+exclude hook wiring before installation. Foreign settings and hooks are preserved. Existing
 `~/.claude` roots can receive the canonical Span skills.
 
-`--uninstall` removes only Span's user-scope registration, Span-owned hook
-entries, and ownership-marked skills.
+`--uninstall` removes only the selected installation's proved owned user-scope
+registration, hook entries and skills; see [Remove or purge](#remove-or-purge).
 
 Claude registration and health can be inspected, but authenticated model
 delivery remains a separate verification claim.
@@ -204,12 +242,34 @@ Reload OpenCode after changing its MCP configuration.
 For plugin scope, path selection, relocation, and upgrade rules, see
 [Advanced OpenCode configuration](#advanced-opencode-configuration).
 
-## Optional project-authority configuration
+## Governed installation (Beta-5)
 
-Use this installer input when a repository already has explicit authority seeds
-or bindings that Span should provision. It does not activate Functional Pyramid
-participation; a successfully installed repository remains UNCONFIGURED until
-the governance lifecycle explicitly activates or excludes it.
+Provide the repository-owned Functional Pyramid classification document described
+in [lifecycle §7.1](lifecycle-contract.md#71-functional-pyramid-initializationadoption-lifecycle)
+and [technical design §17.2](technical-design.md#172-functional-pyramid-initialization-import).
+Use the approved Version-2 classification for each selected member. See the
+[worked domain-coverage example](functional-pyramid-example.md) before preparing
+that input. Run:
+
+```bash
+span-install --repo /work/repo-a \
+  --functional-pyramid-classification-file repo-a /work/repo-a/.span/functional-pyramid-classification.json
+```
+
+For multiple members, repeat `--repo` and the classification mapping for each
+explicitly selected member. Span performs all mechanical initialization and
+reports the verified outcome or exact blocker/semantic-effect handoff. Do not
+prepare or commit derived declaration, bootstrap or binding files or issue a
+separate activation command. Ordinary installation without governed input
+remains non-activating. The Version-2 classification maps each canonical document to its explicit
+coverage branches. The generated Version-4 sources and Version-2 navigation
+bootstrap are internal;
+there is no raw bootstrap setup option or fresh MCP activation path.
+
+## Optional ordinary project-authority configuration
+
+Use this independent input for explicit ordinary authority seeds or bindings.
+Do not provide a competing authority-binding input for a governed member.
 
 Authority input is repository-qualified:
 
@@ -236,38 +296,38 @@ For each repository and authority family:
 - a mapped `[]` clears it; and
 - a mapped non-empty list replaces it exactly.
 
-All deterministic decoding and routing validation completes before the first
-repository-store mutation.
+The receipt retains the reviewed input path and fingerprint for both authority
+families, including explicit empty lists. Omission preserves that provenance.
+Verification compares declared seed coordinates with resolved installed seed
+references and exact canonical binding values with installed bindings.
+Lifecycle source currency remains separate from configuration identity.
 
-Provisioning establishes repository state but does not automatically activate
-Functional Pyramid participation. A newly registered repository remains outside
-an active pyramid until that participation is explicitly recorded.
+All deterministic decoding, routing and exact repository-qualified authority
+validation completes before pending setup publication, generated declaration
+publication or repository-store mutation. The complete configuration is the
+validation unit: evidence-delivery pagination does not limit administrative
+authority capacity. Do not batch or reduce governance to fit a query budget.
+
+Ordinary provisioning does not activate Functional Pyramid participation.
+Explicit governed installation continues through the initialization contract
+above; registration by itself is not governed initialization completion.
 
 ## What installation provisions
 
-The installer provisions Span's runtime environment, executable links, managed
-structural indexer, repository stores, lifecycle guidance, and supported host
-integration selected for the installation.
-
-Span uses a managed structural wiring graph as structural evidence. Installer
-provisioning may build the provider-owned structural index when it is missing,
-stale, or the working tree is dirty.
-
-The index lives under:
-
-```text
-<DATA_DIR>/structural/<repository-id>/.graph/wiring.json
-```
-
-Structural builds are wiring-only and use no credentials or target-source
-writes. Ordinary `ask`, `reconsider`, hook delivery, and MCP process startup
-do not rebuild the structural index.
+The installer provisions Span's runtime environment, executable links,
+repository stores, lifecycle guidance and selected host integration. Navigation
+belongs to the host's normal source tools. For earlier managed index artifacts,
+follow [legacy index retirement](#legacy-index-retirement-beta-5-maintenance).
 
 `--verify-only` is observational and never initializes or rebuilds.
 
 The MCP runtime itself does not edit target source, invoke an LLM, choose a
-model, store provider credentials, or run application tests. Host integration
-and managed lifecycle guidance belong to the installer.
+model, store provider credentials, or run application tests. For installer
+ownership and owner preparation see the [administrative boundary](lifecycle-contract.md#5-the-internal-boundary).
+If a canonical governing file (including AGENTS.md when it is authority)
+needs lifecycle guidance changed, the owner prepares and approves that file
+before the affected installation. Span manages only authorized noncanonical
+integration artifacts.
 
 ## Advanced OpenCode configuration
 
@@ -282,7 +342,12 @@ OpenCode MCP configuration selection follows this precedence:
    path.
 
 `--no-hooks` skips lifecycle hook/plugin wiring only. It does not skip MCP
-server registration.
+server registration or erase the chosen plugin scope. `--no-codex` and
+`--no-claude` exclude all integration for the named host, including registration,
+hooks and skills; other enabled hosts remain unaffected. For isolation, use
+isolated host configuration locations as well as isolated runtime/data
+directories; scope none is not an isolation switch. Existing foreign or
+unverifiable host ownership requires operator reconciliation before mutation.
 
 Selected paths are stored as absolute receipt identities. A later bare install
 therefore reuses the recorded MCP file. An explicit path changes the selection;
@@ -301,8 +366,10 @@ The installer manages the Span lifecycle plugin under an explicit scope:
 | `local` | remove Span-owned entry | remove Span-owned dir | report only | read-only; report only | never | report only |
 | `none` | remove Span-owned entry | remove Span-owned dir | report only | read-only; report only | never | report only |
 
-A fresh install defaults to `global` and prints that choice. An upgrade uses
-the scope in the install receipt. If the receipt does not identify an
+An explicit scope wins. Otherwise a fresh install defaults to `global`
+and prints that choice; an upgrade uses the scope in the install receipt.
+Same-input pending recovery preserves its recorded selection. These rules
+also apply with `--no-hooks`. If an existing receipt does not identify an
 unambiguous scope, rerun with:
 
 ```text
@@ -319,9 +386,10 @@ repository.
 A Span plugin already found under a selected target's
 `.opencode/plugins` is reported as a conflict and left untouched.
 
-Under `local` and `none`, target plugins are user-managed. Span removes only
-its own global registration and data-root plugin, reports local copies, and
-leaves the target untouched.
+Under `local` and `none`, target plugins are user-managed. When hook wiring
+is enabled, Span removes only the selected installation's proved owned global
+registration and data-root plugin, reports local copies, and leaves the
+target untouched. With hooks disabled those effects are skipped.
 
 The current installer does not perform obsolete target-plugin compatibility
 migration.
@@ -333,7 +401,9 @@ depend on those notices being delivered.
 
 ## Upgrade an existing installation
 
-Re-run `span-install` with the current package or source checkout.
+Upgrade the package or pin the intended source checkout, then check the
+[store transition requirements](#upgrade-an-existing-store) before re-running
+`span-install`. Preserve a verified backup before an offline transition.
 
 For OpenCode, the installer reuses the receipt's recorded MCP and plugin
 configuration paths. If an upgrade receipt has no unambiguous plugin scope,
@@ -345,8 +415,10 @@ Use:
 span-install --verify-only
 ```
 
-to inspect the resulting registration and scope, then restart the coding-agent
-host after configuration changes.
+to inspect the resulting registration, scope, packaged build and complete
+advertised input/output schema identity, then restart the coding-agent host
+after configuration changes. Configuration verification does not observe
+native host reconnection.
 
 A package upgrade by itself does not imply that older repository-store schemas
 have been transitioned. See [Upgrade an existing store](#upgrade-an-existing-store)
@@ -371,13 +443,16 @@ To remove Span-owned host integration:
 span-install --uninstall
 ```
 
-`--uninstall` reverses only Span-owned host-side writes: MCP registration,
-hook entries, managed agent guidance/skills, and the install receipt. It does
-not remove repository data stores or structural indexes. Repeating it is a
-no-op.
-
-A malformed or duplicated managed marker is left for review rather than guessed
-at.
+`--uninstall` reverses only proved owned integration effects of the selected
+installation: MCP registration, hooks and authorized managed guidance/skills.
+It preserves canonical governing files, repository data stores, participation
+and unrelated installations. Receipt/recovery facts remain while removal or
+accepted obligations are unresolved, including retained participation and
+provider-retirement or ordinary-input custody after host integration removal.
+A retained receipt keeps the OpenCode configuration selection, not ownership
+of removed integrations. Independently recreated artifacts are not owned by
+that completed installation. Repeating a completed removal is a no-op.
+Unknown ownership or malformed markers require review, not guessing.
 
 To remove one repository's stored runtime data:
 
@@ -386,8 +461,14 @@ span-install --purge <repository-id>
 ```
 
 This removes only that repository ID's lifecycle database/SQLite sidecars and
-structural directory. Repository IDs containing path separators or traversal
+legacy Span-owned structural directory where present and verified. This is
+explicit repository removal, not the provider-retirement procedure; never purge
+a repository merely to remove obsolete navigation artifacts. Repository IDs containing path separators or traversal
 are rejected.
+
+### Legacy index retirement (Beta 5 maintenance)
+
+Use the [legacy navigation artifact retirement procedure](recovery.md#retire-legacy-managed-navigation-artifacts-beta-5-target) to inspect and, after explicit authorization, remove only verified Span-managed legacy provider artifacts.
 
 To inspect unreceipted repository IDs without deleting anything:
 
@@ -400,15 +481,19 @@ receipt. It is not proof that the data is unused.
 
 ## Upgrade an existing store
 
-Beta 3 uses repository schema 15. Runtime open never performs an implicit store
-migration. A supported older repository store fails closed with an explicit
-transition action.
+Beta 5 uses repository schema 16 and installation schema 2
+with `beta5-domain-coverage-v1`. Runtime open never performs an implicit
+store migration. A supported older store, including the prior
+`beta5-pub-contract-v1` format, fails closed with an explicit transition action.
+After conversion, governed revision with approved Version-2 classification
+is required for obsolete declarations; conversion itself does not infer authority.
 
-The separate installation Functional Pyramid store remains at installation
-schema 1.
-
-Stop every process using the repository stores, then run one phase at a time for
-each repository ID:
+Stop every process using the repository stores. When the installation
+Functional Pyramid store exists, run inspect/apply/verify once for the
+coordinated set; the command transitions every affected registered repository
+and the installation store together. Use the repository ID and root of any
+registered member as the trigger. When no installation store exists, run the
+phases once for each repository ID:
 
 ```bash
 span-install --data-dir <DATA_DIR> \
@@ -426,12 +511,16 @@ span-install --data-dir <DATA_DIR> \
 
 `inspect` and `verify` are observational.
 
-`apply` requires an explicit repository root whose basename matches the
-repository ID. It holds exclusive store ownership through activation, archives
-a WAL-consistent copy, writes the lossless export/report, stages schema 15,
-verifies it, and atomically activates it.
+`apply` requires an explicit repository root: any registered member root on
+the coordinated path, or a root whose basename matches the repository ID when
+no installation store exists. It holds exclusive store ownership through
+activation, archives a WAL-consistent copy, writes the lossless export/report,
+stages schema 16, verifies it, and atomically activates it.
 
-Supported source repository schemas are 7 through 14.
+Supported source repository schemas are 7 through 15 and verified prior
+schema-16/2 stores carrying `beta5-pub-contract-v1` (TD §14). Obsolete pure-read
+continuations must be restarted; accepted receipts and outstanding effects are
+preserved.
 
 ### What the transition preserves
 
@@ -447,12 +536,18 @@ Functional Pyramid participation, installation receipts, authority support, or
 curation approval are not invented.
 
 Earlier supported schemas retain their documented preservation boundaries while
-targeting schema 15. Older information that cannot be reconstructed remains in
+targeting schema 16. Older information that cannot be reconstructed remains in
 the transition export rather than being fabricated as current state.
 
-After repository transition, run normal installer/setup for the current
-candidate so the separate installation Functional Pyramid database is present
-and verified. Repository transition does not manufacture participation state.
+The coordinated apply transitions the affected repository stores and the
+installation Functional Pyramid store together. Verify every member before
+considering the upgrade complete. Repository transition does not manufacture
+participation state.
+
+Historical participation result copies in `install.json` are verified against
+the retained installation receipt and replaced by canonical selector-only
+references. A historical receipt that retained only exact effect references is
+preserved as explicitly unavailable detail, never fabricated into full effects.
 
 ### Roll back
 

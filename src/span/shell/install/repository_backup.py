@@ -99,17 +99,6 @@ def _load_manifest(artifact_dir) -> RepositoryBackupManifest:
         ) from None
 
 
-def _current_schema() -> int:
-    try:
-        from span.shell.sqlite_store.lifecycle import SCHEMA_VERSION
-    except Exception as exc:  # pragma: no cover - broken checkout only
-        raise SystemExit(
-            "cannot determine the supported store schema from this checkout: "
-            f"{exc}. Repository load needs an intact Span source tree."
-        )
-    return SCHEMA_VERSION
-
-
 def create_repository_backup(root, data_dir, dry_run=False):
     """Write one deployable artifact into the repository and return its path."""
     root = Path(root).resolve()
@@ -173,16 +162,21 @@ def create_repository_backup(root, data_dir, dry_run=False):
 
 
 def verify_repository_backup(artifact_dir):
-    """Verify one repository artifact without changing anything."""
+    """Verify a directly loadable repository artifact without changing anything."""
+    from span.shell.store_transition import (
+        TransitionError,
+        recovery_requires_transition,
+    )
+
     artifact_dir = Path(artifact_dir)
     manifest = _load_manifest(artifact_dir)
-    current = _current_schema()
     failures: list[str] = []
     path = artifact_dir / manifest.artifact.path
     sha_ok = False
     size_ok = False
     database = manifest.artifact.database
     unreadable = None
+    requires_transition = False
     if not path.is_file():
         failures.append(f"{manifest.artifact.path}: missing")
     else:
@@ -194,6 +188,14 @@ def verify_repository_backup(artifact_dir):
             failures.append(f"{manifest.artifact.path}: sha256 mismatch")
         try:
             database = database_facts(path)
+            requires_transition = recovery_requires_transition(path, installation=False)
+            if requires_transition:
+                failures.append(
+                    f"{manifest.artifact.path}: requires offline transition "
+                    "before direct load"
+                )
+        except TransitionError as exc:
+            failures.append(f"{manifest.artifact.path}: {exc}")
         except sqlite3.Error as exc:
             unreadable = f"unreadable: {exc}"
             failures.append(f"{manifest.artifact.path}: unreadable database")
@@ -201,11 +203,6 @@ def verify_repository_backup(artifact_dir):
             if database.integrity != "ok":
                 failures.append(
                     f"{manifest.artifact.path}: integrity " f"{database.integrity}"
-                )
-            if database.schema_version != current:
-                failures.append(
-                    f"{manifest.artifact.path}: schema "
-                    f"{database.schema_version} is not current ({current})"
                 )
     return RepositoryVerification(
         ok=not failures,
@@ -220,6 +217,7 @@ def verify_repository_backup(artifact_dir):
             database=database,
             missing=not path.is_file(),
             unreadable=unreadable,
+            requires_transition=requires_transition,
         ),
         failures=tuple(failures),
     )

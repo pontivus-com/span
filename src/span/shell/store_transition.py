@@ -28,7 +28,6 @@ import base64 as _base64
 import contextlib as _contextlib
 import dataclasses as _dataclasses
 import datetime as _datetime
-import enum as _enum
 import hashlib as _hashlib
 import json as _json
 import math as _math
@@ -42,10 +41,26 @@ import typing as _typing
 from span.shell.sqlite_ownership import (
     StoreHeldError as _StoreHeldError,
     exclusive_ownership as _exclusive_ownership,
+    store_use_ownership as _store_use_ownership,
 )
 
 from span.core import model as m
 from span.ports.evidence import EvidenceSource
+from span.shell.sqlite_store.schema import FORMAT_IDENTITY
+from span.shell.store_transition_types import (
+    PRIOR_FORMAT_IDENTITY,
+    TARGET_SCHEMA,
+    LegacyInspection,
+    TableInventory,
+    TransitionConfig,
+    TransitionError,
+    TransitionManifest,
+    TransitionPaths,
+    TransitionPhase,
+    TransitionReport,
+    TransitionState,
+    TransitionStep,
+)
 
 __all__ = [
     "LEGACY_TABLES",
@@ -62,6 +77,7 @@ __all__ = [
     "apply",
     "dispatch",
     "inspect_store",
+    "recovery_requires_transition",
     "parse_phase",
     "report_payload",
     "rollback",
@@ -69,8 +85,7 @@ __all__ = [
 ]
 
 
-TARGET_SCHEMA = 15
-SUPPORTED_SOURCE_SCHEMAS = frozenset({7, 8, 9, 10, 11, 12, 13, 14})
+SUPPORTED_SOURCE_SCHEMAS = frozenset({7, 8, 9, 10, 11, 12, 13, 14, 15})
 
 #: Every table the schema-7/8/9 runtime could own. A table outside this set is
 #: preserved and reported, never silently omitted.
@@ -92,198 +107,8 @@ LEGACY_TABLES = frozenset(
     }
 )
 
-_TRANSITIONS_DIR = "transitions"
-_MANIFEST = "manifest.json"
-_ARCHIVE = "archive.db"
-_EXPORT = "export.jsonl"
-_EXPORT_REPORT = "export-report.json"
-_REPORT = "report.md"
-_STAGING = "staging.db"
-_PREVIOUS = "previous.db"
-_SMOKE = "smoke.db"
-_MAPPING = "mapping.json"
-
 _BLOB = "$span.blob"
 _REAL = "$span.real"
-
-
-class TransitionError(ValueError):
-    """The transition cannot proceed without risking preserved data."""
-
-
-class TransitionPhase(_enum.Enum):
-    """Installer-visible transition phases."""
-
-    INSPECT = "inspect"
-    APPLY = "apply"
-    VERIFY = "verify"
-    ROLLBACK = "rollback"
-
-
-class TransitionState(_enum.Enum):
-    """Restart-safe position in the offline protocol."""
-
-    MISSING = "MISSING"
-    INSPECTED = "INSPECTED"
-    ARCHIVED = "ARCHIVED"
-    STAGED = "STAGED"
-    ACTIVATED = "ACTIVATED"
-    VERIFIED = "VERIFIED"
-    ALREADY_CURRENT = "ALREADY_CURRENT"
-    ROLLED_BACK = "ROLLED_BACK"
-
-
-@_dataclasses.dataclass(frozen=True)
-class TransitionConfig:
-    """One explicit transition request (no inferred store or root)."""
-
-    data_dir: _pathlib.Path
-    repository_id: str
-    root: str | None = None
-    #: Free-space probe, injectable so a test can prove the refusal path
-    #: without filling a real filesystem.
-    free_bytes: _typing.Callable[[_pathlib.Path], int] = _dataclasses.field(
-        default=lambda path: _shutil.disk_usage(path).free
-    )
-    clock: _typing.Callable[[], _datetime.datetime] = _dataclasses.field(
-        default=lambda: _datetime.datetime.now(_datetime.timezone.utc)
-    )
-
-    def __post_init__(self) -> None:
-        if not self.repository_id:
-            raise TransitionError("transition requires an explicit repository id")
-        if (
-            "/" in self.repository_id
-            or "\\" in self.repository_id
-            or self.repository_id in {".", ".."}
-        ):
-            raise TransitionError(
-                "repository id must be a plain identifier, not a path"
-            )
-
-
-@_dataclasses.dataclass(frozen=True)
-class TransitionPaths:
-    """Every path the protocol may read or own."""
-
-    data_dir: _pathlib.Path
-    repository_id: str
-
-    @property
-    def active(self) -> _pathlib.Path:
-        return self.data_dir / f"{self.repository_id}.db"
-
-    @property
-    def transition_dir(self) -> _pathlib.Path:
-        return self.data_dir / _TRANSITIONS_DIR / self.repository_id
-
-    @property
-    def manifest(self) -> _pathlib.Path:
-        return self.transition_dir / _MANIFEST
-
-    @property
-    def archive(self) -> _pathlib.Path:
-        return self.transition_dir / _ARCHIVE
-
-    @property
-    def export(self) -> _pathlib.Path:
-        return self.transition_dir / _EXPORT
-
-    @property
-    def export_report(self) -> _pathlib.Path:
-        return self.transition_dir / _EXPORT_REPORT
-
-    @property
-    def report(self) -> _pathlib.Path:
-        return self.transition_dir / _REPORT
-
-    @property
-    def staging(self) -> _pathlib.Path:
-        return self.transition_dir / _STAGING
-
-    @property
-    def previous(self) -> _pathlib.Path:
-        return self.transition_dir / _PREVIOUS
-
-    @property
-    def smoke(self) -> _pathlib.Path:
-        return self.transition_dir / _SMOKE
-
-    @property
-    def mapping(self) -> _pathlib.Path:
-        return self.transition_dir / _MAPPING
-
-
-@_dataclasses.dataclass(frozen=True)
-class TableInventory:
-    """Observed columns, rows and value hash for one table."""
-
-    name: str
-    columns: tuple[str, ...]
-    row_count: int
-    sha256: str
-    unknown: bool = False
-
-
-@_dataclasses.dataclass(frozen=True)
-class LegacyInspection:
-    """Read-only facts about one observed legacy store."""
-
-    path: _pathlib.Path
-    exists: bool
-    integrity: str
-    schema_version: int | None
-    tables: tuple[TableInventory, ...]
-    repository_ids: tuple[str, ...]
-    file_bytes: int
-    logical_bytes: int
-    empty_target_bytes: int
-    required_free_bytes: int
-    unknown_tables: tuple[str, ...]
-    limitations: tuple[str, ...] = ()
-
-
-@_dataclasses.dataclass(frozen=True)
-class TransitionStep:
-    """One completed manifest step (audit trail, not a semantic claim)."""
-
-    name: str
-    at: str
-    detail: str = ""
-
-
-@_dataclasses.dataclass(frozen=True)
-class TransitionManifest:
-    """Restart-safe record of one store transition."""
-
-    repository_id: str
-    source_path: str
-    source_schema_version: int
-    root: str
-    state: TransitionState
-    expected_active_schema: int
-    archive_sha256: str
-    export_sha256: str
-    tables: tuple[TableInventory, ...]
-    created_at: str
-    updated_at: str
-    build: str
-    steps: tuple[TransitionStep, ...] = ()
-    limitations: tuple[str, ...] = ()
-
-
-@_dataclasses.dataclass(frozen=True)
-class TransitionReport:
-    """Machine-readable effect report for one phase."""
-
-    phase: TransitionPhase
-    state: TransitionState
-    repository_id: str
-    changed: bool
-    effects: tuple[str, ...]
-    inspection: LegacyInspection
-    manifest: TransitionManifest | None
-    limitations: tuple[str, ...] = ()
 
 
 # -- value encoding -------------------------------------------------------
@@ -328,6 +153,17 @@ def _connect_read_only(path: _pathlib.Path) -> _sqlite3.Connection:
     return _sqlite3.connect(uri, uri=True)
 
 
+def _catalog(
+    connection: _sqlite3.Connection,
+) -> frozenset[tuple[str, str, str, str | None]]:
+    return frozenset(
+        (str(kind), str(name), str(table), sql if sql is None else str(sql))
+        for kind, name, table, sql in connection.execute(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master"
+        )
+    )
+
+
 def _table_names(connection: _sqlite3.Connection) -> tuple[str, ...]:
     rows = connection.execute(
         "SELECT name FROM sqlite_master"
@@ -337,18 +173,20 @@ def _table_names(connection: _sqlite3.Connection) -> tuple[str, ...]:
     return tuple(str(row[0]) for row in rows)
 
 
+def _quoted(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
 def _columns(connection: _sqlite3.Connection, table: str) -> tuple[str, ...]:
-    rows = connection.execute(f'PRAGMA table_info("{table}")').fetchall()
+    rows = connection.execute(f"PRAGMA table_info({_quoted(table)})").fetchall()
     return tuple(str(row[1]) for row in rows)
 
 
 def _row_order(connection: _sqlite3.Connection, table: str) -> str:
     columns = _columns(connection, table)
-    if "rowid" in columns:
-        return f'"{table}"'
     if not columns:
-        return f'"{table}"'
-    return f'"{table}" ORDER BY ' + ", ".join(f'"{name}"' for name in columns)
+        return _quoted(table)
+    return _quoted(table) + " ORDER BY " + ", ".join(map(_quoted, columns))
 
 
 def _scan_table(
@@ -394,6 +232,72 @@ def _read_schema_version(connection: _sqlite3.Connection) -> int | None:
         raise TransitionError(
             "store meta.schema_version is not an integer; refusing to guess"
         ) from None
+
+
+def _read_format_identity(connection: _sqlite3.Connection) -> str | None:
+    if "meta" not in _table_names(connection):
+        return None
+    row = connection.execute(
+        "SELECT value FROM meta WHERE key='format_identity'"
+    ).fetchone()
+    if row is None:
+        return None
+    if not isinstance(row[0], str) or not row[0]:
+        raise TransitionError("store format identity is invalid")
+    return row[0]
+
+
+def _format_requires_transition(
+    version: int | None,
+    marker: str | None,
+    *,
+    target: int,
+    installation: bool,
+) -> bool:
+    """Classify an exact store identity for runtime or explicit offline use."""
+    if version is None:
+        raise TransitionError(
+            "store has no readable meta.schema_version; apply is refused"
+        )
+    if version == target:
+        if marker == FORMAT_IDENTITY:
+            return False
+        if marker == PRIOR_FORMAT_IDENTITY:
+            return True
+    elif marker is None and (
+        version == 1 if installation else version in SUPPORTED_SOURCE_SCHEMAS
+    ):
+        return True
+    raise TransitionError(
+        f"schema {version} and format {marker!r} are not a supported source"
+    )
+
+
+def recovery_requires_transition(path: _pathlib.Path, *, installation: bool) -> bool:
+    """Observe recovery-source compatibility without opening or migrating a store."""
+    from span.shell.sqlite_store.functional_pyramid import INSTALLATION_SCHEMA_VERSION
+
+    version, marker = _read_store_identity_ro(path)
+    return _format_requires_transition(
+        version,
+        marker,
+        target=INSTALLATION_SCHEMA_VERSION if installation else TARGET_SCHEMA,
+        installation=installation,
+    )
+
+
+def _target_matches(inspection: LegacyInspection, paths: TransitionPaths) -> bool:
+    return (
+        inspection.schema_version == (paths.target_schema or TARGET_SCHEMA)
+        and inspection.format_identity == FORMAT_IDENTITY
+    )
+
+
+def _source_matches(inspection: LegacyInspection, manifest: TransitionManifest) -> bool:
+    return (
+        inspection.schema_version == manifest.source_schema_version
+        and inspection.format_identity == manifest.source_format_identity
+    )
 
 
 def _repository_ids(connection: _sqlite3.Connection) -> tuple[str, ...]:
@@ -455,14 +359,23 @@ def _empty_target_bytes() -> int:
 
 def inspect_store(config: TransitionConfig) -> LegacyInspection:
     """Read every observable fact without creating, migrating or reaping."""
-    paths = TransitionPaths(config.data_dir, config.repository_id)
+    return _inspect_paths(
+        config, TransitionPaths(config.data_dir, config.repository_id)
+    )
+
+
+def _inspect_paths(
+    config: TransitionConfig, paths: TransitionPaths
+) -> LegacyInspection:
     source = paths.active
+    target = paths.target_schema or TARGET_SCHEMA
     if not source.is_file():
         return LegacyInspection(
             path=source,
             exists=False,
             integrity="missing",
             schema_version=None,
+            format_identity=None,
             tables=(),
             repository_ids=(),
             file_bytes=0,
@@ -472,13 +385,14 @@ def inspect_store(config: TransitionConfig) -> LegacyInspection:
             unknown_tables=(),
             limitations=(
                 f"no store at {source}; explicit installer provisioning creates "
-                f"a new schema-{TARGET_SCHEMA} store instead of a transition",
+                f"a new schema-{target} store instead of a transition",
             ),
         )
     connection = _connect_read_only(source)
     try:
         integrity = _integrity(connection)
         version = _read_schema_version(connection)
+        format_identity = _read_format_identity(connection)
         tables = tuple(
             _scan_table(connection, table)[0] for table in _table_names(connection)
         )
@@ -491,15 +405,12 @@ def inspect_store(config: TransitionConfig) -> LegacyInspection:
     # database bytes) + one empty current target store.
     required = file_bytes + logical + empty_target
     limitations: list[str] = []
-    if version is None:
-        limitations.append(
-            "store has no readable meta.schema_version; apply is refused"
+    try:
+        _format_requires_transition(
+            version, format_identity, target=target, installation=paths.installation
         )
-    elif version not in SUPPORTED_SOURCE_SCHEMAS:
-        limitations.append(
-            f"schema {version} is not a supported transition source "
-            f"({sorted(SUPPORTED_SOURCE_SCHEMAS)})"
-        )
+    except TransitionError as exc:
+        limitations.append(str(exc))
     if config.root is not None:
         root_name = _pathlib.Path(config.root).name
         if root_name != config.repository_id:
@@ -517,6 +428,7 @@ def inspect_store(config: TransitionConfig) -> LegacyInspection:
         exists=True,
         integrity=integrity,
         schema_version=version,
+        format_identity=format_identity,
         tables=tables,
         repository_ids=_repository_ids_ro(source),
         file_bytes=file_bytes,
@@ -558,11 +470,17 @@ def _manifest_payload(manifest: TransitionManifest) -> dict[str, object]:
         "repository_id": manifest.repository_id,
         "source_path": manifest.source_path,
         "source_schema_version": manifest.source_schema_version,
+        "source_format_identity": manifest.source_format_identity,
         "root": manifest.root,
         "state": manifest.state.value,
         "expected_active_schema": manifest.expected_active_schema,
+        "expected_active_format_identity": manifest.expected_active_format_identity,
         "archive_sha256": manifest.archive_sha256,
         "export_sha256": manifest.export_sha256,
+        "staged_sha256": manifest.staged_sha256,
+        "previous_sha256": manifest.previous_sha256,
+        "rollback_sha256": manifest.rollback_sha256,
+        "coordinated_roots": list(manifest.coordinated_roots),
         "tables": [_table_payload(item) for item in manifest.tables],
         "created_at": manifest.created_at,
         "updated_at": manifest.updated_at,
@@ -593,11 +511,26 @@ def _manifest_from_payload(payload: dict[str, object]) -> TransitionManifest:
             repository_id=str(payload["repository_id"]),
             source_path=str(payload["source_path"]),
             source_schema_version=_as_int(payload["source_schema_version"]),
+            source_format_identity=_typing.cast(
+                str | None, payload["source_format_identity"]
+            ),
             root=str(payload["root"]),
             state=TransitionState(str(payload["state"])),
             expected_active_schema=_as_int(payload["expected_active_schema"]),
+            expected_active_format_identity=str(
+                payload["expected_active_format_identity"]
+            ),
             archive_sha256=str(payload["archive_sha256"]),
             export_sha256=str(payload["export_sha256"]),
+            staged_sha256=str(payload.get("staged_sha256", "")),
+            previous_sha256=str(payload.get("previous_sha256", "")),
+            rollback_sha256=str(payload.get("rollback_sha256", "")),
+            coordinated_roots=tuple(
+                str(root)
+                for root in _typing.cast(
+                    tuple[object, ...], payload.get("coordinated_roots", ())
+                )
+            ),
             tables=tuple(
                 TableInventory(
                     name=str(item["name"]),
@@ -678,6 +611,7 @@ def _advance(
     detail: str = "",
     archive_sha256: str | None = None,
     export_sha256: str | None = None,
+    staged_sha256: str | None = None,
     tables: tuple[TableInventory, ...] | None = None,
     limitations: tuple[str, ...] | None = None,
 ) -> TransitionManifest:
@@ -692,6 +626,9 @@ def _advance(
         ),
         export_sha256=(
             manifest.export_sha256 if export_sha256 is None else export_sha256
+        ),
+        staged_sha256=(
+            manifest.staged_sha256 if staged_sha256 is None else staged_sha256
         ),
         tables=manifest.tables if tables is None else tables,
         limitations=manifest.limitations if limitations is None else limitations,
@@ -732,16 +669,55 @@ def _archive(
     source: _sqlite3.Connection,
 ) -> str:
     paths.transition_dir.mkdir(parents=True, exist_ok=True)
-    partial = paths.archive.with_suffix(".db.partial")
+    return _backup_database(source, paths.archive)
+
+
+def _backup_database(source: _sqlite3.Connection, path: _pathlib.Path) -> str:
+    partial = path.with_suffix(".db.partial")
+    partial.unlink(missing_ok=True)
     destination = _sqlite3.connect(str(partial))
     try:
         source.backup(destination)
     finally:
         destination.close()
     _fsync_file(partial)
-    _os.replace(partial, paths.archive)
-    _fsync_dir(paths.transition_dir)
-    return _sha256_file(paths.archive)
+    _os.replace(partial, path)
+    _fsync_dir(path.parent)
+    return _sha256_file(path)
+
+
+def _verify_archive(paths: TransitionPaths, manifest: TransitionManifest) -> None:
+    if (
+        not paths.archive.is_file()
+        or _sha256_file(paths.archive) != manifest.archive_sha256
+    ):
+        raise TransitionError("verified source archive is missing or changed")
+
+
+def _database_facts(
+    connection: _sqlite3.Connection,
+) -> tuple[frozenset[tuple[str, str, str, str | None]], tuple[TableInventory, ...]]:
+    return (
+        _catalog(connection),
+        tuple(_scan_table(connection, table)[0] for table in _table_names(connection)),
+    )
+
+
+def _require_archived_source(
+    paths: TransitionPaths,
+    manifest: TransitionManifest,
+    source: _sqlite3.Connection,
+) -> None:
+    _verify_archive(paths, manifest)
+    archive = _connect_read_only(paths.archive)
+    try:
+        if _database_facts(source) != _database_facts(archive):
+            raise TransitionError(
+                "active source changed since archive; roll back the unfinished "
+                "transition before starting a new one"
+            )
+    finally:
+        archive.close()
 
 
 def _sha256_file(path: _pathlib.Path) -> str:
@@ -1047,6 +1023,10 @@ def _stage(
         store.register_repository(config.repository_id, root, authority_seeds=seeds)
     finally:
         store.close()
+    # The historical mappings copy their schema-15 shape offline. No runtime
+    # opens this intermediate database; it is converted and verified below.
+    with _sqlite3.connect(paths.staging) as mapped:
+        mapped.execute("UPDATE meta SET value='15' WHERE key='schema_version'")
     if source_schema == 10:
         from span.shell.store_transition_schema10 import stage_schema10
 
@@ -1121,9 +1101,9 @@ def _verify_staged(
         if _integrity(connection) != "ok":
             raise TransitionError("staged store failed integrity check")
         version = _read_schema_version(connection)
-        if version != TARGET_SCHEMA:
+        if version != 15:
             raise TransitionError(
-                f"staged store reports schema {version}, expected {TARGET_SCHEMA}"
+                f"historical mapping reports schema {version}, expected 15"
             )
         row = connection.execute(
             "SELECT repository_id, root FROM repositories" " WHERE repository_id=?",
@@ -1141,50 +1121,40 @@ def _verify_staged(
         from span.shell.store_transition_schema10 import verify_schema10_staging
 
         verify_schema10_staging(paths, config)
-        _smoke(paths, config)
         return (
             "staged store carries the schema-10 mapping with reconciled references",
-            "fresh lifecycle smoke test passed on an isolated copy",
         )
     if source_schema == 11:
         from span.shell.store_transition_schema11 import verify_schema11_staging
 
         verify_schema11_staging(paths, config)
-        _smoke(paths, config)
         return (
             "staged store carries the schema-11 durable copy with operational "
             "contexts drained",
-            "fresh lifecycle smoke test passed on an isolated copy",
         )
     if source_schema == 12:
         from span.shell.store_transition_schema12 import verify_schema12_staging
 
         verify_schema12_staging(paths, config)
-        _smoke(paths, config)
         return (
             "staged store carries the schema-12 durable copy with operational "
             "contexts drained",
-            "fresh lifecycle smoke test passed on an isolated copy",
         )
     if source_schema == 13:
         from span.shell.store_transition_schema13 import verify_schema13_staging
 
         verify_schema13_staging(paths, config)
-        _smoke(paths, config)
         return (
             "staged store carries the source schema-13 state into the current target without semantic reinterpretation",
             "Functional Pyramid state is empty until explicit activation",
-            "fresh lifecycle smoke test passed on an isolated copy",
         )
     if source_schema == 14:
         from span.shell.store_transition_schema14 import verify_schema14_staging
 
         verify_schema14_staging(paths, config)
-        _smoke(paths, config)
         return (
             "staged store carries schema-14 state without semantic reinterpretation",
             "schema-15 curation storage begins empty",
-            "fresh lifecycle smoke test passed on an isolated copy",
         )
     counts = _semantic_counts(paths.staging)
     if any(counts.values()):
@@ -1192,12 +1162,7 @@ def _verify_staged(
             "staged store contains migrated semantic content: "
             + ", ".join(f"{name}={count}" for name, count in counts.items())
         )
-    _smoke(paths, config)
-    return (
-        f"staged store is schema {TARGET_SCHEMA} with the bound root and no "
-        "semantic rows",
-        "fresh lifecycle smoke test passed on an isolated copy",
-    )
+    return ("historical mapping has bound root and no semantic rows",)
 
 
 def _verify_staged_references(
@@ -1245,13 +1210,18 @@ def _verify_staged_references(
     for row in connection.execute(
         "SELECT canonical_json FROM record_receipts"
     ).fetchall():
-        receipt = m.from_canonical(m.RecordReceipt, _json.loads(row[0]))
-        if receipt.identity.repository_id != config.repository_id:
+        from span.shell.store_transition_schema15 import receipt_payload
+
+        receipt = m.from_canonical(
+            m.RecordReceipt, receipt_payload(_json.loads(row[0]))
+        )
+        if receipt.key.repository_id != config.repository_id:
             raise TransitionError(
                 "a mapped receipt names another repository: "
-                f"{receipt.identity.repository_id}"
+                f"{receipt.key.repository_id}"
             )
-        for understanding_id in receipt.accepted_understanding_ids:
+        for coordinate in receipt.understanding_versions:
+            understanding_id = coordinate.understanding_id
             if (
                 connection.execute(
                     "SELECT 1 FROM understandings WHERE understanding_id=?",
@@ -1263,7 +1233,7 @@ def _verify_staged_references(
                     "a mapped receipt names a missing understanding: "
                     f"{understanding_id.value}"
                 )
-        for run_id in receipt.accepted_verification_run_ids:
+        for run_id in receipt.verification_run_ids:
             if (
                 connection.execute(
                     "SELECT 1 FROM verification_runs WHERE run_id=?",
@@ -1275,7 +1245,7 @@ def _verify_staged_references(
                     f"a mapped receipt names a missing verification run: "
                     f"{run_id.value}"
                 )
-        for challenge_id in receipt.accepted_challenge_ids:
+        for challenge_id in receipt.challenge_ids:
             if (
                 connection.execute(
                     "SELECT 1 FROM challenges WHERE challenge_id=?",
@@ -1356,25 +1326,68 @@ def _smoke(paths: TransitionPaths, config: TransitionConfig) -> None:
 
 def _activate(
     paths: TransitionPaths,
+    manifest: TransitionManifest,
     *,
     clock: _typing.Callable[[], _datetime.datetime],
 ) -> tuple[str, ...]:
+    _verify_archive(paths, manifest)
+    if not manifest.staged_sha256 or (
+        not paths.staging.is_file()
+        or _sha256_file(paths.staging) != manifest.staged_sha256
+    ):
+        raise TransitionError("verified staging store is missing or changed")
+    if not manifest.previous_sha256 or (
+        _sha256_file(paths.active) != manifest.previous_sha256
+    ):
+        raise TransitionError("quiescent source bytes changed before activation")
     effects: list[str] = []
-    if paths.active.exists():
-        if paths.previous.exists():
-            preserved = paths.transition_dir / (
-                "previous-" + _utc(clock()).replace(":", "").replace("+", "_") + ".db"
-            )
-            _os.replace(paths.previous, preserved)
-            effects.append(f"preserved older previous store at {preserved}")
-        _os.replace(paths.active, paths.previous)
-        _fsync_dir(paths.data_dir)
-        effects.append(f"preserved old active store at {paths.previous}")
+    if paths.previous.exists() and (
+        _sha256_file(paths.previous) != manifest.previous_sha256
+    ):
+        preserved = paths.transition_dir / (
+            "previous-" + _utc(clock()).replace(":", "").replace("+", "_") + ".db"
+        )
+        _os.replace(paths.previous, preserved)
+        effects.append(f"preserved older previous store at {preserved}")
+    if not paths.previous.exists():
+        partial = paths.previous.with_suffix(".db.partial")
+        _shutil.copy2(paths.active, partial)
+        _fsync_file(partial)
+        if _sha256_file(partial) != manifest.previous_sha256:
+            raise TransitionError("quiescent source copy changed")
+        _os.replace(partial, paths.previous)
+    _fsync_dir(paths.transition_dir)
+    effects.append(f"preserved verified old store at {paths.previous}")
+    # Publishing is one atomic replacement. An interrupted invocation never
+    # leaves the active database absent between two renames.
     _os.replace(paths.staging, paths.active)
     _fsync_file(paths.active)
-    _fsync_dir(paths.data_dir)
-    effects.append(f"activated schema-{TARGET_SCHEMA} store at {paths.active}")
+    _fsync_dir(paths.active.parent)
+    _fsync_dir(paths.transition_dir)
+    effects.append(
+        f"activated schema-{manifest.expected_active_schema} store at {paths.active}"
+    )
     return tuple(effects)
+
+
+def _prepare_replacement(source: _sqlite3.Connection, path: _pathlib.Path) -> None:
+    # No journal from the former inode may accompany the published database.
+    mode = str(source.execute("PRAGMA journal_mode=DELETE").fetchone()[0])
+    if mode.lower() != "delete" or any(
+        path.with_name(path.name + suffix).exists() for suffix in ("-wal", "-shm")
+    ):
+        raise TransitionError("source journal could not be closed for replacement")
+
+
+@_contextlib.contextmanager
+def _transition_ownership(data_dir: _pathlib.Path) -> _typing.Iterator[None]:
+    try:
+        with _store_use_ownership(data_dir, exclusive=True):
+            yield
+    except _StoreHeldError as exc:
+        raise TransitionError(
+            "installation is held by a live runtime; stop it before transitioning"
+        ) from exc
 
 
 # -- public phases --------------------------------------------------------
@@ -1388,7 +1401,12 @@ def inspect_store_report(
     manifest = _read_manifest(paths)
     if not inspection.exists:
         state = TransitionState.MISSING
-    elif inspection.schema_version == TARGET_SCHEMA:
+    elif manifest is not None and manifest.state in {
+        TransitionState.ACTIVATED,
+        TransitionState.ROLLING_BACK,
+    }:
+        state = manifest.state
+    elif _target_matches(inspection, paths):
         state = TransitionState.ALREADY_CURRENT
     elif manifest is not None:
         state = manifest.state
@@ -1404,15 +1422,22 @@ def _require_transitionable(
 ) -> None:
     if not inspection.exists:
         raise TransitionError(f"no store at {inspection.path}; nothing to transition")
+    try:
+        transition_required = _format_requires_transition(
+            inspection.schema_version,
+            inspection.format_identity,
+            target=TARGET_SCHEMA,
+            installation=False,
+        )
+    except TransitionError as exc:
+        raise TransitionError(
+            f"unsupported source schema {inspection.schema_version}; {exc}"
+        ) from exc
+    if not transition_required:
+        raise TransitionError("store is already current; use inspect or verify")
     if inspection.schema_version == TARGET_SCHEMA:
         raise TransitionError(
-            f"store is already schema {TARGET_SCHEMA}; use inspect or verify"
-        )
-    if inspection.schema_version not in SUPPORTED_SOURCE_SCHEMAS:
-        raise TransitionError(
-            f"unsupported source schema {inspection.schema_version}; "
-            "preserve the file and supply a supported source schema "
-            f"{sorted(SUPPORTED_SOURCE_SCHEMAS)} or re-record with explicit interpretation"
+            "same-schema format conversion requires coordinated cutover"
         )
     if inspection.integrity != "ok":
         raise TransitionError(
@@ -1441,7 +1466,12 @@ def _check_space(config: TransitionConfig, inspection: LegacyInspection) -> None
 
 
 def apply(config: TransitionConfig) -> TransitionReport:
-    """Archive, stage, verify and activate one store (the only mutating phase)."""
+    """Archive, stage, verify and activate under installation-wide ownership."""
+    with _transition_ownership(config.data_dir):
+        return _apply(config)
+
+
+def _apply(config: TransitionConfig) -> TransitionReport:
     if config.root is None:
         raise TransitionError(
             "apply requires an explicit --transition-root repository path"
@@ -1449,21 +1479,29 @@ def apply(config: TransitionConfig) -> TransitionReport:
     root = str(_pathlib.Path(config.root).resolve())
     paths = TransitionPaths(config.data_dir, config.repository_id)
     inspection = inspect_store(config)
+    pending = _read_manifest(paths)
+    if (
+        _target_matches(inspection, paths)
+        and pending is not None
+        and pending.state is TransitionState.ACTIVATED
+    ):
+        return _resume_published(config, paths, pending, inspection, root)
     _require_transitionable(config, inspection, root)
     _check_space(config, inspection)
     effects: list[str] = []
     limitations: list[str] = list(inspection.limitations)
     with _exclusive_source(paths.active) as source:
-        manifest = _open_manifest(config, paths, inspection, root)
-        manifest, step_effects, step_limits = _archive_step(
-            config, paths, manifest, root, source
+        manifest, step_effects, step_limits = _prepare_member(
+            config, paths, inspection, root, source
         )
         effects.extend(step_effects)
         limitations.extend(step_limits)
-        for step in (_export_step, _stage_step, _activate_step):
-            manifest, step_effects, step_limits = step(config, paths, manifest, root)
-            effects.extend(step_effects)
-            limitations.extend(step_limits)
+        _prepare_replacement(source, paths.active)
+        manifest, step_effects, step_limits = _activate_step(
+            config, paths, manifest, root
+        )
+        effects.extend(step_effects)
+        limitations.extend(step_limits)
     return TransitionReport(
         phase=TransitionPhase.APPLY,
         state=manifest.state,
@@ -1474,6 +1512,433 @@ def apply(config: TransitionConfig) -> TransitionReport:
         manifest=manifest,
         limitations=tuple(limitations),
     )
+
+
+def _prepare_member(
+    config: TransitionConfig,
+    paths: TransitionPaths,
+    inspection: LegacyInspection,
+    root: str,
+    source: _sqlite3.Connection,
+) -> tuple[TransitionManifest, tuple[str, ...], tuple[str, ...]]:
+    """One preparation protocol for an individual or coordinated transition."""
+    manifest = _open_manifest(config, paths, inspection, root)
+    manifest, effects, limitations = _archive_step(
+        config, paths, manifest, root, source
+    )
+    _require_archived_source(paths, manifest, source)
+    for step in (_export_step, _stage_step):
+        manifest, step_effects, step_limits = step(config, paths, manifest, root)
+        effects += step_effects
+        limitations += step_limits
+    if not manifest.staged_sha256:
+        raise TransitionError(
+            "historical staging lacks target proof; roll back and restage"
+        )
+    _require_export_reconciliation(paths, manifest)
+    _require_staged_digest(paths, manifest)
+    return manifest, effects, limitations
+
+
+def _require_export_reconciliation(
+    paths: TransitionPaths, manifest: TransitionManifest
+) -> None:
+    _verify_archive(paths, manifest)
+    if (
+        not paths.export.is_file()
+        or _sha256_file(paths.export) != manifest.export_sha256
+    ):
+        raise TransitionError("verified export is missing or changed")
+    if _reconcile_export(paths) != manifest.tables:
+        raise TransitionError("archive/export reconciliation changed")
+
+
+def _require_staged_digest(
+    paths: TransitionPaths, manifest: TransitionManifest
+) -> None:
+    if (
+        not manifest.staged_sha256
+        or not paths.staging.is_file()
+        or _sha256_file(paths.staging) != manifest.staged_sha256
+    ):
+        raise TransitionError("verified staging store is missing or changed")
+
+
+def _cutover_members(
+    data_dir: _pathlib.Path, roots: tuple[_pathlib.Path, ...]
+) -> tuple[tuple[TransitionConfig, TransitionPaths], ...]:
+    """Bind the complete explicit registration set before opening any source."""
+    resolved = tuple(root.resolve() for root in roots)
+    if len({root.name for root in resolved}) != len(resolved):
+        raise TransitionError("registered repository identities are not unique")
+    if not resolved or any(not root.is_dir() for root in resolved):
+        raise TransitionError("cutover requires every registered repository root")
+    members = [
+        (
+            TransitionConfig(data_dir, root.name, str(root)),
+            TransitionPaths(data_dir, root.name, target_schema=16),
+        )
+        for root in resolved
+    ]
+    members.append(
+        (
+            TransitionConfig(data_dir, "installation"),
+            TransitionPaths(
+                data_dir, "installation", target_schema=2, installation=True
+            ),
+        )
+    )
+    return tuple(sorted(members, key=lambda member: str(member[1].active)))
+
+
+def _require_cutover_source(
+    config: TransitionConfig,
+    paths: TransitionPaths,
+    source: _sqlite3.Connection,
+    inspection: LegacyInspection,
+) -> None:
+    if inspection.integrity != "ok" or _integrity(source) != "ok":
+        raise TransitionError(f"cutover source failed integrity: {paths.active}")
+    version = _read_schema_version(source)
+    marker = _read_format_identity(source)
+    if (version, marker) != (inspection.schema_version, inspection.format_identity):
+        raise TransitionError("cutover source changed after inspection")
+    if not _format_requires_transition(
+        version,
+        marker,
+        target=paths.target_schema or TARGET_SCHEMA,
+        installation=paths.installation,
+    ):
+        raise TransitionError("cutover source is already current")
+    if paths.installation:
+        return
+    if inspection.repository_ids != (config.repository_id,):
+        raise TransitionError("cutover source repository identity does not match")
+    if version in (15, TARGET_SCHEMA):
+        row = source.execute(
+            "SELECT root FROM repositories WHERE repository_id=?",
+            (config.repository_id,),
+        ).fetchone()
+        if row is None or row[0] != config.root:
+            raise TransitionError("cutover source root binding does not match")
+
+
+_CutoverMember = tuple[
+    TransitionConfig, TransitionPaths, LegacyInspection, _sqlite3.Connection
+]
+
+
+@_contextlib.contextmanager
+def _locked_cutover_members(
+    data_dir: _pathlib.Path, roots: tuple[_pathlib.Path, ...]
+) -> _typing.Iterator[tuple[_CutoverMember, ...]]:
+    """Acquire every source before any archive, stage or publication."""
+    members = _cutover_members(data_dir, roots)
+    with _transition_ownership(data_dir), _contextlib.ExitStack() as stack:
+        for _, paths in members:
+            if not paths.active.is_file():
+                raise TransitionError(
+                    f"registered cutover source missing: {paths.active}"
+                )
+        inspections = tuple(_inspect_paths(config, paths) for config, paths in members)
+        sources = tuple(
+            stack.enter_context(_exclusive_source(paths.active)) for _, paths in members
+        )
+        yield tuple(
+            (config, paths, inspection, source)
+            for (config, paths), inspection, source in zip(
+                members, inspections, sources, strict=True
+            )
+        )
+
+
+def _member_root(config: TransitionConfig) -> str:
+    return config.root or str(config.data_dir.resolve())
+
+
+def _group_member(members: tuple[_CutoverMember, ...]) -> _CutoverMember:
+    return next(member for member in members if member[1].installation)
+
+
+def _require_group(
+    members: tuple[_CutoverMember, ...], *, create: bool
+) -> TransitionManifest:
+    config, paths, inspection, _ = _group_member(members)
+    roots = tuple(
+        sorted(
+            _member_root(config)
+            for config, path, _, _ in members
+            if not path.installation
+        )
+    )
+    manifest = _read_manifest(paths)
+    if manifest is None:
+        if not create or _target_matches(inspection, paths):
+            raise TransitionError("coordinated transition manifest is missing")
+        manifest = _open_manifest(config, paths, inspection, _member_root(config))
+        manifest = _dataclasses.replace(manifest, coordinated_roots=roots)
+        _write_manifest(paths, manifest)
+    if not manifest.coordinated_roots and manifest.state is TransitionState.INSPECTED:
+        if not create or paths.archive.exists():
+            raise TransitionError("coordinated transition membership is unavailable")
+        manifest = _dataclasses.replace(manifest, coordinated_roots=roots)
+        _write_manifest(paths, manifest)
+    if manifest.coordinated_roots != roots:
+        raise TransitionError("registered cutover membership changed")
+    _require_manifest_binding(config, paths, manifest, _member_root(config))
+    return manifest
+
+
+def _group_has_step(manifest: TransitionManifest, name: str) -> bool:
+    return any(step.name == name for step in manifest.steps)
+
+
+def require_completed_installation_cutover(data_dir: _pathlib.Path) -> None:
+    """Shared-runtime admission observes the administrative intent, never migrates."""
+    paths = TransitionPaths(
+        data_dir, "installation", target_schema=2, installation=True
+    )
+    try:
+        manifest = _read_manifest(paths)
+    except TransitionError as exc:
+        raise _StoreHeldError(str(exc)) from exc
+    if manifest is None:
+        return
+    if _group_has_step(manifest, "coordinated-rollback"):
+        if manifest.state is not TransitionState.ROLLED_BACK:
+            raise _StoreHeldError("installation cutover rollback is incomplete")
+    elif (
+        _group_has_step(manifest, "coordinated-publication")
+        and manifest.state is not TransitionState.VERIFIED
+    ):
+        raise _StoreHeldError("installation cutover publication is incomplete")
+
+
+def _mark_group(
+    members: tuple[_CutoverMember, ...], manifest: TransitionManifest, name: str
+) -> None:
+    if _group_has_step(manifest, name):
+        return
+    config, paths, _, _ = _group_member(members)
+    _write_manifest(
+        paths,
+        _advance(manifest, manifest.state, name, clock=config.clock),
+    )
+
+
+def _published_manifest(
+    config: TransitionConfig, paths: TransitionPaths
+) -> TransitionManifest:
+    manifest = _read_manifest(paths)
+    if manifest is None or manifest.state not in {
+        TransitionState.ACTIVATED,
+        TransitionState.VERIFIED,
+    }:
+        raise TransitionError("published cutover member lacks verified intent")
+    _require_manifest_binding(config, paths, manifest, _member_root(config))
+    _require_published_digest(paths, manifest)
+    return manifest
+
+
+def _prepare_cutover_locked(
+    members: tuple[_CutoverMember, ...], *, resume_publication: bool
+) -> tuple[TransitionManifest, ...]:
+    for config, paths, inspection, source in members:
+        if not _target_matches(inspection, paths):
+            _require_cutover_source(config, paths, source, inspection)
+        elif not resume_publication:
+            raise TransitionError("cutover already contains published members")
+        else:
+            _published_manifest(config, paths)
+    group = _require_group(members, create=True)
+    for config, paths, inspection, _ in members:
+        source_marker = (
+            _published_manifest(config, paths).source_format_identity
+            if _target_matches(inspection, paths)
+            else inspection.format_identity
+        )
+        if source_marker != group.source_format_identity:
+            raise TransitionError("coordinated source formats are mixed")
+    if _group_has_step(group, "coordinated-rollback"):
+        raise TransitionError("coordinated rollback must be completed")
+    if group.state is TransitionState.VERIFIED:
+        raise TransitionError("coordinated transition is already published")
+    required = sum(
+        inspection.required_free_bytes
+        for _, paths, inspection, _ in members
+        if not _target_matches(inspection, paths)
+    )
+    if _shutil.disk_usage(members[0][0].data_dir).free < required:
+        raise TransitionError("insufficient free space for coordinated staging")
+    manifests = []
+    for config, paths, inspection, source in members:
+        if _target_matches(inspection, paths):
+            manifest = _published_manifest(config, paths)
+        else:
+            manifest, _, _ = _prepare_member(
+                config, paths, inspection, _member_root(config), source
+            )
+        manifests.append(manifest)
+    from span.shell.store_transition_schema15 import stage_group_governed_receipt
+
+    config, paths, _, _ = _group_member(members)
+    stage_group_governed_receipt(paths, _require_group(members, create=False), config)
+    return tuple(manifests)
+
+
+def _prepare_installation_cutover(
+    data_dir: _pathlib.Path, roots: tuple[_pathlib.Path, ...]
+) -> tuple[TransitionManifest, ...]:
+    """Stage and verify all stores without publishing any active database."""
+    with _locked_cutover_members(data_dir, roots) as members:
+        return _prepare_cutover_locked(members, resume_publication=False)
+
+
+def _apply_installation_cutover(
+    data_dir: _pathlib.Path, roots: tuple[_pathlib.Path, ...]
+) -> tuple[TransitionManifest, ...]:
+    """Publish the verified complete set, installation last, under one lock."""
+    with _locked_cutover_members(data_dir, roots) as members:
+        manifests = _prepare_cutover_locked(members, resume_publication=True)
+        group = _require_group(members, create=False)
+        _mark_group(members, group, "coordinated-publication")
+        from span.shell.store_transition_schema15 import publish_group_governed_receipt
+
+        publish_group_governed_receipt(_group_member(members)[1], group)
+        # Close every former journal before the first database replacement.
+        for _, paths, inspection, source in members:
+            if not _target_matches(inspection, paths):
+                _prepare_replacement(source, paths.active)
+        published: dict[_pathlib.Path, TransitionManifest] = {}
+        ordered = sorted(
+            zip(members, manifests, strict=True),
+            key=lambda item: item[0][1].installation,
+        )
+        for (config, paths, inspection, _), manifest in ordered:
+            # The installation manifest also owns the durable group intent.
+            if paths.installation:
+                manifest = _require_group(members, create=False)
+            if _target_matches(inspection, paths):
+                manifest = _finish_published(config, paths, manifest)
+            else:
+                manifest, _, _ = _activate_step(
+                    config, paths, manifest, _member_root(config)
+                )
+            published[paths.active] = manifest
+        return tuple(published[paths.active] for _, paths, _, _ in members)
+
+
+def _rollback_installation_cutover(
+    data_dir: _pathlib.Path, roots: tuple[_pathlib.Path, ...]
+) -> tuple[TransitionManifest, ...]:
+    """Restore the complete set, preserving new-format writes before replacement."""
+    with _locked_cutover_members(data_dir, roots) as members:
+        group = _require_group(members, create=False)
+        for config, paths, inspection, _ in members:
+            manifest = _read_manifest(paths)
+            if manifest is None:
+                if _target_matches(inspection, paths):
+                    raise TransitionError("unattributed published cutover member")
+                continue
+            _require_manifest_binding(config, paths, manifest, _member_root(config))
+            if _target_matches(inspection, paths):
+                _verify_archive(paths, manifest)
+                _verify_previous(paths, manifest)
+        _mark_group(members, group, "coordinated-rollback")
+        from span.shell.store_transition_schema15 import publish_group_governed_receipt
+
+        publish_group_governed_receipt(_group_member(members)[1], group, rollback=True)
+        restored: dict[_pathlib.Path, TransitionManifest] = {}
+        for config, paths, inspection, source in sorted(
+            members, key=lambda member: member[1].installation
+        ):
+            manifest = _read_manifest(paths)
+            if manifest is None:
+                continue
+            if manifest.state is TransitionState.ROLLED_BACK:
+                if not _source_matches(inspection, manifest):
+                    raise TransitionError("rolled-back member format changed")
+                restored[paths.active] = manifest
+                continue
+            report = _rollback_member(config, paths, inspection, source)
+            if report.manifest is None:
+                raise TransitionError("rollback did not retain its manifest")
+            restored[paths.active] = report.manifest
+        return tuple(
+            restored[paths.active]
+            for _, paths, _, _ in members
+            if paths.active in restored
+        )
+
+
+def _resume_published(
+    config: TransitionConfig,
+    paths: TransitionPaths,
+    manifest: TransitionManifest,
+    inspection: LegacyInspection,
+    root: str,
+) -> TransitionReport:
+    _require_manifest_binding(config, paths, manifest, root)
+    with _exclusive_source(paths.active):
+        manifest = _finish_published(config, paths, manifest)
+    return TransitionReport(
+        phase=TransitionPhase.APPLY,
+        state=manifest.state,
+        repository_id=config.repository_id,
+        changed=True,
+        effects=("completed interrupted activation without publishing again",),
+        inspection=inspection,
+        manifest=manifest,
+        limitations=manifest.limitations,
+    )
+
+
+def _require_manifest_binding(
+    config: TransitionConfig,
+    paths: TransitionPaths,
+    manifest: TransitionManifest,
+    root: str,
+) -> None:
+    if (
+        manifest.repository_id != config.repository_id
+        or manifest.root != root
+        or manifest.source_path != str(paths.active)
+        or manifest.expected_active_schema != (paths.target_schema or TARGET_SCHEMA)
+        or manifest.expected_active_format_identity != FORMAT_IDENTITY
+    ):
+        raise TransitionError("transition manifest has different binding facts")
+
+
+def _require_published_digest(
+    paths: TransitionPaths, manifest: TransitionManifest
+) -> None:
+    _require_export_reconciliation(paths, manifest)
+    if (
+        not manifest.staged_sha256
+        or _sha256_file(paths.active) != manifest.staged_sha256
+        or not paths.previous.is_file()
+        or _sha256_file(paths.previous) != manifest.previous_sha256
+    ):
+        raise TransitionError("published activation cannot be proven from manifest")
+
+
+def _finish_published(
+    config: TransitionConfig, paths: TransitionPaths, manifest: TransitionManifest
+) -> TransitionManifest:
+    _require_published_digest(paths, manifest)
+    if manifest.state is TransitionState.VERIFIED:
+        return manifest
+    _fsync_file(paths.active)
+    _fsync_dir(paths.active.parent)
+    manifest = _advance(
+        manifest,
+        TransitionState.VERIFIED,
+        "activate",
+        clock=config.clock,
+        detail="verified already published staging bytes",
+    )
+    _write_manifest(paths, manifest)
+    return manifest
 
 
 def _open_manifest(
@@ -1489,9 +1954,11 @@ def _open_manifest(
             repository_id=config.repository_id,
             source_path=str(paths.active),
             source_schema_version=_typing.cast(int, inspection.schema_version),
+            source_format_identity=inspection.format_identity,
             root=root,
             state=TransitionState.INSPECTED,
-            expected_active_schema=TARGET_SCHEMA,
+            expected_active_schema=paths.target_schema or TARGET_SCHEMA,
+            expected_active_format_identity=FORMAT_IDENTITY,
             archive_sha256="",
             export_sha256="",
             tables=(),
@@ -1502,19 +1969,12 @@ def _open_manifest(
         )
         _write_manifest(paths, manifest)
         return manifest
-    if (
-        existing.repository_id != config.repository_id
-        or existing.root != root
-        or existing.source_schema_version != inspection.schema_version
-    ):
-        raise TransitionError(
-            "an unfinished transition for this repository has different "
-            "binding facts; inspect it before reusing or removing it"
-        )
-    if existing.state in {
-        TransitionState.ACTIVATED,
-        TransitionState.VERIFIED,
-    }:
+    _require_manifest_binding(config, paths, existing, root)
+    if not _source_matches(inspection, existing):
+        raise TransitionError("unfinished transition source format changed")
+    if existing.state in {TransitionState.ROLLING_BACK, TransitionState.ROLLED_BACK}:
+        raise TransitionError("transition is in rollback; preserve its artifacts")
+    if existing.state is TransitionState.VERIFIED:
         raise TransitionError(
             "store transition is already activated; use verify or rollback"
         )
@@ -1583,46 +2043,88 @@ def _stage_step(
 ) -> tuple[TransitionManifest, tuple[str, ...], tuple[str, ...]]:
     if manifest.state is not TransitionState.STAGED:
         return manifest, (), ()
-    _require_schema12_context_drain(paths.archive, config)
-    _, binding_limitations = _stage(paths, config, root, manifest.source_schema_version)
-    effects = [f"staged schema-{TARGET_SCHEMA} store at {paths.staging}"]
-    effects.extend(
-        _verify_staged(
-            paths,
-            config,
-            root,
-            manifest.tables,
-            manifest.source_schema_version,
-        )
-    )
+    _require_export_reconciliation(paths, manifest)
+    effects, binding_limitations = _stage_candidate(config, paths, manifest, root)
+    _fsync_file(paths.staging)
+    _fsync_dir(paths.transition_dir)
     manifest = _advance(
         manifest,
         TransitionState.ACTIVATED,
         "stage-and-verify",
         clock=config.clock,
         detail="staging verified before activation",
+        staged_sha256=_sha256_file(paths.staging),
         limitations=tuple(dict.fromkeys((*manifest.limitations, *binding_limitations))),
     )
     _write_manifest(paths, manifest)
     return manifest, tuple(effects), binding_limitations
 
 
+def _stage_candidate(
+    config: TransitionConfig,
+    paths: TransitionPaths,
+    manifest: TransitionManifest,
+    root: str,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Use the existing historical mapping owners for the selected target."""
+    target = manifest.expected_active_schema
+    if manifest.source_format_identity == PRIOR_FORMAT_IDENTITY:
+        from span.shell.store_transition_schema15 import stage_prior_format
+
+        selections, cursors = stage_prior_format(paths)
+        if not paths.installation:
+            _smoke(paths, config)
+        return (
+            f"verified same-schema format staging; retired {selections} pure selections and {cursors} cursors",
+        ), ()
+    if paths.installation:
+        from span.shell.store_transition_schema15 import stage_installation_schema1
+
+        stage_installation_schema1(paths)
+        return ("verified installation schema-2 staging",), ()
+    if manifest.source_schema_version == 15 and target == TARGET_SCHEMA:
+        from span.shell.store_transition_schema15 import stage_schema15
+
+        stage_schema15(paths)
+        _smoke(paths, config)
+        return ("verified repository schema-16 staging",), ()
+    _require_schema12_context_drain(paths.archive, config)
+    _, limitations = _stage(paths, config, root, manifest.source_schema_version)
+    effects = _verify_staged(
+        paths, config, root, manifest.tables, manifest.source_schema_version
+    )
+    from span.shell.store_transition_schema15 import upgrade_staged_repository
+
+    upgrade_staged_repository(paths)
+    _smoke(paths, config)
+    effects += (
+        "verified mapped repository schema-16 staging",
+        "fresh lifecycle smoke test passed on an isolated copy",
+    )
+    return effects, limitations
+
+
 def _activate_step(
     config: TransitionConfig,
     paths: TransitionPaths,
     manifest: TransitionManifest,
-    _root: str,
+    root: str,
 ) -> tuple[TransitionManifest, tuple[str, ...], tuple[str, ...]]:
     if manifest.state is not TransitionState.ACTIVATED:
         return manifest, (), ()
     _require_schema12_context_drain(paths.archive, config)
-    effects = _activate(paths, clock=config.clock)
+    _require_staged_digest(paths, manifest)
+    digest = _sha256_file(paths.active)
+    if manifest.previous_sha256 != digest:
+        manifest = _dataclasses.replace(manifest, previous_sha256=digest)
+        _write_manifest(paths, manifest)
+    effects = _activate(paths, manifest, clock=config.clock)
     manifest = _advance(
         manifest,
         TransitionState.VERIFIED,
         "activate",
         clock=config.clock,
-        detail=f"schema-{TARGET_SCHEMA} store is active",
+        detail=f"schema-{manifest.expected_active_schema} store is active",
     )
     _write_manifest(paths, manifest)
     return manifest, effects, ()
@@ -1634,7 +2136,7 @@ def verify(config: TransitionConfig) -> TransitionReport:
     inspection = inspect_store(config)
     manifest = _read_manifest(paths)
     if manifest is None:
-        if inspection.schema_version == TARGET_SCHEMA:
+        if _target_matches(inspection, paths):
             _verify_active_binding(paths, config)
             return TransitionReport(
                 phase=TransitionPhase.VERIFY,
@@ -1653,22 +2155,16 @@ def verify(config: TransitionConfig) -> TransitionReport:
         )
     if manifest.repository_id != config.repository_id:
         raise TransitionError("transition manifest belongs to another repository")
-    if inspection.schema_version != TARGET_SCHEMA:
-        raise TransitionError(
-            f"active store is not schema {TARGET_SCHEMA}; the transition is not activated"
-        )
+    if manifest.state is TransitionState.ROLLING_BACK:
+        raise TransitionError("rollback is incomplete; resume rollback")
+    if not _target_matches(inspection, paths):
+        raise TransitionError("active store is not the verified target format")
+    _require_export_reconciliation(paths, manifest)
     effects = [
         f"active store opens as schema {TARGET_SCHEMA}",
         f"archive integrity: {inspection.integrity}",
+        f"archive/export reconcile for {len(manifest.tables)} tables",
     ]
-    reconciled = _reconcile_export(paths)
-    effects.append(f"archive/export reconcile for {len(reconciled)} tables")
-    recorded = {(item.name, item.row_count, item.sha256) for item in manifest.tables}
-    observed = {(item.name, item.row_count, item.sha256) for item in reconciled}
-    if recorded != observed:
-        raise TransitionError(
-            "archive/export no longer matches the recorded transition manifest"
-        )
     _verify_active_binding(paths, config)
     effects.append("active root binding matches the transition manifest")
     counts = _semantic_counts(paths.active)
@@ -1710,9 +2206,26 @@ def _verify_active_binding(paths: TransitionPaths, config: TransitionConfig) -> 
 
 
 def rollback(config: TransitionConfig) -> TransitionReport:
-    """Discard owned staging, or restore the old store after activation."""
+    """Discard staging or restore old state under installation ownership."""
+    with _transition_ownership(config.data_dir):
+        return _rollback(config)
+
+
+def _rollback(config: TransitionConfig) -> TransitionReport:
     paths = TransitionPaths(config.data_dir, config.repository_id)
     inspection = inspect_store(config)
+    if not paths.active.is_file():
+        raise TransitionError("active store is missing; refusing destructive rollback")
+    with _exclusive_source(paths.active) as source:
+        return _rollback_member(config, paths, inspection, source)
+
+
+def _rollback_member(
+    config: TransitionConfig,
+    paths: TransitionPaths,
+    inspection: LegacyInspection,
+    source: _sqlite3.Connection,
+) -> TransitionReport:
     manifest = _read_manifest(paths)
     if manifest is None:
         raise TransitionError("no transition manifest to roll back")
@@ -1722,16 +2235,22 @@ def rollback(config: TransitionConfig) -> TransitionReport:
         TransitionState.STAGED,
         TransitionState.ACTIVATED,
         TransitionState.VERIFIED,
+        TransitionState.ROLLING_BACK,
     }:
         raise TransitionError(
             f"transition state {manifest.state.value} cannot be rolled back"
         )
+    root = str(_pathlib.Path(config.root).resolve()) if config.root else manifest.root
+    _require_manifest_binding(config, paths, manifest, root)
     effects: list[str] = []
     if manifest.state in {
         TransitionState.INSPECTED,
         TransitionState.ARCHIVED,
         TransitionState.STAGED,
-    }:
+    } or (
+        manifest.state is TransitionState.ACTIVATED
+        and _source_matches(inspection, manifest)
+    ):
         for owned in (paths.staging, paths.smoke):
             if owned.exists():
                 owned.unlink()
@@ -1753,31 +2272,9 @@ def rollback(config: TransitionConfig) -> TransitionReport:
             manifest=manifest,
             limitations=manifest.limitations,
         )
-    if paths.active.exists():
-        with _exclusive_source(paths.active) as source:
-            if _read_schema_version(source) != TARGET_SCHEMA:
-                raise TransitionError(
-                    f"active store is not the schema-{TARGET_SCHEMA} store "
-                    "this manifest owns; refusing to move it"
-                )
-            preserved = paths.transition_dir / (
-                "new-format-"
-                + _utc(config.clock()).replace(":", "").replace("+", "_")
-                + ".db"
-            )
-            _os.replace(paths.active, preserved)
-            effects.append(f"preserved new-format writes at {preserved}")
-    if paths.previous.is_file():
-        if _read_schema_version_ro(paths.previous) not in (SUPPORTED_SOURCE_SCHEMAS):
-            raise TransitionError(
-                "preserved previous store is not a supported legacy schema; "
-                "leaving both stores in place"
-            )
-        _os.replace(paths.previous, paths.active)
-        _fsync_dir(paths.data_dir)
-        effects.append(f"restored verified legacy store at {paths.active}")
-    else:
-        effects.append("no previous store existed; active store left absent")
+    manifest, preserved = _restore_archived_store(config, paths, manifest, source)
+    effects.append(f"preserved new-format writes at {preserved}")
+    effects.append(f"restored verified legacy store at {paths.active}")
     manifest = _advance(
         manifest,
         TransitionState.ROLLED_BACK,
@@ -1797,10 +2294,117 @@ def rollback(config: TransitionConfig) -> TransitionReport:
     )
 
 
+def _verify_previous(
+    paths: TransitionPaths, manifest: TransitionManifest
+) -> TransitionManifest:
+    if not paths.previous.is_file():
+        raise TransitionError("verified previous store is missing")
+    digest = _sha256_file(paths.previous)
+    if manifest.previous_sha256:
+        if digest != manifest.previous_sha256:
+            raise TransitionError("verified previous store changed")
+        return manifest
+    # Older administrative manifests retained the original file without a
+    # byte digest. Verify its complete logical contents against the archive.
+    previous = _connect_read_only(paths.previous)
+    archive = _connect_read_only(paths.archive)
+    try:
+        if _database_facts(previous) != _database_facts(archive):
+            raise TransitionError("previous store disagrees with verified archive")
+    finally:
+        previous.close()
+        archive.close()
+    return _dataclasses.replace(manifest, previous_sha256=digest)
+
+
+def _rollback_snapshot(
+    paths: TransitionPaths, manifest: TransitionManifest
+) -> _pathlib.Path:
+    digest = manifest.rollback_sha256
+    if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+        raise TransitionError("rollback snapshot digest is invalid")
+    return paths.transition_dir / f"new-format-{digest}.db"
+
+
+def _restore_archived_store(
+    config: TransitionConfig,
+    paths: TransitionPaths,
+    manifest: TransitionManifest,
+    source: _sqlite3.Connection,
+) -> tuple[TransitionManifest, _pathlib.Path]:
+    _verify_archive(paths, manifest)
+    manifest = _verify_previous(paths, manifest)
+    if not paths.active.is_file():
+        raise TransitionError("active store is missing; refusing destructive rollback")
+    version = _read_schema_version(source)
+    marker = _read_format_identity(source)
+    if manifest.state is TransitionState.ROLLING_BACK and (version, marker) == (
+        manifest.source_schema_version,
+        manifest.source_format_identity,
+    ):
+        preserved = _rollback_snapshot(paths, manifest)
+        if (
+            not preserved.is_file()
+            or _sha256_file(preserved) != manifest.rollback_sha256
+            or _sha256_file(paths.active) != manifest.previous_sha256
+        ):
+            raise TransitionError("published rollback cannot be proven from manifest")
+        _fsync_file(paths.active)
+        _fsync_dir(paths.active.parent)
+        return manifest, preserved
+    if (version, marker) != (
+        manifest.expected_active_schema,
+        manifest.expected_active_format_identity,
+    ):
+        raise TransitionError(
+            "active store is not the target format this manifest owns; refusing to replace it"
+        )
+    # Always capture the present target, including writes since a failed
+    # rollback. Earlier immutable snapshots remain untouched.
+    temporary = paths.transition_dir / "rollback-target.db"
+    digest = _backup_database(source, temporary)
+    manifest = _dataclasses.replace(manifest, rollback_sha256=digest)
+    preserved = _rollback_snapshot(paths, manifest)
+    if preserved.exists():
+        if _sha256_file(preserved) != digest:
+            raise TransitionError("existing rollback snapshot is corrupt")
+        temporary.unlink()
+    else:
+        _os.replace(temporary, preserved)
+    _fsync_dir(paths.transition_dir)
+    manifest = _advance(
+        manifest,
+        TransitionState.ROLLING_BACK,
+        "preserve-target",
+        clock=config.clock,
+        detail=f"sha256 {digest}",
+    )
+    _write_manifest(paths, manifest)
+    _prepare_replacement(source, paths.active)
+    restore = paths.transition_dir / "rollback-source.db.partial"
+    _shutil.copy2(paths.previous, restore)
+    _fsync_file(restore)
+    if _sha256_file(restore) != manifest.previous_sha256:
+        raise TransitionError("rollback restoration copy changed")
+    _os.replace(restore, paths.active)
+    _fsync_file(paths.active)
+    _fsync_dir(paths.active.parent)
+    _fsync_dir(paths.transition_dir)
+    return manifest, preserved
+
+
 def _read_schema_version_ro(path: _pathlib.Path) -> int | None:
     connection = _connect_read_only(path)
     try:
         return _read_schema_version(connection)
+    finally:
+        connection.close()
+
+
+def _read_store_identity_ro(path: _pathlib.Path) -> tuple[int | None, str | None]:
+    connection = _connect_read_only(path)
+    try:
+        return _read_schema_version(connection), _read_format_identity(connection)
     finally:
         connection.close()
 
@@ -1830,6 +2434,7 @@ def report_payload(report: TransitionReport) -> dict[str, object]:
             "exists": inspection.exists,
             "integrity": inspection.integrity,
             "schema_version": inspection.schema_version,
+            "format_identity": inspection.format_identity,
             "repository_ids": list(inspection.repository_ids),
             "tables": [_table_payload(item) for item in inspection.tables],
             "file_bytes": inspection.file_bytes,
@@ -1842,6 +2447,75 @@ def report_payload(report: TransitionReport) -> dict[str, object]:
         ),
         "limitations": list(report.limitations),
     }
+
+
+def dispatch_installation(
+    data_dir: _pathlib.Path,
+    roots: tuple[_pathlib.Path, ...],
+    phase: TransitionPhase,
+) -> tuple[TransitionReport, ...]:
+    """Administrative dispatch for the complete registered 16/2 transition."""
+    members = _cutover_members(data_dir, roots)
+    if phase is TransitionPhase.INSPECT:
+        return tuple(
+            _installation_member_report(config, paths, phase)
+            for config, paths in members
+        )
+    if phase is TransitionPhase.APPLY:
+        _apply_installation_cutover(data_dir, roots)
+    elif phase is TransitionPhase.ROLLBACK:
+        _rollback_installation_cutover(data_dir, roots)
+    elif phase is TransitionPhase.VERIFY:
+        for config, paths in members:
+            _verify_installation_member(config, paths)
+    else:
+        raise TransitionError(f"unknown transition phase: {phase}")
+    return tuple(
+        _installation_member_report(config, paths, phase) for config, paths in members
+    )
+
+
+def _installation_member_report(
+    config: TransitionConfig, paths: TransitionPaths, phase: TransitionPhase
+) -> TransitionReport:
+    inspection = _inspect_paths(config, paths)
+    manifest = _read_manifest(paths)
+    state = (
+        manifest.state
+        if manifest is not None
+        else (
+            TransitionState.ALREADY_CURRENT
+            if _target_matches(inspection, paths)
+            else TransitionState.INSPECTED
+        )
+    )
+    return TransitionReport(
+        phase=phase,
+        state=state,
+        repository_id=config.repository_id,
+        changed=phase in {TransitionPhase.APPLY, TransitionPhase.ROLLBACK},
+        effects=(),
+        inspection=inspection,
+        manifest=manifest,
+        limitations=inspection.limitations,
+    )
+
+
+def _verify_installation_member(
+    config: TransitionConfig, paths: TransitionPaths
+) -> None:
+    inspection = _inspect_paths(config, paths)
+    manifest = _read_manifest(paths)
+    if inspection.integrity != "ok" or not _target_matches(inspection, paths):
+        raise TransitionError(f"active cutover member is not verified: {paths.active}")
+    if manifest is not None:
+        _require_manifest_binding(config, paths, manifest, _member_root(config))
+        if manifest.state is not TransitionState.VERIFIED:
+            raise TransitionError("coordinated cutover is incomplete")
+        _require_export_reconciliation(paths, manifest)
+        _verify_previous(paths, manifest)
+    if not paths.installation:
+        _verify_active_binding(paths, config)
 
 
 def dispatch(config: TransitionConfig, phase: TransitionPhase) -> TransitionReport:

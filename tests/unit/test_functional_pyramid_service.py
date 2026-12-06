@@ -1,18 +1,22 @@
-"""Functional Pyramid source/service orchestration tests (T02)."""
+"""Functional Pyramid Version-4 source/service orchestration tests."""
 
 import contextlib
+import dataclasses
 import datetime
-import threading
 import unittest
 from unittest import mock
 
 from span.core import model as m
 from span.core.recording import RecordingConflict, RecordingValidationError
+from span.core.schema import record_wire as rw
 from span.ports.functional_pyramid import (
     FunctionalPyramidDeclarationInvalid,
     FunctionalPyramidRepositoryUnavailable,
 )
+from span.service.addressing import AddressingService
+from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY, encoded_size
 from span.service.functional_pyramid import FunctionalPyramidService
+from span.shell.filesystem_evidence import FilesystemRegisteredRoots
 
 
 def _ref(repository_id: str, locator: str) -> m.EvidenceRef:
@@ -25,22 +29,88 @@ def _ref(repository_id: str, locator: str) -> m.EvidenceRef:
     )
 
 
-def _scope() -> m.FunctionalScope:
-    return m.FunctionalScope(
-        (m.FunctionalScopeSelector(m.FunctionalScopeSelectorKind.PREFIX, path="src"),)
-    )
-
-
-def _declaration() -> m.FunctionalPyramidDeclaration:
-    return m.FunctionalPyramidDeclaration(
-        version=1,
-        contexts=(
-            m.FunctionalContextDeclaration(
-                context_id="ctx",
-                coverage=_scope(),
-            ),
+def _binding(repository_id: str, locator: str) -> m.AuthorityBinding:
+    return m.AuthorityBinding(
+        evidence_ref=m.EvidenceRef(
+            evidence_id=m.EvidenceId(f"authority-{repository_id}-{locator}"),
+            repository_id=repository_id,
+            source_kind=m.EvidenceSourceKind.DOCUMENTATION,
+            locator=locator,
+            revision_or_fingerprint=f"authority-digest-{repository_id}-{locator}",
         ),
+        authority_kind=m.AuthorityKind.REPOSITORY_RULE,
+        status=m.AuthorityStatus.ACCEPTED,
     )
+
+
+def _placement(
+    repository_id: str,
+    locator: str,
+    layer: m.FunctionalPyramidLayer,
+    scope: str,
+) -> m.FunctionalDocumentPlacement:
+    return m.FunctionalDocumentPlacement(
+        declaring_repository_id=repository_id,
+        document=m.FunctionalDocumentRef(
+            repository_id=repository_id,
+            document_ref=locator,
+            layer=layer,
+        ),
+        scope=scope,
+    )
+
+
+def _declaration(
+    repository_id: str,
+    *,
+    local_scope: str | None = None,
+) -> tuple[m.FunctionalPyramidDeclaration, ...]:
+    root = _placement(
+        repository_id,
+        "docs/foundation.md",
+        m.FunctionalPyramidLayer.P0,
+        ".",
+    )
+    sources = [
+        m.FunctionalPyramidDeclaration(
+            version=4,
+            source_id=f"{repository_id}:repository",
+            kind=m.FunctionalPyramidSourceKind.REPOSITORY,
+            scope=".",
+            documents=(root.document.identity,),
+            placements=(
+                m.FunctionalDocumentDeclaration(
+                    placement=root,
+                    governing_placements=("ROOT",),
+                    excluded_subtrees=(),
+                ),
+            ),
+        )
+    ]
+    if local_scope is not None:
+        local = _placement(
+            repository_id,
+            "docs/design.md",
+            m.FunctionalPyramidLayer.P3,
+            local_scope,
+        )
+        sources.append(
+            m.FunctionalPyramidDeclaration(
+                version=4,
+                source_id=f"{repository_id}:{local_scope}",
+                kind=m.FunctionalPyramidSourceKind.AREA,
+                scope=local_scope,
+                documents=(local.document.identity,),
+                placements=(
+                    m.FunctionalDocumentDeclaration(
+                        placement=local,
+                        governing_placements=(root,),
+                        excluded_subtrees=(),
+                    ),
+                ),
+            )
+        )
+    return tuple(sources)
 
 
 class _Declarations:
@@ -49,21 +119,32 @@ class _Declarations:
         self.results: dict[
             tuple[str, str],
             (
-                tuple[m.EvidenceRef, m.FunctionalPyramidDeclaration]
+                tuple[
+                    m.EvidenceRef,
+                    m.FunctionalPyramidDeclaration,
+                    tuple[m.FunctionalPyramidFinding, ...],
+                ]
                 | m.EvidenceSourceFailure
                 | Exception
             ),
         ] = {}
         self.calls: list[tuple[str, m.EvidenceRequest]] = []
+        self.roots = {"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"}
+        self.directories: dict[str, set[str]] = {
+            "repo-a": {".", "src", "src/service"},
+            "repo-b": {".", "src"},
+        }
 
     def read_bootstrap(
         self, repository_id: str
     ) -> tuple[m.EvidenceRef, m.FunctionalPyramidBootstrap] | None:
+        del repository_id
         return self.bootstrap
 
-    def read_declaration(
-        self, repository_id: str, request: m.EvidenceRequest
-    ) -> tuple[m.EvidenceRef, m.FunctionalPyramidDeclaration] | m.EvidenceSourceFailure:
+    def directory_exists(self, repository_id: str, directory: str) -> bool:
+        return directory in self.directories.get(repository_id, set())
+
+    def read_declaration(self, repository_id: str, request: m.EvidenceRequest):
         self.calls.append((repository_id, request))
         result = self.results[(repository_id, request.locator)]
         if isinstance(result, Exception):
@@ -72,21 +153,12 @@ class _Declarations:
 
 
 class _Authority:
-    def __init__(self) -> None:
-        self.bindings: dict[tuple[str, str], m.AuthorityBinding] = {}
-        self.calls: list[tuple[str, str]] = []
-
-    def resolve_authority(
-        self, repository_id: str, authority_ref: str
-    ) -> m.AuthorityBinding:
-        self.calls.append((repository_id, authority_ref))
-        try:
-            return self.bindings[(repository_id, authority_ref)]
-        except KeyError as exc:
-            raise ValueError("unknown authority") from exc
+    pass
 
 
 class _State:
+    operational_errors: tuple[type[Exception], ...] = ()
+
     def __init__(self) -> None:
         self.retention = m.LifecycleRetention(
             context_lifetime=datetime.timedelta(hours=1),
@@ -99,8 +171,31 @@ class _State:
             tuple[m.FunctionalPyramidMemberView, ...],
         ] = {}
         self.excluded: set[str] = set()
-        self.receipts: dict[str, m.RetrievedFunctionalPyramidReceipt] = {}
+        self.receipts: dict[str, m.FunctionalPyramidReceipt] = {}
         self.transaction_paths: list[tuple[tuple[str, str], ...]] = []
+        self.selections: dict[str, m.DeliverySelection] = {}
+        self.cursors: dict[str, tuple[str, m.DeliveryPosition]] = {}
+        self.repository_stores: dict[str, mock.Mock] = {}
+
+    def repository_store(self, repository_id: str):
+        return self.repository_stores[repository_id]
+
+    def load_delivery_cursor(self, cursor_id):
+        bound = self.cursors.get(cursor_id)
+        if bound is None:
+            return None
+        selection_id, position = bound
+        return self.selections[selection_id], position
+
+    def write_delivery_selection(self, selection):
+        self.selections[selection.selection_id] = selection
+
+    def issue_delivery_cursor(self, selection_id, position, cursor_id):
+        for issued, value in self.cursors.items():
+            if value == (selection_id, position):
+                return issued
+        self.cursors[cursor_id] = (selection_id, position)
+        return cursor_id
 
     def active_pyramid_id(self, repository_id: str) -> m.FunctionalPyramidId | None:
         return self.active.get(repository_id)
@@ -123,9 +218,7 @@ class _State:
     def is_excluded(self, repository_id: str) -> bool:
         return repository_id in self.excluded
 
-    def receipt(
-        self, request_id: m.RequestId
-    ) -> m.RetrievedFunctionalPyramidReceipt | None:
+    def receipt(self, request_id: m.RequestId) -> m.FunctionalPyramidReceipt | None:
         return self.receipts.get(request_id.value)
 
     @contextlib.contextmanager
@@ -185,33 +278,39 @@ class _State:
 class FunctionalPyramidServiceTest(unittest.TestCase):
     def setUp(self) -> None:
         self.declarations = _Declarations()
-        self.authority = _Authority()
-        self.service = FunctionalPyramidService(
-            declarations=self.declarations,
-            authority=self.authority,
-        )
         self.state = _State()
-        self.runtime_stores = {}
-        self.runtimes = {}
+        self.runtime_stores = self.state.repository_stores
+        self.runtimes: dict[str, mock.Mock] = {}
         for repository_id in ("repo-a", "repo-b"):
             store = mock.Mock()
             store.retention = self.state.retention
             store.require_repository.return_value = f"/repos/{repository_id}"
             store.list_understandings.return_value = ()
+            store.current_functional_route_dependents.return_value = ()
             store.support_dependents.return_value = ()
+            store.load_authority_bindings.return_value = ()
+            evidence = mock.Mock()
+            evidence.read_exact.return_value = mock.Mock()
             self.runtime_stores[repository_id] = store
             self.runtimes[repository_id] = mock.Mock(
                 repository_id=repository_id,
                 root=f"/repos/{repository_id}",
                 store=store,
-                evidence=mock.Mock(),
+                evidence=evidence,
             )
 
+        self.service = FunctionalPyramidService(
+            declarations=self.declarations,
+            authority=_Authority(),
+        )
         self.admin_service = FunctionalPyramidService(
             declarations=self.declarations,
-            authority=self.authority,
+            authority=_Authority(),
             state=self.state,
-            registered_repository_ids=lambda: ("repo-a", "repo-b"),
+            registered_roots=FilesystemRegisteredRoots(
+                self.declarations.roots.__getitem__,
+                lambda: tuple(sorted(self.declarations.roots)),
+            ),
             repository_paths=lambda repository_ids: tuple(
                 (repository_id, f"/stores/{repository_id}.db")
                 for repository_id in sorted(repository_ids)
@@ -222,10 +321,138 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             ),
         )
 
-    def test_optional_bootstrap_absence_does_not_imply_exclusion(self):
+    def _install_v3(
+        self,
+        repository_id: str,
+        *,
+        local_scope: str | None = None,
+        locator: str = "decl.json",
+    ) -> m.FunctionalPyramidMemberIntent:
+        declarations = _declaration(repository_id, local_scope=local_scope)
+        requests = []
+        for index, declaration in enumerate(declarations):
+            source = locator if index == 0 else f"{locator}.area"
+            self.declarations.results[(repository_id, source)] = (
+                _ref(repository_id, source),
+                declaration,
+                (),
+            )
+            requests.append(m.EvidenceRequest(source))
+        bindings = [_binding(repository_id, "docs/foundation.md")]
+        if local_scope is not None:
+            bindings.append(_binding(repository_id, "docs/design.md"))
+        self.runtime_stores[repository_id].load_authority_bindings.return_value = tuple(
+            bindings
+        )
+        return m.FunctionalPyramidMemberIntent(
+            repository_id=repository_id,
+            declaration_sources=tuple(requests),
+        )
+
+    def _active_member(
+        self, repository_id: str, locator: str = "decl.json"
+    ) -> m.FunctionalPyramidMemberView:
+        return m.FunctionalPyramidMemberView(
+            repository_id=repository_id,
+            declaration_refs=(_ref(repository_id, locator),),
+        )
+
+    def test_route_change_uses_index_and_retained_member_owners(self) -> None:
+        pyramid_id = m.FunctionalPyramidId("fp-change")
+        version = m.FunctionalPyramidVersion(2)
+        self.state.active["repo-a"] = pyramid_id
+        self.state.versions[pyramid_id] = version
+        self.state.members[(pyramid_id, m.FunctionalPyramidVersion(1))] = (
+            self._active_member("repo-a"),
+            self._active_member("repo-b"),
+        )
+        self.state.members[(pyramid_id, version)] = (self._active_member("repo-a"),)
+        self.declarations.roots["unrelated"] = "/repos/unrelated"
+        owner = "repo-b"
+        store = self.runtime_stores[owner]
+        surface = m.SurfaceKey(owner, m.SurfaceKind.FILE, "src/code.py")
+        scope = m.EvidenceScope(paths=("src/code.py",))
+        ref = m.ConclusionRevisionRef(
+            m.UnderstandingId("u-route"),
+            m.ConclusionId("c-route"),
+            m.ConclusionRevisionNumber(1),
+        )
+        dependency = m.FunctionalRouteSupport(
+            owner, pyramid_id, scope, m.FunctionalRouteIdentity("route")
+        )
+        revision = m.ConclusionRevision(
+            ref.understanding_id,
+            ref.conclusion_id,
+            ref.revision,
+            m.UnderstandingVersionNumber(1),
+            m.SupportedConclusion(
+                "governed behavior", m.AssertionNature.NORMATIVE, scope, (dependency,)
+            ),
+            m.SemanticBasis(m.DerivationKind.EXPLICIT_EVIDENCE, "read", ()),
+        )
+        store.current_functional_route_dependents.return_value = (ref,)
+        store.get_understanding.return_value = m.Understanding(
+            ref.understanding_id,
+            owner,
+            surface,
+            "question",
+            scope,
+            m.UnderstandingVersionNumber(1),
+            datetime.datetime(2026, 11, 21, tzinfo=datetime.timezone.utc),
+        )
+        store.get_version_conclusions.return_value = (revision,)
+        with mock.patch.object(
+            self.admin_service,
+            "support_route",
+            return_value=(
+                m.FunctionalPyramidParticipation(
+                    m.FunctionalPyramidParticipationState.UNCONFIGURED
+                ),
+                None,
+            ),
+        ) as qualify:
+            self.assertEqual(
+                self.admin_service.changed_route_identities(
+                    "repo-a", m.EvidenceScope(paths=("decl.json-other",))
+                ),
+                (),
+            )
+            store.current_functional_route_dependents.assert_not_called()
+            for changed in (
+                m.EvidenceScope(),
+                m.EvidenceScope(paths=(".",)),
+                m.EvidenceScope(paths=("decl.json",)),
+            ):
+                with self.subTest(changed=changed):
+                    self.assertEqual(
+                        self.admin_service.changed_route_identities("repo-a", changed),
+                        (dependency.route_identity,),
+                    )
+            qualify.assert_called_with(dependency, surface)
+        store.list_understandings.assert_not_called()
+        store.get_conclusions.assert_not_called()
+        store.get_version_conclusions.assert_called_with("u-route", 1)
+        store.get_version_conclusions.return_value = ()
+        with self.assertRaisesRegex(OSError, "indexed current route revision"):
+            self.admin_service.changed_route_identities("repo-a", m.EvidenceScope())
+        store.current_functional_route_dependents.side_effect = OSError("index")
+        with self.assertRaisesRegex(OSError, "index"):
+            self.admin_service.changed_route_identities("repo-a", m.EvidenceScope())
+
+    def _candidate_for_decl(self) -> m.FunctionalPyramidCandidate:
+        intent = m.FunctionalPyramidMemberIntent(
+            "repo-a", (m.EvidenceRequest("decl.json"),)
+        )
+        return self.admin_service.candidate(
+            m.FunctionalPyramidCandidateSelector(
+                action=m.FunctionalPyramidAction.ACTIVATE, members=(intent,)
+            )
+        )
+
+    def test_optional_bootstrap_absence_does_not_imply_exclusion(self) -> None:
         self.assertIsNone(self.service.discover_bootstrap("repo-a"))
 
-    def test_ranged_candidate_source_is_rejected_before_port_read(self):
+    def test_ranged_candidate_source_is_validation_only(self) -> None:
         intent = m.FunctionalPyramidMemberIntent(
             repository_id="repo-a",
             declaration_sources=(
@@ -234,8 +461,6 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
                     ranges=(m.SourceRange(1, 3),),
                 ),
             ),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
         )
         members, declarations, available, validation, graph = (
             self.service.load_candidate_members((intent,))
@@ -248,138 +473,99 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             {item.reason for item in validation},
             {m.FunctionalPyramidValidationReason.INVALID_DECLARATION_SOURCE},
         )
-        self.assertEqual(
-            {item.reason for item in graph},
-            {m.FunctionalPyramidFindingReason.INVALID_DECLARATION},
-        )
+        self.assertEqual(graph, ())
 
-    def test_missing_and_invalid_sources_use_closed_candidate_reasons(self):
-        missing_request = m.EvidenceRequest("missing.json")
-        invalid_request = m.EvidenceRequest("invalid.json")
-        self.declarations.results[("repo-a", "missing.json")] = m.EvidenceSourceFailure(
-            missing_request,
-            m.EvidenceSourceFailureKind.MISSING,
-            "missing",
-        )
-        self.declarations.results[("repo-a", "invalid.json")] = (
-            FunctionalPyramidDeclarationInvalid("invalid declaration")
-        )
-        intent = m.FunctionalPyramidMemberIntent(
+    def test_candidate_retired_source_is_validation_error_only(self) -> None:
+        for version in (1, 2, 3):
+            with self.subTest(version=version):
+                self.declarations.results[("repo-a", "decl.json")] = (
+                    FunctionalPyramidDeclarationInvalid(
+                        "unsupported", unsupported_version=version
+                    )
+                )
+                candidate = self._candidate_for_decl()
+                self.assertFalse(candidate.activation_ready)
+                self.assertEqual(
+                    {item.reason for item in candidate.validation_findings},
+                    {m.FunctionalPyramidPublicReason.DECLARATION_INVALID},
+                )
+                self.assertEqual(candidate.graph_findings, ())
+
+    def test_recoverable_bad_scope_is_graph_only(self) -> None:
+        finding = m.FunctionalPyramidFinding(
+            reason=m.FunctionalPyramidFindingReason.INVALID_PLACEMENT_SCOPE,
             repository_id="repo-a",
-            declaration_sources=(missing_request, invalid_request),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
+            declaration_locator="decl.json",
+            detail="bad scope",
+            recovery="declare canonical scope",
+        )
+        self.declarations.results[("repo-a", "decl.json")] = (
+            _ref("repo-a", "decl.json"),
+            _declaration("repo-a")[0],
+            (finding,),
+        )
+        self.runtime_stores["repo-a"].load_authority_bindings.return_value = (
+            _binding("repo-a", "docs/foundation.md"),
+        )
+        candidate = self._candidate_for_decl()
+        self.assertFalse(candidate.activation_ready)
+        self.assertEqual(candidate.validation_findings, ())
+        self.assertEqual(
+            {item.reason for item in candidate.graph_findings},
+            {m.FunctionalPyramidPublicReason.DECLARATION_INVALID},
         )
 
-        _, _, _, validation, graph = self.service.load_candidate_members((intent,))
-        self.assertEqual(
-            {item.reason for item in validation},
-            {
-                m.FunctionalPyramidValidationReason.MISSING_DECLARATION_SOURCE,
-                m.FunctionalPyramidValidationReason.INVALID_DECLARATION_SOURCE,
-            },
-        )
-        self.assertEqual(
-            {item.reason for item in graph},
-            {m.FunctionalPyramidFindingReason.INVALID_DECLARATION},
-        )
-
-    def test_repository_unavailability_is_graph_state_not_unknown_identity(self):
-        request = m.EvidenceRequest("decl.json")
+    def test_repository_unavailability_is_graph_state(self) -> None:
         self.declarations.results[("repo-a", "decl.json")] = (
             FunctionalPyramidRepositoryUnavailable("offline")
         )
-        intent = m.FunctionalPyramidMemberIntent(
-            repository_id="repo-a",
-            declaration_sources=(request,),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
-        )
-        _, _, available, validation, graph = self.service.load_candidate_members(
-            (intent,)
-        )
-        self.assertEqual(available, frozenset())
-        self.assertEqual(validation, ())
-        self.assertEqual(
-            {item.reason for item in graph},
-            {m.FunctionalPyramidFindingReason.REPOSITORY_UNAVAILABLE},
+        candidate = self._candidate_for_decl()
+        self.assertEqual(candidate.validation_findings, ())
+        self.assertIn(
+            m.FunctionalPyramidPublicReason.GOVERNANCE_UNAVAILABLE,
+            {item.reason for item in candidate.graph_findings},
         )
 
-    def test_valid_candidate_source_returns_resolved_member_view(self):
-        request = m.EvidenceRequest("decl.json")
-        self.declarations.results[("repo-a", "decl.json")] = (
-            _ref("repo-a", "decl.json"),
-            _declaration(),
+    def test_valid_candidate_is_pure_and_ready(self) -> None:
+        intent = self._install_v3("repo-a")
+        candidate = self.admin_service.candidate(
+            m.FunctionalPyramidCandidateSelector(
+                action=m.FunctionalPyramidAction.ACTIVATE,
+                members=(intent,),
+            )
         )
-        intent = m.FunctionalPyramidMemberIntent(
-            repository_id="repo-a",
-            declaration_sources=(request,),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
-        )
-        members, declarations, available, validation, graph = (
-            self.service.load_candidate_members((intent,))
-        )
-        self.assertEqual(len(members), 1)
-        self.assertEqual(members[0].declaration_refs, (_ref("repo-a", "decl.json"),))
-        self.assertEqual(declarations, (("repo-a", _declaration()),))
-        self.assertEqual(available, frozenset({"repo-a"}))
-        self.assertEqual(validation, ())
-        self.assertEqual(graph, ())
+        self.assertTrue(candidate.activation_ready)
+        self.assertEqual(candidate.validation_findings, ())
+        self.assertEqual(candidate.graph_findings, ())
+        self.assertEqual(self.state.active, {})
+        self.assertEqual(self.state.versions, {})
+        self.assertEqual(self.state.receipts, {})
 
-    def test_rule_owner_uses_existing_authority_resolver(self):
-        declaration = m.FunctionalPyramidDeclaration(
-            version=1,
-            contexts=(
-                m.FunctionalContextDeclaration(
-                    context_id="ctx",
-                    coverage=_scope(),
-                    rules=(m.FunctionalGraphRef("repo-a", "rule-p0"),),
-                ),
-            ),
-            rules=(
-                m.FunctionalRuleDeclaration(
-                    rule_id="rule-p0",
-                    layer=m.FunctionalPyramidLayer.P0,
-                    owner=m.FunctionalRuleOwner("repo-a", "rules/p0.md"),
-                    governing_rule_ids=("ROOT",),
-                ),
-            ),
-        )
-        self.declarations.results[("repo-a", "decl.json")] = (
-            _ref("repo-a", "decl.json"),
-            declaration,
-        )
-        binding = m.AuthorityBinding(
-            evidence_ref=m.EvidenceRef(
-                evidence_id=m.EvidenceId("ev-p0"),
-                repository_id="repo-a",
-                source_kind=m.EvidenceSourceKind.DOCUMENTATION,
-                locator="rules/p0.md",
-                revision_or_fingerprint="digest-p0",
-            ),
-            authority_kind=m.AuthorityKind.REPOSITORY_RULE,
-            status=m.AuthorityStatus.ACCEPTED,
-        )
-        self.authority.bindings[("repo-a", "rules/p0.md")] = binding
-        member = m.FunctionalPyramidMemberView(
-            repository_id="repo-a",
-            declaration_refs=(_ref("repo-a", "decl.json"),),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
-        )
+    def test_status_keeps_active_retired_instance_active_but_degraded(self) -> None:
+        pyramid_id = m.FunctionalPyramidId("fp-retired")
+        version = m.FunctionalPyramidVersion(1)
+        self.state.active["repo-a"] = pyramid_id
+        self.state.versions[pyramid_id] = version
+        self.state.members[(pyramid_id, version)] = (self._active_member("repo-a"),)
+        selector = m.FunctionalPyramidSelector(repository_id="repo-a")
+        for retired in (1, 2, 3):
+            with self.subTest(retired=retired):
+                self.declarations.results[("repo-a", "decl.json")] = (
+                    FunctionalPyramidDeclarationInvalid(
+                        "unsupported", unsupported_version=retired
+                    )
+                )
+                status = self.admin_service.status(selector)
+                self.assertEqual(
+                    status.state, m.FunctionalPyramidParticipationState.ACTIVE
+                )
+                self.assertEqual(status.health, m.FunctionalPyramidHealth.DEGRADED)
+                self.assertIn(
+                    m.FunctionalPyramidPublicReason.DECLARATION_INVALID,
+                    {finding.reason for finding in status.findings},
+                )
 
-        view, _ = self.service.resolve(
-            pyramid_id=m.FunctionalPyramidId("fp-1"),
-            version=m.FunctionalPyramidVersion(1),
-            members=(member,),
-            surface=m.SurfaceKey("repo-a", m.SurfaceKind.FILE, "src/a.py"),
-            semantic_scope=m.EvidenceScope(paths=("src/a.py",)),
-        )
-        self.assertEqual(self.authority.calls, [("repo-a", "rules/p0.md")])
-        self.assertEqual(view.rules[0].authority, binding)
-
-    def test_status_projects_inactive_and_live_active_health(self):
+    def test_status_projects_unconfigured_excluded_and_rejects_unknown(self) -> None:
         self.assertEqual(
             self.admin_service.status(
                 m.FunctionalPyramidSelector(repository_id="repo-a")
@@ -397,125 +583,369 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
                 state=m.FunctionalPyramidParticipationState.EXCLUDED
             ),
         )
-
-        self.state.excluded.clear()
-        pyramid_id = m.FunctionalPyramidId("fp-1")
-        version = m.FunctionalPyramidVersion(1)
-        member = m.FunctionalPyramidMemberView(
-            repository_id="repo-a",
-            declaration_refs=(_ref("repo-a", "decl.json"),),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
-        )
-        self.state.active["repo-a"] = pyramid_id
-        self.state.versions[pyramid_id] = version
-        self.state.members[(pyramid_id, version)] = (member,)
-        self.declarations.results[("repo-a", "decl.json")] = (
-            _ref("repo-a", "decl.json"),
-            _declaration(),
-        )
-        status = self.admin_service.status(
-            m.FunctionalPyramidSelector(repository_id="repo-a")
-        )
-        self.assertEqual(status.state, m.FunctionalPyramidParticipationState.ACTIVE)
-        self.assertEqual(status.health, m.FunctionalPyramidHealth.VALID)
-        self.assertEqual(status.findings, ())
-        self.assertEqual(status.pyramid_id, pyramid_id)
-        self.assertEqual(status.version, version)
-
-    def test_status_rejects_unknown_exact_repository_and_pyramid(self):
         with self.assertRaises(RecordingValidationError):
             self.admin_service.status(
-                m.FunctionalPyramidSelector(repository_id="repo-unknown")
+                m.FunctionalPyramidSelector(repository_id="unknown")
             )
+
+    def test_directory_lookup_rejects_non_directory(self) -> None:
+        result = self.admin_service.record(
+            request_id=m.RequestId("activate-dir"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(self._install_v3("repo-a", local_scope="src/service"),),
+        )
+        assert result.pyramid_id is not None
         with self.assertRaises(RecordingValidationError):
-            self.admin_service.status(
-                m.FunctionalPyramidSelector(
-                    pyramid_id=m.FunctionalPyramidId("fp-unknown")
+            self.admin_service.directory(
+                m.FunctionalPyramidDirectorySelector("repo-a", "not-a-directory")
+            )
+
+    def test_directory_lookup_returns_document_placements(self) -> None:
+        self.admin_service.record(
+            request_id=m.RequestId("activate-dir-view"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(self._install_v3("repo-a", local_scope="src/service"),),
+        )
+        view = self.admin_service.directory(
+            m.FunctionalPyramidDirectorySelector("repo-a", "src/service")
+        )
+        assert isinstance(view, m.FunctionalPyramidView)
+        self.assertEqual(
+            tuple(placement.document.path for placement in view.placements),
+            ("docs/foundation.md", "docs/design.md"),
+        )
+
+    def test_unavailable_document_affects_every_disjoint_coverage_branch(self) -> None:
+        intent = self._install_v3("repo-a", local_scope="src")
+        self.declarations.results[("repo-a", "ui.json")] = (
+            _ref("repo-a", "ui.json"),
+            _declaration("repo-a", local_scope="ui")[1],
+            (),
+        )
+        self.declarations.directories["repo-a"].add("ui")
+        self.admin_service.record(
+            request_id=m.RequestId("shared-document"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(
+                dataclasses.replace(
+                    intent,
+                    declaration_sources=(
+                        *intent.declaration_sources,
+                        m.EvidenceRequest("ui.json"),
+                    ),
+                ),
+            ),
+        )
+        self.runtimes["repo-a"].evidence.is_servable.side_effect = (
+            lambda _, locator: locator != "docs/design.md"
+        )
+        for directory in ("src", "ui"):
+            with self.subTest(directory=directory):
+                view = self.admin_service.directory(
+                    m.FunctionalPyramidDirectorySelector("repo-a", directory)
+                )
+                assert isinstance(view, m.FunctionalPyramidView)
+                self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.UNRESOLVED)
+
+    def test_unrelated_unresolvable_registered_root_does_not_block_route(self) -> None:
+        import pathlib
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            unrelated = pathlib.Path(tmp) / "unrelated"
+            unrelated.symlink_to(unrelated)
+            self.declarations.roots["repo-b"] = str(unrelated)
+            self.admin_service.record(
+                request_id=m.RequestId("activate-independent"),
+                action=m.FunctionalPyramidAction.ACTIVATE,
+                members=(self._install_v3("repo-a", local_scope="src"),),
+            )
+            view = self.admin_service.directory(
+                m.FunctionalPyramidDirectorySelector("repo-a", "src")
+            )
+            assert isinstance(view, m.FunctionalPyramidView)
+            self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.RESOLVED)
+            self.assertEqual(
+                tuple(item.document.path for item in view.placements),
+                ("docs/foundation.md", "docs/design.md"),
+            )
+
+    def test_nested_directory_uses_child_participation(self) -> None:
+        self.declarations.roots["repo-b"] = "/repos/repo-a/nested"
+        enclosing = self.admin_service.record(
+            request_id=m.RequestId("activate-parent"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(self._install_v3("repo-a"),),
+        )
+        alias = m.FunctionalPyramidDirectorySelector("repo-a", "nested/src")
+        direct = m.FunctionalPyramidDirectorySelector("repo-b", "src")
+        for state in (
+            m.FunctionalPyramidParticipationState.UNCONFIGURED,
+            m.FunctionalPyramidParticipationState.EXCLUDED,
+        ):
+            if state is m.FunctionalPyramidParticipationState.EXCLUDED:
+                self.admin_service.record(
+                    request_id=m.RequestId("exclude-child"),
+                    action=m.FunctionalPyramidAction.EXCLUDE,
+                    repository_id="repo-b",
+                )
+            with self.subTest(state=state):
+                result = self.admin_service.directory(alias)
+                self.assertEqual(result, self.admin_service.directory(direct))
+                self.assertEqual(
+                    result,
+                    m.FunctionalPyramidParticipation(
+                        state,
+                        resolved_repository_id="repo-b",
+                        directory=m.FunctionalPyramidPath("repo-a", "nested/src"),
+                    ),
+                )
+        separate = self.admin_service.record(
+            request_id=m.RequestId("activate-child"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(self._install_v3("repo-b", local_scope="src"),),
+        )
+        self.assertNotEqual(enclosing.pyramid_id, separate.pyramid_id)
+        parent = self.admin_service.directory(alias)
+        child = self.admin_service.directory(direct)
+        self.assertIsInstance(child, m.FunctionalPyramidView)
+        self.assertEqual(parent, child)
+        assert isinstance(child, m.FunctionalPyramidView)
+        self.assertEqual(child.resolved_repository_id, "repo-b")
+        self.assertEqual(
+            child.directory, m.FunctionalPyramidPath("repo-a", "nested/src")
+        )
+        self.assertEqual(
+            tuple(item.document for item in child.placements),
+            (
+                m.FunctionalPyramidPath("repo-a", "nested/docs/foundation.md"),
+                m.FunctionalPyramidPath("repo-a", "nested/docs/design.md"),
+            ),
+        )
+        self.assertEqual(
+            tuple(item.document_repository_id for item in child.placements),
+            ("repo-b", "repo-b"),
+        )
+
+    def test_record_addressing_keeps_semantic_ids_and_checks_nested_paths(self):
+        roots = {"parent": "/repos/parent", "child": "/repos/parent/nested"}
+        addressing = AddressingService(
+            FilesystemRegisteredRoots(roots.__getitem__, lambda: tuple(roots))
+        )
+        roots["literal"] = "/repos/parent/nested:member"
+        request = m.AskRequest(
+            repository_id="parent",
+            request_id="literal",
+            surface=m.SurfaceReference(m.SurfaceKind.FILE, "nested:member/a.py"),
+            evidence=(m.EvidenceRequest("nested:member/a.py"),),
+        )
+        addressed_file = addressing.obtain(request)
+        self.assertEqual(addressed_file.repository_id, "literal")
+        self.assertEqual(
+            addressed_file.surface, m.SurfaceReference(m.SurfaceKind.FILE, "a.py")
+        )
+        self.assertEqual(addressed_file.evidence, (m.EvidenceRequest("a.py"),))
+        create = rw.RecordRequestWire(
+            request_id="child-create",
+            kind=m.RecordKind.UNDERSTANDING,
+            repository_id="parent",
+            question="What does this file do?",
+            scope_paths=("nested/src/a.py",),
+            conclusion="A supported conclusion.",
+            support=(rw.SourceSupportWire("nested/src/a.py"),),
+        )
+        addressed = addressing.record(create)
+        self.assertEqual(addressed.repository_id, "child")
+        self.assertEqual(addressed.scope_paths, ("src/a.py",))
+        self.assertEqual(addressed.support, (rw.SourceSupportWire("src/a.py"),))
+        with self.assertRaises(RecordingValidationError):
+            addressing.record(
+                dataclasses.replace(
+                    create, support=(rw.SourceSupportWire("src/parent.py"),)
                 )
             )
+        with self.assertRaises(RecordingValidationError):
+            addressing.record(
+                dataclasses.replace(
+                    create, surface=rw.SurfaceWire(m.SurfaceKind.SERVICE, "nested")
+                )
+            )
+        update = rw.RecordRequestWire(
+            request_id="parent-update",
+            kind=m.RecordKind.UNDERSTANDING,
+            repository_id="parent",
+            understanding_id="u-parent",
+            expected_version=1,
+            actions=rw.RecordActionsWire(
+                correct=(
+                    rw.CorrectConclusionWire(
+                        conclusion_id="c",
+                        conclusion="Corrected content.",
+                        support=(rw.SourceSupportWire("nested/src/a.py"),),
+                    ),
+                ),
+            ),
+        )
+        with self.assertRaises(RecordingValidationError):
+            addressing.record(update)
+        bound = dataclasses.replace(
+            update,
+            repository_id=None,
+            context=m.InvestigationContextRef(
+                "parent", m.InvestigationContextId("ctx")
+            ),
+        )
+        with self.assertRaises(RecordingValidationError):
+            addressing.record(bound)
 
-    def test_candidate_reports_duplicate_unregistered_and_other_active_members(self):
-        request = m.EvidenceRequest("decl.json")
-        intent_a = m.FunctionalPyramidMemberIntent(
-            repository_id="repo-a",
-            declaration_sources=(request,),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
+    def test_equal_registered_roots_are_ambiguous(self) -> None:
+        self.declarations.roots["repo-b"] = self.declarations.roots["repo-a"]
+        with self.assertRaises(RecordingValidationError):
+            self.admin_service.directory(
+                m.FunctionalPyramidDirectorySelector("repo-a", "src")
+            )
+
+    def test_directory_continuation_recovers_every_placement(self) -> None:
+        intent = self._install_v3("repo-a")
+        ref, declaration, _ = self.declarations.results[("repo-a", "decl.json")]
+        root = declaration.placements[0].placement
+        extra = tuple(
+            _placement(
+                "repo-a", f"docs/rule-{i:03d}.md", m.FunctionalPyramidLayer.P1, "."
+            )
+            for i in range(20)
         )
-        intent_unknown = m.FunctionalPyramidMemberIntent(
+        declaration = dataclasses.replace(
+            declaration,
+            documents=declaration.documents
+            + tuple(item.document.identity for item in extra),
+            placements=declaration.placements
+            + tuple(
+                m.FunctionalDocumentDeclaration(
+                    placement=item, governing_placements=(root,), excluded_subtrees=()
+                )
+                for item in extra
+            ),
+        )
+        self.declarations.results[("repo-a", "decl.json")] = (ref, declaration, ())
+        store = self.runtime_stores["repo-a"]
+        store.load_authority_bindings.return_value += tuple(
+            _binding("repo-a", item.document.document_ref) for item in extra
+        )
+        self.admin_service.record(
+            request_id=m.RequestId("paged-activation"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(intent,),
+        )
+        selector = m.FunctionalPyramidDirectorySelector("repo-a", ".")
+        full = self.admin_service.directory(selector)
+        assert isinstance(full, m.FunctionalPyramidView)
+        self.assertEqual(len(full.placements), 21)
+        self.admin_service._policy = dataclasses.replace(
+            DEFAULT_SERVICE_BOUNDS_POLICY, max_response_bytes=2500
+        )
+        first = self.admin_service.directory(selector)
+        assert isinstance(first, m.FunctionalPyramidView)
+        self.assertTrue(first.truncated)
+        self.assertIsNotNone(first.selection_id)
+        self.assertIsNotNone(first.next_after)
+        self.assertLessEqual(encoded_size(first), 2500)
+        collected = list(first.placements)
+        token = first.next_after
+        while token is not None:
+            current = self.admin_service.directory(
+                dataclasses.replace(selector, after=token)
+            )
+            assert isinstance(current, m.ResultPage)
+            self.assertEqual(current.selection_id, first.selection_id)
+            self.assertLessEqual(encoded_size(current), 2500)
+            self.assertEqual(self.admin_service.continue_delivery(token), current)
+            for part in current.parts:
+                assert isinstance(part, m.PlacementsPart)
+                self.assertEqual(part.start, len(collected))
+                self.assertEqual(part.total, len(full.placements))
+                collected.extend(part.items)
+            token = current.continuation
+        self.assertEqual(tuple(collected), full.placements)
+        self.assertEqual(len(self.state.selections), 1)
+        with self.assertRaises(RecordingValidationError) as mismatch:
+            self.admin_service.directory(
+                m.FunctionalPyramidDirectorySelector("repo-a", "src", first.next_after)
+            )
+        self.assertIs(
+            mismatch.exception.cause_kind, m.RejectionCauseKind.CONTINUATION_INVALID
+        )
+        assert first.next_after is not None
+        with self.assertRaises(RecordingValidationError):
+            self.admin_service.continue_delivery("cur-srv-forged")
+        self.declarations.roots["repo-a"] = "/moved/repo-a"
+        with self.assertRaises(RecordingValidationError):
+            self.admin_service.continue_delivery(first.next_after)
+
+    def test_candidate_continuation_recovers_complete_validation_findings(self) -> None:
+        selector = m.FunctionalPyramidCandidateSelector(
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=tuple(
+                m.FunctionalPyramidMemberIntent(
+                    repository_id=f"unknown-{index:03d}",
+                    declaration_sources=(m.EvidenceRequest("decl.json"),),
+                )
+                for index in range(30)
+            ),
+        )
+        full = self.admin_service.candidate(selector)
+        self.admin_service._policy = dataclasses.replace(
+            DEFAULT_SERVICE_BOUNDS_POLICY, max_response_bytes=2000
+        )
+        first = self.admin_service.obtain_candidate(selector)
+        assert isinstance(first, m.FunctionalPyramidCandidate)
+        self.assertFalse(first.activation_ready)
+        self.assertTrue(first.truncated)
+        collected = list(first.validation_findings)
+        token = first.continuation
+        while token is not None:
+            current = self.admin_service.continue_delivery(token)
+            assert isinstance(current, m.ResultPage)
+            self.assertLessEqual(encoded_size(current), 2000)
+            self.assertEqual(current.selection_id, first.selection_id)
+            for part in current.parts:
+                assert isinstance(part, m.ValidationFindingsPart)
+                self.assertEqual(part.start, len(collected))
+                self.assertEqual(part.total, len(full.validation_findings))
+                collected.extend(part.items)
+            token = current.continuation
+        self.assertEqual(tuple(collected), full.validation_findings)
+        self.assertFalse(self.state.active)
+        self.admin_service._policy = dataclasses.replace(
+            DEFAULT_SERVICE_BOUNDS_POLICY, max_response_bytes=400
+        )
+        blocked = self.admin_service.obtain_candidate(selector)
+        self.assertIsInstance(blocked, m.Unavailable)
+
+    def test_duplicate_unregistered_and_other_active_members_accumulate(self) -> None:
+        intent = self._install_v3("repo-a")
+        unknown = m.FunctionalPyramidMemberIntent(
             repository_id="repo-x",
-            declaration_sources=(request,),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
+            declaration_sources=(m.EvidenceRequest("decl.json"),),
         )
-        self.state.active["repo-a"] = m.FunctionalPyramidId("fp-other")
+        self.state.active["repo-a"] = m.FunctionalPyramidId("other")
         candidate = self.admin_service.candidate(
             m.FunctionalPyramidCandidateSelector(
                 action=m.FunctionalPyramidAction.ACTIVATE,
-                members=(intent_a, intent_a, intent_unknown),
+                members=(intent, intent, unknown),
             )
         )
-        self.assertFalse(candidate.activation_ready)
         self.assertEqual(
             {finding.reason for finding in candidate.validation_findings},
             {
-                m.FunctionalPyramidValidationReason.DUPLICATE_MEMBER,
-                m.FunctionalPyramidValidationReason.UNREGISTERED_MEMBER,
-                m.FunctionalPyramidValidationReason.MEMBER_ALREADY_ACTIVE,
+                m.FunctionalPyramidPublicReason.DUPLICATE_MEMBER,
+                m.FunctionalPyramidPublicReason.UNREGISTERED_MEMBER,
+                m.FunctionalPyramidPublicReason.MEMBER_ALREADY_ACTIVE,
             },
         )
-        self.assertEqual(candidate.members, ())
 
-    def test_candidate_accumulates_lifecycle_and_inspectable_source_findings(self):
-        request = m.EvidenceRequest("invalid.json")
-        self.declarations.results[("repo-a", "invalid.json")] = (
-            FunctionalPyramidDeclarationInvalid("invalid declaration")
-        )
-        validly_inspectable = m.FunctionalPyramidMemberIntent(
-            repository_id="repo-a",
-            declaration_sources=(request,),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
-        )
-        unregistered = m.FunctionalPyramidMemberIntent(
-            repository_id="repo-x",
-            declaration_sources=(m.EvidenceRequest("decl.json"),),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
-        )
-
-        candidate = self.admin_service.candidate(
-            m.FunctionalPyramidCandidateSelector(
-                action=m.FunctionalPyramidAction.ACTIVATE,
-                members=(validly_inspectable, unregistered),
-            )
-        )
-
-        self.assertFalse(candidate.activation_ready)
-        self.assertEqual(
-            {item.reason for item in candidate.validation_findings},
-            {
-                m.FunctionalPyramidValidationReason.UNREGISTERED_MEMBER,
-                m.FunctionalPyramidValidationReason.INVALID_DECLARATION_SOURCE,
-            },
-        )
-        self.assertEqual(
-            {item.reason for item in candidate.graph_findings},
-            {m.FunctionalPyramidFindingReason.INVALID_DECLARATION},
-        )
-
-    def test_revision_candidate_reports_unknown_and_stale_target(self):
-        intent = m.FunctionalPyramidMemberIntent(
-            repository_id="repo-a",
-            declaration_sources=(m.EvidenceRequest("decl.json"),),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
-        )
-        self.declarations.results[("repo-a", "decl.json")] = (
-            _ref("repo-a", "decl.json"),
-            _declaration(),
-        )
+    def test_revision_candidate_reports_unknown_and_stale_target(self) -> None:
+        intent = self._install_v3("repo-a")
         unknown = self.admin_service.candidate(
             m.FunctionalPyramidCandidateSelector(
                 action=m.FunctionalPyramidAction.REVISE,
@@ -525,7 +955,7 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             )
         )
         self.assertIn(
-            m.FunctionalPyramidValidationReason.UNKNOWN_PYRAMID,
+            m.FunctionalPyramidPublicReason.UNKNOWN_PYRAMID,
             {finding.reason for finding in unknown.validation_findings},
         )
 
@@ -543,254 +973,200 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         finding = next(
             item
             for item in stale.validation_findings
-            if item.reason is m.FunctionalPyramidValidationReason.STALE_PYRAMID_VERSION
+            if item.reason is m.FunctionalPyramidPublicReason.STALE_PYRAMID_VERSION
         )
-        self.assertEqual(finding.expected_version, m.FunctionalPyramidVersion(1))
         self.assertEqual(finding.current_version, m.FunctionalPyramidVersion(2))
 
-    def test_complete_coverage_remainder_is_candidate_validation_finding(self):
-        request = m.EvidenceRequest("decl.json")
-        self.declarations.results[("repo-a", "decl.json")] = (
-            _ref("repo-a", "decl.json"),
-            m.FunctionalPyramidDeclaration(
-                version=1,
-                contexts=(
-                    m.FunctionalContextDeclaration(
-                        context_id="child",
-                        coverage=m.FunctionalScope(
-                            (
-                                m.FunctionalScopeSelector(
-                                    m.FunctionalScopeSelectorKind.PREFIX,
-                                    path="src/covered",
-                                ),
-                            )
-                        ),
-                    ),
-                ),
-            ),
-        )
-        intent = m.FunctionalPyramidMemberIntent(
-            repository_id="repo-a",
-            declaration_sources=(request,),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.COMPLETE,
-        )
-        candidate = self.admin_service.candidate(
-            m.FunctionalPyramidCandidateSelector(
-                action=m.FunctionalPyramidAction.ACTIVATE,
-                members=(intent,),
-            )
-        )
-        self.assertFalse(candidate.activation_ready)
-        self.assertEqual(candidate.graph_findings, ())
-        self.assertIn(
-            m.FunctionalPyramidValidationReason.INCOMPLETE_COMPLETE_COVERAGE,
-            {finding.reason for finding in candidate.validation_findings},
-        )
-
-    def test_valid_activate_candidate_is_ready(self):
-        request = m.EvidenceRequest("decl.json")
-        self.declarations.results[("repo-a", "decl.json")] = (
-            _ref("repo-a", "decl.json"),
-            _declaration(),
-        )
-        intent = m.FunctionalPyramidMemberIntent(
-            repository_id="repo-a",
-            declaration_sources=(request,),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
-        )
-        candidate = self.admin_service.candidate(
-            m.FunctionalPyramidCandidateSelector(
-                action=m.FunctionalPyramidAction.ACTIVATE,
-                members=(intent,),
-            )
-        )
-        self.assertTrue(candidate.activation_ready)
-        self.assertEqual(candidate.validation_findings, ())
-        self.assertEqual(candidate.graph_findings, ())
-        self.assertEqual(len(candidate.members), 1)
-        self.assertEqual(self.state.active, {})
-        self.assertEqual(self.state.excluded, set())
-        self.assertEqual(self.state.versions, {})
-        self.assertEqual(self.state.receipts, {})
-
-    def test_candidate_accepts_explicit_p2w_to_p2s_edge(self):
-        request = m.EvidenceRequest("decl.json")
-        self.declarations.results[("repo-a", "decl.json")] = (
-            _ref("repo-a", "decl.json"),
-            m.FunctionalPyramidDeclaration(
-                version=1,
-                contexts=(
-                    m.FunctionalContextDeclaration(
-                        context_id="ctx",
-                        coverage=_scope(),
-                        rules=(m.FunctionalGraphRef("repo-a", "rule-p2w"),),
-                    ),
-                ),
-                rules=(
-                    m.FunctionalRuleDeclaration(
-                        rule_id="rule-p0",
-                        layer=m.FunctionalPyramidLayer.P0,
-                        owner=m.FunctionalRuleOwner("repo-a", "rules/p0.md"),
-                        governing_rule_ids=("ROOT",),
-                    ),
-                    m.FunctionalRuleDeclaration(
-                        rule_id="rule-p1",
-                        layer=m.FunctionalPyramidLayer.P1,
-                        owner=m.FunctionalRuleOwner("repo-a", "rules/p1.md"),
-                        governing_rule_ids=(m.FunctionalGraphRef("repo-a", "rule-p0"),),
-                    ),
-                    m.FunctionalRuleDeclaration(
-                        rule_id="rule-p2s",
-                        layer=m.FunctionalPyramidLayer.P2S,
-                        owner=m.FunctionalRuleOwner("repo-a", "rules/p2s.md"),
-                        governing_rule_ids=(m.FunctionalGraphRef("repo-a", "rule-p1"),),
-                    ),
-                    m.FunctionalRuleDeclaration(
-                        rule_id="rule-p2w",
-                        layer=m.FunctionalPyramidLayer.P2W,
-                        owner=m.FunctionalRuleOwner("repo-a", "rules/p2w.md"),
-                        governing_rule_ids=(
-                            m.FunctionalGraphRef("repo-a", "rule-p2s"),
-                        ),
-                    ),
-                ),
-            ),
-        )
-        for rule_id in ("p0", "p1", "p2s", "p2w"):
-            locator = f"rules/{rule_id}.md"
-            self.authority.bindings[("repo-a", locator)] = m.AuthorityBinding(
-                evidence_ref=m.EvidenceRef(
-                    evidence_id=m.EvidenceId(f"ev-{rule_id}"),
-                    repository_id="repo-a",
-                    source_kind=m.EvidenceSourceKind.DOCUMENTATION,
-                    locator=locator,
-                    revision_or_fingerprint=f"digest-{rule_id}",
-                ),
-                authority_kind=m.AuthorityKind.REPOSITORY_RULE,
-                status=m.AuthorityStatus.ACCEPTED,
-            )
-        intent = m.FunctionalPyramidMemberIntent(
-            repository_id="repo-a",
-            declaration_sources=(request,),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
-        )
-
-        candidate = self.admin_service.candidate(
-            m.FunctionalPyramidCandidateSelector(
-                action=m.FunctionalPyramidAction.ACTIVATE,
-                members=(intent,),
-            )
-        )
-
-        self.assertTrue(candidate.activation_ready)
-        self.assertEqual(candidate.validation_findings, ())
-        self.assertEqual(candidate.graph_findings, ())
-
-    def _intent(self, repository_id: str) -> m.FunctionalPyramidMemberIntent:
-        request = m.EvidenceRequest("decl.json")
-        self.declarations.results[(repository_id, "decl.json")] = (
-            _ref(repository_id, "decl.json"),
-            m.FunctionalPyramidDeclaration(
-                version=1,
-                contexts=(
-                    m.FunctionalContextDeclaration(
-                        context_id=f"ctx-{repository_id}",
-                        coverage=_scope(),
-                    ),
-                ),
-            ),
-        )
-        return m.FunctionalPyramidMemberIntent(
-            repository_id=repository_id,
-            declaration_sources=(request,),
-            functional_scope=_scope(),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
-        )
-
-    def test_invalid_activation_leaves_participation_state_unchanged(self):
-        intent = self._intent("repo-a")
+    def test_invalid_activation_is_atomic(self) -> None:
+        intent = self._install_v3("repo-a")
         self.declarations.results[("repo-a", "decl.json")] = m.EvidenceSourceFailure(
             request=m.EvidenceRequest("decl.json"),
             kind=m.EvidenceSourceFailureKind.MISSING,
             reason="missing",
         )
-
         with self.assertRaises(ValueError):
             self.admin_service.record(
                 request_id=m.RequestId("activate-invalid"),
                 action=m.FunctionalPyramidAction.ACTIVATE,
                 members=(intent,),
             )
-
         self.assertEqual(self.state.active, {})
-        self.assertEqual(self.state.excluded, set())
         self.assertEqual(self.state.versions, {})
         self.assertIsNone(self.state.receipt(m.RequestId("activate-invalid")))
 
-    def test_activation_handoff_status_matches_committed_result(self):
-        result = self.admin_service.record(
-            request_id=m.RequestId("activate-handoff"),
+    def test_activation_interrupted_effect_discovery_commits_nothing(self) -> None:
+        intent = self._install_v3("repo-a")
+        store = self.runtime_stores["repo-a"]
+        request_id = m.RequestId("activate-interrupted")
+        store.list_understandings.side_effect = OSError("retained state unavailable")
+        with self.assertRaises(OSError):
+            self.admin_service.record(
+                request_id=request_id,
+                action=m.FunctionalPyramidAction.ACTIVATE,
+                members=(intent,),
+            )
+        self.assertEqual(self.state.active, {})
+        self.assertEqual(self.state.versions, {})
+        self.assertEqual(self.state.members, {})
+        self.assertIsNone(self.state.receipt(request_id))
+
+        store.list_understandings.side_effect = None
+        accepted = self.admin_service.record(
+            request_id=request_id,
             action=m.FunctionalPyramidAction.ACTIVATE,
-            members=(self._intent("repo-a"), self._intent("repo-b")),
+            members=(intent,),
         )
-        assert result.pyramid_id is not None
-        assert result.version is not None
+        self.assertEqual(accepted.version, m.FunctionalPyramidVersion(1))
+        self.assertIsNotNone(self.state.receipt(request_id))
 
-        status = self.admin_service.status(
-            m.FunctionalPyramidSelector(pyramid_id=result.pyramid_id)
-        )
-
-        self.assertEqual(status.state, m.FunctionalPyramidParticipationState.ACTIVE)
-        self.assertEqual(status.health, m.FunctionalPyramidHealth.VALID)
-        self.assertEqual(status.pyramid_id, result.pyramid_id)
-        self.assertEqual(status.version, result.version)
-        self.assertEqual(status.members, result.members)
-        self.assertEqual(status.findings, ())
-
-    def test_record_activate_commits_members_effects_and_receipt(self):
+    def test_activation_commits_members_effects_and_receipt(self) -> None:
         result = self.admin_service.record(
             request_id=m.RequestId("activate-1"),
             action=m.FunctionalPyramidAction.ACTIVATE,
-            members=(self._intent("repo-a"), self._intent("repo-b")),
+            members=(self._install_v3("repo-a"), self._install_v3("repo-b")),
         )
-
         self.assertEqual(result.pyramid_id, m.FunctionalPyramidId("fp:activate-1"))
         self.assertEqual(result.version, m.FunctionalPyramidVersion(1))
         self.assertEqual(
             tuple(effect.repository_id for effect in result.participation_effects),
             ("repo-a", "repo-b"),
         )
-        self.assertTrue(
-            all(
-                effect.state is m.FunctionalPyramidParticipationState.ACTIVE
-                for effect in result.participation_effects
-            )
-        )
-        self.assertEqual(
-            self.state.active,
-            {
-                "repo-a": m.FunctionalPyramidId("fp:activate-1"),
-                "repo-b": m.FunctionalPyramidId("fp:activate-1"),
-            },
-        )
         receipt = self.state.receipt(m.RequestId("activate-1"))
-        self.assertIsNotNone(receipt)
+        assert receipt is not None
+        self.assertEqual(
+            tuple(item.repository_id for item in receipt.members),
+            ("repo-a", "repo-b"),
+        )
+        public = self.admin_service.receipt(
+            m.FunctionalPyramidReceiptSelector(m.RequestId("activate-1"))
+        )
+        assert public is not None
+        self.assertEqual(public.member_repository_ids, ("repo-a", "repo-b"))
+        self.assertEqual(public.dependency_effects, receipt.dependency_effects)
+        status = self.admin_service.status(
+            m.FunctionalPyramidSelector(repository_id="repo-a")
+        )
+        self.assertEqual(status.member_repository_ids, ("repo-a", "repo-b"))
         self.assertEqual(
             self.state.transaction_paths[-1],
             (("repo-a", "/stores/repo-a.db"), ("repo-b", "/stores/repo-b.db")),
         )
 
-    def test_record_replay_preserves_receipt_without_new_effect_discovery(self):
-        intent = self._intent("repo-a")
+    def test_receipt_continuation_preserves_exact_accepted_members(self) -> None:
+        request_id = m.RequestId("receipt-pages")
+        self.admin_service.record(
+            request_id=request_id,
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(self._install_v3("repo-a"), self._install_v3("repo-b")),
+        )
+        retained = self.state.receipt(request_id)
+        assert retained is not None
+        members = tuple(
+            m.FunctionalPyramidMemberView(
+                member.repository_id,
+                tuple(
+                    dataclasses.replace(ref, locator=f"docs/declaration-{index}.json")
+                    for index in range(20)
+                    for ref in member.declaration_refs
+                ),
+            )
+            for member in retained.members
+        )
+        self.state.receipts[request_id.value] = dataclasses.replace(
+            retained, members=members
+        )
+        selector = m.FunctionalPyramidReceiptSelector(request_id)
+        full = self.admin_service.receipt(selector)
+        assert full is not None
+        self.admin_service._policy = dataclasses.replace(
+            DEFAULT_SERVICE_BOUNDS_POLICY, max_response_bytes=2000
+        )
+        first = self.admin_service.obtain_receipt(selector)
+        assert isinstance(first, m.RetrievedFunctionalPyramidReceipt)
+        self.assertTrue(first.truncated)
+        ids = list(first.member_repository_ids)
+        refs = list(first.member_declaration_refs)
+        participation = list(first.participation_effects)
+        token = first.continuation
+        while token is not None:
+            page = self.admin_service.continue_delivery(token)
+            assert isinstance(page, m.ResultPage)
+            self.assertLessEqual(encoded_size(page), 2000)
+            self.assertEqual(page.selection_id, first.selection_id)
+            for part in page.parts:
+                if isinstance(part, m.MemberRepositoryIdsPart):
+                    self.assertEqual(part.start, len(ids))
+                    ids.extend(part.items)
+                elif isinstance(part, m.MemberDeclarationRefsPart):
+                    self.assertEqual(part.start, len(refs))
+                    refs.extend(part.items)
+                elif isinstance(part, m.ParticipationEffectsPart):
+                    self.assertEqual(part.start, len(participation))
+                    participation.extend(part.items)
+                else:
+                    self.fail(f"unexpected receipt part: {part!r}")
+            token = page.continuation
+        self.assertEqual(tuple(ids), full.member_repository_ids)
+        self.assertEqual(tuple(refs), full.member_declaration_refs)
+        self.assertEqual(tuple(participation), full.participation_effects)
+
+    def test_committed_participation_projection_failure_recovers_receipt(self) -> None:
+        request = m.RequestId("activation-detail-failure")
+        member = self._install_v3("repo-a")
+        with mock.patch.object(
+            self.admin_service,
+            "_recorded",
+            side_effect=RuntimeError("projection failed"),
+        ):
+            result = self.admin_service.record(
+                request_id=request,
+                action=m.FunctionalPyramidAction.ACTIVATE,
+                members=(member,),
+            )
+            assert isinstance(result, m.AcceptedDetailUnavailable)
+            retained = self.state.receipt(request)
+            assert retained is not None
+            self.assertEqual(result.committed_at, retained.committed_at)
+            self.assertEqual(
+                result.receipt_selector, m.FunctionalPyramidReceiptSelector(request)
+            )
+            replay = self.admin_service.record(
+                request_id=request,
+                action=m.FunctionalPyramidAction.ACTIVATE,
+                members=(member,),
+            )
+            self.assertEqual(replay, result)
+        with (
+            mock.patch.object(
+                self.admin_service,
+                "fit_accepted",
+                side_effect=RuntimeError("fit failed"),
+            ),
+            self.assertLogs("span.service.continuation", level="ERROR") as logs,
+        ):
+            blocked = self.admin_service.record(
+                request_id=request,
+                action=m.FunctionalPyramidAction.ACTIVATE,
+                members=(member,),
+            )
+        self.assertEqual(blocked, result)
+        self.assertIn("fit failed", "\n".join(logs.output))
+        recovered = self.admin_service.record(
+            request_id=request,
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(member,),
+        )
+        assert isinstance(recovered, m.FunctionalPyramidRecorded)
+        self.assertEqual(recovered.version, m.FunctionalPyramidVersion(1))
+        self.assertEqual(self.state.receipt(request), retained)
+
+    def test_activation_replay_is_idempotent_and_conflict_is_rejected(self) -> None:
+        intent = self._install_v3("repo-a")
         first = self.admin_service.record(
             request_id=m.RequestId("activate-replay"),
             action=m.FunctionalPyramidAction.ACTIVATE,
             members=(intent,),
         )
-
         replay = self.admin_service.record(
             request_id=m.RequestId("activate-replay"),
             action=m.FunctionalPyramidAction.ACTIVATE,
@@ -799,240 +1175,104 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         self.assertEqual(replay.receipt_selector, first.receipt_selector)
         self.assertEqual(replay.committed_at, first.committed_at)
 
-    def test_record_replay_with_no_accepted_effect_refs_stays_effect_free(self):
-        intent = self._intent("repo-a")
-        first = self.admin_service.record(
-            request_id=m.RequestId("activate-effect-free-replay"),
-            action=m.FunctionalPyramidAction.ACTIVATE,
-            members=(intent,),
-        )
-        receipt = self.state.receipt(m.RequestId("activate-effect-free-replay"))
-        assert receipt is not None
-        self.assertEqual(receipt.dependent_effect_refs, ())
-        self.assertEqual(first.dependent_effects, ())
-        self.assertEqual(first.reestablishment_contexts, ())
-
-        replay = self.admin_service.record(
-            request_id=m.RequestId("activate-effect-free-replay"),
-            action=m.FunctionalPyramidAction.ACTIVATE,
-            members=(intent,),
-        )
-        self.assertEqual(replay.dependent_effects, ())
-        self.assertEqual(replay.reestablishment_contexts, ())
-        self.assertEqual(self.state.receipt(receipt.request_id), receipt)
-
-    def test_record_replay_conflict_rejects_different_content(self):
-        self.admin_service.record(
-            request_id=m.RequestId("same-id"),
-            action=m.FunctionalPyramidAction.ACTIVATE,
-            members=(self._intent("repo-a"),),
-        )
+        other_intent = self._install_v3("repo-b")
         with self.assertRaises(RecordingConflict):
             self.admin_service.record(
-                request_id=m.RequestId("same-id"),
+                request_id=m.RequestId("activate-replay"),
                 action=m.FunctionalPyramidAction.ACTIVATE,
-                members=(self._intent("repo-b"),),
+                members=(other_intent,),
             )
 
-    def test_record_revise_only_reports_actual_participation_changes(self):
-        activation = self.admin_service.record(
+    def test_activation_cannot_reuse_expired_historical_identity(self) -> None:
+        request = m.RequestId("expired-activation")
+        intent = self._install_v3("repo-a")
+        first = self.admin_service.record(
+            request_id=request,
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(intent,),
+        )
+        assert first.pyramid_id is not None and first.version is not None
+        self.admin_service.record(
+            request_id=m.RequestId("deactivate-expired"),
+            action=m.FunctionalPyramidAction.DEACTIVATE,
+            pyramid_id=first.pyramid_id,
+            expected_version=first.version,
+        )
+        del self.state.receipts[request.value]
+        with self.assertRaisesRegex(RecordingConflict, "retained history"):
+            self.admin_service.record(
+                request_id=request,
+                action=m.FunctionalPyramidAction.ACTIVATE,
+                members=(intent,),
+            )
+        self.assertNotIn(request.value, self.state.receipts)
+        self.assertIsNone(self.state.active_pyramid_id("repo-a"))
+
+    def test_revision_compare_and_set_and_deactivate(self) -> None:
+        first = self.admin_service.record(
             request_id=m.RequestId("activate-revise"),
             action=m.FunctionalPyramidAction.ACTIVATE,
-            members=(self._intent("repo-a"), self._intent("repo-b")),
+            members=(self._install_v3("repo-a"),),
         )
-        assert activation.pyramid_id is not None
-        assert activation.version is not None
-
-        revision = self.admin_service.record(
+        assert first.pyramid_id is not None
+        assert first.version is not None
+        revised = self.admin_service.record(
             request_id=m.RequestId("revise-1"),
             action=m.FunctionalPyramidAction.REVISE,
-            members=(self._intent("repo-a"),),
-            pyramid_id=activation.pyramid_id,
-            expected_version=activation.version,
-        )
-        self.assertEqual(revision.pyramid_id, activation.pyramid_id)
-        self.assertEqual(revision.version, m.FunctionalPyramidVersion(2))
-        self.assertEqual(
-            tuple(member.repository_id for member in revision.members),
-            ("repo-a",),
-        )
-        self.assertEqual(
-            revision.participation_effects,
-            (
-                m.FunctionalPyramidParticipationEffect(
-                    repository_id="repo-b",
-                    state=m.FunctionalPyramidParticipationState.UNCONFIGURED,
-                ),
+            pyramid_id=first.pyramid_id,
+            expected_version=first.version,
+            members=(
+                self._install_v3("repo-a", local_scope="src"),
+                self._install_v3("repo-b"),
             ),
         )
-        self.assertNotIn("repo-b", self.state.active)
-        self.assertNotIn("repo-b", self.state.excluded)
-
-        status = self.admin_service.status(
-            m.FunctionalPyramidSelector(pyramid_id=activation.pyramid_id)
-        )
-        self.assertEqual(status.state, m.FunctionalPyramidParticipationState.ACTIVE)
-        self.assertEqual(status.health, m.FunctionalPyramidHealth.VALID)
-        self.assertEqual(status.pyramid_id, revision.pyramid_id)
-        self.assertEqual(status.version, revision.version)
-        self.assertEqual(status.members, revision.members)
-        self.assertEqual(status.findings, ())
-
-    def test_record_revise_enforces_version_cas(self):
-        activation = self.admin_service.record(
-            request_id=m.RequestId("activate-cas"),
-            action=m.FunctionalPyramidAction.ACTIVATE,
-            members=(self._intent("repo-a"),),
-        )
-        assert activation.pyramid_id is not None
-        self.state.versions[activation.pyramid_id] = m.FunctionalPyramidVersion(2)
-
-        with self.assertRaises(RecordingConflict):
+        self.assertEqual(revised.version, m.FunctionalPyramidVersion(2))
+        with self.assertRaises(ValueError):
             self.admin_service.record(
                 request_id=m.RequestId("revise-stale"),
                 action=m.FunctionalPyramidAction.REVISE,
-                members=(self._intent("repo-a"),),
-                pyramid_id=activation.pyramid_id,
+                pyramid_id=first.pyramid_id,
                 expected_version=m.FunctionalPyramidVersion(1),
+                members=(self._install_v3("repo-a"),),
             )
-
-    def test_concurrent_revise_and_deactivate_obey_version_cas(self):
-        activation = self.admin_service.record(
-            request_id=m.RequestId("activate-concurrent-cas"),
-            action=m.FunctionalPyramidAction.ACTIVATE,
-            members=(self._intent("repo-a"), self._intent("repo-b")),
-        )
-        assert activation.pyramid_id is not None
-        assert activation.version is not None
-
-        lock = threading.Lock()
-        barrier = threading.Barrier(3)
-
-        @contextlib.contextmanager
-        def serialized_transaction(repository_paths=()):
-            paths = tuple(repository_paths)
-            self.state.transaction_paths.append(paths)
-            with lock:
-                yield self.state
-
-        self.state.transaction = serialized_transaction
-        successes: list[m.FunctionalPyramidAction] = []
-        failures: list[BaseException] = []
-
-        def revise() -> None:
-            try:
-                barrier.wait()
-                self.admin_service.record(
-                    request_id=m.RequestId("revise-concurrent"),
-                    action=m.FunctionalPyramidAction.REVISE,
-                    members=(self._intent("repo-a"), self._intent("repo-b")),
-                    pyramid_id=activation.pyramid_id,
-                    expected_version=activation.version,
-                )
-                successes.append(m.FunctionalPyramidAction.REVISE)
-            except BaseException as exc:
-                failures.append(exc)
-
-        def deactivate() -> None:
-            try:
-                barrier.wait()
-                self.admin_service.record(
-                    request_id=m.RequestId("deactivate-concurrent"),
-                    action=m.FunctionalPyramidAction.DEACTIVATE,
-                    pyramid_id=activation.pyramid_id,
-                    expected_version=activation.version,
-                )
-                successes.append(m.FunctionalPyramidAction.DEACTIVATE)
-            except BaseException as exc:
-                failures.append(exc)
-
-        threads = (threading.Thread(target=revise), threading.Thread(target=deactivate))
-        for thread in threads:
-            thread.start()
-        barrier.wait()
-        for thread in threads:
-            thread.join(timeout=10)
-            self.assertFalse(thread.is_alive())
-
-        self.assertEqual(len(successes), 1)
-        self.assertEqual(len(failures), 1)
-        if successes == [m.FunctionalPyramidAction.REVISE]:
-            self.assertEqual(
-                self.state.versions[activation.pyramid_id],
-                m.FunctionalPyramidVersion(2),
-            )
-            self.assertEqual(
-                set(self.state.active),
-                {"repo-a", "repo-b"},
-            )
-            self.assertEqual(self.state.excluded, set())
-        else:
-            self.assertEqual(
-                successes,
-                [m.FunctionalPyramidAction.DEACTIVATE],
-            )
-            self.assertNotIn(activation.pyramid_id, self.state.versions)
-            self.assertEqual(self.state.active, {})
-            self.assertEqual(self.state.excluded, {"repo-a", "repo-b"})
-
-    def test_record_deactivate_enforces_version_cas(self):
-        activation = self.admin_service.record(
-            request_id=m.RequestId("activate-deactivate-cas"),
-            action=m.FunctionalPyramidAction.ACTIVATE,
-            members=(self._intent("repo-a"),),
-        )
-        assert activation.pyramid_id is not None
-        self.state.versions[activation.pyramid_id] = m.FunctionalPyramidVersion(2)
-
-        with self.assertRaises(RecordingConflict):
-            self.admin_service.record(
-                request_id=m.RequestId("deactivate-stale"),
-                action=m.FunctionalPyramidAction.DEACTIVATE,
-                pyramid_id=activation.pyramid_id,
-                expected_version=m.FunctionalPyramidVersion(1),
-            )
-
-        self.assertEqual(
-            self.state.active["repo-a"],
-            activation.pyramid_id,
-        )
-        self.assertNotIn("repo-a", self.state.excluded)
-
-    def test_record_deactivate_moves_all_members_to_excluded(self):
-        activation = self.admin_service.record(
-            request_id=m.RequestId("activate-deactivate"),
-            action=m.FunctionalPyramidAction.ACTIVATE,
-            members=(self._intent("repo-a"), self._intent("repo-b")),
-        )
-        assert activation.pyramid_id is not None
-        assert activation.version is not None
-
-        result = self.admin_service.record(
+        deactivated = self.admin_service.record(
             request_id=m.RequestId("deactivate-1"),
             action=m.FunctionalPyramidAction.DEACTIVATE,
-            pyramid_id=activation.pyramid_id,
-            expected_version=activation.version,
-        )
-        self.assertEqual(result.members, ())
-        self.assertEqual(
-            {effect.repository_id for effect in result.participation_effects},
-            {"repo-a", "repo-b"},
+            pyramid_id=first.pyramid_id,
+            expected_version=m.FunctionalPyramidVersion(2),
         )
         self.assertTrue(
             all(
                 effect.state is m.FunctionalPyramidParticipationState.EXCLUDED
-                for effect in result.participation_effects
+                for effect in deactivated.participation_effects
             )
         )
-        self.assertEqual(self.state.active, {})
-        self.assertEqual(self.state.excluded, {"repo-a", "repo-b"})
+        self.assertIn("repo-a", self.state.excluded)
+        self.assertIn("repo-b", self.state.excluded)
 
-    def test_record_exclude_has_no_semantic_effect_projection(self):
+    def test_participation_capacity_preflight_precedes_transaction(self) -> None:
+        self.admin_service._policy = dataclasses.replace(
+            DEFAULT_SERVICE_BOUNDS_POLICY, max_response_bytes=1
+        )
+        with self.assertRaisesRegex(
+            RecordingValidationError, "minimum accepted receipt"
+        ):
+            self.admin_service.record(
+                request_id=m.RequestId("exclude-budget"),
+                action=m.FunctionalPyramidAction.EXCLUDE,
+                repository_id="repo-a",
+            )
+        self.assertFalse(self.state.excluded)
+        self.assertFalse(self.state.receipts)
+        self.assertFalse(self.state.transaction_paths)
+
+    def test_exclude_is_explicit_nonparticipation(self) -> None:
         result = self.admin_service.record(
             request_id=m.RequestId("exclude-1"),
             action=m.FunctionalPyramidAction.EXCLUDE,
             repository_id="repo-a",
         )
+        self.assertIn("repo-a", self.state.excluded)
         self.assertEqual(
             result.participation_effects,
             (
@@ -1042,6 +1282,7 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
                 ),
             ),
         )
-        self.assertEqual(result.dependent_effects, ())
-        self.assertEqual(result.reestablishment_contexts, ())
-        self.assertIn("repo-a", self.state.excluded)
+
+
+if __name__ == "__main__":
+    unittest.main()

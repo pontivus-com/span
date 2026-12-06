@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import datetime as _datetime
 import io
 import json
 import pathlib
@@ -67,19 +68,30 @@ def _recorded(tmp: str) -> tuple[pathlib.Path, pathlib.Path]:
         support=support,
         evidence=evidence_service,
     )
-    admitted = evidence_service.start(
-        m.EvidenceStartRequest(
-            repository_id=REPO,
-            request_id=m.RequestId("hook-evidence"),
+    from span.service.contexts import context_binding, issue_context
+
+    context = issue_context(
+        store,
+        binding=context_binding(
             scope=m.EvidenceScope(paths=("src/app.py",)),
-            requests=(m.EvidenceRequest("src/app.py"),),
-        )
+            origin=m.ContextOrigin.EVIDENCE_ONLY,
+            source_requests=(m.EvidenceRequest("src/app.py"),),
+        ),
+        repository_id=REPO,
+        request_id=m.RequestId("hook-evidence"),
+        clock=lambda: _datetime.datetime.now(_datetime.timezone.utc),
+        new_context_id=lambda: "ctx-hook-evidence",
+    )
+    evidence_service.admit(
+        context,
+        (m.EvidenceRequest("src/app.py"),),
+        evidence_service._policy.default_query_bounds,
     )
     wire = rw.RecordRequestWire(
         request_id="hook-create",
         context=m.InvestigationContextRef(
             repository_id=REPO,
-            context_id=admitted.context.context_id,
+            context_id=context.context_id,
         ),
         kind=m.RecordKind.UNDERSTANDING,
         surface=rw.SurfaceWire(kind=m.SurfaceKind.FILE, locator="src/app.py"),
@@ -109,28 +121,8 @@ class LifecycleHooksTest(unittest.TestCase):
             self.assertIn("span-functional-pyramid", output)
 
     def test_session_entry_composes_four_participation_health_branches_once(self):
-        active_member = m.FunctionalPyramidMemberView(
-            repository_id=REPO,
-            declaration_refs=(
-                m.EvidenceRef(
-                    evidence_id=m.EvidenceId("fp-declaration"),
-                    repository_id=REPO,
-                    source_kind=m.EvidenceSourceKind.DOCUMENTATION,
-                    locator="docs/functional-pyramid.json",
-                ),
-            ),
-            functional_scope=m.FunctionalScope(
-                (
-                    m.FunctionalScopeSelector(
-                        m.FunctionalScopeSelectorKind.PREFIX,
-                        path="src",
-                    ),
-                )
-            ),
-            coverage=m.FunctionalPyramidCoverage.PARTIAL,
-        )
-        degraded_finding = m.FunctionalPyramidFinding(
-            reason=m.FunctionalPyramidFindingReason.REPOSITORY_UNAVAILABLE,
+        degraded_finding = m.FunctionalPyramidPublicFinding(
+            reason=m.FunctionalPyramidPublicReason.GOVERNANCE_UNAVAILABLE,
             repository_id=REPO,
             detail="repository unavailable",
             recovery="restore repository availability",
@@ -161,7 +153,7 @@ class LifecycleHooksTest(unittest.TestCase):
                     health=m.FunctionalPyramidHealth.VALID,
                     pyramid_id=m.FunctionalPyramidId("fp-hooks"),
                     version=m.FunctionalPyramidVersion(1),
-                    members=(active_member,),
+                    member_repository_ids=(REPO,),
                 ),
                 ("ACTIVE/VALID", "no separate Pyramid action", "governed semantic"),
             ),
@@ -172,7 +164,7 @@ class LifecycleHooksTest(unittest.TestCase):
                     health=m.FunctionalPyramidHealth.DEGRADED,
                     pyramid_id=m.FunctionalPyramidId("fp-hooks"),
                     version=m.FunctionalPyramidVersion(1),
-                    members=(active_member,),
+                    member_repository_ids=(REPO,),
                     findings=(degraded_finding,),
                 ),
                 (
@@ -259,6 +251,40 @@ class LifecycleHooksTest(unittest.TestCase):
                 "",
             )
 
+    def test_session_start_evaluates_health_with_every_registered_member(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            data = base / "data"
+            data.mkdir()
+            one = base / "one"
+            two = base / "two"
+            one.mkdir()
+            two.mkdir()
+            (data / "install.json").write_text(
+                json.dumps(
+                    {
+                        "install_version": INSTALL_VERSION,
+                        "repos": [str(one), str(two)],
+                        "host_registration": {},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            seen = {}
+
+            def status(_data, mapping, _repository_id):
+                seen["mapping"] = dict(mapping)
+                return None
+
+            with (
+                mock.patch.object(hooks, "_readiness_notice", return_value=None),
+                mock.patch.object(
+                    hooks, "_functional_pyramid_status", side_effect=status
+                ),
+            ):
+                _capture(hooks.cmd_session_start, data, str(one))
+            self.assertEqual(sorted(seen["mapping"]), sorted([str(one), str(two)]))
+
     def test_session_start_reports_absent_store_and_creates_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)
@@ -308,7 +334,11 @@ class LifecycleHooksTest(unittest.TestCase):
             def __exit__(self, exc_type, exc, tb):
                 return False
 
-            def context_for_locator(self, root):
+            def context_for_locator(self, root, *, observational=False):
+                if not observational:
+                    raise AssertionError(
+                        "hook preview must use observational composition"
+                    )
                 return FakeContext(self.reconsider)
 
         reconsider = FakeReconsider()
@@ -581,28 +611,7 @@ class LifecycleHooksTest(unittest.TestCase):
             health=m.FunctionalPyramidHealth.VALID,
             pyramid_id=m.FunctionalPyramidId("fp-hooks"),
             version=m.FunctionalPyramidVersion(1),
-            members=(
-                m.FunctionalPyramidMemberView(
-                    repository_id=REPO,
-                    declaration_refs=(
-                        m.EvidenceRef(
-                            evidence_id=m.EvidenceId("fp-declaration"),
-                            repository_id=REPO,
-                            source_kind=m.EvidenceSourceKind.DOCUMENTATION,
-                            locator="docs/functional-pyramid.json",
-                        ),
-                    ),
-                    functional_scope=m.FunctionalScope(
-                        (
-                            m.FunctionalScopeSelector(
-                                m.FunctionalScopeSelectorKind.PREFIX,
-                                path="src",
-                            ),
-                        )
-                    ),
-                    coverage=m.FunctionalPyramidCoverage.PARTIAL,
-                ),
-            ),
+            member_repository_ids=(REPO,),
         )
         with mock.patch.object(
             hooks, "_functional_pyramid_status", return_value=status
@@ -615,8 +624,8 @@ class LifecycleHooksTest(unittest.TestCase):
         self.assertIsNone(notice)
 
     def test_functional_pyramid_active_degraded_notice_routes_to_lifecycle(self):
-        finding = m.FunctionalPyramidFinding(
-            reason=m.FunctionalPyramidFindingReason.REPOSITORY_UNAVAILABLE,
+        finding = m.FunctionalPyramidPublicFinding(
+            reason=m.FunctionalPyramidPublicReason.GOVERNANCE_UNAVAILABLE,
             repository_id=REPO,
             detail="repository unavailable",
             recovery="restore repository availability",
@@ -626,28 +635,7 @@ class LifecycleHooksTest(unittest.TestCase):
             health=m.FunctionalPyramidHealth.DEGRADED,
             pyramid_id=m.FunctionalPyramidId("fp-hooks"),
             version=m.FunctionalPyramidVersion(1),
-            members=(
-                m.FunctionalPyramidMemberView(
-                    repository_id=REPO,
-                    declaration_refs=(
-                        m.EvidenceRef(
-                            evidence_id=m.EvidenceId("fp-declaration"),
-                            repository_id=REPO,
-                            source_kind=m.EvidenceSourceKind.DOCUMENTATION,
-                            locator="docs/functional-pyramid.json",
-                        ),
-                    ),
-                    functional_scope=m.FunctionalScope(
-                        (
-                            m.FunctionalScopeSelector(
-                                m.FunctionalScopeSelectorKind.PREFIX,
-                                path="src",
-                            ),
-                        )
-                    ),
-                    coverage=m.FunctionalPyramidCoverage.PARTIAL,
-                ),
-            ),
+            member_repository_ids=(REPO,),
             findings=(finding,),
         )
         with mock.patch.object(

@@ -49,8 +49,11 @@ ADOPTION_PRIMER = (
     "Span lifecycle is active for this repository. Before ordinary governed "
     "work, use the direct tool ending in `_ask` with FunctionalPyramidSelector "
     "to resolve participation and health; follow the span-functional-pyramid "
-    "skill for UNCONFIGURED or ACTIVE/DEGRADED state. For ACTIVE/VALID or "
-    "descriptive-only EXCLUDED work, ask the relevant surface before source "
+    "skill for UNCONFIGURED or ACTIVE/DEGRADED state. For exact directory "
+    "governance in ACTIVE state, use FunctionalPyramidDirectorySelector through "
+    "the same ask tool; never infer applicability from filenames or proximity. "
+    "For ACTIVE/VALID or descriptive-only EXCLUDED work, ask the relevant surface "
+    "before source "
     "access used to derive understanding, with no question or request identity. "
     "Use exact recorded-question selection only when that metadata is known."
 )
@@ -261,7 +264,7 @@ def _affected_for_root(data_dir, root, rel_paths):
         repository_locator=repository_locator,
         registered_repository_ids=lambda: tuple(sorted(roots)),
     ) as installation:
-        context = installation.context_for_locator(root)
+        context = installation.context_for_locator(root, observational=True)
         changed = context.reconsider.preview_changed_scope(
             m.ReconsiderRequest(
                 repository_id=repository_id,
@@ -277,7 +280,7 @@ def _render_affected(repository_id, changed, *, close_prefix=False):
         for conclusion in surface.conclusions:
             support = conclusion.support
             if (
-                isinstance(support, m.SupportEvaluation)
+                isinstance(support, m.SupportQualification)
                 and support.state is m.SupportState.CURRENT
             ):
                 continue
@@ -343,13 +346,14 @@ def cmd_session_start(data_dir, repo_root=None):
     if not mapping:
         print("span: no repositories registered (run span-install).")
         return
-    mapping = scoped_repo_map(mapping, repo_root)
-    for root in sorted(mapping):
+    registered = mapping
+    active = scoped_repo_map(mapping, repo_root)
+    for root in sorted(active):
         line = _readiness_notice(data_dir, root)
         if line:
             print(line)
             continue
-        print(_session_entry_notice(data_dir, mapping, root))
+        print(_session_entry_notice(data_dir, registered, root))
 
 
 def _stdin_paths():

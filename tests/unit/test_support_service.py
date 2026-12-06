@@ -9,11 +9,14 @@ import pathlib
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from span.core import model as m
+from span.core.recording import create_challenge
 from span.service.support import SupportService
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
 from span.shell.sqlite_store.lifecycle import LifecycleStore
+from tests.support.functional_pyramid import functional_pyramid_view
 
 NOW = datetime.datetime(2026, 10, 31, 12, 0, tzinfo=datetime.timezone.utc)
 RETENTION = m.LifecycleRetention(
@@ -363,6 +366,123 @@ class SupportServiceTest(unittest.TestCase):
         )
         self.assertIn("observed source bytes changed", by_observation[second].reason)
 
+    def test_public_support_basis_preserves_recorded_source_boundary(self) -> None:
+        self._put_observation("public-source", "src/app.py")
+        dependency = m.SourceSupport(
+            observation_id=m.SourceObservationId("public-source")
+        )
+        self._create("u-public-source", "req-public-source", (dependency,))
+        ref = m.ConclusionRevisionRef(
+            understanding_id=m.UnderstandingId("u-public-source"),
+            conclusion_id=m.ConclusionId("c-1"),
+            revision=m.ConclusionRevisionNumber(1),
+        )
+        _write(self.root, "src/app.py", "changed\n")
+        qualification = self.service.qualify_support(
+            self.service.evaluate_revision(ref)
+        )
+        self.assertEqual(len(qualification.findings), 1)
+        basis = qualification.findings[0].basis
+        assert isinstance(basis, m.SourceSupportBasis)
+        observation = self.store.get_source_observation("public-source")
+        self.assertEqual(basis.evidence, observation.evidence)
+        self.assertEqual(basis.ranges, observation.delivered_ranges)
+        self.assertEqual(basis.captured_at, observation.captured_at)
+        self.assertEqual(basis.whole_file, observation.whole_file)
+
+    def test_public_basis_preserves_recorded_dependency_facts(self) -> None:
+        observation = self._put_ranged_observation("obs-audit", "src/app.py", 1, 1)
+        source = m.SourceSupport(m.SourceObservationId(observation))
+        recorded = self.store.get_source_observation(observation)
+        scope = m.EvidenceScope(paths=("src",))
+        discovery = m.DiscoveryObservation(
+            observation_id=m.DiscoveryObservationId("disc-audit"),
+            repository_id="repo-1",
+            scope=scope,
+            membership_fingerprint="sha256:private-discovery",
+            captured_at=NOW,
+        )
+        self.store.put_discovery_observation(discovery)
+        authority = m.AuthorityBinding(
+            evidence_ref=recorded.evidence,
+            authority_kind=m.AuthorityKind.REPOSITORY_RULE,
+            status=m.AuthorityStatus.SUPERSEDED,
+            applicability=m.AuthorityApplicability(
+                description="Recorded applicability"
+            ),
+            declared_precedence=m.DeclaredPrecedence(
+                kind=m.PrecedenceKind.PRIORITY_RANK,
+                priority_rank=1,
+                precedence_scheme="recorded policy",
+            ),
+        )
+        premise = m.ConclusionRevisionRef(
+            understanding_id=m.UnderstandingId("u-audit"),
+            conclusion_id=m.ConclusionId("c-audit"),
+            revision=m.ConclusionRevisionNumber(2),
+        )
+        route = m.FunctionalRouteSupport(
+            repository_id="repo-1",
+            pyramid_id=m.FunctionalPyramidId("fp-audit"),
+            semantic_scope=scope,
+            route_identity=m.FunctionalRouteIdentity("private-route"),
+        )
+        cases = (
+            (
+                source,
+                m.SourceSupportBasis(
+                    evidence=recorded.evidence,
+                    observation_id=recorded.observation_id,
+                    ranges=recorded.delivered_ranges,
+                    captured_at=recorded.captured_at,
+                    whole_file=False,
+                ),
+            ),
+            (
+                m.DiscoverySupport(discovery.observation_id),
+                m.DiscoverySupportBasis("repo-1", scope, NOW),
+            ),
+            (
+                m.AuthoritySupportDependency(authority),
+                m.AuthoritySupportBasis(
+                    authority.evidence_ref,
+                    authority.authority_kind,
+                    authority.status,
+                    authority.applicability,
+                    authority.declared_precedence,
+                ),
+            ),
+            (m.PremiseSupport(premise), m.PremiseSupportBasis(premise)),
+            (route, m.GovernanceSupportBasis("repo-1", route.pyramid_id, scope)),
+        )
+        for dependency, expected in cases:
+            with self.subTest(dependency=type(dependency).__name__):
+                self.assertEqual(self.service.support_basis(dependency), expected)
+
+    def test_unavailable_recorded_basis_preserves_exact_reference(self) -> None:
+        cases = (
+            (
+                "find_source_observation",
+                m.SourceSupport(m.SourceObservationId("missing")),
+            ),
+            (
+                "find_discovery_observation",
+                m.DiscoverySupport(m.DiscoveryObservationId("missing")),
+            ),
+        )
+        for lookup, dependency in cases:
+            with self.subTest(lookup=lookup):
+                missing = self.service.support_basis(dependency)
+                assert isinstance(missing, m.UnavailableSupportBasis)
+                self.assertEqual(missing.reference, dependency.observation_id)
+                with mock.patch.object(self.store, lookup, side_effect=OSError("down")):
+                    self.assertEqual(self.service.support_basis(dependency), missing)
+                with mock.patch.object(
+                    self.store, lookup, side_effect=ValueError("bad")
+                ):
+                    with self.assertRaisesRegex(ValueError, "bad"):
+                        self.service.support_basis(dependency)
+
     def test_authority_support_status_and_presence(self) -> None:
         digest = hashlib.sha256((self.root / "docs/rule.md").read_bytes()).hexdigest()
         binding = m.AuthorityBinding(
@@ -542,9 +662,31 @@ class SupportServiceTest(unittest.TestCase):
             revision=m.ConclusionRevisionNumber(1),
         )
         self._create("u-b", "sub-b", (m.PremiseSupport(premise=premise),))
-        self.assertEqual(
-            self.service.evaluate_version("u-b").state, m.SupportState.CURRENT
+        second = self.store.get_version("u-b", 1).conclusions[0]
+        self._create("u-c", "sub-c", (m.PremiseSupport(premise=second),))
+        for owner in ("u-b", "u-c"):
+            self.assertEqual(
+                self.service.evaluate_version(owner).state, m.SupportState.CURRENT
+            )
+        self.store.create_challenge(
+            create_challenge(
+                challenge_id=m.ChallengeId("ch-premise"),
+                understanding_id=premise.understanding_id,
+                target_version=m.UnderstandingVersionNumber(1),
+                target_conclusions=(premise,),
+                reason="disputed premise",
+                evidence=(),
+                provenance="review",
+                now=NOW,
+            )
         )
+        self.assertIs(
+            self.service.evaluate_revision(premise).state, m.SupportState.CURRENT
+        )
+        for owner in ("u-b", "u-c"):
+            dependent = self.service.evaluate_version(owner).conclusions[0].evaluation
+            self.assertIs(dependent.state, m.SupportState.CURRENT)
+            self.assertIn("ch-premise", " ".join(dependent.limitations))
         self.store.record_understanding(
             m.UpdateUnderstandingCommand(
                 identity=m.RecordingIdentity(
@@ -568,10 +710,11 @@ class SupportServiceTest(unittest.TestCase):
                 ),
             )
         )
-        self.assertEqual(
-            self.service.evaluate_version("u-b").state,
-            m.SupportState.REASSESSMENT_REQUIRED,
-        )
+        for owner in ("u-b", "u-c"):
+            self.assertEqual(
+                self.service.evaluate_version(owner).state,
+                m.SupportState.REASSESSMENT_REQUIRED,
+            )
 
     def test_discovery_membership_change(self) -> None:
         pairs, _ = self.evidence.list_inventory_entries(
@@ -675,14 +818,9 @@ class SupportServiceTest(unittest.TestCase):
         def current_route(recorded, surface):
             seen.append(surface)
             return (
-                m.FunctionalPyramidView(
-                    pyramid_id=recorded.pyramid_id,
-                    version=m.FunctionalPyramidVersion(1),
-                    health=m.FunctionalPyramidHealth.VALID,
-                    coverage=m.FunctionalPyramidCoverage.PARTIAL,
-                    scope_relation=m.FunctionalScopeRelation.COVERED,
-                    status=m.FunctionalPyramidRouteStatus.RESOLVED,
-                    semantic_scope=recorded.semantic_scope,
+                functional_pyramid_view(
+                    recorded.semantic_scope,
+                    pyramid_id=recorded.pyramid_id.value,
                 ),
                 recorded.route_identity,
             )
@@ -733,48 +871,26 @@ class SupportServiceTest(unittest.TestCase):
                 m.SupportState.REASSESSMENT_REQUIRED,
             ),
             (
-                m.FunctionalPyramidView(
-                    pyramid_id=m.FunctionalPyramidId("fp-2"),
-                    version=m.FunctionalPyramidVersion(1),
-                    health=m.FunctionalPyramidHealth.VALID,
-                    coverage=m.FunctionalPyramidCoverage.PARTIAL,
-                    scope_relation=m.FunctionalScopeRelation.COVERED,
-                    status=m.FunctionalPyramidRouteStatus.RESOLVED,
-                    semantic_scope=dependency.semantic_scope,
+                functional_pyramid_view(
+                    dependency.semantic_scope,
+                    pyramid_id="fp-2",
                 ),
                 m.FunctionalRouteIdentity("route-1"),
                 m.SupportState.REASSESSMENT_REQUIRED,
             ),
             (
-                m.FunctionalPyramidView(
-                    pyramid_id=dependency.pyramid_id,
-                    version=m.FunctionalPyramidVersion(1),
-                    health=m.FunctionalPyramidHealth.VALID,
-                    coverage=m.FunctionalPyramidCoverage.PARTIAL,
-                    scope_relation=m.FunctionalScopeRelation.COVERED,
-                    status=m.FunctionalPyramidRouteStatus.RESOLVED,
-                    semantic_scope=dependency.semantic_scope,
+                functional_pyramid_view(
+                    dependency.semantic_scope,
+                    pyramid_id=dependency.pyramid_id.value,
                 ),
                 m.FunctionalRouteIdentity("route-2"),
                 m.SupportState.REASSESSMENT_REQUIRED,
             ),
             (
-                m.FunctionalPyramidView(
-                    pyramid_id=dependency.pyramid_id,
-                    version=m.FunctionalPyramidVersion(1),
-                    health=m.FunctionalPyramidHealth.VALID,
-                    coverage=m.FunctionalPyramidCoverage.PARTIAL,
-                    scope_relation=m.FunctionalScopeRelation.UNCOVERED,
+                functional_pyramid_view(
+                    dependency.semantic_scope,
+                    pyramid_id=dependency.pyramid_id.value,
                     status=m.FunctionalPyramidRouteStatus.UNRESOLVED,
-                    semantic_scope=dependency.semantic_scope,
-                    unresolved=(
-                        m.FunctionalPyramidFinding(
-                            reason=m.FunctionalPyramidFindingReason.UNCOVERED_PATH,
-                            repository_id="repo-1",
-                            detail="functional scope is uncovered",
-                            recovery="declare applicable Functional Context coverage",
-                        ),
-                    ),
                 ),
                 None,
                 m.SupportState.UNVERIFIABLE,
@@ -819,14 +935,9 @@ class SupportServiceTest(unittest.TestCase):
 
         def current_route(recorded, _surface):
             return (
-                m.FunctionalPyramidView(
-                    pyramid_id=recorded.pyramid_id,
-                    version=m.FunctionalPyramidVersion(1),
-                    health=m.FunctionalPyramidHealth.VALID,
-                    coverage=m.FunctionalPyramidCoverage.PARTIAL,
-                    scope_relation=m.FunctionalScopeRelation.COVERED,
-                    status=m.FunctionalPyramidRouteStatus.RESOLVED,
-                    semantic_scope=recorded.semantic_scope,
+                functional_pyramid_view(
+                    recorded.semantic_scope,
+                    pyramid_id=recorded.pyramid_id.value,
                 ),
                 route_identity[0],
             )
@@ -857,6 +968,9 @@ class SupportServiceTest(unittest.TestCase):
             def list_inventory_entries(self, *args, **kwargs):
                 raise RuntimeError("support provider down")
 
+            def fingerprints(self, *args, **kwargs):
+                raise RuntimeError("support provider down")
+
         failing = SupportService(
             store=self.store,
             evidence=FailingEvidence(),
@@ -865,7 +979,7 @@ class SupportServiceTest(unittest.TestCase):
         )
         with self.assertRaises(RuntimeError):
             failing.evaluate_version("u-a")
-        self.assertEqual(self.store.get_receipt(receipt.identity), receipt)
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
 
 
 if __name__ == "__main__":

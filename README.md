@@ -86,9 +86,11 @@ better informed.**
 A knowledge factory works when doing the work continuously improves the
 knowledge available for future work.
 
-For governed repositories, first initialize/adopt the Functional Pyramid.
-Span can then resolve which canonical project guidance applies to the software
-scope being worked on. The repeating software knowledge loop becomes:
+For governed repositories, first initialize the Functional Pyramid through
+[governed installation](docs/install.md#governed-installation-beta-5). Span
+then resolves the applicable hierarchy for the software scope, including shared
+project guidance and more specific domain guidance across repositories. The
+repeating software knowledge loop becomes:
 
 1. **Start with maintained knowledge.** The agent asks about the file, symbol,
    service, or domain it is working on and gets what is already known.
@@ -144,8 +146,7 @@ authority.
 
 ## Quick start
 
-The currently verified installation path is Linux with Python 3.12+, Node.js,
-and npm.
+The verified platform is Linux with Python 3.12+. See [requirements](docs/install.md#requirements) for host-specific prerequisites.
 
 From a source checkout:
 
@@ -154,21 +155,17 @@ python3 scripts/install-span.py --repo /path/to/your/repo
 span-install --verify-only
 ```
 
-For a published package release, install `span-mcp` and run:
+For a published package release, [install the selected version](docs/install.md#install-span), then run:
 
 ```bash
 span-install --repo /path/to/your/repo
+span-install --verify-only
 ```
 
-Then reconnect your coding agent.
+These commands prepare ordinary descriptive use. For governed use, supply your
+repository's Version-2 classification using the [governed installation command](docs/install.md#governed-installation-beta-5) instead of ordinary registration alone. Span derives the required setup from the declared coverage; you do not write generated declarations or separately activate via MCP.
 
-For repositories that use project governance, the first-use flow resolves
-Functional Pyramid participation before governed engineering work begins. That
-establishes which canonical goals, principles, contracts, functional design,
-and technical design apply without copying those documents into Span.
-
-See [Install and connect](docs/install.md) for setup details, then follow
-[First investigation](docs/onboarding-runbook.md).
+If upgrading an existing store, follow the [offline transition instructions](docs/install.md#upgrade-an-existing-store) before using it with Beta 5. Reconnect your coding agent after verified setup, then follow [First investigation](docs/onboarding-runbook.md).
 
 ## Go deeper
 

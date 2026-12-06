@@ -8,10 +8,161 @@ from __future__ import annotations
 
 import datetime as _datetime
 import hashlib as _hashlib
+from collections.abc import Generator as _Generator
 
 from span.core.identity import payload_digest
 from span.core import model as _m
 from span.core.model import support as _s
+
+
+class RetainedChallengeHistoryUnavailable(OSError):
+    """FD-37: the retained dispute cannot be qualified or settled exactly."""
+
+    def __init__(
+        self, challenge_id: _m.ChallengeId, target: _m.ConclusionRevisionRef
+    ) -> None:
+        self.challenge_id = challenge_id
+        self.target = target
+        super().__init__(
+            f"challenge {challenge_id.value}: target {target.label} unavailable"
+        )
+
+
+def challenge_successors(
+    challenge: _m.Challenge,
+    membership: tuple[_m.ConclusionRevisionRef, ...],
+    revisions: tuple[_m.ConclusionRevision, ...],
+    accepted: tuple[_m.AcceptedUnderstandingEffect, ...],
+    *,
+    proposed: tuple[_m.AcceptedRevisionEffect, ...] = (),
+) -> tuple[_m.ConclusionRevisionRef, ...]:
+    """Resolve every original target through exact retained lineage facts."""
+    known = {
+        (item.understanding_id, item.conclusion_id, item.revision) for item in revisions
+    }
+    successors: list[_m.ConclusionRevisionRef] = []
+    for target in challenge.target_conclusions:
+        successor = retained_successor(target, membership, accepted, proposed=proposed)
+        target_key = (target.understanding_id, target.conclusion_id, target.revision)
+        if (
+            target_key not in known
+            or successor is None
+            or successor in successors
+            or (successor.understanding_id, successor.conclusion_id, successor.revision)
+            not in known
+        ):
+            raise RetainedChallengeHistoryUnavailable(
+                challenge.facts.challenge_id, target
+            )
+        successors.append(successor)
+    return tuple(successors)
+
+
+def unsettled_challenges(
+    ref: _m.ConclusionRevisionRef,
+    challenges: tuple[_m.Challenge, ...],
+    revisions: tuple[_m.ConclusionRevision, ...],
+    snapshot: _m.UnderstandingVersion,
+    accepted: tuple[_m.AcceptedUnderstandingEffect, ...],
+) -> tuple[_m.Challenge, ...]:
+    """Keep disputes attached to exact targets and unchanged successor meaning."""
+    content = {
+        (item.understanding_id, item.conclusion_id, item.revision): item.content
+        for item in revisions
+    }
+    selected = content.get((ref.understanding_id, ref.conclusion_id, ref.revision))
+    applicable: list[_m.Challenge] = []
+    applicable_effects = tuple(
+        effect for effect in accepted if effect.version.value <= snapshot.version.value
+    )
+    for challenge in challenges:
+        if challenge.facts.state is _m.ChallengeState.RESOLVED:
+            continue
+        if snapshot.version.value < challenge.facts.target_version.value:
+            # A later dispute can still name an exact revision in an older snapshot.
+            if ref in challenge.target_conclusions:
+                applicable.append(challenge)
+            continue
+        successors = challenge_successors(
+            challenge, snapshot.conclusions, revisions, applicable_effects
+        )
+        for target, successor in zip(challenge.target_conclusions, successors):
+            if successor != ref:
+                continue
+            prior = content.get(
+                (target.understanding_id, target.conclusion_id, target.revision)
+            )
+            if target == ref or (
+                isinstance(prior, _m.SupportedConclusion)
+                and isinstance(selected, _m.SupportedConclusion)
+                and prior.statement == selected.statement
+                and prior.assertion_nature == selected.assertion_nature
+                and prior.scope == selected.scope
+            ):
+                applicable.append(challenge)
+                break
+    return tuple(applicable)
+
+
+def unvisited_premises(
+    dependents: tuple[_m.ConclusionRevisionRef, ...],
+    visited: set[_m.ConclusionRevisionRef],
+) -> tuple[_m.ConclusionRevisionRef, ...]:
+    """Select new frontier members, independent of edge cause attribution."""
+    return tuple(dict.fromkeys(ref for ref in dependents if ref not in visited))
+
+
+def premise_closure(
+    direct: set[_m.ConclusionRevisionRef],
+    forced: set[_m.ConclusionRevisionRef],
+) -> _Generator[
+    _m.ConclusionRevisionRef
+    | tuple[set[_m.ConclusionRevisionRef], set[_m.ConclusionRevisionRef]],
+    tuple[_m.ConclusionRevisionRef, ...],
+    None,
+]:
+    """Pure frontier protocol: yield exact read coordinates, consume supplied edges.
+
+    The final yield is the complete indirect/forced set. The caller owns every
+    index read; the core owns graph traversal and cause propagation.
+    """
+    forced = set(forced)
+    visited = direct | forced
+    pending = [
+        (ref, False) for ref in sorted(direct - forced, key=lambda ref: ref.sort_key)
+    ]
+    pending.extend((ref, True) for ref in sorted(forced, key=lambda ref: ref.sort_key))
+    indirect: set[_m.ConclusionRevisionRef] = set()
+    processed: set[_m.ConclusionRevisionRef] = set()
+    while pending:
+        ref, propagated = pending.pop()
+        if ref in processed:
+            continue
+        processed.add(ref)
+        dependents = yield ref
+        indirect.update(dependents)
+        unseen = unvisited_premises(dependents, visited)
+        if propagated:
+            promoted = set(dependents) - forced
+            forced.update(dependents)
+            pending.extend(
+                (item, True)
+                for item in sorted(promoted & direct, key=lambda item: item.sort_key)
+            )
+        visited.update(unseen)
+        pending.extend((item, propagated) for item in unseen)
+    yield indirect, forced
+
+
+def dependency_change_reasons(
+    direct: set[_m.ConclusionRevisionRef],
+    indirect: set[_m.ConclusionRevisionRef],
+) -> dict[_m.ConclusionRevisionRef, set[_m.ChangeReason]]:
+    """Assign each exact revision its own causes, including both when present."""
+    reasons = {ref: {_m.ChangeReason.DIRECT} for ref in direct}
+    for ref in indirect:
+        reasons.setdefault(ref, set()).add(_m.ChangeReason.INDIRECT)
+    return reasons
 
 
 def combine_states(states: tuple[_m.SupportState, ...]) -> _m.SupportState:
@@ -216,7 +367,7 @@ def functional_route_state(
         return evaluation(
             _m.SupportState.UNVERIFIABLE,
             observed_at,
-            "functional route could not be evaluated: " + current.failure,
+            "governing applicability could not be evaluated",
         )
     if isinstance(current, _m.FunctionalPyramidParticipation):
         return evaluation(
@@ -240,15 +391,216 @@ def functional_route_state(
         return evaluation(
             _m.SupportState.UNVERIFIABLE,
             observed_at,
-            "current functional route identity is unavailable",
+            "current governing applicability is unavailable",
         )
     if current_route_identity != recorded.route_identity:
         return evaluation(
             _m.SupportState.REASSESSMENT_REQUIRED,
             observed_at,
-            "functional route identity changed",
+            "governing applicability changed",
         )
     return evaluation(_m.SupportState.CURRENT, observed_at)
+
+
+def _replacement_edges(
+    ref: _m.ConclusionRevisionRef,
+    accepted: tuple[_m.AcceptedUnderstandingEffect, ...],
+    proposed: tuple[_m.AcceptedRevisionEffect, ...] = (),
+) -> tuple[_m.AcceptedRevisionEffect, ...]:
+    effects = (
+        tuple(
+            effect for transition in accepted for effect in transition.revision_effects
+        )
+        + proposed
+    )
+    return tuple(
+        effect
+        for effect in effects
+        if effect.replaced_ref is not None
+        and effect.replaced_ref.understanding_id == ref.understanding_id
+        and effect.replaced_ref.conclusion_id == ref.conclusion_id
+        and effect.replaced_ref.revision.value >= ref.revision.value
+    )
+
+
+def retained_successor(
+    ref: _m.ConclusionRevisionRef,
+    membership: tuple[_m.ConclusionRevisionRef, ...],
+    accepted: tuple[_m.AcceptedUnderstandingEffect, ...],
+    *,
+    proposed: tuple[_m.AcceptedRevisionEffect, ...] = (),
+) -> _m.ConclusionRevisionRef | None:
+    """Follow only retained lineage and unambiguous accepted replacement edges."""
+    visited: set[_m.ConclusionId] = set()
+    selected = ref
+    while selected.conclusion_id not in visited:
+        visited.add(selected.conclusion_id)
+        current = tuple(
+            item
+            for item in membership
+            if item.understanding_id == selected.understanding_id
+            and item.conclusion_id == selected.conclusion_id
+            and item.revision.value >= selected.revision.value
+        )
+        replacements = {
+            effect.ref for effect in _replacement_edges(selected, accepted, proposed)
+        }
+        if current:
+            return current[0] if len(current) == 1 and not replacements else None
+        if len(replacements) != 1:
+            return None
+        selected = next(iter(replacements))
+    return None
+
+
+def replacement_receipts_to_retain(
+    retained: tuple[_m.RecordReceipt | _m.FunctionalPyramidReceipt, ...],
+    eligible: tuple[_m.RecordReceipt | _m.FunctionalPyramidReceipt, ...],
+    *,
+    completed_refs: tuple[_m.ConclusionRevisionRef, ...] = (),
+    challenge_refs: tuple[_m.ConclusionRevisionRef, ...] = (),
+) -> frozenset[_m.RecordingKey]:
+    """Keep exact replacement edges needed by obligations outside the reap set.
+
+    FD-43: eligibility of an individual receipt is insufficient when another
+    retained receipt still needs its lineage. Close transitively over the
+    original obligations and replacement successors, including mixed expiry.
+    """
+    eligible_keys = {
+        receipt.key for receipt in eligible if isinstance(receipt, _m.RecordReceipt)
+    }
+    eligible_participation = {
+        receipt.request_id
+        for receipt in eligible
+        if isinstance(receipt, _m.FunctionalPyramidReceipt)
+    }
+    transitions = tuple(
+        receipt
+        for receipt in retained
+        if isinstance(receipt, _m.RecordReceipt)
+        and isinstance(receipt.accepted_effect, _m.AcceptedUnderstandingEffect)
+    )
+    frontier: set[_m.ConclusionRevisionRef] = set(completed_refs) | set(challenge_refs)
+    for receipt in retained:
+        if isinstance(receipt, _m.RecordReceipt):
+            if receipt.key not in eligible_keys:
+                frontier.update(receipt.obligation_refs)
+                opening = receipt.accepted_effect
+                if isinstance(opening, _m.AcceptedChallengeOpeningEffect):
+                    frontier.update(opening.target_conclusions)
+        elif receipt.request_id not in eligible_participation:
+            frontier.update(receipt.dependency_refs)
+    visited: set[_m.ConclusionRevisionRef] = set()
+    protected: set[_m.RecordingKey] = set()
+    while frontier:
+        ref = frontier.pop()
+        if ref in visited:
+            continue
+        visited.add(ref)
+        for receipt in transitions:
+            effect = receipt.accepted_effect
+            assert isinstance(effect, _m.AcceptedUnderstandingEffect)
+            edges = _replacement_edges(ref, (effect,))
+            if not edges:
+                continue
+            if receipt.key in eligible_keys and receipt.key not in protected:
+                protected.add(receipt.key)
+                frontier.update(receipt.obligation_refs)
+            frontier.update(edge.ref for edge in edges)
+    return frozenset(protected)
+
+
+def effects_disposed(
+    refs: tuple[_m.ConclusionRevisionRef, ...],
+    dispositions: tuple[_m.ChangedConclusion | _m.EffectDisposition, ...],
+) -> bool:
+    """FD-43: exact pinned membership must have verified terminal disposition."""
+    if len(dispositions) != len(set(refs)):
+        return False
+    if {item.ref for item in dispositions} != set(refs):
+        return False
+    return all(
+        isinstance(item, _m.EffectDisposition)
+        and item.state is not _m.EffectDispositionState.UNAVAILABLE
+        for item in dispositions
+    )
+
+
+def _challenge_disposed(
+    opening: _m.AcceptedChallengeOpeningEffect,
+    challenge: _m.Challenge | None,
+) -> bool:
+    """A later verified resolution must belong to the accepted exact dispute."""
+    if challenge is None:
+        return False
+    facts = challenge.facts
+    return (
+        facts.challenge_id == opening.challenge_id
+        and facts.understanding_id == opening.understanding_id
+        and facts.target_version == opening.target_version
+        and challenge.target_conclusions == opening.target_conclusions
+        and facts.challenge_revision.value > opening.challenge_revision.value
+        and facts.state is _m.ChallengeState.RESOLVED
+    )
+
+
+def receipt_reap_eligible(
+    receipt: _m.RecordReceipt | _m.FunctionalPyramidReceipt,
+    *,
+    now: _datetime.datetime,
+    replay_expires_at: _datetime.datetime | None,
+    dispositions: tuple[_m.ChangedConclusion | _m.EffectDisposition, ...],
+    challenge: _m.Challenge | None = None,
+    pending_ownership_verified: bool = False,
+    pending_request: _m.FunctionalPyramidReceiptSelector | None = None,
+) -> bool:
+    """FD-43 / TD 13: decide eligibility from exact transaction-bound facts.
+
+    The service supplies qualified pinned effects and verified pending intent;
+    a missing or unreadable pending record is not proof of absence. Finalized
+    provenance is not a pin. No database, clock or second support evaluator.
+    """
+    if (
+        now.utcoffset() is None
+        or replay_expires_at is None
+        or replay_expires_at.utcoffset() is None
+        or replay_expires_at < receipt.committed_at
+        or replay_expires_at >= now
+    ):
+        return False
+    if isinstance(receipt, _m.FunctionalPyramidReceipt):
+        if (
+            not pending_ownership_verified
+            or pending_request
+            == _m.FunctionalPyramidReceiptSelector(receipt.request_id)
+            or isinstance(
+                receipt.dependency_effects, _m.HistoricalAcceptanceDetailUnavailable
+            )
+        ):
+            return False
+        return effects_disposed(receipt.dependency_refs, dispositions)
+    if replay_expires_at != receipt.replay_expires_at:
+        return False
+    effect = receipt.accepted_effect
+    if isinstance(effect, _m.HistoricalAcceptanceDetailUnavailable):
+        return False
+    if isinstance(effect, _m.AcceptedChallengeOpeningEffect):
+        if not _challenge_disposed(effect, challenge):
+            return False
+    if isinstance(effect, _m.AcceptedUnderstandingEffect):
+        replaced = {
+            item.replaced_ref
+            for item in effect.revision_effects
+            if item.replaced_ref is not None
+        }
+        if any(
+            isinstance(item, _m.EffectDisposition)
+            and item.ref in replaced
+            and item.state is _m.EffectDispositionState.CURRENT
+            for item in dispositions
+        ):
+            return False
+    return effects_disposed(receipt.obligation_refs, dispositions)
 
 
 def premise_membership_state(

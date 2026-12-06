@@ -12,17 +12,26 @@ import typing as _typing
 from dataclasses import dataclass as _dataclass
 
 from span.core.model.claims import AssertionNature
+from span.core.model.effects import (
+    ChangedConclusion,
+    ChangedSurface,
+    EffectDisposition,
+    effect_is_actionable,
+)
 from span.core.model.outcomes import (
     UnderstandingRecorded,
+    RecordedRevisionEffect,
     VerificationRecorded,
 )
 from span.core.model.functional_pyramid import (
     FunctionalPyramidAction,
     FunctionalPyramidCandidate,
     FunctionalPyramidId,
-    FunctionalPyramidMemberView,
     FunctionalPyramidParticipation,
     FunctionalPyramidParticipationEffect,
+    FunctionalPyramidPlacementView,
+    FunctionalPyramidPublicFinding,
+    FunctionalPyramidValidationFinding,
     FunctionalPyramidReceiptSelector,
     FunctionalPyramidStatus,
     FunctionalPyramidUnavailable,
@@ -32,38 +41,52 @@ from span.core.model.functional_pyramid import (
 )
 from span.core.model.investigation import (
     EvidenceAdmissionView,
-    EvidenceDelivery,
     EvidenceRequest,
     InvestigationContextRef,
 )
 from span.core.model.primitives import (
+    ChallengeId,
+    SourceObservationId,
+    VerificationRunId,
+    UnderstandingVersionRef,
     ConclusionRevisionRef,
     EvidenceRef,
     EvidenceScope,
     UnderstandingVersionNumber,
+    SupportState,
     _require_non_empty,
 )
 from span.core.model.support import (
-    SupportEvaluation,
     SupportQualification,
-    SupportState,
-    SupportUnavailable,
-    VerificationQualification,
+    SupportFinding,
+    SupportBasis,
+    ObservationQualification,
+    VerificationView,
 )
 from span.core.model.surfaces import (
-    Surface,
+    AcceptedDependencyEffect,
+    SurfaceAction,
     SurfaceKey,
-    SurfaceReference,
     SurfaceStatus,
+    StatusSubject,
+    SurfaceStatusSubject,
+    PendingConclusionRef,
+    StaleConclusionRef,
+    SurfaceStatusSummary,
 )
 from span.core.model.understanding import (
-    Challenge,
+    AcceptedChallengeDisposition,
+    AcceptedChallengeDispositionRef,
+    AcceptedRevisionEffect,
+    AuditConclusion,
+    ChallengeView,
+    CurationDisposition,
     PendingCuration,
+    ReceiptRetrievalSelector,
     RecordedQuestionGap,
     RetrievedReceipt,
     RetrievedUnderstanding,
 )
-from span.core.model.verification import VerificationRun
 from span.core.rejection import RejectionCauseKind
 
 
@@ -73,15 +96,8 @@ class GapReason(_enum.Enum):
     INVALIDATED = "invalidated"
     UNVERIFIABLE = "unverifiable"
     PENDING_CURATION = "pending_curation"
+    DISPUTED = "disputed"
     UNASSESSED = "unassessed"
-
-
-class ChangeReason(_enum.Enum):
-    """Why a surface appears in a reconsideration result (FD-20)."""
-
-    CONTAINMENT = "containment"
-    DIRECT = "direct"
-    INDIRECT = "indirect"
 
 
 @_dataclass(frozen=True)
@@ -118,18 +134,6 @@ class AnswerGroup:
 
 
 @_dataclass(frozen=True)
-class VerificationView:
-    """One applicable verification run and its present qualification.
-
-    The run is authoritative for identity. A failed qualification still names
-    the run it could not qualify.
-    """
-
-    run: VerificationRun
-    qualification: VerificationQualification | SupportUnavailable
-
-
-@_dataclass(frozen=True)
 class Answer:
     """Current content for one surface (FD-23, FD-24, FD-28)."""
 
@@ -144,12 +148,24 @@ class Answer:
     groups: tuple[AnswerGroup, ...] = ()
     gaps: tuple[RecordedQuestionGap, ...] = ()
     verification: tuple[VerificationView, ...] = ()
-    references: tuple[str, ...] = ()
     admission: EvidenceAdmissionView | None = None
     omitted: tuple[str, ...] = ()
     truncated: bool = False
+    selection_id: str | None = None
+    continuation: str | None = None
 
     def __post_init__(self) -> None:
+        _validate_enclosing_delivery(
+            self.selection_id, self.continuation, self.omitted, self.truncated
+        )
+        if self.status.partial and not self.truncated:
+            raise ValueError("partial status requires an enclosing continuation")
+        if (
+            isinstance(self.functional_pyramid, FunctionalPyramidView)
+            and self.functional_pyramid.truncated
+            and not self.truncated
+        ):
+            raise ValueError("partial governance requires an enclosing continuation")
         if not self.conclusions and not self.groups:
             raise ValueError("an Answer requires at least one current conclusion")
         if self.status.surface != self.surface:
@@ -202,37 +218,35 @@ class Gap:
     admission: EvidenceAdmissionView | None = None
     omitted: tuple[str, ...] = ()
     truncated: bool = False
+    selection_id: str | None = None
+    continuation: str | None = None
 
     def __post_init__(self) -> None:
+        _validate_enclosing_delivery(
+            self.selection_id, self.continuation, self.omitted, self.truncated
+        )
+        if self.status.partial and not self.truncated:
+            raise ValueError("partial status requires an enclosing continuation")
+        if (
+            isinstance(self.functional_pyramid, FunctionalPyramidView)
+            and self.functional_pyramid.truncated
+            and not self.truncated
+        ):
+            raise ValueError("partial governance requires an enclosing continuation")
         _require_non_empty("Gap.recovery", self.recovery)
         if self.status.surface != self.surface:
             raise ValueError("Gap.status must describe Gap.surface")
 
 
 @_dataclass(frozen=True)
-class EvidencePage:
-    """One bounded continuation page of explicitly selected evidence."""
-
-    deliveries: tuple[EvidenceDelivery, ...]
-    continuation: str | None = None
-    omitted: tuple[str, ...] = ()
-    truncated: bool = False
-
-    def __post_init__(self) -> None:
-        if not self.deliveries and self.continuation is not None:
-            raise ValueError("an evidence page must advance or end")
-
-
-@_dataclass(frozen=True)
 class SurfaceDeclared:
-    """The accepted surface declaration or boundary update."""
+    """One exact accepted surface boundary coordinate."""
 
-    action: str
-    surface: Surface
-
-    def __post_init__(self) -> None:
-        if self.action not in ("create", "update"):
-            raise ValueError("SurfaceDeclared.action must be create or update")
+    receipt_selector: ReceiptRetrievalSelector
+    committed_at: _datetime.datetime
+    action: SurfaceAction
+    surface: SurfaceKey
+    boundary_version: int
 
 
 @_dataclass(frozen=True)
@@ -240,10 +254,17 @@ class AmbiguousSurface:
     """A reference resolves to more than one granularity (FD-26)."""
 
     reference: str
-    candidates: tuple[SurfaceReference, ...]
+    candidates: tuple[SurfaceKey, ...]
     missing_decision: str
+    selection_id: str | None = None
+    continuation: str | None = None
+    omitted: tuple[str, ...] = ()
+    truncated: bool = False
 
     def __post_init__(self) -> None:
+        _validate_enclosing_delivery(
+            self.selection_id, self.continuation, self.omitted, self.truncated
+        )
         _require_non_empty("AmbiguousSurface.reference", self.reference)
         _require_non_empty("AmbiguousSurface.missing_decision", self.missing_decision)
         if len(self.candidates) < 2:
@@ -295,41 +316,6 @@ class Rejected:
 
 
 @_dataclass(frozen=True)
-class ChangedConclusion:
-    """One conclusion considered by reconsideration and its present state.
-
-    ``reasons`` mean "considered", not "stale". A conclusion may be included
-    because its surface was considered and still be ``CURRENT``.
-    """
-
-    ref: ConclusionRevisionRef
-    expected_version: UnderstandingVersionNumber
-    reasons: tuple[ChangeReason, ...]
-    support: SupportEvaluation | SupportUnavailable
-
-    def __post_init__(self) -> None:
-        if not self.reasons:
-            raise ValueError("ChangedConclusion requires at least one reason")
-        if len(set(self.reasons)) != len(self.reasons):
-            raise ValueError("ChangedConclusion reasons must be distinct")
-
-
-@_dataclass(frozen=True)
-class ChangedSurface:
-    """One surface that must be re-examined, with every reason (FD-20)."""
-
-    surface: SurfaceKey
-    reasons: tuple[ChangeReason, ...]
-    conclusions: tuple[ChangedConclusion, ...] = ()
-
-    def __post_init__(self) -> None:
-        if not self.reasons:
-            raise ValueError("ChangedSurface requires at least one reason")
-        if len(set(self.reasons)) != len(self.reasons):
-            raise ValueError("ChangedSurface reasons must be distinct")
-
-
-@_dataclass(frozen=True)
 class FunctionalPyramidRecorded:
     """Accepted Functional Pyramid write plus its current actionable projection."""
 
@@ -338,12 +324,18 @@ class FunctionalPyramidRecorded:
     action: FunctionalPyramidAction
     pyramid_id: FunctionalPyramidId | None
     version: FunctionalPyramidVersion | None
-    members: tuple[FunctionalPyramidMemberView, ...]
     participation_effects: tuple[FunctionalPyramidParticipationEffect, ...]
     dependent_effects: tuple[ChangedSurface, ...] = ()
     reestablishment_contexts: tuple[InvestigationContextRef, ...] = ()
+    selection_id: str | None = None
+    continuation: str | None = None
+    omitted: tuple[str, ...] = ()
+    truncated: bool = False
 
     def __post_init__(self) -> None:
+        _validate_enclosing_delivery(
+            self.selection_id, self.continuation, self.omitted, self.truncated
+        )
         if self.committed_at.tzinfo is None or self.committed_at.utcoffset() is None:
             raise ValueError("FunctionalPyramidRecorded.committed_at must be aware")
         repositories = tuple(
@@ -365,13 +357,15 @@ class Changed:
 
     reestablishment_contexts: tuple[InvestigationContextRef, ...] = ()
     surfaces: tuple[ChangedSurface, ...] = ()
-    unaffected: tuple[SurfaceKey, ...] = ()
+    selection_id: str | None = None
+    continuation: str | None = None
     omitted: tuple[str, ...] = ()
     truncated: bool = False
 
     def __post_init__(self) -> None:
-        if self.truncated and self.unaffected:
-            raise ValueError("a truncated walk cannot report surfaces as unaffected")
+        _validate_enclosing_delivery(
+            self.selection_id, self.continuation, self.omitted, self.truncated
+        )
         repositories = tuple(
             context.repository_id for context in self.reestablishment_contexts
         )
@@ -390,19 +384,878 @@ class Changed:
 class Challenged:
     """A challenge opened by reconsideration, with its derived context."""
 
-    challenge: Challenge
+    receipt_selector: ReceiptRetrievalSelector
+    committed_at: _datetime.datetime
+    challenge: ChallengeView
     context: InvestigationContextRef
+    prior_conclusions: tuple[AuditConclusion, ...]
+    selection_id: str | None = None
+    continuation: str | None = None
+    omitted: tuple[str, ...] = ()
+    truncated: bool = False
+
+    def __post_init__(self) -> None:
+        if self.committed_at.tzinfo is None or self.committed_at.utcoffset() is None:
+            raise ValueError("challenge commitment timestamp must be aware")
+        _validate_enclosing_delivery(
+            self.selection_id, self.continuation, self.omitted, self.truncated
+        )
+        if (
+            not self.truncated
+            and tuple(item.ref for item in self.prior_conclusions)
+            != self.challenge.target_conclusions
+        ):
+            raise ValueError("challenge prior conclusions must match exact targets")
+
+
+@_dataclass(frozen=True)
+class AcceptedDetailUnavailable:
+    """Minimal receipt handoff for an accepted write with unavailable detail."""
+
+    receipt_selector: ReceiptRetrievalSelector | FunctionalPyramidReceiptSelector
+    committed_at: _datetime.datetime
+    reason: str
+    recovery: str
+
+    def __post_init__(self) -> None:
+        if self.committed_at.tzinfo is None or self.committed_at.utcoffset() is None:
+            raise ValueError("acceptance commitment timestamp must be aware")
+        _require_non_empty("accepted detail reason", self.reason)
+        _require_non_empty("accepted detail recovery", self.recovery)
+
+
+class ResultKind(_enum.Enum):
+    """Semantic classification of the original bounded result (L1–L4)."""
+
+    ANSWER = "Answer"
+    GAP = "Gap"
+    RETRIEVED_UNDERSTANDING = "RetrievedUnderstanding"
+    RETRIEVED_RECEIPT = "RetrievedReceipt"
+    FUNCTIONAL_PYRAMID_VIEW = "FunctionalPyramidView"
+    FUNCTIONAL_PYRAMID_STATUS = "FunctionalPyramidStatus"
+    FUNCTIONAL_PYRAMID_CANDIDATE = "FunctionalPyramidCandidate"
+    FUNCTIONAL_PYRAMID_RECORDED = "FunctionalPyramidRecorded"
+    RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT = "RetrievedFunctionalPyramidReceipt"
+    UNDERSTANDING_RECORDED = "UnderstandingRecorded"
+    CHANGED = "Changed"
+    CHALLENGED = "Challenged"
+    AMBIGUOUS_SURFACE = "AmbiguousSurface"
+
+
+def _validate_enclosing_delivery(
+    selection_id: str | None,
+    continuation: str | None,
+    omitted: tuple[str, ...],
+    truncated: bool,
+) -> None:
+    if truncated != bool(omitted) or truncated != bool(continuation):
+        raise ValueError("partial delivery requires omissions and continuation")
+    if truncated != bool(selection_id):
+        raise ValueError("partial delivery requires a bound selection")
+
+
+def _validate_part(start: int, total: int, count: int) -> None:
+    if not 0 <= start < total or not 0 < count <= total - start:
+        raise ValueError("a result part must advance within its exact collection")
+
+
+@_dataclass(frozen=True)
+class PlacementsPart:
+    start: int
+    total: int
+    items: tuple[FunctionalPyramidPlacementView, ...]
+
+    parent: SurfaceKey | None = None
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class UnresolvedPart:
+    start: int
+    total: int
+    items: tuple[FunctionalPyramidPublicFinding, ...]
+
+    parent: SurfaceKey | None = None
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class MemberRepositoryIdsPart:
+    start: int
+    total: int
+    items: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class StatusFindingsPart:
+    start: int
+    total: int
+    items: tuple[FunctionalPyramidPublicFinding, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ValidationFindingsPart:
+    start: int
+    total: int
+    items: tuple[FunctionalPyramidValidationFinding, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class GraphFindingsPart:
+    start: int
+    total: int
+    items: tuple[FunctionalPyramidPublicFinding, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ParticipationEffectsPart:
+    start: int
+    total: int
+    items: tuple[FunctionalPyramidParticipationEffect, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+def _validate_receipt_part(
+    parent: tuple[FunctionalPyramidReceiptSelector | ReceiptRetrievalSelector, ...],
+    start: int,
+    total: int,
+    count: int,
+) -> None:
+    if len(parent) != 1:
+        raise ValueError("receipt effect part requires one receipt coordinate")
+    _validate_part(start, total, count)
+
+
+@_dataclass(frozen=True)
+class AcceptedDependencyEffectsPart:
+    parent: tuple[FunctionalPyramidReceiptSelector | ReceiptRetrievalSelector, ...]
+    start: int
+    total: int
+    items: tuple[AcceptedDependencyEffect, ...]
+
+    def __post_init__(self) -> None:
+        _validate_receipt_part(self.parent, self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class DependentEffectRefsPart:
+    parent: tuple[FunctionalPyramidReceiptSelector | ReceiptRetrievalSelector, ...]
+    start: int
+    total: int
+    items: tuple[ConclusionRevisionRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_receipt_part(self.parent, self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class VerificationHistoryPart:
+    """One ordered slice of the recorded verification history."""
+
+    start: int
+    total: int
+    items: tuple[VerificationView, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class MemberDeclarationRefsPart:
+    start: int
+    total: int
+    items: tuple[EvidenceRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ConclusionsPart:
+    start: int
+    total: int
+    items: tuple[ConclusionView, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class GroupsPart:
+    start: int
+    total: int
+    items: tuple[AnswerGroup, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class GroupConclusionsPart:
+    parent: str
+    start: int
+    total: int
+    items: tuple[ConclusionView, ...]
+
+    def __post_init__(self) -> None:
+        _require_non_empty("group question", self.parent)
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class GapsPart:
+    start: int
+    total: int
+    items: tuple[RecordedQuestionGap, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class HistoricalPart:
+    start: int
+    total: int
+    items: tuple[HistoricalConclusion, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ChangedEvidencePart:
+    start: int
+    total: int
+    items: tuple[EvidenceRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class MissingPart:
+    start: int
+    total: int
+    items: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class SourcePointersPart:
+    start: int
+    total: int
+    items: tuple[EvidenceRequest, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class PendingRefsPart:
+    parent: StatusSubject
+    start: int
+    total: int
+    items: tuple[PendingConclusionRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class StaleRefsPart:
+    parent: StatusSubject
+    start: int
+    total: int
+    items: tuple[StaleConclusionRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class DescendantsPart:
+    parent: SurfaceStatusSubject
+    start: int
+    total: int
+    items: tuple[SurfaceStatusSummary, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class VerificationPart:
+    start: int
+    total: int
+    items: tuple[VerificationView, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AuditConclusionsPart:
+    start: int
+    total: int
+    items: tuple[AuditConclusion, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ChallengesPart:
+    start: int
+    total: int
+    items: tuple[ChallengeView, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class CurationsPart:
+    start: int
+    total: int
+    items: tuple[CurationDisposition, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AmbiguousCandidatesPart:
+    start: int
+    total: int
+    items: tuple[SurfaceKey, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class RecordedRevisionEffectsPart:
+    start: int
+    total: int
+    items: tuple[RecordedRevisionEffect, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AcceptedChallengeDispositionsPart:
+    start: int
+    total: int
+    items: tuple[AcceptedChallengeDisposition, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AffectedSurfacesPart:
+    start: int
+    total: int
+    items: tuple[ChangedSurface, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AffectedConclusionsPart:
+    parent: SurfaceKey
+    start: int
+    total: int
+    items: tuple[ChangedConclusion | EffectDisposition, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class PriorConclusionsPart:
+    start: int
+    total: int
+    items: tuple[AuditConclusion, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ChallengeTargetsPart:
+    parent: ChallengeId | ReceiptRetrievalSelector
+    start: int
+    total: int
+    items: tuple[ConclusionRevisionRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ChallengeEvidencePart:
+    parent: ChallengeId
+    start: int
+    total: int
+    items: tuple[EvidenceRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+SupportParent = tuple[
+    ConclusionRevisionRef | VerificationRunId | SourceObservationId, ...
+]
+
+
+def support_parent_valid(parent: SupportParent, *, run_allowed: bool = False) -> bool:
+    if len(parent) == 1:
+        return isinstance(parent[0], ConclusionRevisionRef) or (
+            run_allowed and isinstance(parent[0], VerificationRunId)
+        )
+    return (
+        len(parent) == 2
+        and isinstance(parent[0], VerificationRunId)
+        and isinstance(parent[1], SourceObservationId)
+    )
+
+
+@_dataclass(frozen=True)
+class EvidenceRefsPart:
+    parent: ConclusionRevisionRef
+    start: int
+    total: int
+    items: tuple[EvidenceRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AuditBasisPart:
+    parent: ConclusionRevisionRef
+    start: int
+    total: int
+    items: tuple[SupportBasis, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class VerificationObservationsPart:
+    parent: VerificationRunId
+    start: int
+    total: int
+    items: tuple[SourceObservationId, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class EnvironmentLimitationsPart:
+    parent: VerificationRunId
+    start: int
+    total: int
+    items: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ObservationQualificationsPart:
+    parent: VerificationRunId
+    start: int
+    total: int
+    items: tuple[ObservationQualification, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class SupportFindingsPart:
+    parent: SupportParent
+    start: int
+    total: int
+    items: tuple[SupportFinding, ...]
+
+    def __post_init__(self) -> None:
+        if not support_parent_valid(self.parent):
+            raise ValueError("invalid qualification parent")
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class LimitationsPart:
+    parent: SupportParent
+    start: int
+    total: int
+    items: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not support_parent_valid(self.parent, run_allowed=True):
+            raise ValueError("invalid qualification parent")
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ChallengeDispositionsPart:
+    parent: ChallengeId
+    start: int
+    total: int
+    items: tuple[AcceptedChallengeDisposition, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ResolutionConclusionsPart:
+    parent: AcceptedChallengeDispositionRef
+    start: int
+    total: int
+    items: tuple[ConclusionRevisionRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ResolutionWithdrawnPart:
+    parent: AcceptedChallengeDispositionRef
+    start: int
+    total: int
+    items: tuple[ConclusionRevisionRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class ResolutionEvidencePart:
+    parent: AcceptedChallengeDispositionRef
+    start: int
+    total: int
+    items: tuple[EvidenceRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class VerificationRunsPart:
+    start: int
+    total: int
+    items: tuple[VerificationView, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class AcceptedRevisionEffectsPart:
+    start: int
+    total: int
+    items: tuple[AcceptedRevisionEffect, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class HistoricalUnderstandingVersionsPart:
+    parent: ReceiptRetrievalSelector
+    start: int
+    total: int
+    items: tuple[UnderstandingVersionRef, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class HistoricalVerificationRunIdsPart:
+    parent: ReceiptRetrievalSelector
+    start: int
+    total: int
+    items: tuple[VerificationRunId, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+@_dataclass(frozen=True)
+class HistoricalChallengeIdsPart:
+    parent: ReceiptRetrievalSelector
+    start: int
+    total: int
+    items: tuple[ChallengeId, ...]
+
+    def __post_init__(self) -> None:
+        _validate_part(self.start, self.total, len(self.items))
+
+
+ResultPart = _typing.Union[
+    EvidenceRefsPart,
+    AuditBasisPart,
+    VerificationObservationsPart,
+    EnvironmentLimitationsPart,
+    ObservationQualificationsPart,
+    SupportFindingsPart,
+    LimitationsPart,
+    ChallengeDispositionsPart,
+    ResolutionConclusionsPart,
+    ResolutionWithdrawnPart,
+    ResolutionEvidencePart,
+    VerificationRunsPart,
+    AcceptedRevisionEffectsPart,
+    HistoricalUnderstandingVersionsPart,
+    HistoricalVerificationRunIdsPart,
+    HistoricalChallengeIdsPart,
+    RecordedRevisionEffectsPart,
+    AcceptedChallengeDispositionsPart,
+    AffectedSurfacesPart,
+    AffectedConclusionsPart,
+    PriorConclusionsPart,
+    ChallengeTargetsPart,
+    ChallengeEvidencePart,
+    ConclusionsPart,
+    GroupsPart,
+    GroupConclusionsPart,
+    GapsPart,
+    HistoricalPart,
+    ChangedEvidencePart,
+    MissingPart,
+    SourcePointersPart,
+    PendingRefsPart,
+    StaleRefsPart,
+    DescendantsPart,
+    VerificationPart,
+    AuditConclusionsPart,
+    ChallengesPart,
+    CurationsPart,
+    AmbiguousCandidatesPart,
+    PlacementsPart,
+    UnresolvedPart,
+    MemberRepositoryIdsPart,
+    StatusFindingsPart,
+    ValidationFindingsPart,
+    GraphFindingsPart,
+    MemberDeclarationRefsPart,
+    ParticipationEffectsPart,
+    AcceptedDependencyEffectsPart,
+    DependentEffectRefsPart,
+    VerificationHistoryPart,
+]
+
+
+def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
+    if isinstance(part, EvidenceRefsPart):
+        return kind in (
+            ResultKind.ANSWER,
+            ResultKind.GAP,
+            ResultKind.RETRIEVED_UNDERSTANDING,
+            ResultKind.CHALLENGED,
+        )
+    if isinstance(part, (AuditBasisPart, ChallengeDispositionsPart)):
+        return kind in (
+            ResultKind.RETRIEVED_UNDERSTANDING,
+            ResultKind.CHALLENGED,
+        )
+    if isinstance(part, (VerificationObservationsPart, EnvironmentLimitationsPart)):
+        return kind in (
+            ResultKind.ANSWER,
+            ResultKind.RETRIEVED_RECEIPT,
+        )
+    if isinstance(
+        part,
+        (
+            ObservationQualificationsPart,
+            ConclusionsPart,
+            GroupsPart,
+            GroupConclusionsPart,
+            VerificationPart,
+            VerificationHistoryPart,
+        ),
+    ):
+        return kind is ResultKind.ANSWER
+    if isinstance(part, (SupportFindingsPart, LimitationsPart)):
+        return kind is ResultKind.ANSWER or (
+            kind is ResultKind.RETRIEVED_UNDERSTANDING
+            and isinstance(part.parent[0], ConclusionRevisionRef)
+        )
+    if isinstance(
+        part,
+        (ResolutionConclusionsPart, ResolutionWithdrawnPart, ResolutionEvidencePart),
+    ):
+        return kind in (
+            ResultKind.RETRIEVED_UNDERSTANDING,
+            ResultKind.RETRIEVED_RECEIPT,
+            ResultKind.UNDERSTANDING_RECORDED,
+            ResultKind.CHALLENGED,
+        )
+    if isinstance(
+        part,
+        (
+            VerificationRunsPart,
+            AcceptedRevisionEffectsPart,
+            HistoricalUnderstandingVersionsPart,
+            HistoricalVerificationRunIdsPart,
+            HistoricalChallengeIdsPart,
+        ),
+    ):
+        return kind is ResultKind.RETRIEVED_RECEIPT
+    if isinstance(part, RecordedRevisionEffectsPart):
+        return kind is ResultKind.UNDERSTANDING_RECORDED
+    if isinstance(part, AcceptedChallengeDispositionsPart):
+        return kind in (ResultKind.UNDERSTANDING_RECORDED, ResultKind.RETRIEVED_RECEIPT)
+    if isinstance(part, (AffectedSurfacesPart, AffectedConclusionsPart)):
+        return kind in (
+            ResultKind.CHANGED,
+            ResultKind.UNDERSTANDING_RECORDED,
+            ResultKind.FUNCTIONAL_PYRAMID_RECORDED,
+        )
+    if isinstance(part, PriorConclusionsPart):
+        return kind is ResultKind.CHALLENGED
+    if isinstance(part, ChallengeTargetsPart):
+        return (
+            kind is ResultKind.RETRIEVED_RECEIPT
+            if isinstance(part.parent, ReceiptRetrievalSelector)
+            else kind in (ResultKind.RETRIEVED_UNDERSTANDING, ResultKind.CHALLENGED)
+        )
+    if isinstance(part, ChallengeEvidencePart):
+        return kind in (ResultKind.RETRIEVED_UNDERSTANDING, ResultKind.CHALLENGED)
+    if isinstance(part, (PlacementsPart, UnresolvedPart)):
+        return (
+            kind is ResultKind.FUNCTIONAL_PYRAMID_VIEW
+            if part.parent is None
+            else kind in (ResultKind.ANSWER, ResultKind.GAP)
+        )
+    if isinstance(part, GapsPart):
+        return kind in (ResultKind.ANSWER, ResultKind.RETRIEVED_UNDERSTANDING)
+    if isinstance(
+        part, (HistoricalPart, ChangedEvidencePart, MissingPart, SourcePointersPart)
+    ):
+        return kind is ResultKind.GAP
+    if isinstance(part, (PendingRefsPart, StaleRefsPart, DescendantsPart)):
+        return kind in (ResultKind.ANSWER, ResultKind.GAP)
+    if isinstance(part, (AuditConclusionsPart, ChallengesPart, CurationsPart)):
+        return kind is ResultKind.RETRIEVED_UNDERSTANDING
+    if isinstance(part, AmbiguousCandidatesPart):
+        return kind is ResultKind.AMBIGUOUS_SURFACE
+    if isinstance(part, MemberRepositoryIdsPart):
+        return kind in (
+            ResultKind.FUNCTIONAL_PYRAMID_STATUS,
+            ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT,
+        )
+    if isinstance(part, StatusFindingsPart):
+        return kind is ResultKind.FUNCTIONAL_PYRAMID_STATUS
+    if isinstance(part, (ValidationFindingsPart, GraphFindingsPart)):
+        return kind is ResultKind.FUNCTIONAL_PYRAMID_CANDIDATE
+    if isinstance(part, ParticipationEffectsPart):
+        return kind in (
+            ResultKind.FUNCTIONAL_PYRAMID_RECORDED,
+            ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT,
+        )
+    if isinstance(part, (AcceptedDependencyEffectsPart, DependentEffectRefsPart)):
+        return (
+            kind is ResultKind.RETRIEVED_RECEIPT
+            if isinstance(part.parent[0], ReceiptRetrievalSelector)
+            else kind is ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT
+        )
+    return (
+        isinstance(part, MemberDeclarationRefsPart)
+        and kind is ResultKind.RETRIEVED_FUNCTIONAL_PYRAMID_RECEIPT
+    )
+
+
+def affected_part_owners(part: ResultPart) -> set[str]:
+    """Only actionable affected items require a companion context."""
+    if isinstance(part, AffectedConclusionsPart):
+        return (
+            {part.parent.repository_id}
+            if any(map(effect_is_actionable, part.items))
+            else set()
+        )
+    if isinstance(part, AffectedSurfacesPart):
+        return {
+            surface.surface.repository_id
+            for surface in part.items
+            if any(map(effect_is_actionable, surface.conclusions))
+        }
+    return set()
+
+
+@_dataclass(frozen=True)
+class ResultPage:
+    """An advancing slice of one bound selection, never a repeated obtain."""
+
+    selection_id: str
+    result_kind: ResultKind
+    parts: tuple[ResultPart, ...]
+    continuation: str | None
+    omitted: tuple[str, ...]
+    truncated: bool
+    reestablishment_contexts: tuple[InvestigationContextRef, ...] = ()
+
+    def __post_init__(self) -> None:
+        _require_non_empty("ResultPage.selection_id", self.selection_id)
+        if not self.parts:
+            raise ValueError("a result page must advance")
+        if any(not _part_belongs(part, self.result_kind) for part in self.parts):
+            raise ValueError("result part does not belong to the bound result kind")
+        owners = set().union(*(affected_part_owners(part) for part in self.parts))
+        actual = tuple(item.repository_id for item in self.reestablishment_contexts)
+        if actual != tuple(sorted(owners)):
+            raise ValueError(
+                "result page must carry exactly its actionable owner contexts"
+            )
+        if self.truncated != (self.continuation is not None):
+            raise ValueError("truncation requires an exact continuation")
+        if self.truncated != bool(self.omitted):
+            raise ValueError("omission metadata must match truncation")
+        if self.continuation is not None:
+            _require_non_empty("ResultPage.continuation", self.continuation)
 
 
 AskResult = _typing.Union[
+    ResultPage,
     Answer,
     Gap,
     AmbiguousSurface,
     RetrievedUnderstanding,
     RetrievedReceipt,
     RetrievedFunctionalPyramidReceipt,
-    EvidencePage,
     FunctionalPyramidStatus,
+    FunctionalPyramidView,
+    FunctionalPyramidParticipation,
+    FunctionalPyramidUnavailable,
     FunctionalPyramidCandidate,
     PendingCuration,
     Rejected,
@@ -413,7 +1266,10 @@ RecordResult = _typing.Union[
     VerificationRecorded,
     SurfaceDeclared,
     FunctionalPyramidRecorded,
+    AcceptedDetailUnavailable,
     Rejected,
     Unavailable,
 ]
-ReconsiderResult = _typing.Union[Changed, Challenged, Rejected, Unavailable]
+ReconsiderResult = _typing.Union[
+    Changed, Challenged, AcceptedDetailUnavailable, Rejected, Unavailable
+]

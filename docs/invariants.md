@@ -18,8 +18,10 @@ semantic interpretation or every host. Execution receipts are separate.
 
 The invariant table below remains the cross-version architectural matrix.
 Version-1 Functional Pyramid behavior is additionally traced case-by-case in
-`docs/functional-acceptance.md` (FA-01–FA-64), and the invariant test suite
-requires every FA row to name live boundary tests. Static architecture guards
+[the functional acceptance matrix](functional-acceptance.md), and the invariant test suite
+requires every FA row to name the tests that currently evidence it. A row whose
+behaviour is retired by a governing amendment is marked pending replacement and
+is not reported as passing. Static architecture guards
 also reject shell semantic coordination, optional production Functional
 Pyramid dependencies, repository-local effect-engine construction, skipped
 route-impact traversal, external-authority local fallback, and semantic hooks
@@ -27,6 +29,14 @@ that bypass `InstallationRuntime`.
 
 These are executable consequences of the canonical L0–L4 requirements; this
 document does not add a second Functional Pyramid contract.
+
+**Beta-5 public-boundary verification.** TD §9.2 and the existing
+[implementation plan §3B](implementation-plans/functional-pyramid-governance-implementation-plan.md#3b-public-lifecycle-boundary-remediation--2026-11-27)
+own the PUB architectural construction and task gates. The existing
+I-01/I-02/I-04/I-07/I-13/I-15/I-16/I-18/I-21/I-28/I-39/I-40–I-48 boundaries
+remain binding. Refer to the live functional acceptance mappings and acceptance
+record for executed continuation, routing, migration and accepted-effect
+controls; task-specific evidence remains at PUB-09/10.
 
 The reopened T14 hook review strengthened FD-58/FD-94 and the corresponding
 hook invariants. I-28 now names live complete-input, canonical-preview,
@@ -52,13 +62,13 @@ remains separate under T14-H7.
 | I-11 | Version history integrity | Test | `LifecycleStoreTest`; `test_update_cas_and_history` |
 | I-12 | Verification integrity | Test | `SupportServiceTest`; `test_verification_runs_are_independent_and_source_aware`, `test_verification_accepts_evidence_only` |
 | I-13 | Structural separation | Review | Store holds canonical JSON plus query columns only; no graph duplication |
-| I-14 | Provider neutrality | Test | `GraftMappingTest`; `StructuralCoverageConformanceTest` |
+| I-14 | Host ownership of structural navigation (F6) | Test | `test_installed_document_only_governed_initialization`; `test_unknown_tool_rejects`; `EvidenceServiceTest`; `test_provision_binds_the_canonical_root`. Legacy artifact custody remains separately open. |
 | I-15 | No semantic reconstruction | Review | Composers project stored state; transport/store add no judgments |
-| I-16 | Boundedness | Test | `test_admission_does_not_bound_delivery_bytes`; `test_unit_bound_omits_remainder`; `test_bound_reports_truncation_not_unaffected` |
+| I-16 | Boundedness | Test | `test_missing_and_unreadable_are_distinct_and_success_survives`; `test_locator_outside_scope_is_omitted`; `test_result_bound_does_not_cut_dependency_discovery` |
 | I-17 | Publication isolation | Test | `IsolationGateTest` (hermetic tree; no enclosing-workspace coupling) |
 | I-18 | No semantic `Any` | Test | `SemanticTypingTest` (annotation scan clean; canonical decode refuses untyped collections) |
 | I-19 | Success-path completeness | Test | `LifecycleMcpTest` (first valid recording on the ordinary path) |
-| I-20 | Demand-driven indexing | Test | `ProvisioningLifecycleTest`; `DemandDrivenIndexingTest` |
+| I-20 | Demand-driven exact filesystem evidence and discovery membership | Test | `DemandDrivenIndexingTest`; `EvidenceServiceTest`; `test_provision_binds_the_canonical_root` |
 | I-21 | Reference-safe reaping | Review | Reaping removes operational state only; semantic history stays reference-safe |
 | I-22 | Missing authority remains missing | Test | `test_declared_authority_resolution`; `SupportServiceTest` (unverifiable stays unverifiable) |
 | I-23 | Skill non-authority | Test | `SkillNonAuthorityTest` (no second authorities, scores, or lifecycle actions) |
@@ -67,7 +77,7 @@ remains separate under T14-H7.
 | I-26 | Lifecycle placement | Test | `AnswerServiceTest`; `test_unknown_surface_is_unassessed` |
 | I-27 | Offline bootstrap isolation | Test | `InitializationContractTest`; `test_cs07_uninitialized_context_creates_no_store` |
 | I-28 | Hook canonical-effect reuse, complete-input evaluation and read-only preview | Test | `test_session_entry_composes_four_participation_health_branches_once`; `test_changed_scope_projection_receives_complete_input_before_render_bound`; `test_changed_scope_preview_reuses_projection_without_context_issuance`; `test_governance_only_change_crosses_physical_repository_boundary`; `test_codex_post_tool_emits_structured_context_for_complete_native_scope`; `test_codex_post_tool_keeps_reconsider_obligation_when_preview_is_clean`; `test_codex_post_tool_reports_incomplete_native_scope_without_guessing`; `test_claude_post_tool_uses_documented_absolute_path_and_structured_context`; `test_claude_post_tool_reports_incomplete_native_scope_without_guessing`; `test_packaged_opencode_plugin_reaches_real_installed_hook_store`; `tests/plugin/test_span_hooks_notice.mjs` (native patch, incomplete input, no eviction, multi-edit union, clean handoff, stale-notice retry) |
-| I-29 | No automatic semantic interpretation | Test | `LifecycleHooksTest`; `test_hooks_never_build` (hook paths never build or record) |
+| I-29 | No automatic semantic interpretation | Test | `LifecycleHooksTest` (hooks remain non-semantic) |
 | I-30 | No automatic refresh | Test | `LifecycleHooksTest`; `test_changed_scope_preview_reuses_projection_without_context_issuance` (preview leaves persisted lifecycle state unchanged) |
 | I-31 | Readiness/trust separation | Test | `StartupRegistrationTest`; `SupportServiceTest` (readiness is not currency) |
 | I-32 | Irrelevant-change silence | Test | `LifecycleHooksTest` (unrelated paths stay silent) |
@@ -77,7 +87,7 @@ remains separate under T14-H7.
 | I-36 | Qualified result with publicly retrievable detail | Test | `test_three_tool_journey_and_restart`; `test_current_content_is_an_answer`; `test_changed_source_is_an_invalidated_gap` (omitted content resolves through public retrieval) |
 | I-37 | Explicit withdrawal and supersession | Test | `LifecycleStoreTest`; `test_withdraw_creates_explicit_withdrawal_revision` |
 | I-38 | Changed-support investigation stays pre-change | Test | `UnderstandServiceTest` (reconsideration prepares, recording accepts) |
-| I-39 | Cursor routing and stable request binding | Test | `PageTokenTest` |
+| I-39 | Cursor routing and stable request binding | Test | `test_malformed_continuation_is_a_typed_rejection`; `test_maximal_prefix_and_terminal_envelope`; `test_page_contexts_are_exact_and_only_for_actionable_effects`; `test_verification_receipt_nested_pages_reassemble_recorded_limitations`; `test_blocked_completed_change_retains_first_position`; `test_receipt_retention_uses_locked_live_disposition_and_pending_owner` |
 | I-40 | Canonical curation carrier singularity | Test | `test_curation_carriers_have_one_canonical_definition` |
 | I-41 | One curation persistence writer | Test | `test_curation_persistence_has_one_writer` |
 | I-42 | One pending/reuse Answer composer | Test | `test_pending_reuse_has_one_answer_composer` |
@@ -98,7 +108,8 @@ identities, not semantic content.
 
 I-36 deliberately replaces the earlier all-detail-in-one-answer requirement:
 qualifications, omissions, and next actions stay explicit while large bodies
-may be retrieved through public references. I-39 now concerns listing cursors
-and request binding; process-local interpretation continuations are retired.
+may be retrieved through public references. I-39 concerns canonical bound
+continuation routing and request binding; former listing cursor grammars and
+process-local interpretation continuations are retired.
 Operational context/admission writes are distinct from semantic recording.
 Support currency does not establish truth or complete repository coverage.

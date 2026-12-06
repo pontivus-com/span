@@ -9,7 +9,8 @@ Complete the applicable lifecycle before task completion; report named operation
 blockers explicitly. [Lifecycle authority](https://github.com/pontivus-com/span/blob/master/docs/lifecycle-contract.md#required-agent-completion).
 
 
-Span serves ordinary Answer content only from current curated shared knowledge.
+Span serves ordinary Answer content only from current curated shared knowledge
+without applicable unresolved direct challenges.
 It separately retains captured understanding and exact source evidence for
 review and investigation. It owns validation, identity,
 freshness, persistence, and deterministic lifecycle projection. You own
@@ -31,7 +32,7 @@ explicitly EXCLUDED.
 | Shell read/search (`cat`, `rg`, `grep`, etc.) to understand source | `ask` |
 | Hit an ambiguous path or want a specific granularity | `ask` with the exact `surface` |
 | Edit a surface | `ask` first; `reconsider` after the edit |
-| Finish an investigation | `record` the supported meaning as capture |
+| Establish supported meaning | `record` the supported meaning as capture |
 | Review captured knowledge for shared reuse | `ask` with PendingCurationSelector, then `record` curation for a stable exact revision |
 | Declare or change a service/domain boundary | `record(kind="surface")` |
 | Initialize/revise/deactivate/exclude Functional Pyramid participation | Use the `span-functional-pyramid` skill; it stays inside `ask` / `record` / `reconsider` |
@@ -43,11 +44,13 @@ governing projection for the same semantic scope. Use the
 reconstruct that lifecycle here.
 
 Before editing, use `ask` for shared reusable understanding. Ordinary Answer
-content is both CURRENT and CURATED; CURRENT captured-only meaning remains
-explicit pending knowledge rather than shared reuse. A gap is not a failure. It
-names status, what is missing, recovery, and source pointers without
-automatically dumping source bytes. Select the evidence you actually need, then
-record the conclusion you establish. Treat returned context references as opaque
+content is CURRENT, CURATED, and free of applicable unresolved direct
+challenges. CURRENT captured-only meaning remains explicit pending knowledge;
+premise disputes qualify otherwise reusable meaning. A gap is not a failure. It
+names status, what is missing, recovery, and source pointers; Span never
+delivers source bytes. Read the source with native tools, then record the
+semantic conclusion you establish and its references, not source code,
+document excerpts, substitute governing prose or raw artifacts. Treat returned context references as opaque
 handles and never inspect internal context state.
 
 ## The three moments
@@ -67,8 +70,9 @@ handles and never inspect internal context state.
   `observation_id`, or non-empty `support`; a locator may accompany support
   solely as carried semantic scope while observation remains exclusive. Scope
   is supplied or derived independently. A reviewer discovers CURRENT captures
-  with PendingCurationSelector, follows `next_after` while the bounded result
-  is truncated, repairs semantic defects through the ordinary lifecycle when
+  with PendingCurationSelector, passes its returned `next_after` object unchanged
+  as `selector.after` while the bounded result is truncated, repairs semantic
+  defects through the ordinary lifecycle when
   needed, and uses the same `record` tool to curate only a stable exact
   revision. `actions` is for updates and `action` only for a
   surface declaration or Functional Pyramid lifecycle write.

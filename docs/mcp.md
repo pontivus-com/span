@@ -44,13 +44,16 @@ another Span MCP operation.
 
 Understanding create/change retains semantic meaning as `CAPTURED`. Ordinary
 shared Answer content requires the exact revision to remain `CURRENT` under
-the canonical support evaluator and to be `CURATED` by an explicit reviewer
-act.
+the canonical support evaluator, to be `CURATED` by an explicit reviewer
+act, and to have no applicable unresolved direct challenge. An unresolved
+premise dispute qualifies reuse without changing support currency.
 
-`ask(PendingCurationSelector)` discovers current captures awaiting review.
+`ask(PendingCurationSelector)` discovers current, undisputed captures awaiting review.
 `record(actions.curate)` records the immutable curation disposition without
 changing semantic content, support, or Functional Pyramid authority. Span runs
-no background curator and exposes no fourth curation tool.
+no background curator and exposes no fourth curation tool. For the next pending
+page, pass the returned `next_after` revision reference object unchanged as
+`selector.after` (not a string).
 
 `record` carries `kind` (`understanding`, `verification`, `surface`,
 or `functional_pyramid`). An understanding create carries one conclusion with
@@ -72,16 +75,34 @@ same tool:
 
 - `FunctionalPyramidSelector` names exactly one `repository_id` or `pyramid_id`
   and returns exact UNCONFIGURED/EXCLUDED/ACTIVE status.
+- `FunctionalPyramidDirectorySelector` returns the exact governing hierarchy
+  for an existing repository-relative directory (`.` for root). Each canonical
+  document occurs once with its layer, usable source location and matching
+  qualified coverage branches. It includes all applicable broader and
+  domain-specific authority under FD-62–74, not a nearest-scope substitute.
+  It reports declared/absent layers and unresolved findings. An oversized
+  list returns `next_after`; use the same selector with that `after` token
+  to recover the complete selection. Internal graph, reverse dependencies,
+  per-path provenance, authority bindings and declaration locators are not
+  returned.
 - `FunctionalPyramidCandidateSelector` validates an ACTIVATE or REVISE proposal
-  without persisting participation.
+  without persisting participation. Each member's `declaration_sources` name
+  whole-document Version-4 sources; the optional bootstrap remains Version-2
+  navigation only. Validation and graph findings use the public reason
+  vocabulary; internal declaration-source reasons and locators are never
+   returned. Governed initialization derives sources, authority and member
+   intent from the supplied Functional Pyramid classification and invokes the
+   existing lifecycle owners automatically; see [installation](install.md) and
+   the [neutral worked example](functional-pyramid-example.md).
 - `FunctionalPyramidReceiptSelector` retrieves the exact installation-scoped
   acceptance receipt for a Functional Pyramid write.
 
 Ordinary surface/reference `Answer` and `Gap` results also carry the
 `functional_pyramid` projection. Inactive repositories project participation;
-ACTIVE repositories project the governing view for the exact semantic scope or
-an explicit Functional Pyramid unavailability result. Governance is never
-inferred from the question text.
+ACTIVE repositories project the compact governing document list for the exact
+selected semantic extent (FD-90), or an explicit Functional Pyramid
+unavailability result.
+Governance is never inferred from the question text.
 
 
 Forms (exactly one):
@@ -94,7 +115,7 @@ Forms (exactly one):
 {"selector": {"$type": "CurrentUnderstandingSelector", "repository_id": "repo-1", "understanding_id": "u:..."}}
 {"selector": {"$type": "UnderstandingSnapshotSelector", "repository_id": "repo-1", "understanding_id": "u:...", "version": 1}}
 {"selector": {"$type": "ReceiptRetrievalSelector", "repository_id": "repo-1", "request_id": "write-1"}}
-{"continuation": "span1_..."}
+{"continuation": "cur-srv-..."}
 ```
 
 - Pure `surface`/`reference` obtain is the normal reuse path. It takes no
@@ -108,61 +129,81 @@ Forms (exactly one):
   question is already known. Matching is exact within the supplied surface;
   Span performs no paraphrase, similarity, or semantic question matching. A
   non-match is `Gap/unassessed`.
-- Explicit evidence admission reuses the surface/reference form with non-empty
+- Explicit evidence binding reuses the surface/reference form with non-empty
   `evidence` and a caller-owned `request_id`. It returns the same Answer/Gap
-  classification plus one `EvidenceAdmissionView` with a bound
-  `InvestigationContextRef`, admission outcomes, exact deliveries, omissions,
-  and a continuation when selected bytes do not fit. Admission stores the
-  reference, content hash and delivered ranges; delivery re-reads the source
-  and verifies the hash. A changed source is stale and is never presented as
-  admitted content.
+  classification with the exact source references bound as support. Span does
+  not return source content. Read the source with your own tools; Span records
+  the reference and content identity so support currency can be checked later.
 - `CurrentUnderstandingSelector` reads one understanding's current membership.
   Snapshot and receipt selectors are historical/audit retrieval and are never
   merged into current Answer content.
 - Selectors and `continuation` carry their own repository namespace. Do not add
   a top-level `repository_id` override to those forms.
-- `continuation` returns the next `EvidencePage` for bytes selected by explicit
-  evidence admission.
+- `continuation` returns the next `ResultPage` for a selected result, including
+  deferred applicable verification history at the end of the same Answer
+  selection. There is no separate history token or source-content continuation.
+  Only the lifecycle contract's named consumer collections and parents may
+  be continued.
 
-Pure obtain creates no context. A context reference is returned only by explicit
-evidence admission or by `reconsider`; treat it as an opaque
+Pure obtain creates no context. A context reference is returned only by evidence
+binding or by `reconsider`; treat it as an opaque
 `InvestigationContextRef` and copy it only into a declared `context` field.
 
 Results include `Answer`, `Gap`, `AmbiguousSurface`, `RetrievedUnderstanding`,
-`RetrievedReceipt`, `EvidencePage`, `FunctionalPyramidStatus`,
+`RetrievedReceipt`, `ResultPage`, `PendingCuration`,
+`FunctionalPyramidView`, `FunctionalPyramidParticipation`,
+`FunctionalPyramidUnavailable`, `FunctionalPyramidStatus`,
 `FunctionalPyramidCandidate`, `RetrievedFunctionalPyramidReceipt`, `Rejected`,
-or `Unavailable`.
+or `Unavailable`. Accepted/completed write and reconsideration results are
+returned by their owning operations, not as new initial ask families.
 
 - `Answer` carries current `ConclusionView` content, surface status, recorded
   gaps, applicable `VerificationView` values and explicit truncation state.
   Surface document view content is grouped by recorded question. `admission`
   is absent unless explicit evidence admission ran.
-- `Gap` carries one reason (`invalidated`, `unverifiable`, or `unassessed`),
-  historical non-current content where applicable, missing items, recovery, and
-  concrete `source_pointers`. It does not imply source bytes were admitted.
+- `Gap` carries one reason (`invalidated`, `unverifiable`, `unassessed`,
+  `pending_curation`, or `disputed`), historical non-current content where applicable,
+  missing items, recovery and concrete `source_pointers`. It does not imply
+  source bytes were admitted. Investigate as needed and capture only supported
+  meaning actually established. A pending-curation result requires review
+  of the exact captured revision, not another speculative capture. A disputed
+  revision is not ordinary Answer content; use each returned `challenges`
+  reference's exact challenge ID and target version to retrieve its snapshot,
+  then record a disposition. An
+  unresolved premise limitation requires settlement before unqualified reliance.
   When explicit evidence admission ran, the same optional `admission` field is
   present. A non-matching exact recorded-question selector is `unassessed`.
-- `AmbiguousSurface` carries exact candidates. Copy one into `surface`; do not
-  re-resolve the path.
-- `EvidencePage` carries exact `EvidenceDelivery` fragments and an optional
-  further continuation. It is evidence, not current conclusion content.
+- `AmbiguousSurface` carries exact repository-qualified `SurfaceKey` candidates.
+  Copy the chosen candidate's `repository_id` into the enclosing request and its
+  `kind` and `locator` into `surface`; do not re-resolve the path or put
+  `repository_id` inside `surface`.
+- `ResultPage` carries typed collection slices of a bound initial result, such
+  as `VerificationHistoryPart` for deferred verification history. It never
+  repeats an `Answer` or performs a new semantic decision.
 - `Rejected` is caller-correctable invalid selection/binding/reference state.
   `Unavailable` is genuine operational inability or a response budget that
   cannot carry the minimum result.
 
 ### Continuation
 
-A continuation is opaque and stateless. It binds repository, investigation
-context, original request identity/digest, and the next evidence position. The
-same token against the same live context returns the same page across restart.
-A page advances by at least one exact delivery or line fragment; oversized
-content splits only at line boundaries and preserves original source positions.
+A continuation is an opaque durable cursor bound to one selected result.
+The same token against unchanged evaluation returns the same page across
+restart. For a pure obtain, changed evaluated state rejects the old cursor;
+repeat its original exact obtain. For completed change or accepted effects,
+the cursor keeps the original selected item position and re-evaluates the
+whole live qualification there; follow the returned continuation and use
+that page's context handles. Do not repeat changed paths to recover an issued
+selection, or reconstruct a write. A page advances by at least one item.
+No source-content or separate verification-history continuation exists.
 
-Malformed, wrong-binding, missing, non-live, expired, exhausted, or
-out-of-position continuation references return typed `Rejected` with recovery
-that starts a new explicit evidence admission. Genuine store/provider failure is
-`Unavailable`. A line or minimum response envelope that cannot fit the response
-budget is also `Unavailable`; that is not a continuation-reference rejection.
+Malformed, wrong-binding, missing, expired, or out-of-position cursor rejects
+with the applicable original pure obtain or exact accepted receipt recovery;
+for a retained completed-change selection do not invent a new traversal as
+recovery. Genuine operational failure or a required unit that cannot fit is
+`Unavailable` naming the exact blocker; it does not advance past the item or
+resolve its obligation. If a completed reconsideration cannot fit its initial
+item, retain the issued continuation in the recovery guidance and retry it
+rather than repeat the traversal.
 
 ## `record`
 
@@ -178,7 +219,11 @@ budget is also `Unavailable`; that is not a continuation-reference rejection.
 }
 ```
 
-A create carries one conclusion. Its dependency evidence is a `locator`, an
+A create carries one conclusion. Submit established semantic understanding, not
+source code, document excerpts, copied or substitute governing prose, raw logs
+or transcripts. Other text fields carry only their declared semantic or
+execution meaning. Reference supporting artifacts; reviewers must not curate
+copied material even when support is CURRENT. Its dependency evidence is a `locator`, an
 `observation_id` returned by explicit evidence admission, or non-empty
 `support`, which is the complete typed dependency set the agent already
 holds. A locator may accompany explicit support as carried code scope; in that
@@ -218,17 +263,26 @@ unchanged content metadata, and the mechanical basis. Supply
 `add`, `correct`, or `replace`. Do not send `statement`, `basis_*`, `old_*`,
 `new_conclusion_id`, or a nested `new_conclusion`; those fields are not part of
 the public grammar. `challenge_dispositions` settles a challenge raised by
-`reconsider`. An unresolved disposition carries `challenge_id`,
+`reconsider`. For a disposition-only update, supply `actions: {}` alongside
+`understanding_id`, `expected_version`, and non-empty `challenge_dispositions`;
+no semantic action is required. An unresolved disposition carries `challenge_id`,
 `expected_challenge_revision`, `remaining_question`, and `basis`. A resolved
 disposition carries `challenge_id`, `expected_challenge_revision`, `reasoning`,
 optional `target_conclusion_ids`, and optional context-bound `evidence_refs`.
-When targets are omitted Span uses the challenge's target lineages. The caller
-never sends a resulting understanding/version/revision; Span derives those
-coordinates from the same atomic update, including a same-request replacement.
+Omit targets to address the complete original challenged set, or supply that
+exact set of original lineage IDs. If any remains unresolved, use the unresolved
+disposition. Span follows accepted replacement/withdrawal relationships; the
+caller never predicts resulting understanding/version/revision. See lifecycle
+§4.2 for the settlement contract.
 
-A create may supply the canonical `context` reference returned by explicit evidence admission or `reconsider`.
-The context's bound target/scope are used where applicable; do not also send a conflicting explicit target — that conflict is rejected. Without a context, a create requires
-`question` and issues its own evidence-only operational context. That context does not become a question-bound target: the create's explicit question and semantic scope remain authoritative.
+A create may supply the canonical `context` reference returned by explicit
+evidence admission. Omit top-level `repository_id`: the context binds the owner.
+Admission is evidence-only, so supply `question` and semantic scope explicitly,
+for example `scope_paths` with an admitted `observation_id`. Only a persisted
+question-origin context binds the semantic target; omit conflicting question
+and scope inputs in that case. A reconsideration context supports updates.
+Without a context, a create requires `question` and explicit or derived semantic
+scope; Span issues its own evidence-only operational context.
 
 Semantic scope describes what the conclusion is about; support identifies what
 established it. Multiple support files do not create multiple owning surfaces.
@@ -268,6 +322,10 @@ for `activate`, `revise`, `deactivate`, or `exclude`. ACTIVATE/REVISE carry the
 complete member intent; REVISE/DEACTIVATE use the exact pyramid/version
 compare-and-set identity. The request uses the installation-level receipt
 namespace rather than an ordinary understanding `RecordingIdentity`.
+New ACTIVATE requests are accepted only through governed `span-install` with the
+repository-owned classification document. MCP ACTIVATE is replay-only; it cannot
+create participation. Explicit existing-member-set changes remain lifecycle actions,
+not a second initialization mechanism.
 
 Accepted ACTIVATE/REVISE/DEACTIVATE results return only actual durable
 participation changes plus the live canonical affected projection and one
@@ -337,16 +395,21 @@ common path: the agent declares the scope it inspected and Span observes
 membership internally.
 
 Results: `UnderstandingRecorded`, `VerificationRecorded`, `SurfaceDeclared`,
-`FunctionalPyramidRecorded`, `Rejected`, or `Unavailable`. A rejection names the offending identity, the
+`FunctionalPyramidRecorded`, `AcceptedDetailUnavailable`, `Rejected`, or
+`Unavailable`. A rejection names the offending identity, the
 stable server-owned public cause text, the required action, and the structured current version or
 current boundary version when one exists; recognized lifecycle request-shape
 failures are also `Rejected` with their public field coordinates. It is a
 result, not a transport error.
 An accepted write is never reported as a rejection because present support
-could not be evaluated; that outcome is `SupportUnavailable`. Ordinary acceptance
-carries a receipt selector rather than nesting the full receipt. Accepted
-understanding also carries live status or `SurfaceStatusUnavailable`; exact receipt
-detail remains retrievable with `ReceiptRetrievalSelector`.
+could not be evaluated; that qualification is `SupportUnavailable`. Ordinary
+acceptance carries a receipt selector and exact accepted effects, not full
+owner status. If exact detail cannot be delivered after commit (including
+projection/cursor failure or missing migrated historical detail), the minimum
+`AcceptedDetailUnavailable` carries receipt_selector, committed_at, reason
+and recovery. Follow the exact receipt selector; do not repeat the semantic
+operation as a new request. Historical missing detail is represented only in
+exact receipt audit. A lost transport response is recovered by identical retry.
 
 ## `reconsider`
 
@@ -398,9 +461,14 @@ act only on conclusions whose `support.state` is `REASSESSMENT_REQUIRED` or
 ## Egress and errors
 
 Every result is canonical JSON in both MCP text and structured content.
-Failures are typed `ToolError` envelopes: `unknown_tool`, `removed`, `ingress`,
-`unavailable`, `conflict`, `validation`, `source_drift`, `rejected`, and
-`transport`.
+Expected caller or operational failures use the declared `Rejected` and
+`Unavailable` result families where applicable. Transport/ingress failures
+use the existing tool-error envelope; unexpected internal defects retain
+private diagnostics. A known committed write whose detail fails returns
+`AcceptedDetailUnavailable` under lifecycle §4.2, not a false rejection.
+Supply the returned `receipt_selector` unchanged as `ask.selector`; if delivery
+itself failed, retry the identical
+request identity and content to recover the same acceptance.
 
 No operation accepts a response-size budget or a caller-supplied traversal
 bound. Layer 4 owns the default per host and applies it inside the composition

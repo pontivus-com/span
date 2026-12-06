@@ -7,6 +7,7 @@ import unittest
 
 from span.core import model as m
 from span.core.identity import conclusion_identity
+from span.core.recording import RecordingValidationError
 from span.core.schema import from_wire, schema_for_request
 from span.core.schema import record_wire as w
 
@@ -501,7 +502,7 @@ class RecordActionWireTest(unittest.TestCase):
         self.assertEqual(proposed.scope.paths, ("src/b.py",))
 
     def test_add_without_one_derivable_path_rejects(self):
-        with self.assertRaisesRegex(ValueError, "requires scope_paths"):
+        with self.assertRaisesRegex(RecordingValidationError, "requires scope_paths"):
             w._add_proposed(
                 w.AddConclusionWire(
                     conclusion="B performs Y.",
@@ -629,7 +630,9 @@ class RecordActionWireTest(unittest.TestCase):
         )
 
     def test_replace_requires_a_current_membership_target(self):
-        with self.assertRaisesRegex(ValueError, "not a member of expected_version"):
+        with self.assertRaisesRegex(
+            RecordingValidationError, "not a member of expected_version"
+        ):
             w.record_command(
                 _update_request(
                     w.RecordActionsWire(

@@ -26,17 +26,19 @@ applicability and derivation, not from execution.
 A **surface** remains the semantic unit of retained understanding: a file, symbol,
 service or domain boundary. One conclusion belongs to exactly one surface.
 
-A **functional context** is different. It is a declared responsibility or
-applicability context used to determine which governing rules apply to one or
-more repository paths. Several functional contexts may apply to one path and one
-functional context may cover several unrelated paths. Context overlap is normal;
-it is not semantic-surface ownership.
+A **document placement** is different. A canonical authority document has one
+identity and one governing layer. Its functional responsibility may span
+disjoint implementation locations. A placement declares one coverage branch:
+a repository-qualified directory subtree, optionally excluding explicitly named
+descendant subtrees, and its governing relationships. One document can occupy
+several such branches without becoming several authorities. Several documents
+can govern the same directory. Applicability is not semantic-surface ownership.
 
-The **Functional Pyramid** is the declared graph from repository paths through
-functional contexts to canonical governing rules and their higher-layer
-dependencies. Span resolves that graph deterministically and keeps unresolved,
-unavailable or conflicted relationships explicit. It never infers a functional
-context or governing rule from topology, names, similarity or model judgment.
+The **Functional Pyramid** is the hierarchy of applicable canonical authority
+from first principles to domain-specific design. Explicit coverage maps that
+authority to physical implementation locations; the derivation graph relates
+documents across layers. Neither a directory's name nor a document's location
+determines its authority.
 
 Span is a local MCP server. It never selects a model, calls a model provider,
 edits a target repository, runs application tests, or originates repository or
@@ -130,7 +132,11 @@ normative conclusion—including a conformance judgment, which is recorded as
 `assertion_nature=NORMATIVE`—that depends on repository governance is also
 bound to the applicable declared authority and Functional Pyramid route.
 Canonical governing rules remain at their owning sources; Span records
-references and support, not a competing copy of their meaning.
+references and support, not a competing copy of their meaning. Source and
+canonical documentation remain at their owners: the retained unit is the
+investigator's established semantic concern and conclusion, not the material
+read to establish it. Source bodies, excerpts and raw execution artifacts are
+not retained semantic content, even when placed in a free-text field.
 
 *Demonstration:* a current source observation can coexist with a changed
 governing route, and an unchanged governing rule can coexist with changed source.
@@ -140,15 +146,20 @@ other.
 ### F2 — Only supported and curated understanding is an answer
 
 A conclusion may be returned as ordinary shared Answer content only while its
-exact semantic revision has been explicitly curated and every dependency
-required by its support contract remains usable. Source, discovery, authority,
+exact semantic revision has been explicitly curated, every dependency
+required by its support contract remains usable, and no unresolved challenge
+targets that revision or its unchanged meaning. Source, discovery, authority,
 Functional Pyramid route and premise dependencies are evaluated by their own
-rules. Captured-only and non-current content may be retained and audited; neither
-is served as shared Answer content.
+rules. Captured-only, disputed and non-current content remains auditable but
+is not served as shared Answer content. An unsettled challenge is a review
+obligation, not evidence drift or withdrawal of curation. Premise-dependent
+support exposes the exact unresolved premise dispute as a limitation; actual
+premise supersession or withdrawal follows the existing support rules.
 
 ```text
 servable(conclusion, t)
     ⇔ curation(conclusion.revision) = CURATED
+    ∧ unresolved_challenges(conclusion.revision) = ∅
     ∧ ∀ d ∈ deps_required(conclusion):
           state(d, t) = CURRENT
 ```
@@ -194,7 +205,7 @@ understanding. A change has distinct effects, and they must not be conflated:
   conclusion lose support transitively.
 
 Governance effects follow the Functional Pyramid instance rather than stopping
-at a repository boundary. A changed authority, context, governing edge or
+at a repository boundary. A changed authority, placement, governing edge or
 repository availability in one member repository can therefore directly affect
 normative understanding retained in another member repository when the declared
 graph connects them.
@@ -214,7 +225,11 @@ conclusions, including normative conformance judgments, are authored by an agent
 or human investigator; curation decisions are authored by an external agent or
 human reviewer; governing meaning is authored by the repository's declared
 authority owner. Span records the curation act but does not decide that a
-semantic statement is good enough to publish.
+semantic statement is good enough to publish. The investigator owns the
+fitness of the submitted content for semantic capture; the reviewer owns its
+fitness for reuse, including whether it is original understanding rather than
+copied source or a competing representation of governing authority. Span does
+not infer that distinction from textual similarity, syntax or length.
 *Demonstration:* no semantic answer exists without an investigator-recorded,
 curated conclusion, and no governing rule exists merely because Span found
 relevant prose.
@@ -278,11 +293,9 @@ Understanding is always bound to a surface with a boundary and a kind — either
 declared surface or a path surface. Currency is per conclusion; a surface's
 status is a distribution over its conclusions and its boundary, never a single
 stamp. A larger surface may contain both current and stale understanding, and
-that is expected rather than a defect. Span always reports a surface's status.
+that is expected rather than a defect. Span reports the status of the selected semantic population; surface obtains describe the whole surface, narrower obtains identify their narrower population. Acceptance of a write reports its own effects, not an unrelated surface distribution.
 
-Functional Pyramid applicability is reported separately from semantic ownership.
-A path can match several functional contexts without causing surface ambiguity,
-and a functional context can cover several disconnected paths.
+Functional Pyramid applicability (F11) is independent of semantic ownership.
 
 Status is not an optional feature. If the product's job is to distinguish current
 from stale, it must report which is which, or the reader cannot determine it. If
@@ -307,88 +320,63 @@ registration is not the product.
 
 ### F11 — Governing applicability is explicit and mechanically composable
 
-An ACTIVE Functional Pyramid repository declares Functional Pyramid contexts, canonical rule
-identities, rule layers and governing relationships. Span resolves every
-applicable context for the same effective semantic scope used by the semantic
-lifecycle, including narrower contexts that intersect a broader directory,
-service, domain or repository-wide scope, expands context inheritance and rule
-derivation, and returns the resulting route with provenance.
+For every directory in a participating working tree, there is one effective
+hierarchy of all applicable canonical documents. A domain may span multiple
+directory subtrees or repositories, and domains may overlap. The declaring
+owner maps each document's functional responsibility to its exact coverage.
+Coverage is independent of the canonical document's physical location.
 
-The Functional Pyramid view is the governing projection of that semantic scope:
-it exposes stable rule identities, layers, canonical owner references,
-relationships, provenance and unresolved state. It does not ingest, summarize or
-copy the substantive governing content. When the agent needs the meaning of a
-governing rule, it follows the canonical reference and reads that source through
-the ordinary evidence lifecycle.
-
-Matching is additive: a more specific context adds obligations and never
-silently replaces a broader applicable context. Missing repositories, unknown
-rules, cycles, invalid declarations and unresolved governing relationships remain
-explicit. Cross-repository authority is followed only through declared stable
-identities and configured repository bindings.
+Applicable broader authority remains in force when more specific authority is
+declared. An explicit exception limits only the coverage of the document that
+declares it. Derivation establishes why lower-layer authority is governed by
+higher-layer authority; it cannot confer applicability outside declared
+coverage. Layer expresses functional breadth, from first principles to
+domain-specific solution design, not filesystem depth or document count.
 
 Span never infers applicability or precedence from file names, directory
 placement, document class, prominence, similarity, source age or structural
-adjacency.
+adjacency. It resolves the declared hierarchy and relationships deterministically,
+retaining missing, unavailable or conflicted authority explicitly.
 
-For a normative conclusion in an ACTIVE Functional Pyramid repository, Span derives the
-applicable Functional Pyramid route and authority dependencies from the
-conclusion's semantic scope. The caller cannot omit or override them.
+Normative understanding depends on all applicable declared authority for its
+semantic scope. Span derives this dependency; the investigator cannot omit or
+override it.
 
-*Demonstration:* the same path may return several applicable contexts and one
-complete deduplicated authority route; changing a context or governing edge
-makes an affected normative conclusion require reassessment even when its source
-bytes did not change.
+*Demonstration:* one domain document governs disjoint implementation subtrees;
+both receive their applicable first principles and shared domain authority
+without including unrelated siblings. A relevant coverage or derivation change
+requires dependent normative understanding to be reassessed even when its
+source bytes did not change.
 
 ### F12 — Functional Pyramid participation is explicit lifecycle state
 
 Registration makes a repository available to Span; it does not place that
-repository into a Functional Pyramid. One Functional Pyramid instance explicitly
-names the registered repositories whose declared governance may resolve together.
-A repository may belong to at most one ACTIVE Functional Pyramid instance at a
-time so repository-scoped lifecycle operations have one governing instance.
-Membership supplies resolution reachability only: it never makes a member's
-rules applicable to another member without an explicit functional-context or
-rule relationship.
+repository into a Functional Pyramid. One explicitly declared instance names
+the registered repositories whose governance may resolve together. A repository
+belongs to at most one ACTIVE instance. Membership supplies reachability,
+not applicability.
 
-Durable participation state is exactly `UNCONFIGURED`, `EXCLUDED`, or
-`ACTIVE`. Only an accepted Functional Pyramid `record` changes that durable
-state. An ACTIVE pyramid also has live health, computed from present declarations
-and member availability: `VALID` or `DEGRADED`. Health is qualification of
-the active graph, not another durable participation state and never requires a
-hidden write during `ask`, `reconsider`, or hook delivery.
+Participation changes only through explicit accepted lifecycle decisions.
+Registration, observation and hooks do not change it. Health is a live
+qualification of declared governance, not a second participation state.
 
-Each ACTIVE member declares an explicit repository-relative functional coverage
-boundary using the same scope model that Functional Context applicability uses.
-Coverage mode is evaluated only against that declared boundary; Span never
-infers functional scope from the repository tree. PARTIAL permits uncovered
-scope inside the declared boundary and keeps it explicit. COMPLETE asserts that
-the complete declared functional boundary is covered by applicable Functional
-Contexts; an uncovered part of that boundary contradicts the COMPLETE claim.
-Repository scope outside the declared functional boundary is not made functional
-merely because files exist there. Participation, health and route state remain
-distinct: an ACTIVE pyramid may be DEGRADED while an unaffected route still
-resolves, and an ACTIVE/PARTIAL pyramid may legitimately return
-`UNCOVERED_PATH` for a functional portion inside its declared FunctionalScope
-that has no applicable Functional Context. Scope outside FunctionalScope is
-outside the claimed governing boundary rather than uncovered governance.
+Participation is whole-repository. Each independent participating working tree
+must have foundational coverage throughout; a nested member can inherit
+applicable authority from its enclosing participating tree. Repository boundaries
+do not manufacture or terminate domain authority. A missing foundational
+coverage branch or invalid declaration is explicit, not an absence of
+participation. Documentation completeness and semantic quality remain the
+declaring owner's responsibility.
 
-Activation or revision is based only on explicit repository-owned declarations.
-Canonical governing content remains at its owner. Span retains the instance
-membership, references, relationships, coverage and identities required to
-resolve and maintain the graph; it does not turn the graph into a second
-documentation corpus.
+Participation, health and per-selection route state remain distinct. An ACTIVE
+pyramid may be DEGRADED while an unaffected route resolves. Activation and
+revision consume explicit repository-owned governance decisions; Span derives
+and manages their mechanical representation, not the decisions themselves.
+Changes to participation carry their exact dependent obligations.
 
-*Demonstration:* registering or adding a repository changes no applicable route
-unless a declared relationship makes it relevant. If a still-declared ACTIVE
-member or required declaration becomes operationally unavailable, participation
-remains ACTIVE, live health becomes DEGRADED and affected routes remain explicit;
-restoring that availability can return health to VALID without a participation
-write. By contrast, an accepted revision that removes a member changes that
-repository's durable participation to UNCONFIGURED and affected governed
-understanding requires reassessment; rejoining requires another accepted
-participation write.
-
+*Demonstration:* registering a repository alone changes no applicable route;
+an explicitly accepted coverage change requalifies the genuinely dependent
+understanding.
 
 ### F13 — Capture and curation are distinct, revision-bound facts
 
@@ -402,7 +390,12 @@ produces no reusable semantic content. A substantive support-only confirmation
 may preserve prior curation only because the statement, assertion nature and
 semantic scope remain unchanged; curation never transfers across a semantic
 content change. Curation never substitutes for evidence, authority, support
-currency or challenge settlement.
+currency or challenge settlement. An unresolved challenge remains applicable to
+later revisions of its target, including explicit replacement successors,
+whose statement, assertion nature and semantic scope are unchanged.
+Neither revision, replacement nor inherited curation settles a challenge;
+resolution requires an explicit disposition accounting for its complete
+target set.
 
 *Demonstration:* a correction to a curated conclusion is retained as a new
 CAPTURED revision and cannot be served as shared Answer content until separately

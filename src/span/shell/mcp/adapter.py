@@ -8,25 +8,30 @@ and perform no work.
 
 from __future__ import annotations
 
-import json as _json
 import logging as _logging
 import pathlib as _pathlib
 from collections.abc import Callable as _Callable
 from dataclasses import dataclass as _dataclass
 from dataclasses import field as _field
+from functools import partial as _partial
 from typing import cast as _cast
 
 from span.core import model as m
-from span.core.recording import RecordingConflict, RecordingValidationError
+from span.core.schema import encode_result_payload
+from span.core.schema.wire import result_member
+from span.core.recording import (
+    RecordingValidationError,
+    acceptance_envelope,
+)
 from span.core.rejection import (
     Rejection,
     RejectionCauseKind,
     StructuralValidationError,
 )
 from span.core.schema import record_wire as _rw
-from span.ports.structural import StaleContinuationError
+from span.core.support_rules import RetainedChallengeHistoryUnavailable
 from span.shell.mcp.models import ServiceContext, ToolResult
-from span.shell.mcp.schemas import TOOL_REQUEST_TYPES
+from span.shell.mcp.schemas import TOOL_OUTPUT_TYPES, TOOL_REQUEST_TYPES
 from span.shell.mcp.wire import (
     RoutingError,
     canonical_result_payload,
@@ -45,16 +50,13 @@ from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationSchemaError,
     FunctionalPyramidInstallationStoreError,
 )
+from span.service.addressing import AddressingService
+from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+from span.service.continuation import attempt_delivery
 from span.service.functional_pyramid import FunctionalPyramidService
-
-try:  # Shell-owned provider-error mapping; the port gains no new result.
-    from span.shell.structural.graft import GraftUnavailableError
-except Exception:  # pragma: no cover - import-time fallback
-    GraftUnavailableError = None  # type: ignore[assignment,misc]
 
 __all__ = ["McpAdapter"]
 
-_RESULT_UNION_TOOLS = frozenset({"ask", "record", "reconsider"})
 _LOGGER = _logging.getLogger(__name__)
 
 
@@ -73,6 +75,18 @@ class McpAdapter:
     repository_locators: dict[str, str] = _field(default_factory=dict)
     context_loader: _Callable[[str], ServiceContext] | None = None
     functional_pyramid: FunctionalPyramidService | None = None
+    addressing: AddressingService | None = None
+    addressed_operation: (
+        _Callable[
+            [m.AskRequest | _rw.RecordRequestWire | m.ReconsiderRequest],
+            m.AskResult | m.RecordResult | m.ReconsiderResult,
+        ]
+        | None
+    ) = None
+    resume_accepted: (
+        _Callable[[tuple[m.DeliverySelection, m.DeliveryPosition]], m.AskResult] | None
+    ) = None
+    policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY
 
     def register(self, repository_id: str, context: ServiceContext) -> None:
         """Record one repository's wired context (explicit setup path)."""
@@ -116,44 +130,74 @@ class McpAdapter:
             context = self.context_loader(locator)
             self.contexts[repository_id] = context
             return context
-        raise LifecycleStoreError(
-            f"unknown repository: {repository_id!r}; "
-            f"registered: {list(self.registered_repository_ids())}"
-        )
+        raise UnknownRepository(repository_id)
+
+    def _continue_delivery(self, cursor_id: str) -> m.AskResult:
+        """Resolve the issued selection before opening any repository."""
+        if self.functional_pyramid is None:
+            raise RecordingValidationError.continuation_invalid(
+                "bound delivery is not configured"
+            )
+        bound = self.functional_pyramid.continuation_service().load(cursor_id)
+        selection, position = bound
+        binding = selection.binding
+        if isinstance(binding, m.AcceptedWriteBinding) and isinstance(
+            binding.selector, m.ReceiptRetrievalSelector
+        ):
+            if self.resume_accepted is None:
+                raise RecordingValidationError.continuation_invalid(
+                    "accepted delivery owner is unavailable"
+                )
+            return self.resume_accepted(bound)
+        if isinstance(binding, m.OrdinaryReadBinding):
+            repository_id = binding.repository_id
+            if repository_id not in self.registered_repository_ids():
+                raise RecordingValidationError.continuation_invalid(
+                    "the bound selection owner is unavailable"
+                )
+            return self._context(repository_id).answer.resume_ordinary(
+                selection, position
+            )
+        return self.functional_pyramid.resume_delivery(bound)
 
     def dispatch(self, tool_name: str, arguments: dict[str, object]) -> ToolResult:
         """Invoke one tool; every failure stays a typed envelope."""
+        try:
+            return self._dispatch(tool_name, arguments)
+        except Exception:  # noqa: BLE001 - lifecycle transport boundary
+            _LOGGER.exception("unexpected lifecycle operation failure")
+            return encode_error(
+                "internal",
+                "Span could not complete the operation",
+                "report the operation failure without internal diagnostics",
+            )
+
+    def _dispatch(self, tool_name: str, arguments: dict[str, object]) -> ToolResult:
         if tool_name not in TOOL_REQUEST_TYPES:
             return encode_error("unknown_tool", f"unknown tool: {tool_name}")
+        encode = _partial(
+            _encoded_result,
+            grammar=TOOL_OUTPUT_TYPES[tool_name],
+            limit=self.policy.max_response_bytes,
+        )
         try:
             request = decode_request(tool_name, arguments)
             _, route = strip_route(tool_name, arguments)
         except StructuralValidationError as exc:
-            if tool_name in _RESULT_UNION_TOOLS:
-                return _encoded_result(_structural_rejected(tool_name, arguments, exc))
-            return encode_error(
-                "ingress",
-                "the request does not match the declared tool schema",
-                "correct the named request fields, then retry",
-            )
-        except (RoutingError, ValueError) as exc:
+            return encode(_structural_rejected(tool_name, arguments, exc))
+        except RoutingError as exc:
             return encode_error("ingress", str(exc))
         installation_scoped = _is_functional_pyramid_request(tool_name, request)
+        bound_continuation = (
+            tool_name == "ask"
+            and isinstance(request, m.AskRequest)
+            and request.continuation is not None
+        )
         repository_id: str | None = None
-        if not installation_scoped:
+        if not installation_scoped and not bound_continuation:
             try:
                 repository_id = repository_route(tool_name, request, route)
-            except (RoutingError, ValueError) as exc:
-                if (
-                    isinstance(request, m.AskRequest)
-                    and request.continuation is not None
-                ):
-                    continuation_rejection = (
-                        RecordingValidationError.continuation_invalid(
-                            "the continuation cannot be routed"
-                        )
-                    )
-                    return _encoded_result(_rejected(request, continuation_rejection))
+            except RoutingError as exc:
                 return encode_error("ingress", str(exc))
         try:
             if installation_scoped:
@@ -162,41 +206,53 @@ class McpAdapter:
                     request,
                     self.functional_pyramid,
                 )
+            elif bound_continuation:
+                assert isinstance(request, m.AskRequest)
+                assert request.continuation is not None
+                outcome = self._continue_delivery(request.continuation)
+            elif self.addressed_operation is not None and (
+                (isinstance(request, m.AskRequest) and request.evidence is not None)
+                or isinstance(request, _rw.RecordRequestWire)
+                or (
+                    isinstance(request, m.ReconsiderRequest)
+                    and request.challenge is not None
+                )
+            ):
+                outcome = self.addressed_operation(request)
             else:
                 assert repository_id is not None
+                original_selection: m.AskRequest | None = None
+                if (
+                    self.addressing is not None
+                    and not bound_continuation
+                    and isinstance(request, m.AskRequest)
+                    and repository_id in self.registered_repository_ids()
+                ):
+                    original_selection = request
+                    request = self.addressing.obtain(request)
+                    repository_id = repository_route(tool_name, request, None)
+                if (
+                    self.addressing is not None
+                    and tool_name == "record"
+                    and isinstance(request, _rw.RecordRequestWire)
+                    and repository_id in self.registered_repository_ids()
+                ):
+                    request = self.addressing.record(request)
+                    repository_id = request.bound_repository_id
                 context = self._context(repository_id)
-                outcome = _call_operation(tool_name, request, context)
-        except StaleContinuationError:
-            return encode_error(
-                "stale_continuation",
-                "the continuation is stale",
-                "restart the listing from its first page",
-            )
-        except RecordingConflict as exc:
-            if tool_name in _RESULT_UNION_TOOLS:
-                return _encoded_result(_rejected(request, exc))
-            return encode_error(
-                exc.cause_kind.value,
-                _public_rejection_cause(exc.cause_kind),
-                exc.required_action,
-            )
-        except RecordingValidationError as exc:
-            if tool_name in _RESULT_UNION_TOOLS:
-                return _encoded_result(_rejected(request, exc))
-            return encode_error(
-                exc.cause_kind.value,
-                _public_rejection_cause(exc.cause_kind),
-                exc.required_action,
-            )
+                if original_selection is not None and isinstance(request, m.AskRequest):
+                    outcome = context.answer.ask(
+                        request, original_selection=original_selection
+                    )
+                else:
+                    outcome = _call_operation(tool_name, request, context)
         except (
+            OSError,
             SchemaVersionError,
             FunctionalPyramidInstallationSchemaError,
             FunctionalPyramidInstallationStoreError,
         ) as exc:
-            if tool_name in _RESULT_UNION_TOOLS:
-                return _encoded_result(_unavailable(tool_name, exc))
-            failure, recovery = _operational_failure(exc)
-            return encode_error("unavailable", failure, recovery)
+            return encode(_unavailable(tool_name, exc))
         except LifecycleStoreInvariantError:
             _LOGGER.exception("unexpected lifecycle store invariant failure")
             return encode_error(
@@ -205,37 +261,10 @@ class McpAdapter:
                 "report the operation failure without internal diagnostics",
             )
         except LifecycleStoreError as exc:
-            if tool_name in _RESULT_UNION_TOOLS:
-                return _encoded_result(_unavailable(tool_name, exc))
-            failure, recovery = _operational_failure(exc)
-            return encode_error("unavailable", failure, recovery)
-        except ValueError as exc:
-            if tool_name in _RESULT_UNION_TOOLS:
-                return _encoded_result(_rejected(request, exc))
-            rejection = (
-                exc if isinstance(exc, Rejection) else Rejection("invalid request")
-            )
-            return encode_error(
-                rejection.cause_kind.value,
-                _public_rejection_cause(rejection.cause_kind),
-                rejection.required_action,
-            )
-        except Exception as exc:  # noqa: BLE001 - typed provider boundary
-            if GraftUnavailableError is not None and isinstance(
-                exc, GraftUnavailableError
-            ):
-                return encode_error(
-                    "unavailable",
-                    "the structural provider is unavailable",
-                    "continue without this structural operation",
-                )
-            _LOGGER.exception("unexpected lifecycle operation failure")
-            return encode_error(
-                "internal",
-                "Span could not complete the operation",
-                "report the operation failure without internal diagnostics",
-            )
-        return _encoded_result(outcome)
+            return encode(_unavailable(tool_name, exc))
+        except Rejection as exc:
+            return encode(_rejected(request, exc))
+        return encode(outcome)
 
 
 def _structural_rejected(
@@ -339,6 +368,12 @@ def _rejected(request: object, exc: Exception) -> m.Rejected:
 
 def _operational_failure(exc: Exception) -> tuple[str, str]:
     """Map typed operational owners to stable public failure/recovery text."""
+    if isinstance(exc, RetainedChallengeHistoryUnavailable):
+        return (
+            f"retained history for challenge {exc.challenge_id.value}, "
+            f"target {exc.target.label}, is unavailable or ambiguous",
+            "recover the exact accepted target and replacement history before retrying",
+        )
     if isinstance(
         exc,
         (
@@ -357,8 +392,8 @@ def _operational_failure(exc: Exception) -> tuple[str, str]:
         )
     if isinstance(exc, UnknownRepository):
         return (
-            "the requested repository is not available to Span",
-            "open or register the repository with Span before continuing",
+            f"repository {exc.repository_id!r} is not available to Span",
+            "register or initialize the named repository with Span before continuing",
         )
     return (
         "the repository lifecycle state is unavailable",
@@ -378,10 +413,15 @@ def _unavailable(operation: str, exc: Exception) -> m.Unavailable:
 def _is_functional_pyramid_request(tool_name: str, request: object) -> bool:
     """Whether this canonical request belongs to the installation namespace."""
     if tool_name == "ask" and isinstance(request, m.AskRequest):
+        # All continuations are bound delivery. The service resolves the
+        # selection owner; the transport never routes by token family.
+        if request.continuation is not None:
+            return False
         return isinstance(
             request.selector,
             (
                 m.FunctionalPyramidSelector,
+                m.FunctionalPyramidDirectorySelector,
                 m.FunctionalPyramidCandidateSelector,
                 m.FunctionalPyramidReceiptSelector,
             ),
@@ -407,11 +447,13 @@ def _call_functional_pyramid(
     if tool_name == "ask" and isinstance(request, m.AskRequest):
         selector = request.selector
         if isinstance(selector, m.FunctionalPyramidSelector):
-            return service.status(selector)
+            return service.obtain_status(selector)
+        if isinstance(selector, m.FunctionalPyramidDirectorySelector):
+            return service.directory(selector)
         if isinstance(selector, m.FunctionalPyramidCandidateSelector):
-            return service.candidate(selector)
+            return service.obtain_candidate(selector)
         if isinstance(selector, m.FunctionalPyramidReceiptSelector):
-            receipt = service.receipt(selector)
+            receipt = service.obtain_receipt(selector)
             if receipt is None:
                 raise RecordingValidationError(
                     "no Functional Pyramid receipt for request",
@@ -425,8 +467,9 @@ def _call_functional_pyramid(
         action = request.action
         if not isinstance(action, m.FunctionalPyramidAction):
             raise ValueError("Functional Pyramid record requires its declared action")
+        request_id = m.RequestId(request.request_id)
         return service.record(
-            request_id=m.RequestId(request.request_id),
+            request_id=request_id,
             action=action,
             members=request.members,
             pyramid_id=(
@@ -440,6 +483,7 @@ def _call_functional_pyramid(
                 else m.FunctionalPyramidVersion(request.expected_version)
             ),
             repository_id=request.repository_id,
+            replay_only=action is m.FunctionalPyramidAction.ACTIVATE,
         )
 
     raise RoutingError(f"unknown installation-scoped tool: {tool_name}")
@@ -467,21 +511,66 @@ def _require_same_repository(
         )
 
 
-def _encoded_result(result: object) -> ToolResult:
+def _encoded_result(
+    result: object,
+    *,
+    grammar: object,
+    limit: int = DEFAULT_SERVICE_BOUNDS_POLICY.max_response_bytes,
+) -> ToolResult:
     try:
-        payload = canonical_result_payload(result)
-    except (TypeError, ValueError):
-        _LOGGER.exception("failed to encode lifecycle operation result")
+        result_member(result, grammar)
+    except TypeError:
+        _LOGGER.exception("result violates the declared operation grammar")
+        return encode_error(
+            "internal",
+            "Span could not complete the operation",
+            "report the operation failure without internal diagnostics",
+        )
+
+    def encode() -> tuple[dict[str, object], str]:
+        payload = canonical_result_payload(result, grammar)
+        return payload, encode_result_payload(payload)
+
+    encoded = attempt_delivery(encode)
+    payload, content = (None, None) if encoded is None else encoded
+    if isinstance(
+        result,
+        (
+            m.UnderstandingRecorded,
+            m.VerificationRecorded,
+            m.SurfaceDeclared,
+            m.FunctionalPyramidRecorded,
+            m.Challenged,
+        ),
+    ) and (content is None or len(content.encode("utf-8")) > limit):
+        # P2 §4.2: commitment is already established. Do not invoke the
+        # writer or retry the failed detail projection/encoding.
+        return _encoded_result(
+            acceptance_envelope(result.receipt_selector, result.committed_at),
+            grammar=grammar,
+            limit=limit,
+        )
+    if isinstance(result, m.AcceptedDetailUnavailable) and (
+        content is None or len(content.encode("utf-8")) > limit
+    ):
+        return encode_error(
+            "transport",
+            "accepted receipt handoff cannot be delivered",
+            "repeat the identical request to recover the committed receipt",
+        )
+    if content is None or payload is None:
         return encode_error(
             "transport",
             "Span could not encode the operation result",
             "report the operation failure without internal diagnostics",
         )
-    return ToolResult(
-        content=_json.dumps(payload, sort_keys=True),
-        structured_content=payload,
-        is_error=False,
-    )
+    if len(content.encode("utf-8")) > limit:
+        return encode_error(
+            "transport",
+            "the minimum result cannot be delivered",
+            "report the response delivery blocker",
+        )
+    return ToolResult(content=content, structured_content=payload, is_error=False)
 
 
 __all__ = ["McpAdapter"]

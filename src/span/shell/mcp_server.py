@@ -32,7 +32,7 @@ from span.shell.mcp import (
     ServiceContext,
 )
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY as _DEFAULT_BOUNDS
-from span.shell.structural import repository_id_from_config
+from span.shell.repository_identity import repository_id_from_config
 
 __all__ = [
     "ServerConfig",
@@ -188,8 +188,7 @@ def _parse_args(argv: list[str] | None = None) -> _argparse.Namespace:
         metavar="REPO_PATH",
         help=(
             "Register a repository at startup (repeatable; e.g. "
-            "--repo /path/to/repo). Provider-neutral locator; the shell "
-            "resolves the structural provider internally."
+            "--repo /path/to/repo). Plain repository root."
         ),
     )
     return parser.parse_args(argv)
@@ -202,7 +201,8 @@ def main(argv: list[str] | None = None) -> None:
         data_dir=_pathlib.Path(args.data_dir),
         response_budget_bytes=args.response_budget_bytes,
     )
-    adapter = McpAdapter()
+    policy = _policy(config)
+    adapter = McpAdapter(policy=policy)
     # Startup registration is transport-only: it advertises canonical
     # identity before serving MCP and performs no provider build, store open,
     # or target work. Provisioning remains explicit.
@@ -222,10 +222,13 @@ def main(argv: list[str] | None = None) -> None:
         config.data_dir,
         repository_locator=registered_locator,
         registered_repository_ids=adapter.registered_repository_ids,
-        policy=_policy(config),
+        policy=policy,
     ) as installation:
         adapter.context_loader = installation.context_for_locator
         adapter.functional_pyramid = installation.functional_pyramid
+        adapter.addressing = installation.addressing
+        adapter.addressed_operation = installation.addressed_operation
+        adapter.resume_accepted = installation.resume_accepted
         _asyncio.run(_serve(adapter))
 
 

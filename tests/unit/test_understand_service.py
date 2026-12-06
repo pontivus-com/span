@@ -6,12 +6,13 @@ import datetime
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 from span.core import model as m
 from span.service.support import SupportService
 from span.service.understand import UnderstandService
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
-from span.shell.sqlite_store.lifecycle import LifecycleStore
+from span.shell.sqlite_store.lifecycle import LifecycleStore, LifecycleStoreDataError
 
 NOW = datetime.datetime(2026, 10, 31, 12, 0, tzinfo=datetime.timezone.utc)
 RETENTION = m.LifecycleRetention(
@@ -102,10 +103,47 @@ class UnderstandServiceTest(unittest.TestCase):
             )
         )
         assert isinstance(retrieved, m.RetrievedUnderstanding)
-        self.assertEqual(retrieved.understanding.understanding_id.value, "u-a")
-        self.assertEqual(retrieved.version.version.value, 1)
+        self.assertEqual(retrieved.understanding_id.value, "u-a")
+        self.assertEqual(retrieved.version.value, 1)
         self.assertEqual(len(retrieved.conclusions), 1)
         self.assertEqual(retrieved.challenges, ())
+        self.assertIsInstance(
+            retrieved.conclusions[0].basis[0], m.UnavailableSupportBasis
+        )
+
+    def test_missing_version_membership_is_operational_unavailability(self) -> None:
+        self._seed()
+        selector = m.UnderstandingSnapshotSelector(
+            repository_id="repo-1", understanding_id="u-a", version=1
+        )
+        self.assertEqual(len(self.understand.snapshot(selector).conclusions), 1)
+        with self.store._connection:
+            self.store._connection.execute(
+                "DELETE FROM understanding_membership WHERE understanding_id=?",
+                ("u-a",),
+            )
+        with self.assertRaises(LifecycleStoreDataError):
+            self.understand.snapshot(selector)
+
+    def test_snapshot_distinguishes_provider_failure_from_invalid_model(self) -> None:
+        self._seed()
+        selector = m.UnderstandingSnapshotSelector(
+            repository_id="repo-1", understanding_id="u-a", version=1
+        )
+        with mock.patch.object(
+            self.support, "evaluate_revision", side_effect=OSError("provider down")
+        ):
+            snapshot = self.understand.snapshot(selector)
+        content = snapshot.conclusions[0].content
+        self.assertIsInstance(content, m.SupportedAuditContent)
+        assert isinstance(content, m.SupportedAuditContent)
+        self.assertIsInstance(content.qualification, m.SupportUnavailable)
+        self.assertEqual(content.statement, "A validates input.")
+        with mock.patch.object(
+            self.support, "evaluate_revision", side_effect=ValueError("invalid model")
+        ):
+            with self.assertRaisesRegex(ValueError, "invalid model"):
+                self.understand.snapshot(selector)
 
 
 if __name__ == "__main__":

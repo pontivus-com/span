@@ -34,13 +34,15 @@ into `surface`; do not re-resolve the same path.
 
 Read the surface document view and select the current curated conclusion that
 answers the task. Ordinary Answer content is shared reusable knowledge only when
-the exact semantic revision is both CURRENT and CURATED. A genuinely unassessed
+the exact semantic revision is CURRENT, CURATED and free of applicable
+unresolved direct challenges. A genuinely unassessed
 surface returns `Gap/unassessed`; exact recorded question lookup is optional
 and never relies on paraphrase or similarity matching.
 
 ## Read the result
 
-- `Answer` — CURRENT + CURATED conclusions with statement, nature, scope,
+- `Answer` — eligible CURRENT + CURATED conclusions without unresolved direct
+  challenges, with statement, nature, scope,
   support, and evidence, plus surface status. For ACTIVE Functional Pyramid participation,
   the same result also carries governing orientation for the selected semantic
   scope; use `span-functional-pyramid` for status/candidate/participation work. `status.stale_refs` names each stale
@@ -49,23 +51,31 @@ and never relies on paraphrase or similarity matching.
 - `Gap` — no shared reusable conclusion. It carries status, the reason,
   historical non-current conclusions where applicable, source pointers, and
   recovery. CURRENT captured-only meaning is reported as Gap/pending_curation
-  rather than ordinary Answer content. Source
+  rather than ordinary Answer content. `Gap/disputed` names unresolved direct
+  challenges as paired `challenge_id` and `target_version` references; retrieve
+  the exact snapshots and settle each dispute explicitly. Do not rely unqualifiedly
+  on a conclusion carrying an unresolved premise limitation. Source
   bytes are not dumped automatically. Select only the evidence you need through
   an explicit evidence-admission `ask`, then `record` what you establish.
 - `AmbiguousSurface` — choose the file, symbol, service, or domain surface.
 - `Unavailable` — an operational failure or a response too small for the
   minimum result. Follow its recovery.
-- `EvidencePage` — omitted gap evidence. Continue until the gap is complete.
+- `ResultPage` — a typed slice of the bound selection, such as deferred
+  verification history. Nested parts carry their exact parent and collection-local
+  offset. Follow the same continuation until complete; never infer omitted facts.
+  A stale pure-read cursor requires the original exact obtain. There is no
+  source-content page.
 
-When an explicit evidence delivery carries a `continuation`, call `ask` with
-only that continuation. Treat returned context references as opaque handles:
-copy them only into operations that declare a context field.
+Read source with your own tools. An explicit evidence `ask` binds exact
+references as support; it does not deliver source bytes and has no source
+continuation. Treat returned context references as opaque handles: copy them
+only into operations that declare a context field.
 
 ## Reviewer / curator obtain
 
 A reviewer who is selecting captured knowledge for shared reuse uses
-PendingCurationSelector with the repository identity. It returns only CURRENT
-captured exact revisions in deterministic order. The queue is bounded: when the
+PendingCurationSelector with the repository identity. It returns only CURRENT,
+undisputed captured exact revisions in deterministic order. The queue is bounded: when the
 result is truncated, continue with `after=<next_after>` until
 `truncated=false`; the cursor is the exact returned revision reference, not a
 semantic search token. Retrieve and inspect the exact
@@ -75,8 +85,9 @@ lifecycle first.
 
 ## Then
 
-Finish the engineering investigation with `record`. Do not record source text
-as a conclusion; record the supported statement the agent established. A new or
+When the investigation establishes supported meaning, capture it with `record`.
+A read that establishes no new conclusion does not require a capture. Do not
+record source text as a conclusion; record the supported statement established. A new or
 semantically changed conclusion is capture, not self-publication, and may remain
 pending separate review after the engineering task is complete.
 

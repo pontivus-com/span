@@ -5,6 +5,8 @@ the service may infer from an evidence ID. The composition root supplies the
 resolver; the service never fabricates authority kind, status, or precedence.
 """
 
+from __future__ import annotations
+
 import typing as _typing
 
 from span.core import model as m
@@ -30,6 +32,10 @@ class LifecycleStorePort(_typing.Protocol):
     retention: m.LifecycleRetention
     # Store-owned operational failures; programming/contract errors are excluded.
     operational_errors: tuple[type[Exception], ...]
+
+    def transaction(self) -> _typing.ContextManager[LifecycleStorePort]:
+        """Bind the existing operations to one owned write transaction."""
+        ...
 
     def schema_version(self) -> int:
         """Return the active lifecycle schema version."""
@@ -188,10 +194,10 @@ class LifecycleStorePort(_typing.Protocol):
         """Return one stored source observation."""
         ...
 
-    def source_observation_ids_for_locator(
-        self, repository_id: str, locator: str
+    def source_observation_ids_for_extent(
+        self, repository_id: str, scope: m.EvidenceScope
     ) -> tuple[str, ...]:
-        """Return observations captured from one repository locator."""
+        """Return retained observations in the exact owner-relative source extent."""
         ...
 
     def find_curation(
@@ -225,6 +231,12 @@ class LifecycleStorePort(_typing.Protocol):
         self, dependency_kind: str, dependency_ref: str
     ) -> tuple[m.ConclusionRevisionRef, ...]:
         """Return exact revisions whose support references one identity."""
+        ...
+
+    def current_functional_route_dependents(
+        self, pyramid_id: str
+    ) -> tuple[m.ConclusionRevisionRef, ...]:
+        """Return current-membership revisions indexed to one Functional Pyramid."""
         ...
 
     def find_source_observation(
@@ -285,6 +297,16 @@ class LifecycleStorePort(_typing.Protocol):
         """Apply a compare-and-set boundary update and keep its history."""
         ...
 
+    def record_surface(
+        self,
+        key: m.RecordingKey,
+        surface: m.Surface,
+        action: m.SurfaceAction,
+        digest: m.ContentDigest,
+    ) -> m.RecordReceipt:
+        """Atomically accept one surface boundary and its receipt."""
+        ...
+
     def find_surface(self, key: m.SurfaceKey) -> m.Surface | None:
         """Return one surface, or None when it has never been declared."""
         ...
@@ -301,17 +323,14 @@ class LifecycleStorePort(_typing.Protocol):
         """Return every immutable boundary version of one surface."""
         ...
 
-    def get_receipt(self, key: m.RecordingKey) -> m.RecordReceipt | None:
-        """Return the retained receipt for one request key."""
+    def accepted_understanding_effects(
+        self, understanding_id: m.UnderstandingId
+    ) -> tuple[m.AcceptedUnderstandingEffect, ...]:
+        """Return retained exact acceptance facts for one understanding."""
         ...
 
-    def record_noop(
-        self,
-        identity: m.RecordingIdentity,
-        content_digest: m.ContentDigest,
-        understanding_id: m.UnderstandingId,
-    ) -> m.RecordReceipt:
-        """Persist acceptance for an unchanged, already-current version."""
+    def get_receipt(self, key: m.RecordingKey) -> m.RecordReceipt | None:
+        """Return the retained receipt for one request key."""
         ...
 
     def find_context_by_request(
@@ -326,8 +345,24 @@ class LifecycleStorePort(_typing.Protocol):
         *,
         understanding_id: m.UnderstandingId | None = None,
         content_digest: m.ContentDigest | None = None,
+        current_confirmations: frozenset[m.ConclusionRevisionRef] = frozenset(),
     ) -> m.RecordReceipt:
         """Accept one understanding create/update atomically."""
+        ...
+
+    def stage_understanding(
+        self,
+        command: m.CreateUnderstandingCommand | m.UpdateUnderstandingCommand,
+        *,
+        understanding_id: m.UnderstandingId | None = None,
+        content_digest: m.ContentDigest | None = None,
+        current_confirmations: frozenset[m.ConclusionRevisionRef] = frozenset(),
+    ) -> _typing.Generator[
+        frozenset[m.ConclusionRevisionRef] | m.RecordReceipt,
+        m.AcceptedDependencyEffects,
+        None,
+    ]:
+        """Stage under the caller-owned transaction, then accept complete effects."""
         ...
 
     def record_verification(

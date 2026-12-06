@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 
 
 def _add_transition_arguments(parser) -> None:
@@ -11,10 +12,10 @@ def _add_transition_arguments(parser) -> None:
         "--transition-store",
         default=None,
         metavar="REPOSITORY_ID",
-        help="Explicitly transition one repository's schema-7/8/9/10 store to "
-        "the schema-11 lifecycle store. Requires --transition-phase. This "
-        "is the only supported store upgrade path; the runtime never "
-        "migrates at open.",
+        help="Explicitly transition a registered installation to repository schema "
+        "16 and installation schema 2. All registered stores are staged and "
+        "verified before publication. Requires --transition-phase; runtime "
+        "never migrates at open.",
     )
     parser.add_argument(
         "--transition-phase",
@@ -152,7 +153,7 @@ def _add_repository_recovery_arguments(parser) -> None:
 
 
 def _add_authority_arguments(parser) -> None:
-    """Repository-qualified canonical authority configuration ingress."""
+    """Repository-qualified canonical authority/configuration ingress."""
     parser.add_argument(
         "--authority-seeds-file",
         action="append",
@@ -173,9 +174,60 @@ def _add_authority_arguments(parser) -> None:
         "(repeatable). Omitted for a repository preserves configured bindings; "
         "an explicit empty list clears them.",
     )
+    parser.add_argument(
+        "--functional-pyramid-classification-file",
+        action="append",
+        nargs=2,
+        default=[],
+        metavar=("REPOSITORY_ID", "PATH"),
+        help="The sole Functional Pyramid initialization input (repeatable, one "
+        "Version-2 classification per selected governed member). Span derives "
+        "all internal metadata, provisions authority and establishes participation.",
+    )
 
 
-def parse_args(argv=None):
+def _validate_classification_options(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> None:
+    if not args.functional_pyramid_classification_file:
+        return
+    incompatible = (
+        "list_orphans",
+        "backup",
+        "backup_root",
+        "backup_repository",
+        "load_repository_backup",
+        "repository_artifact",
+        "reap_repository_backups",
+        "restore_backup",
+        "restore_confirm",
+        "reap_backups",
+        "verify_backup",
+        "verify_repository_backup",
+        "transition_store",
+        "transition_phase",
+        "transition_root",
+        "uninstall",
+        "purge",
+        "verify_only",
+        "retire_legacy_index",
+        "snapshot_census",
+        "compare_census",
+    )
+    conflicts = [
+        "--" + name.replace("_", "-")
+        for name in incompatible
+        if vars(args)[name] is not None and vars(args)[name] is not False
+    ]
+    if conflicts:
+        parser.error(
+            "--functional-pyramid-classification-file cannot be combined with "
+            + ", ".join(conflicts)
+            + ". Run maintenance and governed installation separately."
+        )
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="span-install",
         description=(
@@ -189,11 +241,7 @@ def parse_args(argv=None):
         action="append",
         default=[],
         metavar="TARGET_DIR",
-        help=(
-            "Target repository root (repeatable). Provisioning builds "
-            "the structural index into Span's data directory when "
-            "needed (no --deep, no credentials, no target writes)."
-        ),
+        help="Target repository root (repeatable). Setup binds the canonical root.",
     )
     parser.add_argument(
         "--data-dir",
@@ -294,6 +342,11 @@ def parse_args(argv=None):
         help="Remove one repository ID's data (`<id>.db` and "
         "`<data-dir>/structural/<id>/`). Explicit ID only.",
     )
+    parser.add_argument(
+        "--retire-legacy-index",
+        action="store_true",
+        help="Offline retirement of verified Span-managed legacy navigation artifacts only.",
+    )
     _add_transition_arguments(parser)
     _add_recovery_arguments(parser)
     _add_repository_recovery_arguments(parser)
@@ -303,4 +356,18 @@ def parse_args(argv=None):
         help="Report IDs present on disk and absent from the receipt. "
         "Deletes nothing; absence from a receipt is evidence, not proof.",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    _validate_classification_options(parser, args)
+    if args.retire_legacy_index:
+        allowed = {"--retire-legacy-index", "--data-dir", "--venv-dir", "--dry-run"}
+        raw = sys.argv[1:] if argv is None else argv
+        conflicts = [
+            item
+            for item in raw
+            if item.startswith("--") and item.split("=", 1)[0] not in allowed
+        ]
+        if conflicts:
+            parser.error(
+                "--retire-legacy-index cannot be combined with " + ", ".join(conflicts)
+            )
+    return args

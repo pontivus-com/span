@@ -41,19 +41,14 @@ The OpenCode edit-time notice has a named delivery test:
 node --test tests/plugin/test_span_hooks_notice.mjs
 ```
 
-Node and npm are needed for the installer's structural-indexer
-provisioning and for the installed-MCP integration lane. The managed indexer
-version is a constant, not a lockfile entry, so
-`python3 scripts/check_indexer_pin.py` compares it with npm; a scheduled
-workflow runs the same check weekly. Bump the pin only after verifying the
-upstream release against the structural fixtures.
-
+Node and npm remain available for host/plugin and installed-MCP lanes.
+The managed navigation provider and its pin/provisioning checks are retired;
+actual installed lifecycle, exact evidence and host ownership remain verified.
 
 For the current candidate, also run `python scripts/typecheck.py`: the configured
-mypy run and recorded baseline must both have zero errors. The pinned
-structural indexer is required for its integration lane; an indexer-version
-skip is deferred verification, not a full pass. Installed-process checks do
-not replace real Codex delivery or comparative product-acceptance evidence.
+mypy run and recorded baseline must both have zero errors. The installed lane
+runs without a managed structural provider. Installed-process checks do not
+replace real Codex delivery or comparative product-acceptance evidence.
 
 ## What to test
 
@@ -93,6 +88,21 @@ Span.
 
 Publication is a separate release-owner decision.
 
+### Release branch identity
+
+Each release version has exactly one repository branch: `release/<version>`.
+That branch is the sole branch on which release-specific implementation,
+reconciliation, candidate assembly, review corrections, and release fixes are
+carried. Do not create or retain a parallel `work/`, `fix/`, `candidate/`, or
+other branch for the same release version.
+
+Before release-specific work begins, confirm that no second branch represents
+that release. If one is found, stop release work, reconcile any unique commits
+into the canonical `release/<version>` branch, verify the canonical branch
+contains the complete intended tree, and delete the duplicate branch. A second
+ref that merely points at the same commit is still a duplicate and must not be
+retained.
+
 The package version lives in `src/span/__init__.py`; release identity is
 resolved through `scripts/release_identity.py` for the package version, Git
 tag, registry version, release title, and prerelease state.
@@ -111,7 +121,9 @@ The `Release` workflow is **manual-only**:
 7. PyPI publication happens before the release tag is created.
 8. After PyPI accepts the version, the workflow creates the Git tag and GitHub
    Release using the matching changelog section.
-9. The MCP Registry publication runs from the same resolved release identity.
+9. The MCP Registry publication runs from the same resolved release identity
+   through the reusable registry workflow after successful PyPI publication;
+   independent registry dispatch is not a release path.
 
 Do not create or push a manual release tag as a substitute for the authorized
 workflow.

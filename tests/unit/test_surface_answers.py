@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import typing
 import unittest
 
@@ -29,7 +30,12 @@ FP_UNCONFIGURED = m.FunctionalPyramidParticipation(
 
 
 def status(surface: m.SurfaceKey = KEY) -> m.SurfaceStatus:
-    return m.SurfaceStatus(surface=surface, current=1)
+    return m.SurfaceStatus(
+        subject=m.SurfaceStatusSubject(surface),
+        unexamined=0,
+        unexamined_limited=False,
+        current=1,
+    )
 
 
 class SurfaceCarrierTest(unittest.TestCase):
@@ -73,15 +79,68 @@ class SurfaceCarrierTest(unittest.TestCase):
             understanding_version=m.UnderstandingVersionNumber(1),
         )
         with self.assertRaises(ValueError):
-            m.SurfaceStatus(surface=KEY, pending=1)
+            m.SurfaceStatus(
+                subject=m.SurfaceStatusSubject(KEY),
+                unexamined=0,
+                unexamined_limited=False,
+                pending=1,
+            )
         with self.assertRaises(ValueError):
-            m.SurfaceStatus(surface=KEY, pending=0, pending_refs=(ref,))
+            m.SurfaceStatus(
+                subject=m.SurfaceStatusSubject(KEY),
+                unexamined=0,
+                unexamined_limited=False,
+                pending=0,
+                pending_refs=(ref,),
+            )
         pending_status = m.SurfaceStatus(
-            surface=KEY,
+            subject=m.SurfaceStatusSubject(KEY),
+            unexamined=0,
+            unexamined_limited=False,
             pending=1,
             pending_refs=(ref,),
         )
         self.assertEqual(pending_status.pending_refs, (ref,))
+
+    def test_paired_disputes_in_pending_and_stale_status(self) -> None:
+        from span.core import selection
+
+        version = m.UnderstandingVersionNumber(3)
+        challenges = tuple(
+            m.ChallengeTargetRef(
+                m.ChallengeId(name), m.UnderstandingVersionNumber(target)
+            )
+            for name, target in (("one", 1), ("two", 2), ("three", 1))
+        )
+        for state in (m.SupportState.CURRENT, m.SupportState.REASSESSMENT_REQUIRED):
+            with self.subTest(state=state):
+                support = m.ConclusionSupport(
+                    REF, m.SupportEvaluation(state, ()), challenges
+                )
+                evaluated = m.UnderstandingSupport(
+                    REF.understanding_id,
+                    version,
+                    (support,),
+                    state,
+                    datetime.datetime.now(datetime.timezone.utc),
+                )
+                status = selection.status_distribution(
+                    m.UnderstandingStatusSubject(KEY, REF.understanding_id, version),
+                    (evaluated,),
+                    frozenset({REF}),
+                )
+                self.assertEqual((status.current, status.disputed), (0, 1))
+                refs = status.pending_refs or status.stale_refs
+                self.assertEqual(refs[0].challenges, challenges)
+                self.assertEqual(
+                    m.from_canonical(type(refs[0]), m.to_canonical(refs[0])), refs[0]
+                )
+                with self.assertRaisesRegex(
+                    ValueError, "distinct challenge identities"
+                ):
+                    m.ConclusionSupport(
+                        REF, support.evaluation, challenges + (challenges[0],)
+                    )
 
     def test_stale_refs_name_every_stale_conclusion(self) -> None:
         ref = m.StaleConclusionRef(
@@ -94,16 +153,33 @@ class SurfaceCarrierTest(unittest.TestCase):
             state=m.SupportState.REASSESSMENT_REQUIRED,
         )
         with self.assertRaises(ValueError):
-            m.SurfaceStatus(surface=KEY, stale=1)
+            m.SurfaceStatus(
+                subject=m.SurfaceStatusSubject(KEY),
+                unexamined=0,
+                unexamined_limited=False,
+                stale=1,
+            )
         with self.assertRaises(ValueError):
-            m.SurfaceStatus(surface=KEY, stale=0, stale_refs=(ref,))
+            m.SurfaceStatus(
+                subject=m.SurfaceStatusSubject(KEY),
+                unexamined=0,
+                unexamined_limited=False,
+                stale=0,
+                stale_refs=(ref,),
+            )
         with self.assertRaises(ValueError):
             m.StaleConclusionRef(
                 ref=ref.ref,
                 understanding_version=ref.understanding_version,
                 state=m.SupportState.CURRENT,
             )
-        status = m.SurfaceStatus(surface=KEY, stale=1, stale_refs=(ref,))
+        status = m.SurfaceStatus(
+            subject=m.SurfaceStatusSubject(KEY),
+            unexamined=0,
+            unexamined_limited=False,
+            stale=1,
+            stale_refs=(ref,),
+        )
         self.assertEqual(status.stale_refs, (ref,))
 
     def test_status_unavailability_has_reason_and_roundtrips(self):
@@ -122,11 +198,25 @@ class SurfaceCarrierTest(unittest.TestCase):
             m.SurfaceStatusUnavailable("")
 
     def test_status_counts_are_non_negative(self) -> None:
-        m.SurfaceStatus(surface=KEY)
+        m.SurfaceStatus(
+            subject=m.SurfaceStatusSubject(KEY),
+            unexamined=0,
+            unexamined_limited=False,
+        )
         with self.assertRaises(ValueError):
-            m.SurfaceStatus(surface=KEY, stale=-1)
+            m.SurfaceStatus(
+                subject=m.SurfaceStatusSubject(KEY),
+                unexamined=0,
+                unexamined_limited=False,
+                stale=-1,
+            )
         with self.assertRaises(ValueError):
-            m.SurfaceStatus(surface=KEY, current=True)
+            m.SurfaceStatus(
+                subject=m.SurfaceStatusSubject(KEY),
+                unexamined=0,
+                unexamined_limited=False,
+                current=True,
+            )
 
 
 class AnswerCarrierTest(unittest.TestCase):
@@ -155,7 +245,13 @@ class AnswerCarrierTest(unittest.TestCase):
     def test_gap_reasons_are_exhaustive(self) -> None:
         self.assertEqual(
             {reason.value for reason in m.GapReason},
-            {"invalidated", "unverifiable", "pending_curation", "unassessed"},
+            {
+                "invalidated",
+                "unverifiable",
+                "pending_curation",
+                "unassessed",
+                "disputed",
+            },
         )
         m.Gap(
             surface=KEY,
@@ -249,37 +345,36 @@ class ChangeCarrierTest(unittest.TestCase):
                 reasons=(m.ChangeReason.DIRECT, m.ChangeReason.DIRECT),
             )
 
-    def test_truncated_walk_cannot_claim_unaffected(self) -> None:
-        context = m.InvestigationContextRef(
-            repository_id="repo-1",
-            context_id=m.InvestigationContextId("ctx-1"),
-        )
-        m.Changed(
-            reestablishment_contexts=(context,),
+    def test_changed_cannot_claim_unaffected(self) -> None:
+        changed = m.Changed(
             surfaces=(m.ChangedSurface(KEY, (m.ChangeReason.DIRECT,)),),
         )
-        with self.assertRaises(ValueError):
-            m.Changed(
-                reestablishment_contexts=(context,),
-                truncated=True,
-                unaffected=(FILE_KEY,),
-            )
+        canonical = m.to_canonical(changed)
+        self.assertNotIn("unaffected", canonical)
+        with self.assertRaises((TypeError, ValueError)):
+            m.from_canonical(m.Changed, {**canonical, "unaffected": []})
 
     def test_result_unions_are_closed(self) -> None:
         ask = set(typing.get_args(m.AskResult))
         record = set(typing.get_args(m.RecordResult))
         reconsider = set(typing.get_args(m.ReconsiderResult))
+        # The ask union follows lifecycle contract §4.1 as amended by the
+        # 2026-11-28 scope remediation: no EvidencePage and no effect-family
+        # restart result. Effect families belong to record/reconsider only.
         self.assertEqual(
             ask,
             {
+                m.ResultPage,
                 m.Answer,
                 m.Gap,
                 m.AmbiguousSurface,
                 m.RetrievedUnderstanding,
                 m.RetrievedReceipt,
                 m.RetrievedFunctionalPyramidReceipt,
-                m.EvidencePage,
                 m.FunctionalPyramidStatus,
+                m.FunctionalPyramidView,
+                m.FunctionalPyramidParticipation,
+                m.FunctionalPyramidUnavailable,
                 m.FunctionalPyramidCandidate,
                 m.PendingCuration,
                 m.Rejected,
@@ -293,11 +388,18 @@ class ChangeCarrierTest(unittest.TestCase):
                 m.VerificationRecorded,
                 m.SurfaceDeclared,
                 m.FunctionalPyramidRecorded,
+                m.AcceptedDetailUnavailable,
                 m.Rejected,
                 m.Unavailable,
             },
         )
         self.assertEqual(
             reconsider,
-            {m.Changed, m.Challenged, m.Rejected, m.Unavailable},
+            {
+                m.Changed,
+                m.Challenged,
+                m.AcceptedDetailUnavailable,
+                m.Rejected,
+                m.Unavailable,
+            },
         )

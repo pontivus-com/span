@@ -10,6 +10,7 @@ span markers and never parses it for decisions.
 import pathlib
 import re
 import sys
+import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -18,6 +19,7 @@ SNIPPET = REPO_ROOT / "docs" / "agents-snippet.md"
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from span.shell import install
+from span.shell.install.skills import prepare_agents_rules
 
 CANONICAL_OPS = {"ask", "record", "reconsider"}
 
@@ -132,11 +134,10 @@ class AgentsSnippetTest(unittest.TestCase):
 
 class AgentsRuleDeployTest(unittest.TestCase):
     def _run(self, span_repo, target):
-        return install.ensure_agents_rule(span_repo, target, dry_run=False)
+        plan = prepare_agents_rules(span_repo, (target,), frozenset(), {})
+        return install.ensure_agents_rule(span_repo, target, plan=plan)
 
     def test_deploys_verbatim_and_converges(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()
@@ -158,9 +159,7 @@ class AgentsRuleDeployTest(unittest.TestCase):
             self.assertEqual(second["status"], "converged")
             self.assertEqual(dst.read_text(encoding="utf-8"), content)
 
-    def test_appends_to_existing_file_without_extra_artifacts(self):
-        import tempfile
-
+    def test_unowned_file_requires_owner_preparation_without_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()
@@ -173,30 +172,21 @@ class AgentsRuleDeployTest(unittest.TestCase):
                 for path in target.rglob("*")
                 if path.is_file()
             }
-            self._run(REPO_ROOT, target)
+            with self.assertRaisesRegex(SystemExit, "owner preparation required"):
+                self._run(REPO_ROOT, target)
             after = {
                 path.relative_to(target): path.read_bytes()
                 for path in target.rglob("*")
                 if path.is_file()
             }
-            # No target artifact other than the managed AGENTS.md block.
-            self.assertEqual(set(after), set(before))
-            self.assertEqual(
-                after[pathlib.Path("other.txt")],
-                before[pathlib.Path("other.txt")],
-            )
-            content = dst.read_text(encoding="utf-8")
-            self.assertTrue(content.startswith("# Existing\n"))
-            self.assertIn("## Span lifecycle", content)
+            self.assertEqual(after, before)
             self.assertFalse(dst.with_name("AGENTS.md.bak-span").exists())
             self.assertEqual(
                 sorted(path.name for path in target.iterdir()),
                 ["AGENTS.md", "other.txt"],
             )
 
-    def test_replaces_stale_block_and_preserves_surrounding_content(self):
-        import tempfile
-
+    def test_unowned_stale_block_is_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()
@@ -209,16 +199,12 @@ class AgentsRuleDeployTest(unittest.TestCase):
                 + "\n\n## Next\n",
                 encoding="utf-8",
             )
-            self._run(REPO_ROOT, target)
-            content = dst.read_text(encoding="utf-8")
-            self.assertNotIn("\nSTALE\n", content)
-            self.assertIn("## Span lifecycle", content)
-            self.assertTrue(content.startswith("# Top\n\n"))
-            self.assertTrue(content.endswith("\n\n## Next\n"))
+            before = dst.read_bytes()
+            with self.assertRaisesRegex(SystemExit, "owner preparation required"):
+                self._run(REPO_ROOT, target)
+            self.assertEqual(dst.read_bytes(), before)
 
     def test_duplicate_markers_fail_closed_without_artifacts(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()
@@ -242,8 +228,6 @@ class AgentsRuleDeployTest(unittest.TestCase):
             self.assertFalse(dst.with_name("AGENTS.md.bak-span").exists())
 
     def test_malformed_markers_fail_closed_without_writing(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()
@@ -258,8 +242,6 @@ class AgentsRuleDeployTest(unittest.TestCase):
             self.assertFalse(dst.with_name("AGENTS.md.bak-span").exists())
 
     def test_dry_run_writes_nothing(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()
@@ -268,8 +250,6 @@ class AgentsRuleDeployTest(unittest.TestCase):
             self.assertFalse((target / "AGENTS.md").exists())
 
     def test_missing_source_fails_closed(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             target = pathlib.Path(tmp) / "proj"
             target.mkdir()

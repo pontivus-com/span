@@ -1,0 +1,188 @@
+name: Focused administrative efficiency verification
+
+on:
+  push:
+    branches:
+      - release/1.0.0-beta5
+    paths:
+      - 'docs/implementation-plans/functional-pyramid-governance-implementation-plan.md'
+      - 'src/span/shell/install/**'
+      - 'src/span/shell/install_verify.py'
+      - 'src/span/shell/readiness.py'
+      - 'tests/integration/test_installed_mcp.py'
+      - 'tests/integration/functional_pyramid_governed_probe.py'
+      - 'tests/integration/lifecycle_probe.py'
+      - 'tests/unit/test_install.py'
+      - 'tests/unit/test_administrative_readiness.py'
+      - 'tests/unit/test_beta3_initialization_regressions.py'
+      - 'tests/unit/test_recovery.py'
+      - 'tests/unit/test_repository_backup.py'
+      - 'tests/unit/test_store_transition.py'
+      - '.github/workflows/focused-administration.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@v7
+      - name: Install
+        run: pip install -e '.[test,dev]'
+      - name: Focused installer lint and format
+        run: |
+          ruff check src/span/shell/install src/span/shell/install_verify.py src/span/shell/readiness.py tests/unit/test_administrative_readiness.py tests/unit/test_install.py tests/integration/test_installed_mcp.py tests/integration/functional_pyramid_governed_probe.py
+          black --check --diff src/span/shell/install src/span/shell/install_verify.py src/span/shell/readiness.py tests/unit/test_administrative_readiness.py tests/unit/test_install.py tests/integration/test_installed_mcp.py tests/integration/functional_pyramid_governed_probe.py
+      - name: Administrative ownership, recovery and format transition
+        run: |
+          python -m pytest -q \
+            tests/unit/test_install.py \
+            tests/unit/test_administrative_readiness.py \
+            tests/unit/test_beta3_initialization_regressions.py \
+            tests/unit/test_recovery.py \
+            tests/unit/test_repository_backup.py \
+            tests/unit/test_store_transition.py \
+            tests/unit/test_code_budget.py::CodeBudgetGateTest::test_no_metric_regresses
+      - name: Installed governed setup and interrupted recovery
+        run: |
+          python -m pytest -q \
+            tests/integration/test_installed_mcp.py::InstalledMcpDriverTest::test_installed_document_only_governed_initialization \
+            tests/integration/test_installed_mcp.py::InstalledMcpDriverTest::test_installed_abandonment_and_interrupted_restore \
+            tests/integration/test_installed_mcp.py::InstalledMcpDriverTest::test_installed_cross_repository_governance_journey \
+            tests/integration/test_installed_mcp.py::InstalledMcpDriverTest::test_installed_lifecycle_over_stdio
+  measurement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@v7
+      - name: Measure equivalent installed field-scale journeys
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/span-base" b226818d78b13468221cb95b53d5b7fd19efb968
+          git worktree add --detach "$RUNNER_TEMP/span-head" "$GITHUB_SHA"
+          cat > "$RUNNER_TEMP/measure-span.py" <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path.cwd()))
+          from tests.integration.test_installed_mcp import InstalledMcpDriverTest
+
+          def measure_status(command, env):
+              with subprocess.Popen(
+                  command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                  stderr=subprocess.DEVNULL, env=env,
+              ) as process:
+                  def send(method, params, identity=None):
+                      message = {"jsonrpc": "2.0", "method": method, "params": params}
+                      if identity is not None:
+                          message["id"] = identity
+                      process.stdin.write(json.dumps(message).encode() + b"\n")
+                      process.stdin.flush()
+                      if identity is None:
+                          return None
+                      while raw := process.stdout.readline():
+                          response = json.loads(raw)
+                          if response.get("id") == identity:
+                              return raw, response["result"]
+                      raise RuntimeError("MCP process closed before the expected response")
+
+                  try:
+                      _, initialized = send("initialize", {
+                          "protocolVersion": "2025-11-25",
+                          "capabilities": {},
+                          "clientInfo": {"name": "field-scale-measurement", "version": "1"},
+                      }, 1)
+                      assert initialized["protocolVersion"]
+                      send("notifications/initialized", {})
+                      raw, result = send("tools/call", {
+                          "name": "ask",
+                          "arguments": {"selector": {
+                              "$type": "FunctionalPyramidSelector", "repository_id": "repo-a"
+                          }},
+                      }, 2)
+                      assert not result.get("isError")
+                      payload = result["content"][0]["text"]
+                      assert json.loads(payload)["$type"] == "FunctionalPyramidStatus"
+                      return {"mcp_payload_bytes": len(payload.encode()), "mcp_transport_bytes": len(raw)}
+                  finally:
+                      process.terminate()
+
+          fixture = InstalledMcpDriverTest
+          try:
+              fixture.setUpClass()
+              case = fixture("test_installed_field_scale_governed_authority")
+              case.test_installed_field_scale_governed_authority()
+              root = fixture.tmp / "field-scale"
+              data = root / "data"
+              runtime = root / "data-runtime"
+              # The existing acceptance fixture deletes this exact late locator
+              # to prove rejection; restore its original synthetic bytes for measurement.
+              (root / "repo-b/rules/field-1100.md").write_text("# Field authority 1100\n")
+              receipt = (data / "install.json").read_bytes()
+              decoded = json.loads(receipt)
+              assert decoded["verify"]["acceptance_ok"]
+              env = case._env()
+              env["HOME"] = str(runtime / "home")
+              env["XDG_CONFIG_HOME"] = str(runtime / "config")
+              selected = ["--data-dir", str(data), "--repo", str(root / "repo-a"), "--repo", str(root / "repo-b")]
+              verify = subprocess.run(
+                  [str(Path(fixture.exe).with_name("span-install")), "--verify-only",
+                   *selected, "--venv-dir", str(runtime / "venv"), "--bin-dir", str(runtime / "bin")],
+                  env=env, capture_output=True, check=True, timeout=120,
+              ).stdout
+              assert (data / "install.json").read_bytes() == receipt
+              status = measure_status([str(runtime / "venv/bin/span-mcp"), *selected], env)
+              print(json.dumps({
+                  "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+                  "authority_bindings": len(decoded["governed_initialization"]["repo-b"]["bindings"]),
+                  "receipt_bytes": len(receipt), "receipt_lines": len(receipt.splitlines()),
+                  "verify_only_bytes": len(verify), "verify_only_lines": len(verify.splitlines()),
+                  **status,
+              }, sort_keys=True))
+          finally:
+              fixture.doClassCleanups()
+          PY
+          for side in base head; do
+            (cd "$RUNNER_TEMP/span-$side" && python "$RUNNER_TEMP/measure-span.py") > "$RUNNER_TEMP/span-$side-measurement.json"
+            cat "$RUNNER_TEMP/span-$side-measurement.json"
+          done
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          baseline, candidate = [
+              json.loads((root / f"span-{side}-measurement.json").read_text())
+              for side in ("base", "head")
+          ]
+          assert baseline["authority_bindings"] == candidate["authority_bindings"]
+          lines = ["| Metric | Baseline | Candidate | Difference |", "| --- | ---: | ---: | ---: |"]
+          for key in ("receipt_bytes", "receipt_lines", "verify_only_bytes", "verify_only_lines", "mcp_payload_bytes", "mcp_transport_bytes"):
+              lines.append(f"| {key} | {baseline[key]} | {candidate[key]} | {candidate[key] - baseline[key]} |")
+          summary = "\n".join([f"Baseline: `{baseline['revision']}`", f"Candidate: `{candidate['revision']}`", "", *lines])
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+              output.write(summary + "\n")
+          PY

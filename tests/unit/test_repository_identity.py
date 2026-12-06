@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from span.core import model as m
-from span.shell.context import provision_repository
+from span.shell.context import close_repository_runtime, provision_repository_runtime
 from span.shell.mcp import McpAdapter
 from span.shell.sqlite_store.lifecycle import LifecycleStore
 from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
+from span.shell.sqlite_store.schema import SCHEMA_VERSION
 
 
 class RegistrationConflictTest(unittest.TestCase):
@@ -82,6 +82,12 @@ class BindingTest(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_provider_prefixed_locator_is_rejected(self):
+        from span.shell.repository_identity import repository_id_from_config
+
+        with self.assertRaises(ValueError):
+            repository_id_from_config("graft:/fixture")
+
     def test_provision_binds_the_canonical_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
@@ -89,11 +95,8 @@ class BindingTest(unittest.TestCase):
             (root / "README.md").write_text("# fixture\n", encoding="utf-8")
             data = Path(tmp) / "data"
 
-            graft_binary = shutil.which("graft")
-            if graft_binary is None:
-                self.skipTest("structural indexer is not available")
-            with mock.patch.dict("os.environ", {"SPAN_GRAFT_BIN": graft_binary}):
-                context, result = provision_repository(
+            with mock.patch.dict("os.environ", {"SPAN_GRAFT_BIN": "/missing"}):
+                runtime, result = provision_repository_runtime(
                     data,
                     m.InitializeRepositoryRequest(
                         repository_locator=str(root), authority_seeds=()
@@ -102,11 +105,18 @@ class BindingTest(unittest.TestCase):
             try:
                 self.assertEqual(result.canonical_root, str(root.resolve()))
                 self.assertEqual(result.repository_id, "repo")
-                self.assertEqual(result.schema_version, 12)
+                self.assertEqual(result.schema_version, SCHEMA_VERSION)
                 self.assertTrue(result.store_ready)
+                self.assertFalse((data / "structural").exists())
+                self.assertFalse((data / "structural-indexer.json").exists())
+                self.assertEqual(list(root.iterdir()), [root / "README.md"])
+                self.assertEqual(
+                    runtime.store.require_repository("repo"),
+                    str(root.resolve()),
+                )
                 self.assertEqual(list(data.glob("*.db")), [data / "repo.db"])
             finally:
-                context.store.close()
+                close_repository_runtime(runtime)
 
 
 if __name__ == "__main__":

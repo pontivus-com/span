@@ -1,194 +1,257 @@
-"""Pure FunctionalScope algebra for Functional Pyramid resolution."""
+"""Pure document-placement algebra and Functional Pyramid resolution."""
 
 from __future__ import annotations
 
-import collections.abc as _collections
+import collections as _collections
+import collections.abc as _collections_abc
 import hashlib as _hashlib
 import json as _json
+import posixpath as _posixpath
 
 from span.core import containment as _containment
+from span.core.model.classification import (
+    FunctionalPyramidClassification,
+    FunctionalPyramidClassificationCoverage,
+    FunctionalPyramidClassificationDisposition,
+    FunctionalPyramidClassificationRow,
+    FunctionalPyramidDerivation,
+)
 from span.core.model.functional_pyramid import (
-    FunctionalContextDeclaration,
-    FunctionalContextRoute,
-    FunctionalGraphRef,
+    FunctionalDirectoryScope,
+    FunctionalDocumentDeclaration,
+    FunctionalDocumentIdentity,
+    FunctionalDocumentPlacement,
+    FunctionalDocumentRef,
+    FunctionalDocumentRoute,
     FunctionalPyramidBootstrap,
-    FunctionalPyramidCoverage,
     FunctionalPyramidDeclaration,
     FunctionalPyramidFinding,
     FunctionalPyramidFindingReason,
     FunctionalPyramidHealth,
     FunctionalPyramidId,
     FunctionalPyramidLayer,
+    FunctionalPyramidMemberIntent,
     FunctionalPyramidMemberView,
+    FunctionalPyramidPath,
+    FunctionalPyramidPlacementView,
+    FunctionalPyramidPublicFinding,
+    FunctionalPyramidResolution,
     FunctionalPyramidRouteStatus,
+    FunctionalPyramidSourceKind,
     FunctionalPyramidVersion,
     FunctionalPyramidView,
     FunctionalRouteIdentity,
     FunctionalRouteProvenance,
-    FunctionalRuleDeclaration,
-    FunctionalRuleOwner,
-    FunctionalRuleRoute,
-    FunctionalScope,
-    FunctionalScopeRelation,
-    FunctionalScopeSelector,
-    FunctionalScopeSelectorKind,
+    public_pyramid_finding,
+    public_pyramid_path,
+    public_pyramid_placement,
 )
 from span.core.model.investigation import EvidenceRequest, SourceRange
 from span.core.model.primitives import (
+    AuthorityApplicability,
     AuthorityBinding,
+    AuthorityKind,
+    AuthorityStatus,
+    EvidenceId,
+    EvidenceRef,
     EvidenceScope,
+    EvidenceSourceKind,
     _require_non_empty,
 )
 from span.core.model.surfaces import SurfaceKey, SurfaceKind
 
-_KIND_ORDER = (
-    FunctionalScopeSelectorKind.REPOSITORY,
-    FunctionalScopeSelectorKind.PREFIX,
-    FunctionalScopeSelectorKind.PATH,
-    FunctionalScopeSelectorKind.SYMBOL,
+_LAYER_ORDER = (
+    FunctionalPyramidLayer.P0,
+    FunctionalPyramidLayer.P1,
+    FunctionalPyramidLayer.P2S,
+    FunctionalPyramidLayer.P2W,
+    FunctionalPyramidLayer.P3,
+    FunctionalPyramidLayer.P4,
 )
+_LAYER_RANK = {layer: index for index, layer in enumerate(_LAYER_ORDER)}
 
 
-def _selector_sort_key(
-    selector: FunctionalScopeSelector,
-) -> tuple[int, str, str]:
-    return (
-        _KIND_ORDER.index(selector.kind),
-        selector.path or "",
-        selector.locator or "",
+def normalize_directory_scope(value: str) -> str:
+    """Validate and return one canonical repository-relative directory scope."""
+    return FunctionalDirectoryScope(value).value
+
+
+def directory_scope_contains(outer: str, inner: str) -> bool:
+    """Return whether directory scope outer contains inner."""
+    return FunctionalDirectoryScope(outer).contains(FunctionalDirectoryScope(inner))
+
+
+def directory_scope_intersects(left: str, right: str) -> bool:
+    """Directory scopes intersect exactly when one contains the other."""
+    return directory_scope_contains(left, right) or directory_scope_contains(
+        right, left
     )
 
 
-def _path_in_prefix(path: str, prefix: str) -> bool:
-    return path == prefix or path.startswith(prefix + "/")
+# Pure set expressions: an inclusion coordinate minus a finite set of
+# descendant coordinates. No persisted or public carrier is introduced.
+CoverageRegion = tuple[FunctionalPyramidPath, tuple[FunctionalPyramidPath, ...]]
 
 
-def functional_scope_selector_contains(
-    outer: FunctionalScopeSelector,
-    inner: FunctionalScopeSelector,
-) -> bool:
-    """Whether outer wholly contains inner under the Version-1 symbolic algebra."""
-    if outer.kind is FunctionalScopeSelectorKind.REPOSITORY:
-        return True
-
-    if outer.kind is FunctionalScopeSelectorKind.PREFIX:
-        if inner.kind is FunctionalScopeSelectorKind.REPOSITORY:
-            return False
-        assert outer.path is not None
-        assert inner.path is not None
-        return _path_in_prefix(inner.path, outer.path)
-
-    if outer.kind is FunctionalScopeSelectorKind.PATH:
-        if inner.kind is FunctionalScopeSelectorKind.PATH:
-            return outer.path == inner.path
-        if inner.kind is FunctionalScopeSelectorKind.SYMBOL:
-            return outer.path == inner.path
-        return False
-
-    if outer.kind is FunctionalScopeSelectorKind.SYMBOL:
-        return (
-            inner.kind is FunctionalScopeSelectorKind.SYMBOL
-            and outer.path == inner.path
-            and outer.locator == inner.locator
-        )
-
-    raise AssertionError(f"unhandled selector kind: {outer.kind!r}")
-
-
-def functional_scope_selector_intersects(
-    left: FunctionalScopeSelector,
-    right: FunctionalScopeSelector,
-) -> bool:
-    """Two selectors intersect iff either wholly contains the other."""
-    return functional_scope_selector_contains(
-        left, right
-    ) or functional_scope_selector_contains(right, left)
-
-
-def normalize_functional_scope(
-    selectors: _collections.Iterable[FunctionalScopeSelector],
-) -> FunctionalScope:
-    """Deduplicate and remove selectors wholly contained by broader selectors."""
-    unique = tuple(sorted(set(selectors), key=_selector_sort_key))
-    if not unique:
-        raise ValueError("FunctionalScope normalization requires selectors")
-
-    retained: list[FunctionalScopeSelector] = []
-    for selector in unique:
-        if any(
-            functional_scope_selector_contains(existing, selector)
-            for existing in retained
-        ):
-            continue
-        retained = [
-            existing
-            for existing in retained
-            if not functional_scope_selector_contains(selector, existing)
-        ]
-        retained.append(selector)
-
-    return FunctionalScope(selectors=tuple(retained))
-
-
-def functional_scope_contains(outer: FunctionalScope, inner: FunctionalScope) -> bool:
-    """Whether every normalized inner selector is contained by an outer selector."""
-    normalized_outer = normalize_functional_scope(outer.selectors)
-    normalized_inner = normalize_functional_scope(inner.selectors)
-    return all(
-        any(
-            functional_scope_selector_contains(outer_selector, inner_selector)
-            for outer_selector in normalized_outer.selectors
-        )
-        for inner_selector in normalized_inner.selectors
+def coverage_region(
+    repository_id: str,
+    scope: str,
+    excluded_subtrees: tuple[str, ...],
+    roots: _collections_abc.Mapping[str, str],
+) -> CoverageRegion:
+    """Qualify one FD-66 coverage branch through the existing root owner."""
+    inclusion = public_pyramid_path(repository_id, scope, roots)
+    FunctionalDirectoryScope(scope).validate_exclusions(excluded_subtrees)
+    return inclusion, tuple(
+        public_pyramid_path(repository_id, excluded, roots)
+        for excluded in sorted(excluded_subtrees)
     )
 
 
-def functional_scope_intersects(left: FunctionalScope, right: FunctionalScope) -> bool:
-    """Whether any selector from the two normalized scopes intersects."""
-    normalized_left = normalize_functional_scope(left.selectors)
-    normalized_right = normalize_functional_scope(right.selectors)
+def _qualified_contains(
+    outer: FunctionalPyramidPath, inner: FunctionalPyramidPath
+) -> bool:
+    return outer.repository_id == inner.repository_id and directory_scope_contains(
+        outer.path, inner.path
+    )
+
+
+def coverage_point(
+    regions: tuple[CoverageRegion, ...], point: FunctionalPyramidPath
+) -> bool:
+    """Exact point membership, not subtree intersection (FD-63)."""
     return any(
-        functional_scope_selector_intersects(left_selector, right_selector)
-        for left_selector in normalized_left.selectors
-        for right_selector in normalized_right.selectors
+        _qualified_contains(root, point)
+        and not any(_qualified_contains(excluded, point) for excluded in holes)
+        for root, holes in regions
     )
 
 
-def functional_scope_union(
-    scopes: _collections.Iterable[FunctionalScope],
-) -> FunctionalScope:
-    """Canonical symbolic union of one or more FunctionalScopes."""
-    selectors: list[FunctionalScopeSelector] = []
-    supplied = False
-    for scope in scopes:
-        supplied = True
-        selectors.extend(scope.selectors)
-    if not supplied:
-        raise ValueError("FunctionalScope union requires at least one scope")
-    return normalize_functional_scope(selectors)
+def _boundary_parent(
+    point: FunctionalPyramidPath,
+    boundaries: _collections_abc.Collection[FunctionalPyramidPath],
+) -> FunctionalPyramidPath | None:
+    path = point.path
+    while path != ".":
+        path = _posixpath.dirname(path) or "."
+        parent = FunctionalPyramidPath(point.repository_id, path)
+        if parent in boundaries:
+            return parent
+    return None
 
 
-def functional_scope_uncovered(
-    member_scope: FunctionalScope,
-    coverage_scopes: _collections.Iterable[FunctionalScope],
-) -> tuple[FunctionalScopeSelector, ...]:
-    """Return member selectors not wholly covered by the declared coverage union.
+def _region_partition(
+    left: tuple[CoverageRegion, ...],
+    right: tuple[CoverageRegion, ...],
+    select: _collections_abc.Callable[[bool, bool], bool],
+) -> tuple[CoverageRegion, ...]:
+    """Partition on finite prefix boundaries, then remove redundant transitions."""
+    boundaries = {point for root, holes in (*left, *right) for point in (root, *holes)}
+    membership = {
+        point: select(coverage_point(left, point), coverage_point(right, point))
+        for point in boundaries
+    }
+    transitions: dict[FunctionalPyramidPath, bool] = {}
+    for point, selected in membership.items():
+        parent = _boundary_parent(point, boundaries)
+        if selected != (membership[parent] if parent is not None else False):
+            transitions[point] = selected
+    regions: dict[FunctionalPyramidPath, list[FunctionalPyramidPath]] = {
+        point: [] for point, selected in transitions.items() if selected
+    }
+    for point, selected in transitions.items():
+        if not selected:
+            parent = _boundary_parent(point, transitions.keys())
+            assert parent is not None and parent in regions
+            regions[parent].append(point)
 
-    Version 1 deliberately returns uncovered member selectors rather than
-    inventing complement globs or enumerating current repository files.
-    """
-    normalized_member = normalize_functional_scope(member_scope.selectors)
-    supplied = tuple(coverage_scopes)
-    if not supplied:
-        return normalized_member.selectors
-    coverage = functional_scope_union(supplied)
+    def key(point: FunctionalPyramidPath) -> tuple[str, str]:
+        return point.repository_id, point.path
+
     return tuple(
-        selector
-        for selector in normalized_member.selectors
-        if not any(
-            functional_scope_selector_contains(covering, selector)
-            for covering in coverage.selectors
-        )
+        (root, tuple(sorted(regions[root], key=key)))
+        for root in sorted(regions, key=key)
+    )
+
+
+def coverage_union(regions: tuple[CoverageRegion, ...]) -> tuple[CoverageRegion, ...]:
+    """Canonical union; equal effective regions have identical expressions."""
+    return _region_partition(regions, (), lambda left, _right: left)
+
+
+def coverage_intersection(
+    left: tuple[CoverageRegion, ...], right: tuple[CoverageRegion, ...]
+) -> tuple[CoverageRegion, ...]:
+    return _region_partition(left, right, lambda a, b: a and b)
+
+
+def coverage_difference(
+    left: tuple[CoverageRegion, ...], right: tuple[CoverageRegion, ...]
+) -> tuple[CoverageRegion, ...]:
+    return _region_partition(left, right, lambda a, b: a and not b)
+
+
+def coverage_contains(
+    outer: tuple[CoverageRegion, ...], inner: tuple[CoverageRegion, ...]
+) -> bool:
+    """Union-containment across one or several explicitly declared branches."""
+    return not coverage_difference(inner, outer)
+
+
+def _placement_sort_key(
+    placement: FunctionalDocumentPlacement,
+) -> tuple[int, str, str, str, str]:
+    return (
+        _LAYER_RANK[placement.document.layer],
+        placement.declaring_repository_id,
+        placement.document.repository_id,
+        placement.document.document_ref,
+        placement.scope,
+    )
+
+
+def _finding_sort_key(
+    finding: FunctionalPyramidFinding,
+) -> tuple[str, str, tuple[int, str, str, str, str], str, str, str]:
+    placement_key = (
+        (-1, "", "", "", "")
+        if finding.placement is None
+        else _placement_sort_key(finding.placement)
+    )
+    return (
+        finding.reason.value,
+        finding.repository_id or "",
+        placement_key,
+        finding.directory or "",
+        finding.declaration_locator or "",
+        finding.detail,
+    )
+
+
+def _ordered_findings(
+    findings: _collections_abc.Iterable[FunctionalPyramidFinding],
+) -> tuple[FunctionalPyramidFinding, ...]:
+    return tuple(sorted(set(findings), key=_finding_sort_key))
+
+
+def _finding(
+    reason: FunctionalPyramidFindingReason,
+    detail: str,
+    recovery: str,
+    *,
+    repository_id: str | None = None,
+    declaration_locator: str | None = None,
+    placement: FunctionalDocumentPlacement | None = None,
+    directory: str | None = None,
+) -> FunctionalPyramidFinding:
+    return FunctionalPyramidFinding(
+        reason=reason,
+        repository_id=repository_id,
+        declaration_locator=declaration_locator,
+        placement=placement,
+        directory=directory,
+        detail=detail,
+        recovery=recovery,
     )
 
 
@@ -197,7 +260,9 @@ def _require_json_object(
 ) -> dict[str, object]:
     if not isinstance(value, dict):
         raise ValueError("Functional Pyramid JSON value must be an object")
-    keys = frozenset(str(key) for key in value)
+    if any(not isinstance(key, str) for key in value):
+        raise ValueError("Functional Pyramid JSON object keys must be strings")
+    keys = frozenset(value)
     allowed = required | optional
     if keys - allowed:
         raise ValueError(
@@ -209,8 +274,6 @@ def _require_json_object(
         raise ValueError(
             "missing Functional Pyramid JSON fields: " + ", ".join(sorted(missing))
         )
-    if any(not isinstance(key, str) for key in value):
-        raise ValueError("Functional Pyramid JSON object keys must be strings")
     return value
 
 
@@ -224,57 +287,6 @@ def _require_json_string(value: object, name: str) -> str:
     if not isinstance(value, str):
         raise ValueError(f"{name} must be a string")
     return _require_non_empty(name, value)
-
-
-def _decode_scope_selector(value: object) -> FunctionalScopeSelector:
-    raw = _require_json_object(
-        value, frozenset({"kind"}), frozenset({"path", "locator"})
-    )
-    try:
-        kind = FunctionalScopeSelectorKind(
-            _require_json_string(raw["kind"], "FunctionalScopeSelector.kind")
-        )
-    except ValueError as exc:
-        raise ValueError("unknown FunctionalScopeSelector.kind") from exc
-
-    expected = {
-        FunctionalScopeSelectorKind.REPOSITORY: frozenset({"kind"}),
-        FunctionalScopeSelectorKind.PATH: frozenset({"kind", "path"}),
-        FunctionalScopeSelectorKind.PREFIX: frozenset({"kind", "path"}),
-        FunctionalScopeSelectorKind.SYMBOL: frozenset({"kind", "path", "locator"}),
-    }[kind]
-    if frozenset(raw) != expected:
-        raise ValueError(f"{kind.value} selector has invalid fields")
-    path = raw.get("path")
-    locator = raw.get("locator")
-    return FunctionalScopeSelector(
-        kind=kind,
-        path=None if path is None else _require_json_string(path, "selector path"),
-        locator=(
-            None
-            if locator is None
-            else _require_json_string(locator, "selector locator")
-        ),
-    )
-
-
-def decode_functional_scope(value: object) -> FunctionalScope:
-    """Strictly decode and normalize one Version-1 FunctionalScope array."""
-    selectors = tuple(
-        _decode_scope_selector(item)
-        for item in _require_json_array(value, "FunctionalScope")
-    )
-    return normalize_functional_scope(selectors)
-
-
-def _decode_graph_ref(value: object) -> FunctionalGraphRef:
-    raw = _require_json_object(value, frozenset({"repository_id", "identity"}))
-    return FunctionalGraphRef(
-        repository_id=_require_json_string(
-            raw["repository_id"], "FunctionalGraphRef.repository_id"
-        ),
-        identity=_require_json_string(raw["identity"], "FunctionalGraphRef.identity"),
-    )
 
 
 def _decode_evidence_request(value: object) -> EvidenceRequest:
@@ -296,694 +308,1427 @@ def _decode_evidence_request(value: object) -> EvidenceRequest:
 
 
 def decode_functional_pyramid_bootstrap(text: str) -> FunctionalPyramidBootstrap:
-    """Decode the optional navigation bootstrap into the canonical carrier."""
-
+    """Decode the optional Version-2 initialization bootstrap."""
     try:
         value = _json.loads(text)
     except _json.JSONDecodeError as exc:
         raise ValueError("Functional Pyramid bootstrap is not valid JSON") from exc
-    raw = _require_json_object(
-        value,
-        frozenset({"version", "functional_scope", "coverage", "declaration_sources"}),
-    )
-    if raw["version"] != 1:
-        raise ValueError("Functional Pyramid bootstrap version must be 1")
-    coverage_raw = _require_json_string(raw["coverage"], "bootstrap coverage")
-    try:
-        coverage = FunctionalPyramidCoverage(coverage_raw)
-    except ValueError as exc:
-        raise ValueError("unknown Functional Pyramid coverage mode") from exc
+    raw = _require_json_object(value, frozenset({"version", "declaration_sources"}))
+    if raw["version"] != 2:
+        raise ValueError("Functional Pyramid bootstrap version must be 2")
     sources = tuple(
         _decode_evidence_request(item)
         for item in _require_json_array(
             raw["declaration_sources"], "bootstrap declaration_sources"
         )
     )
-    return FunctionalPyramidBootstrap(
-        version=1,
-        functional_scope=decode_functional_scope(raw["functional_scope"]),
-        coverage=coverage,
-        declaration_sources=sources,
+    return FunctionalPyramidBootstrap(version=2, declaration_sources=sources)
+
+
+def _decode_document_ref(value: object) -> FunctionalDocumentRef:
+    raw = _require_json_object(
+        value, frozenset({"repository_id", "document_ref", "layer"})
+    )
+    try:
+        layer = FunctionalPyramidLayer(
+            _require_json_string(raw["layer"], "FunctionalDocumentRef.layer")
+        )
+    except ValueError as exc:
+        raise ValueError("unknown Functional Pyramid layer") from exc
+    return FunctionalDocumentRef(
+        repository_id=_require_json_string(
+            raw["repository_id"], "FunctionalDocumentRef.repository_id"
+        ),
+        document_ref=_require_json_string(
+            raw["document_ref"], "FunctionalDocumentRef.document_ref"
+        ),
+        layer=layer,
     )
 
 
-def decode_functional_pyramid_declaration(text: str) -> FunctionalPyramidDeclaration:
-    """Strictly decode one repository-owned Functional Pyramid declaration."""
+def _decode_placement(
+    value: object,
+    *,
+    declaring_repository_id: str,
+    declaration_locator: str,
+    allow_explicit_owner: bool,
+) -> tuple[FunctionalDocumentPlacement | None, FunctionalPyramidFinding | None]:
+    required = (
+        {"declaring_repository_id", "document", "scope"}
+        if allow_explicit_owner
+        else {"document", "scope"}
+    )
+    raw = _require_json_object(value, frozenset(required))
+    explicit_owner = raw.get("declaring_repository_id")
+    if allow_explicit_owner:
+        declaring_repository_id = _require_json_string(
+            explicit_owner,
+            "FunctionalDocumentPlacement.declaring_repository_id",
+        )
+    document = _decode_document_ref(raw["document"])
+    scope = _require_json_string(raw["scope"], "FunctionalDocumentPlacement.scope")
+    try:
+        normalized = normalize_directory_scope(scope)
+    except ValueError:
+        return None, _finding(
+            FunctionalPyramidFindingReason.INVALID_PLACEMENT_SCOPE,
+            f"placement scope {scope!r} is not canonical repository-relative directory scope",
+            "declare '.' or a canonical POSIX repository-relative directory scope",
+            repository_id=declaring_repository_id,
+            declaration_locator=declaration_locator,
+        )
+    return (
+        FunctionalDocumentPlacement(
+            declaring_repository_id=declaring_repository_id,
+            document=document,
+            scope=normalized,
+        ),
+        None,
+    )
+
+
+def _decode_document_identity(value: object) -> FunctionalDocumentIdentity:
+    raw = _require_json_object(value, frozenset({"repository_id", "document_ref"}))
+    return FunctionalDocumentIdentity(
+        repository_id=_require_json_string(
+            raw["repository_id"], "FunctionalDocumentIdentity.repository_id"
+        ),
+        document_ref=_require_json_string(
+            raw["document_ref"], "FunctionalDocumentIdentity.document_ref"
+        ),
+    )
+
+
+def _decode_classification_coverage(
+    value: object,
+) -> FunctionalPyramidClassificationCoverage:
+    raw = _require_json_object(
+        value, frozenset({"scope", "excluded_subtrees", "governing_documents"})
+    )
+    parents: list[tuple[str, FunctionalDocumentIdentity] | str] = []
+    for parent in _require_json_array(
+        raw["governing_documents"], "coverage.governing_documents"
+    ):
+        if isinstance(parent, str):
+            parents.append(parent)
+        else:
+            coordinates = _require_json_object(
+                parent,
+                frozenset({"declaring_repository_id", "repository_id", "document_ref"}),
+            )
+            parents.append(
+                (
+                    _require_json_string(
+                        coordinates["declaring_repository_id"],
+                        "governing declaring repository",
+                    ),
+                    _decode_document_identity(
+                        {
+                            "repository_id": coordinates["repository_id"],
+                            "document_ref": coordinates["document_ref"],
+                        }
+                    ),
+                )
+            )
+    return FunctionalPyramidClassificationCoverage(
+        scope=_require_json_string(raw["scope"], "coverage.scope"),
+        excluded_subtrees=tuple(
+            _require_json_string(item, "coverage exclusion")
+            for item in _require_json_array(
+                raw["excluded_subtrees"], "coverage.excluded_subtrees"
+            )
+        ),
+        governing_documents=tuple(parents),
+    )
+
+
+def decode_functional_pyramid_classification(
+    text: str, *, repository_id: str
+) -> FunctionalPyramidClassification:
+    """Decode one repository-owned Version-2 classification (FD-88A).
+
+    Decode exact fields into the existing canonical row model. The repository
+    routing identity is explicit; cross-repository governing identities are
+    resolved only after combining the complete selected member set.
+    """
+    _require_non_empty("classification repository_id", repository_id)
+
+    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate classification JSON field: {key}")
+            result[key] = value
+        return result
+
+    try:
+        value = _json.loads(text, object_pairs_hook=unique_object)
+    except _json.JSONDecodeError as exc:
+        raise ValueError("Functional Pyramid classification is not valid JSON") from exc
+    raw = _require_json_object(value, frozenset({"version", "rows"}))
+    if type(raw["version"]) is not int or raw["version"] != 2:
+        raise ValueError("classification.version must be 2")
+    common = frozenset(
+        {"declaring_repository_id", "repository_id", "document_ref", "disposition"}
+    )
+    rows: list[FunctionalPyramidClassificationRow] = []
+    for item in _require_json_array(raw["rows"], "classification.rows"):
+        if not isinstance(item, dict):
+            raise ValueError("classification row must be an object")
+        disposition = FunctionalPyramidClassificationDisposition(
+            _require_json_string(item.get("disposition"), "row.disposition")
+        )
+        fields = (
+            common | {"exclusion_reason"}
+            if disposition is FunctionalPyramidClassificationDisposition.EXCLUDE
+            else common
+            | {
+                "layer",
+                "coverage",
+                "authority_kind",
+                "authority_status",
+            }
+        )
+        row = _require_json_object(item, fields)
+        declaring = _require_json_string(
+            row["declaring_repository_id"], "row.declaring_repository_id"
+        )
+        owner = _require_json_string(row["repository_id"], "row.repository_id")
+        if declaring != repository_id:
+            raise ValueError(
+                "classification row declaring repository identity mismatch"
+            )
+        document = _require_json_string(row["document_ref"], "row.document_ref")
+        if disposition is FunctionalPyramidClassificationDisposition.EXCLUDE:
+            rows.append(
+                FunctionalPyramidClassificationRow(
+                    declaring_repository_id=declaring,
+                    repository_id=owner,
+                    document_ref=document,
+                    disposition=disposition,
+                    exclusion_reason=_require_json_string(
+                        row["exclusion_reason"], "row.exclusion_reason"
+                    ),
+                )
+            )
+            continue
+        rows.append(
+            FunctionalPyramidClassificationRow(
+                declaring_repository_id=declaring,
+                repository_id=owner,
+                document_ref=document,
+                disposition=disposition,
+                layer=FunctionalPyramidLayer(
+                    _require_json_string(row["layer"], "row.layer")
+                ),
+                coverage=tuple(
+                    _decode_classification_coverage(entry)
+                    for entry in _require_json_array(row["coverage"], "row.coverage")
+                ),
+                authority_kind=AuthorityKind(
+                    _require_json_string(row["authority_kind"], "row.authority_kind")
+                ),
+                authority_status=AuthorityStatus(
+                    _require_json_string(
+                        row["authority_status"], "row.authority_status"
+                    )
+                ),
+            )
+        )
+    return FunctionalPyramidClassification(rows=tuple(rows))
+
+
+def decode_functional_pyramid_declaration(
+    text: str,
+    *,
+    repository_id: str,
+    declaration_locator: str,
+) -> tuple[FunctionalPyramidDeclaration, tuple[FunctionalPyramidFinding, ...]]:
+    """Strictly decode one Version-4 declaration and retain scope findings.
+
+    JSON/version/kind/source-scope/membership-shape failures raise ValueError and
+    are owned by the declaration-source validation path. Once a placement entry's
+    non-scope coordinates are recoverable, a non-canonical placement scope is
+    returned exclusively as INVALID_PLACEMENT_SCOPE and no invalid canonical
+    placement is built.
+    """
     try:
         value = _json.loads(text)
     except _json.JSONDecodeError as exc:
         raise ValueError("Functional Pyramid declaration is not valid JSON") from exc
-    raw = _require_json_object(value, frozenset({"version", "contexts", "rules"}))
-    if raw["version"] != 1:
-        raise ValueError("Functional Pyramid declaration version must be 1")
+    raw = _require_json_object(
+        value,
+        frozenset({"version", "source_id", "kind", "scope", "documents", "placements"}),
+    )
+    if type(raw["version"]) is not int or raw["version"] != 4:
+        raise ValueError("Functional Pyramid declaration version must be 4")
+    source_id = _require_json_string(raw["source_id"], "declaration source_id")
+    kind_token = _require_json_string(raw["kind"], "declaration kind")
+    try:
+        kind = FunctionalPyramidSourceKind(kind_token)
+    except ValueError as exc:
+        raise ValueError("unknown Functional Pyramid source kind") from exc
+    source_scope_token = _require_json_string(raw["scope"], "declaration scope")
+    try:
+        source_scope = normalize_directory_scope(source_scope_token)
+    except ValueError as exc:
+        raise ValueError(
+            "Functional Pyramid declaration source scope is not canonical "
+            "repository-relative directory scope"
+        ) from exc
+    documents = tuple(
+        _decode_document_identity(item)
+        for item in _require_json_array(raw["documents"], "declaration documents")
+    )
 
-    contexts: list[FunctionalContextDeclaration] = []
-    for item in _require_json_array(raw["contexts"], "declaration contexts"):
-        context = _require_json_object(
-            item, frozenset({"context_id", "coverage", "inherits", "rules"})
-        )
-        contexts.append(
-            FunctionalContextDeclaration(
-                context_id=_require_json_string(context["context_id"], "context_id"),
-                coverage=decode_functional_scope(context["coverage"]),
-                inherits=tuple(
-                    _decode_graph_ref(value)
-                    for value in _require_json_array(
-                        context["inherits"], "context inherits"
-                    )
-                ),
-                rules=tuple(
-                    _decode_graph_ref(value)
-                    for value in _require_json_array(context["rules"], "context rules")
-                ),
-            )
-        )
-
-    rules: list[FunctionalRuleDeclaration] = []
-    for item in _require_json_array(raw["rules"], "declaration rules"):
-        rule = _require_json_object(
+    declarations: list[FunctionalDocumentDeclaration] = []
+    findings: list[FunctionalPyramidFinding] = []
+    for item in _require_json_array(raw["placements"], "declaration placements"):
+        entry = _require_json_object(
             item,
-            frozenset({"rule_id", "layer", "owner", "governing_rule_ids"}),
+            frozenset(
+                {"document", "scope", "excluded_subtrees", "governing_placements"}
+            ),
         )
-        owner = _require_json_object(
-            rule["owner"], frozenset({"repository_id", "authority_ref"})
+        placement, placement_finding = _decode_placement(
+            {"document": entry["document"], "scope": entry["scope"]},
+            declaring_repository_id=repository_id,
+            declaration_locator=declaration_locator,
+            allow_explicit_owner=False,
         )
+        if placement_finding is not None:
+            findings.append(placement_finding)
+            continue
+        assert placement is not None
         try:
-            layer = FunctionalPyramidLayer(
-                _require_json_string(rule["layer"], "rule layer")
+            excluded = tuple(
+                _require_json_string(path, "placement exclusion")
+                for path in _require_json_array(
+                    entry["excluded_subtrees"], "placement excluded_subtrees"
+                )
             )
-        except ValueError as exc:
-            raise ValueError("unknown Functional Pyramid layer") from exc
-        governing: list[FunctionalGraphRef | str] = []
-        for value in _require_json_array(
-            rule["governing_rule_ids"], "rule governing_rule_ids"
+            FunctionalDirectoryScope(placement.scope).validate_exclusions(excluded)
+        except ValueError:
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.INVALID_PLACEMENT_SCOPE,
+                    "placement exclusions are not canonical disjoint descendant scopes",
+                    "correct the excluded subtree coordinates",
+                    repository_id=repository_id,
+                    declaration_locator=declaration_locator,
+                    placement=placement,
+                    directory=placement.scope,
+                )
+            )
+            continue
+
+        governing: list[FunctionalDocumentPlacement | str] = []
+        invalid_parent_scope = False
+        for parent_raw in _require_json_array(
+            entry["governing_placements"], "placement governing_placements"
         ):
-            if isinstance(value, str):
-                if value != "ROOT":
+            if isinstance(parent_raw, str):
+                if parent_raw != "ROOT":
                     raise ValueError("the only string governing terminal is ROOT")
-                governing.append(value)
-            else:
-                governing.append(_decode_graph_ref(value))
-        rules.append(
-            FunctionalRuleDeclaration(
-                rule_id=_require_json_string(rule["rule_id"], "rule_id"),
-                layer=layer,
-                owner=FunctionalRuleOwner(
-                    repository_id=_require_json_string(
-                        owner["repository_id"], "rule owner repository_id"
-                    ),
-                    authority_ref=_require_json_string(
-                        owner["authority_ref"], "rule owner authority_ref"
-                    ),
-                ),
-                governing_rule_ids=tuple(governing),
+                governing.append("ROOT")
+                continue
+            parent, parent_finding = _decode_placement(
+                parent_raw,
+                declaring_repository_id=repository_id,
+                declaration_locator=declaration_locator,
+                allow_explicit_owner=True,
+            )
+            if parent_finding is not None:
+                findings.append(parent_finding)
+                invalid_parent_scope = True
+                continue
+            assert parent is not None
+            governing.append(parent)
+        if invalid_parent_scope and not governing:
+            continue
+        declarations.append(
+            FunctionalDocumentDeclaration(
+                placement=placement,
+                governing_placements=tuple(governing),
+                excluded_subtrees=excluded,
             )
         )
 
-    return FunctionalPyramidDeclaration(
-        version=1, contexts=tuple(contexts), rules=tuple(rules)
+    return (
+        FunctionalPyramidDeclaration(
+            version=4,
+            source_id=source_id,
+            kind=kind,
+            scope=source_scope,
+            documents=documents,
+            placements=tuple(declarations),
+        ),
+        _ordered_findings(findings),
     )
 
 
-def _layer_rank(layer: FunctionalPyramidLayer) -> int:
-    if layer is FunctionalPyramidLayer.P0:
-        return 0
-    if layer is FunctionalPyramidLayer.P1:
-        return 1
-    if layer is FunctionalPyramidLayer.P2S:
-        return 2
-    if layer is FunctionalPyramidLayer.P2W:
-        return 3
-    if layer is FunctionalPyramidLayer.P3:
-        return 4
-    return 5
+def derive_functional_pyramid_declarations(
+    classification: FunctionalPyramidClassification,
+    *,
+    member_ids: frozenset[str],
+    roots: _collections_abc.Mapping[str, str],
+) -> FunctionalPyramidDerivation:
+    """Derive Version-4 sources from explicit classification and selected members."""
+    if not member_ids or not member_ids <= roots.keys():
+        raise ValueError("classification requires registered selected members")
+    placed: dict[
+        tuple[str, FunctionalDocumentIdentity],
+        list[
+            tuple[FunctionalDocumentPlacement, FunctionalPyramidClassificationCoverage]
+        ],
+    ] = {}
+    exclusions: list[FunctionalPyramidClassificationRow] = []
+    regions: dict[FunctionalDocumentPlacement, CoverageRegion] = {}
+    for row in classification.rows:
+        if (
+            row.repository_id not in member_ids
+            or row.declaring_repository_id not in member_ids
+        ):
+            raise ValueError(
+                "canonical document owner is outside the selected member set"
+            )
+        if row.disposition is FunctionalPyramidClassificationDisposition.EXCLUDE:
+            exclusions.append(row)
+            continue
+        assert row.layer is not None
+        document = FunctionalDocumentRef(row.repository_id, row.document_ref, row.layer)
+        entries = placed.setdefault(
+            (row.declaring_repository_id, document.identity), []
+        )
+        for entry in row.coverage:
+            placement = FunctionalDocumentPlacement(
+                row.declaring_repository_id, document, entry.scope
+            )
+            entries.append((placement, entry))
+            regions[placement] = coverage_region(
+                row.declaring_repository_id, entry.scope, entry.excluded_subtrees, roots
+            )
+    grouped: dict[tuple[str, str], list[FunctionalDocumentDeclaration]] = {
+        (repository_id, "."): [] for repository_id in member_ids
+    }
+    for entries in placed.values():
+        for placement, entry in entries:
+            governing = _classification_governing(placement, entry, placed, regions)
+            grouped.setdefault(
+                (placement.declaring_repository_id, placement.scope), []
+            ).append(
+                FunctionalDocumentDeclaration(
+                    placement,
+                    governing,
+                    tuple(sorted(entry.excluded_subtrees)),
+                )
+            )
+    return FunctionalPyramidDerivation(
+        declarations=tuple(
+            (repository_id, _derived_source(repository_id, scope, entries))
+            for (repository_id, scope), entries in sorted(grouped.items())
+        ),
+        exclusions=tuple(
+            sorted(
+                exclusions,
+                key=lambda exclusion: (
+                    exclusion.declaring_repository_id,
+                    exclusion.repository_id,
+                    exclusion.document_ref,
+                ),
+            )
+        ),
+    )
+
+
+def _classification_governing(
+    placement: FunctionalDocumentPlacement,
+    coverage: FunctionalPyramidClassificationCoverage,
+    placed: dict[
+        tuple[str, FunctionalDocumentIdentity],
+        list[
+            tuple[FunctionalDocumentPlacement, FunctionalPyramidClassificationCoverage]
+        ],
+    ],
+    regions: dict[FunctionalDocumentPlacement, CoverageRegion],
+) -> tuple[FunctionalDocumentPlacement | str, ...]:
+    if placement.document.layer is FunctionalPyramidLayer.P0:
+        return ("ROOT",)
+    resolved: set[FunctionalDocumentPlacement] = set()
+    for parent in coverage.governing_documents:
+        assert not isinstance(parent, str)
+        parent_entries = placed.get(parent)
+        if parent_entries is None:
+            raise ValueError("governing document is not a placed document")
+        witnesses = {
+            witness
+            for witness, _ in parent_entries
+            if coverage_intersection((regions[witness],), (regions[placement],))
+        }
+        if not witnesses:
+            raise ValueError("governing document has no intersecting coverage")
+        resolved.update(witnesses)
+    return tuple(sorted(resolved, key=_placement_sort_key))
+
+
+def _derived_source(
+    repository_id: str,
+    scope: str,
+    entries: list[FunctionalDocumentDeclaration],
+) -> FunctionalPyramidDeclaration:
+    return FunctionalPyramidDeclaration(
+        version=4,
+        source_id=f"{repository_id}:{scope}",
+        kind=(
+            FunctionalPyramidSourceKind.REPOSITORY
+            if scope == "."
+            else FunctionalPyramidSourceKind.AREA
+        ),
+        scope=scope,
+        documents=tuple(
+            sorted(
+                {entry.placement.document.identity for entry in entries},
+                key=lambda identity: (identity.repository_id, identity.document_ref),
+            )
+        ),
+        placements=tuple(
+            sorted(entries, key=lambda entry: _placement_sort_key(entry.placement))
+        ),
+    )
+
+
+def _declaration_bytes(payload: dict[str, object]) -> bytes:
+    """Stable bytes for the two existing untagged declaration carriers."""
+    return (
+        _json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        + "\n"
+    ).encode("utf-8")
+
+
+def _placement_payload(placement: FunctionalDocumentPlacement) -> dict[str, object]:
+    return {
+        "document": {
+            "repository_id": placement.document.repository_id,
+            "document_ref": placement.document.document_ref,
+            "layer": placement.document.layer.value,
+        },
+        "scope": placement.scope,
+    }
+
+
+def encode_functional_pyramid_declaration(
+    repository_id: str, declaration: FunctionalPyramidDeclaration
+) -> bytes:
+    """Encode the exact Version-4 source grammar consumed by the decoder."""
+    entries: list[dict[str, object]] = []
+    for entry in declaration.placements:
+        if entry.placement.declaring_repository_id != repository_id:
+            raise ValueError("declaration placement belongs to a different repository")
+        entries.append(
+            {
+                **_placement_payload(entry.placement),
+                "excluded_subtrees": list(entry.excluded_subtrees),
+                "governing_placements": [
+                    (
+                        parent
+                        if isinstance(parent, str)
+                        else {
+                            **_placement_payload(parent),
+                            "declaring_repository_id": parent.declaring_repository_id,
+                        }
+                    )
+                    for parent in entry.governing_placements
+                ],
+            }
+        )
+    return _declaration_bytes(
+        {
+            "version": declaration.version,
+            "source_id": declaration.source_id,
+            "kind": declaration.kind.value,
+            "scope": declaration.scope,
+            "documents": [
+                {"repository_id": item.repository_id, "document_ref": item.document_ref}
+                for item in declaration.documents
+            ],
+            "placements": entries,
+        }
+    )
+
+
+def functional_pyramid_declaration_request(
+    repository_id: str, declaration: FunctionalPyramidDeclaration
+) -> EvidenceRequest:
+    """Address immutable source bytes, not a mutable repository/scope filename."""
+    digest = _hashlib.sha256(
+        encode_functional_pyramid_declaration(repository_id, declaration)
+    ).hexdigest()
+    return EvidenceRequest(locator=f".span/functional-pyramid/{digest}.json")
+
+
+def derive_functional_pyramid_member_intents(
+    derivation: FunctionalPyramidDerivation,
+    *,
+    roots: _collections_abc.Mapping[str, str],
+) -> tuple[FunctionalPyramidMemberIntent, ...]:
+    """Derive the complete member input from validated canonical sources."""
+    findings = evaluate_functional_pyramid_source_structure(
+        derivation.declarations, roots=roots
+    )
+    if findings:
+        raise ValueError(
+            "invalid derived Functional Pyramid: "
+            + "; ".join(finding.detail for finding in findings)
+        )
+    requests: dict[str, list[EvidenceRequest]] = {}
+    for repository_id, declaration in derivation.declarations:
+        requests.setdefault(repository_id, []).append(
+            functional_pyramid_declaration_request(repository_id, declaration)
+        )
+    return tuple(
+        FunctionalPyramidMemberIntent(
+            repository_id=repository_id,
+            declaration_sources=tuple(requests[repository_id]),
+        )
+        for repository_id in sorted(requests)
+    )
+
+
+def encode_functional_pyramid_bootstrap(
+    bootstrap: FunctionalPyramidBootstrap,
+) -> bytes:
+    """Encode the existing Version-2 navigation bootstrap, not a source."""
+    return _declaration_bytes(
+        {
+            "version": bootstrap.version,
+            "declaration_sources": [
+                {
+                    "locator": request.locator,
+                    "ranges": [
+                        {"start_line": item.start_line, "end_line": item.end_line}
+                        for item in request.ranges
+                    ],
+                }
+                for request in bootstrap.declaration_sources
+            ],
+        }
+    )
+
+
+def _binding_key(binding: AuthorityBinding) -> tuple[str, str]:
+    reference = binding.evidence_ref
+    return reference.repository_id, reference.evidence_id.value
+
+
+def _binding_identity(binding: AuthorityBinding) -> FunctionalDocumentIdentity:
+    reference = binding.evidence_ref
+    return FunctionalDocumentIdentity(reference.repository_id, reference.locator)
+
+
+def _classification_binding_matches(
+    binding: AuthorityBinding, row: FunctionalPyramidClassificationRow
+) -> bool:
+    return (
+        binding.authority_kind is row.authority_kind
+        and binding.status is row.authority_status
+        and binding.applicability == AuthorityApplicability()
+        and binding.declared_precedence is None
+    )
+
+
+def _derived_authority_binding(
+    row: FunctionalPyramidClassificationRow,
+    fingerprint: str,
+    existing: AuthorityBinding | None,
+) -> AuthorityBinding:
+    assert row.authority_kind is not None
+    assert row.authority_status is not None
+    digest = _hashlib.sha256(
+        _declaration_bytes(
+            {"repository_id": row.repository_id, "document_ref": row.document_ref}
+        )
+    ).hexdigest()
+    identity = (
+        existing.evidence_ref.evidence_id
+        if existing is not None
+        else EvidenceId(f"authority-document-{digest}")
+    )
+    return AuthorityBinding(
+        evidence_ref=EvidenceRef(
+            evidence_id=identity,
+            repository_id=row.repository_id,
+            source_kind=EvidenceSourceKind.DOCUMENTATION,
+            locator=row.document_ref,
+            revision_or_fingerprint=fingerprint,
+        ),
+        authority_kind=row.authority_kind,
+        status=row.authority_status,
+    )
+
+
+def reconcile_functional_pyramid_bindings(
+    classification: FunctionalPyramidClassification,
+    *,
+    fingerprints: _collections_abc.Mapping[FunctionalDocumentIdentity, str],
+    registered: tuple[AuthorityBinding, ...],
+    previously_owned: tuple[AuthorityBinding, ...],
+) -> tuple[tuple[AuthorityBinding, ...], tuple[AuthorityBinding, ...]]:
+    """Return reconciled bindings and exact FP-owned subset (FD-88A).
+
+    The caller supplies observed source identities and prior accepted ownership
+    evidence, not a naming heuristic. Equivalent independent bindings retain
+    their original evidence identity and values.
+    """
+    current = {_binding_key(binding): binding for binding in registered}
+    old_owned = {_binding_key(binding): binding for binding in previously_owned}
+    if len(current) != len(registered) or len(old_owned) != len(previously_owned):
+        raise ValueError("duplicate authority binding identity")
+    for key, previous in old_owned.items():
+        if previous.evidence_ref.section_or_span is not None:
+            raise ValueError("invalid Functional Pyramid binding ownership evidence")
+        if key in current and current[key] != previous:
+            raise ValueError("Functional Pyramid binding ownership conflict")
+    whole: dict[tuple[str, str], list[AuthorityBinding]] = {}
+    for binding in registered:
+        if binding.evidence_ref.section_or_span is None:
+            reference = binding.evidence_ref
+            whole.setdefault((reference.repository_id, reference.locator), []).append(
+                binding
+            )
+    result = {key: value for key, value in current.items() if key not in old_owned}
+    owned: dict[tuple[str, str], AuthorityBinding] = {}
+    for row in classification.rows:
+        document = FunctionalDocumentIdentity(row.repository_id, row.document_ref)
+        fingerprint = fingerprints.get(document)
+        if not fingerprint:
+            raise ValueError(f"classified document is unavailable: {document}")
+        if row.disposition is FunctionalPyramidClassificationDisposition.EXCLUDE:
+            continue
+        candidates = whole.get((document.repository_id, document.document_ref), [])
+        if len(candidates) > 1:
+            raise ValueError(f"competing whole-document authority bindings: {document}")
+        existing = candidates[0] if candidates else None
+        if existing is not None and _classification_binding_matches(existing, row):
+            binding = existing
+            is_owned = _binding_key(existing) in old_owned
+        else:
+            if existing is not None and _binding_key(existing) not in old_owned:
+                raise ValueError(f"independent authority binding conflict: {document}")
+            binding = _derived_authority_binding(row, fingerprint, existing)
+            is_owned = True
+        key = _binding_key(binding)
+        if key in result and result[key] != binding:
+            raise ValueError(f"authority binding identity collision: {document}")
+        if key in old_owned and _binding_identity(old_owned[key]) != document:
+            raise ValueError(f"authority binding ownership collision: {document}")
+        result[key] = binding
+        if is_owned:
+            owned[key] = binding
+    return (
+        tuple(result[key] for key in sorted(result)),
+        tuple(owned[key] for key in sorted(owned)),
+    )
+
+
+def _governing_layer_is_valid(
+    child: FunctionalPyramidLayer, parent: FunctionalPyramidLayer
+) -> bool:
+    if child is FunctionalPyramidLayer.P0:
+        return False
+    if child is FunctionalPyramidLayer.P1:
+        return parent is FunctionalPyramidLayer.P0
+    if child is FunctionalPyramidLayer.P2S:
+        return parent in (FunctionalPyramidLayer.P0, FunctionalPyramidLayer.P1)
+    if child is FunctionalPyramidLayer.P2W:
+        return parent in (
+            FunctionalPyramidLayer.P0,
+            FunctionalPyramidLayer.P1,
+            FunctionalPyramidLayer.P2S,
+        )
+    if child is FunctionalPyramidLayer.P3:
+        return parent in (
+            FunctionalPyramidLayer.P0,
+            FunctionalPyramidLayer.P1,
+            FunctionalPyramidLayer.P2S,
+            FunctionalPyramidLayer.P2W,
+        )
+    return parent in (
+        FunctionalPyramidLayer.P0,
+        FunctionalPyramidLayer.P1,
+        FunctionalPyramidLayer.P2S,
+        FunctionalPyramidLayer.P2W,
+        FunctionalPyramidLayer.P3,
+    )
 
 
 def _governing_edge_is_valid(
-    child_layer: FunctionalPyramidLayer,
-    parent_layer: FunctionalPyramidLayer,
+    child: FunctionalDocumentPlacement,
+    parent: FunctionalDocumentPlacement,
+    regions: dict[FunctionalDocumentPlacement, CoverageRegion],
 ) -> bool:
-    if child_layer is FunctionalPyramidLayer.P1:
-        return parent_layer is FunctionalPyramidLayer.P0
-    if child_layer is FunctionalPyramidLayer.P2S:
-        return parent_layer in (
-            FunctionalPyramidLayer.P0,
-            FunctionalPyramidLayer.P1,
-        )
-    if child_layer is FunctionalPyramidLayer.P2W:
-        return parent_layer in (
-            FunctionalPyramidLayer.P0,
-            FunctionalPyramidLayer.P1,
-            FunctionalPyramidLayer.P2S,
-        )
-    if child_layer is FunctionalPyramidLayer.P3:
-        return parent_layer in (
-            FunctionalPyramidLayer.P0,
-            FunctionalPyramidLayer.P1,
-            FunctionalPyramidLayer.P2S,
-            FunctionalPyramidLayer.P2W,
-        )
-    if child_layer is FunctionalPyramidLayer.P4:
-        return parent_layer in (
-            FunctionalPyramidLayer.P0,
-            FunctionalPyramidLayer.P1,
-            FunctionalPyramidLayer.P2S,
-            FunctionalPyramidLayer.P2W,
-            FunctionalPyramidLayer.P3,
-        )
-    return False
-
-
-def _finding_sort_key(
-    finding: FunctionalPyramidFinding,
-) -> tuple[str, str, str, str, str, str]:
+    """Each explicitly named witness must intersect and have a valid layer."""
     return (
-        finding.reason.value,
-        finding.repository_id or "",
-        finding.context_id or "",
-        finding.rule_id or "",
-        finding.declaration_locator or "",
-        finding.detail,
+        _governing_layer_is_valid(child.document.layer, parent.document.layer)
+        and child in regions
+        and parent in regions
+        and bool(coverage_intersection((regions[child],), (regions[parent],)))
     )
 
 
-def _ordered_findings(
-    findings: _collections.Iterable[FunctionalPyramidFinding],
-) -> tuple[FunctionalPyramidFinding, ...]:
-    return tuple(sorted(set(findings), key=_finding_sort_key))
-
-
-def _finding(
-    reason: FunctionalPyramidFindingReason,
-    detail: str,
-    recovery: str,
-    *,
-    repository_id: str | None = None,
-    context_id: str | None = None,
-    rule_id: str | None = None,
-    declaration_locator: str | None = None,
-) -> FunctionalPyramidFinding:
-    return FunctionalPyramidFinding(
-        reason=reason,
-        repository_id=repository_id,
-        context_id=context_id,
-        rule_id=rule_id,
-        declaration_locator=declaration_locator,
-        detail=detail,
-        recovery=recovery,
-    )
-
-
-def _declaration_indexes(
+def _indexes(
     declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
 ) -> tuple[
-    dict[tuple[str, str], FunctionalContextDeclaration],
-    dict[tuple[str, str], FunctionalRuleDeclaration],
-    frozenset[str],
-    frozenset[str],
+    dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    tuple[FunctionalPyramidFinding, ...],
 ]:
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration] = {}
-    rules: dict[tuple[str, str], FunctionalRuleDeclaration] = {}
-    context_owner: dict[str, tuple[str, FunctionalContextDeclaration]] = {}
-    rule_owner: dict[str, tuple[str, FunctionalRuleDeclaration]] = {}
-    duplicate_contexts: set[str] = set()
-    duplicate_rules: set[str] = set()
-
+    by_placement: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration] = {}
+    findings: list[FunctionalPyramidFinding] = []
+    seen: set[FunctionalDocumentPlacement] = set()
     for repository_id, declaration in declarations:
-        for context in declaration.contexts:
-            key = (repository_id, context.context_id)
-            previous_context = contexts.get(key)
-            if previous_context is not None and previous_context != context:
-                duplicate_contexts.add(context.context_id)
-            contexts.setdefault(key, context)
-            context_owner_entry = context_owner.get(context.context_id)
-            if context_owner_entry is None:
-                context_owner[context.context_id] = (repository_id, context)
-            elif context_owner_entry != (repository_id, context):
-                duplicate_contexts.add(context.context_id)
-
-        for rule in declaration.rules:
-            key = (repository_id, rule.rule_id)
-            previous_rule = rules.get(key)
-            if previous_rule is not None and previous_rule != rule:
-                duplicate_rules.add(rule.rule_id)
-            rules.setdefault(key, rule)
-            rule_owner_entry = rule_owner.get(rule.rule_id)
-            if rule_owner_entry is None:
-                rule_owner[rule.rule_id] = (repository_id, rule)
-            elif rule_owner_entry != (repository_id, rule):
-                duplicate_rules.add(rule.rule_id)
-
-    return contexts, rules, frozenset(duplicate_contexts), frozenset(duplicate_rules)
-
-
-def _semantic_atoms(
-    surface: SurfaceKey, scope: EvidenceScope
-) -> tuple[tuple[EvidenceScope, FunctionalScopeSelector], ...]:
-    if surface.kind is SurfaceKind.FILE:
-        if any(path != surface.locator for path in scope.paths) or any(
-            ref.repository_id != surface.repository_id or ref.locator != surface.locator
-            for ref in scope.evidence_refs
-        ):
-            raise ValueError("FILE semantic scope conflicts with its owning surface")
-        return (
-            (
-                EvidenceScope(paths=(surface.locator,)),
-                FunctionalScopeSelector(
-                    FunctionalScopeSelectorKind.PATH, path=surface.locator
-                ),
-            ),
-        )
-
-    if surface.kind is SurfaceKind.SYMBOL:
-        path = _containment.surface_file_locator(surface.locator)
-        if path is None:
-            raise ValueError("SYMBOL surface has no canonical owning path")
-        if any(value != path for value in scope.paths) or any(
-            ref.repository_id != surface.repository_id
-            or ref.locator not in (surface.locator, path)
-            for ref in scope.evidence_refs
-        ):
-            raise ValueError("SYMBOL semantic scope conflicts with its owning surface")
-        return (
-            (
-                EvidenceScope(paths=(path,)),
-                FunctionalScopeSelector(
-                    FunctionalScopeSelectorKind.SYMBOL,
-                    path=path,
-                    locator=surface.locator,
-                ),
-            ),
-        )
-
-    if not scope.paths and not scope.evidence_refs:
-        return (
-            (
-                EvidenceScope(),
-                FunctionalScopeSelector(FunctionalScopeSelectorKind.REPOSITORY),
-            ),
-        )
-
-    atoms: list[tuple[EvidenceScope, FunctionalScopeSelector]] = []
-    for path in scope.paths:
-        symbol_path = _containment.surface_file_locator(path)
-        selector = (
-            FunctionalScopeSelector(
-                FunctionalScopeSelectorKind.SYMBOL,
-                path=symbol_path,
-                locator=path,
-            )
-            if symbol_path is not None
-            else FunctionalScopeSelector(
-                FunctionalScopeSelectorKind.PREFIX,
-                path=path,
-            )
-        )
-        atoms.append((EvidenceScope(paths=(path,)), selector))
-    for ref in scope.evidence_refs:
-        if ref.repository_id != surface.repository_id:
-            raise ValueError("semantic scope crosses its owning repository")
-        symbol_path = _containment.surface_file_locator(ref.locator)
-        selector = (
-            FunctionalScopeSelector(
-                FunctionalScopeSelectorKind.SYMBOL,
-                path=symbol_path,
-                locator=ref.locator,
-            )
-            if symbol_path is not None
-            else FunctionalScopeSelector(
-                FunctionalScopeSelectorKind.PATH, path=ref.locator
-            )
-        )
-        atoms.append((EvidenceScope(evidence_refs=(ref,)), selector))
-    return tuple(atoms)
+        for entry in declaration.placements:
+            placement = entry.placement
+            if placement.declaring_repository_id != repository_id:
+                findings.append(
+                    _finding(
+                        FunctionalPyramidFindingReason.INVALID_DECLARATION,
+                        "placement owner does not match the repository-owned declaration",
+                        "correct the declaration placement owner",
+                        repository_id=repository_id,
+                        placement=placement,
+                    )
+                )
+                continue
+            if placement in seen:
+                by_placement.pop(placement, None)
+                findings.append(
+                    _finding(
+                        FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_PLACEMENT,
+                        "one placement identity is declared more than once",
+                        "retain one canonical declaration for the placement identity",
+                        repository_id=repository_id,
+                        placement=placement,
+                        directory=placement.scope,
+                    )
+                )
+                continue
+            seen.add(placement)
+            by_placement[placement] = entry
+    return by_placement, _ordered_findings(findings)
 
 
-def _intersection_selectors(
-    semantic: FunctionalScopeSelector, member_scope: FunctionalScope
-) -> tuple[FunctionalScopeSelector, ...]:
-    found: list[FunctionalScopeSelector] = []
-    for member in normalize_functional_scope(member_scope.selectors).selectors:
-        if not functional_scope_selector_intersects(semantic, member):
-            continue
-        found.append(
-            semantic if functional_scope_selector_contains(member, semantic) else member
-        )
-    if not found:
-        return ()
-    return normalize_functional_scope(found).selectors
+def project_functional_pyramid_findings(
+    findings: tuple[FunctionalPyramidFinding, ...],
+    declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
+    roots: _collections_abc.Mapping[str, str],
+) -> tuple[FunctionalPyramidPublicFinding, ...]:
+    """Use exact declaration witnesses when projecting structural diagnostics."""
+    index, _ = _indexes(declarations)
+    return tuple(public_pyramid_finding(item, roots, index) for item in findings)
 
 
-def _semantic_has_outside_remainder(
-    semantic: FunctionalScopeSelector, member_scope: FunctionalScope
-) -> bool:
-    return not any(
-        functional_scope_selector_contains(member, semantic)
-        for member in normalize_functional_scope(member_scope.selectors).selectors
-    )
-
-
-def _ref_finding(
-    ref: FunctionalGraphRef,
-    *,
-    member_repositories: frozenset[str],
+def _member_availability_findings(
+    member_ids: frozenset[str],
     available_repositories: frozenset[str],
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration],
-    rules: dict[tuple[str, str], FunctionalRuleDeclaration],
-    context: bool,
-) -> FunctionalPyramidFinding | None:
-    if ref.repository_id not in member_repositories:
-        return _finding(
-            FunctionalPyramidFindingReason.INVALID_DECLARATION,
-            "graph reference targets a repository outside the active pyramid",
-            "correct the repository-qualified declaration edge",
-            repository_id=ref.repository_id,
-            context_id=ref.identity if context else None,
-            rule_id=None if context else ref.identity,
-        )
-    if ref.repository_id not in available_repositories:
-        return _finding(
-            FunctionalPyramidFindingReason.REPOSITORY_UNAVAILABLE,
-            "referenced Functional Pyramid member is unavailable",
-            "restore the named member repository and retry",
-            repository_id=ref.repository_id,
-            context_id=ref.identity if context else None,
-            rule_id=None if context else ref.identity,
-        )
-    key = (ref.repository_id, ref.identity)
-    if context and key not in contexts:
-        return _finding(
-            FunctionalPyramidFindingReason.UNKNOWN_CONTEXT,
-            "referenced context does not exist in the named available member",
-            "correct the context reference or declaration",
-            repository_id=ref.repository_id,
-            context_id=ref.identity,
-        )
-    if not context and key not in rules:
-        return _finding(
-            FunctionalPyramidFindingReason.UNKNOWN_RULE,
-            "referenced rule does not exist in the named available member",
-            "correct the rule reference or declaration",
-            repository_id=ref.repository_id,
-            rule_id=ref.identity,
-        )
-    return None
-
-
-def _availability_findings(
-    members: tuple[FunctionalPyramidMemberView, ...],
-    available_repositories: frozenset[str],
-) -> list[FunctionalPyramidFinding]:
-    return [
+) -> tuple[FunctionalPyramidFinding, ...]:
+    return tuple(
         _finding(
             FunctionalPyramidFindingReason.REPOSITORY_UNAVAILABLE,
             "active Functional Pyramid member is unavailable",
-            "restore the member repository and its declarations",
-            repository_id=member.repository_id,
+            "restore the named member repository",
+            repository_id=repository_id,
         )
-        for member in members
-        if member.repository_id not in available_repositories
-    ]
-
-
-def _duplicate_identity_findings(
-    duplicate_contexts: frozenset[str],
-    duplicate_rules: frozenset[str],
-) -> list[FunctionalPyramidFinding]:
-    findings = [
-        _finding(
-            FunctionalPyramidFindingReason.DUPLICATE_CONTEXT_OWNER,
-            "context identity has more than one declaration owner",
-            "retain exactly one canonical context declaration",
-            context_id=identity,
-        )
-        for identity in sorted(duplicate_contexts)
-    ]
-    findings.extend(
-        _finding(
-            FunctionalPyramidFindingReason.DUPLICATE_RULE_OWNER,
-            "rule identity has more than one declaration owner",
-            "retain exactly one canonical rule declaration",
-            rule_id=identity,
-        )
-        for identity in sorted(duplicate_rules)
+        for repository_id in sorted(member_ids)
+        if repository_id not in available_repositories
     )
-    return findings
 
 
-def _context_reference_findings(
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration],
-    rules: dict[tuple[str, str], FunctionalRuleDeclaration],
-    member_repositories: frozenset[str],
-    available_repositories: frozenset[str],
-) -> list[FunctionalPyramidFinding]:
-    findings: list[FunctionalPyramidFinding] = []
-    for context in contexts.values():
-        for ref in context.inherits:
-            found = _ref_finding(
-                ref,
-                member_repositories=member_repositories,
-                available_repositories=available_repositories,
-                contexts=contexts,
-                rules=rules,
-                context=True,
-            )
-            if found is not None:
-                findings.append(found)
-        for ref in context.rules:
-            found = _ref_finding(
-                ref,
-                member_repositories=member_repositories,
-                available_repositories=available_repositories,
-                contexts=contexts,
-                rules=rules,
-                context=False,
-            )
-            if found is not None:
-                findings.append(found)
-    return findings
-
-
-def _context_cycle_findings(
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration],
-    member_repositories: frozenset[str],
-    available_repositories: frozenset[str],
-) -> list[FunctionalPyramidFinding]:
-    findings: list[FunctionalPyramidFinding] = []
-    complete: set[tuple[str, str]] = set()
-
-    def walk(key: tuple[str, str], stack: tuple[tuple[str, str], ...]) -> None:
-        if key in stack:
-            findings.append(
-                _finding(
-                    FunctionalPyramidFindingReason.CONTEXT_CYCLE,
-                    "context inheritance contains a cycle",
-                    "remove the cyclic inheritance edge",
-                    repository_id=key[0],
-                    context_id=key[1],
-                )
-            )
-            return
-        if key in complete:
-            return
-        current = contexts.get(key)
-        if current is None:
-            return
-        next_stack = stack + (key,)
-        for ref in current.inherits:
-            target = (ref.repository_id, ref.identity)
-            if (
-                ref.repository_id in member_repositories
-                and ref.repository_id in available_repositories
-                and target in contexts
-            ):
-                walk(target, next_stack)
-        complete.add(key)
-
-    for key in contexts:
-        walk(key, ())
-    return findings
-
-
-def _rule_edge_findings(
-    repository_id: str,
-    rule_id: str,
-    rule: FunctionalRuleDeclaration,
+def _placement_graph_findings(
+    index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
     *,
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration],
-    rules: dict[tuple[str, str], FunctionalRuleDeclaration],
-    member_repositories: frozenset[str],
+    ambiguous: frozenset[FunctionalDocumentPlacement],
+    member_ids: frozenset[str],
     available_repositories: frozenset[str],
-) -> list[FunctionalPyramidFinding]:
-    if rule.layer is FunctionalPyramidLayer.P0:
-        if rule.governing_rule_ids == ("ROOT",):
-            return []
-        return [
-            _finding(
-                FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
-                "P0 rule must be governed by ROOT exactly",
-                "declare ROOT as the sole P0 governing terminal",
-                repository_id=repository_id,
-                rule_id=rule_id,
-            )
-        ]
-
-    if not rule.governing_rule_ids:
-        return [
-            _finding(
-                FunctionalPyramidFindingReason.UNRESOLVED_RULE_PARENT,
-                "non-P0 rule has no governing rule",
-                "declare at least one valid higher governing rule",
-                repository_id=repository_id,
-                rule_id=rule_id,
-            )
-        ]
-
+    regions: dict[FunctionalDocumentPlacement, CoverageRegion],
+) -> tuple[FunctionalPyramidFinding, ...]:
     findings: list[FunctionalPyramidFinding] = []
-    for parent in rule.governing_rule_ids:
-        if isinstance(parent, str):
+    for placement, declaration in index.items():
+        document_repository = placement.document.repository_id
+        if document_repository not in member_ids:
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.INVALID_DOCUMENT_REFERENCE,
+                    "document reference targets a repository outside the Functional Pyramid instance",
+                    "reference a canonical document owned by an instance member",
+                    repository_id=document_repository,
+                    placement=placement,
+                )
+            )
+        elif document_repository not in available_repositories:
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.REPOSITORY_UNAVAILABLE,
+                    "document owner repository is unavailable",
+                    "restore the named member repository",
+                    repository_id=document_repository,
+                    placement=placement,
+                )
+            )
+        findings.extend(
+            _governing_findings(
+                placement,
+                declaration,
+                index=index,
+                ambiguous=ambiguous,
+                member_ids=member_ids,
+                available_repositories=available_repositories,
+                regions=regions,
+            )
+        )
+    return tuple(findings)
+
+
+def _governing_findings(
+    placement: FunctionalDocumentPlacement,
+    declaration: FunctionalDocumentDeclaration,
+    *,
+    index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    ambiguous: frozenset[FunctionalDocumentPlacement],
+    member_ids: frozenset[str],
+    available_repositories: frozenset[str],
+    regions: dict[FunctionalDocumentPlacement, CoverageRegion],
+) -> tuple[FunctionalPyramidFinding, ...]:
+    findings: list[FunctionalPyramidFinding] = []
+    if placement.document.layer is FunctionalPyramidLayer.P0:
+        if declaration.governing_placements != ("ROOT",):
             findings.append(
                 _finding(
                     FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
-                    "ROOT may govern only a P0 rule",
-                    "replace ROOT with a valid higher governing rule",
-                    repository_id=repository_id,
-                    rule_id=rule_id,
+                    "P0 placement must have exactly ROOT as its governing relationship",
+                    "declare exactly ROOT for the P0 placement",
+                    repository_id=placement.declaring_repository_id,
+                    placement=placement,
                 )
             )
-            continue
-        found = _ref_finding(
-            parent,
-            member_repositories=member_repositories,
-            available_repositories=available_repositories,
-            contexts=contexts,
-            rules=rules,
-            context=False,
-        )
-        if found is not None:
-            findings.append(found)
-            continue
-        target = rules[(parent.repository_id, parent.identity)]
-        if not _governing_edge_is_valid(rule.layer, target.layer):
-            findings.append(
-                _finding(
-                    FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
-                    "governing edge violates the Functional Pyramid layer relation",
-                    "point the edge to a valid higher governing rule",
-                    repository_id=repository_id,
-                    rule_id=rule_id,
-                )
-            )
-    return findings
-
-
-def _rule_cycle_findings(
-    rules: dict[tuple[str, str], FunctionalRuleDeclaration],
-    member_repositories: frozenset[str],
-    available_repositories: frozenset[str],
-) -> list[FunctionalPyramidFinding]:
-    findings: list[FunctionalPyramidFinding] = []
-    complete: set[tuple[str, str]] = set()
-
-    def walk(key: tuple[str, str], stack: tuple[tuple[str, str], ...]) -> None:
-        if key in stack:
-            findings.append(
-                _finding(
-                    FunctionalPyramidFindingReason.RULE_CYCLE,
-                    "governing rules contain a cycle",
-                    "remove the cyclic governing edge",
-                    repository_id=key[0],
-                    rule_id=key[1],
-                )
-            )
-            return
-        if key in complete:
-            return
-        current = rules.get(key)
-        if current is None:
-            return
-        next_stack = stack + (key,)
-        for parent in current.governing_rule_ids:
-            if not isinstance(parent, FunctionalGraphRef):
-                continue
-            target = (parent.repository_id, parent.identity)
-            if (
-                parent.repository_id in member_repositories
-                and parent.repository_id in available_repositories
-                and target in rules
-            ):
-                walk(target, next_stack)
-        complete.add(key)
-
-    for key in rules:
-        walk(key, ())
-    return findings
-
-
-def _complete_coverage_findings(
-    members: tuple[FunctionalPyramidMemberView, ...],
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration],
-) -> list[FunctionalPyramidFinding]:
-    findings: list[FunctionalPyramidFinding] = []
-    for member in members:
-        if member.coverage is not FunctionalPyramidCoverage.COMPLETE:
-            continue
-        coverage = tuple(
-            context.coverage
-            for (repository_id, _), context in contexts.items()
-            if repository_id == member.repository_id
-        )
-        if not functional_scope_uncovered(member.functional_scope, coverage):
-            continue
+    elif "ROOT" in declaration.governing_placements:
         findings.append(
             _finding(
-                FunctionalPyramidFindingReason.UNCOVERED_PATH,
-                "COMPLETE member FunctionalScope has uncovered selectors",
-                "add applicable Functional Context coverage or revise coverage mode",
-                repository_id=member.repository_id,
+                FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
+                "only P0 placements may be governed directly by ROOT",
+                "declare a permitted governing placement under FD-67",
+                repository_id=placement.declaring_repository_id,
+                placement=placement,
             )
         )
-    return findings
+
+    parent_groups: dict[
+        FunctionalDocumentIdentity, list[FunctionalDocumentPlacement]
+    ] = {}
+    for parent in declaration.governing_placements:
+        if isinstance(parent, str):
+            continue
+        parent_groups.setdefault(parent.document.identity, []).append(parent)
+        if parent.declaring_repository_id not in member_ids:
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.INVALID_DOCUMENT_REFERENCE,
+                    "governing placement targets a repository outside the instance",
+                    "correct the repository-qualified governing placement",
+                    repository_id=parent.declaring_repository_id,
+                    placement=placement,
+                )
+            )
+        elif parent.declaring_repository_id not in available_repositories:
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.REPOSITORY_UNAVAILABLE,
+                    "governing placement member repository is unavailable",
+                    "restore the named member repository",
+                    repository_id=parent.declaring_repository_id,
+                    placement=placement,
+                )
+            )
+        elif parent not in index:
+            duplicate = parent in ambiguous
+            findings.append(
+                _finding(
+                    (
+                        FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_PLACEMENT
+                        if duplicate
+                        else FunctionalPyramidFindingReason.UNKNOWN_DOCUMENT
+                    ),
+                    (
+                        "required governing placement has conflicting declarations"
+                        if duplicate
+                        else "required governing placement is absent"
+                    ),
+                    (
+                        "retain one canonical declaration for the governing placement"
+                        if duplicate
+                        else "correct or declare the exact governing placement"
+                    ),
+                    repository_id=parent.declaring_repository_id,
+                    placement=placement,
+                )
+            )
+        elif not _governing_edge_is_valid(placement, parent, regions):
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
+                    "governing placement is not admissible for the governed placement",
+                    "declare a governing edge permitted by FD-67",
+                    repository_id=placement.declaring_repository_id,
+                    placement=placement,
+                )
+            )
+    for parents in parent_groups.values():
+        if not all(
+            parent in index
+            and parent.declaring_repository_id in available_repositories
+            and _governing_edge_is_valid(placement, parent, regions)
+            for parent in parents
+        ):
+            continue
+        if not coverage_contains(
+            tuple(regions[parent] for parent in parents), (regions[placement],)
+        ):
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
+                    "governing document witnesses do not cover the governed branch",
+                    "declare parent witnesses whose union contains the governed coverage",
+                    repository_id=placement.declaring_repository_id,
+                    placement=placement,
+                )
+            )
+    return tuple(findings)
 
 
-def _graph_structural_findings(
+def _cycle_findings(
+    index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    regions: dict[FunctionalDocumentPlacement, CoverageRegion],
+) -> tuple[FunctionalPyramidFinding, ...]:
+    cycle_nodes: set[FunctionalDocumentPlacement] = set()
+    visiting: set[FunctionalDocumentPlacement] = set()
+    visited: set[FunctionalDocumentPlacement] = set()
+
+    def visit(
+        node: FunctionalDocumentPlacement,
+        stack: tuple[FunctionalDocumentPlacement, ...],
+    ) -> None:
+        if node in visiting:
+            start = stack.index(node) if node in stack else 0
+            cycle_nodes.update(stack[start:])
+            cycle_nodes.add(node)
+            return
+        if node in visited:
+            return
+        visiting.add(node)
+        entry = index.get(node)
+        if entry is not None:
+            for parent in entry.governing_placements:
+                if (
+                    not isinstance(parent, str)
+                    and parent in index
+                    and _governing_edge_is_valid(node, parent, regions)
+                ):
+                    visit(parent, stack + (node,))
+        visiting.remove(node)
+        visited.add(node)
+
+    for placement in sorted(index, key=_placement_sort_key):
+        visit(placement, ())
+    return tuple(
+        _finding(
+            FunctionalPyramidFindingReason.DOCUMENT_CYCLE,
+            "governing document placements form a cycle",
+            "remove the cycle from the declaration graph",
+            repository_id=placement.declaring_repository_id,
+            placement=placement,
+        )
+        for placement in sorted(cycle_nodes, key=_placement_sort_key)
+    )
+
+
+def _source_set_findings(
+    repository_id: str,
+    declarations: tuple[FunctionalPyramidDeclaration, ...],
+) -> tuple[FunctionalPyramidFinding, ...]:
+    """Enforce S1-S5 source-set topology (FD-66/S-VALIDATE-01)."""
+    findings: list[FunctionalPyramidFinding] = []
+    source_ids = _collections.Counter(
+        declaration.source_id for declaration in declarations
+    )
+    for declaration in declarations:
+        if (count := source_ids[declaration.source_id]) > 1:
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.INVALID_DECLARATION,
+                    f"declaration source identity {declaration.source_id!r} "
+                    f"is declared {count} times in one declaring repository",
+                    "retain one source identity per declaring repository",
+                    repository_id=repository_id,
+                    directory=declaration.scope,
+                )
+            )
+    source_scopes = _collections.Counter(
+        declaration.scope for declaration in declarations
+    )
+    for scope, count in sorted(source_scopes.items()):
+        if count > 1:
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.INVALID_DECLARATION,
+                    f"declaration source scope {scope!r} is declared {count} times",
+                    "retain one declaration source per scope",
+                    repository_id=repository_id,
+                    directory=scope,
+                )
+            )
+    repository_sources = tuple(
+        declaration
+        for declaration in declarations
+        if declaration.kind is FunctionalPyramidSourceKind.REPOSITORY
+    )
+    if len(repository_sources) != 1:
+        findings.append(
+            _finding(
+                FunctionalPyramidFindingReason.INVALID_DECLARATION,
+                "a declaring repository must have exactly one repository-kind "
+                f"source; observed {len(repository_sources)}",
+                "declare exactly one repository-kind source at scope '.'",
+                repository_id=repository_id,
+            )
+        )
+    for declaration in declarations:
+        if (
+            declaration.kind is FunctionalPyramidSourceKind.REPOSITORY
+            and declaration.scope != "."
+        ):
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.INVALID_DECLARATION,
+                    "a repository-kind source must have scope '.'",
+                    "move the repository-kind source to scope '.'",
+                    repository_id=repository_id,
+                    directory=declaration.scope,
+                )
+            )
+        if (
+            declaration.kind is FunctionalPyramidSourceKind.AREA
+            and declaration.scope == "."
+        ):
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.INVALID_DECLARATION,
+                    "an area-kind source must have a non-root scope",
+                    "declare the area source at its canonical directory scope",
+                    repository_id=repository_id,
+                    directory=declaration.scope,
+                )
+            )
+    return tuple(findings)
+
+
+def _source_local_findings(
+    repository_id: str,
+    declaration: FunctionalPyramidDeclaration,
+) -> tuple[FunctionalPyramidFinding, ...]:
+    """Enforce S6 (within source), S8, S9 and S10 for one source."""
+    findings: list[FunctionalPyramidFinding] = []
+    source_scope = declaration.scope
+    for identity, count in sorted(
+        _collections.Counter(declaration.documents).items(),
+        key=lambda item: (item[0].repository_id, item[0].document_ref),
+    ):
+        if count > 1:
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_SOURCE,
+                    f"{identity.repository_id}:{identity.document_ref} is listed "
+                    f"{count} times in source {declaration.source_id!r}",
+                    "list the canonical document exactly once in the source",
+                    repository_id=repository_id,
+                    directory=source_scope,
+                )
+            )
+    listed = set(declaration.documents)
+    for entry in declaration.placements:
+        placement = entry.placement
+        identity = placement.document.identity
+        if placement.scope != source_scope:
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.DOCUMENT_SCOPE_MISMATCH,
+                    f"{identity.repository_id}:{identity.document_ref} is placed at "
+                    f"{placement.scope!r} but belongs to source "
+                    f"{declaration.source_id!r} at {source_scope!r}",
+                    "correct the placement scope or the declaration source",
+                    repository_id=repository_id,
+                    placement=placement,
+                    directory=source_scope,
+                )
+            )
+        if identity not in listed:
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.UNLISTED_AREA_DOCUMENT,
+                    f"{identity.repository_id}:{identity.document_ref} is placed in "
+                    f"source {declaration.source_id!r} but is absent from its "
+                    "document membership",
+                    "list the document in the source or remove the placement",
+                    repository_id=repository_id,
+                    placement=placement,
+                    directory=source_scope,
+                )
+            )
+    placed_at_source_scope = {
+        entry.placement.document.identity
+        for entry in declaration.placements
+        if entry.placement.scope == source_scope
+    }
+    for identity in sorted(
+        listed, key=lambda item: (item.repository_id, item.document_ref)
+    ):
+        if identity not in placed_at_source_scope:
+            findings.append(
+                _finding(
+                    FunctionalPyramidFindingReason.MISSING_AREA_DOCUMENT,
+                    f"{identity.repository_id}:{identity.document_ref} is listed in "
+                    f"source {declaration.source_id!r} but has no placement at "
+                    f"{source_scope!r}",
+                    "place the listed document at the source scope",
+                    repository_id=repository_id,
+                    directory=source_scope,
+                )
+            )
+    return tuple(findings)
+
+
+def _complete_membership_findings(
+    declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
+    roots: _collections_abc.Mapping[str, str],
+) -> tuple[FunctionalPyramidFinding, ...]:
+    """Inspect every branch before indexing; same-document disjoint reuse is valid."""
+    by_identity: dict[
+        FunctionalDocumentIdentity, list[FunctionalDocumentDeclaration]
+    ] = {}
+    for _, declaration in declarations:
+        for entry in declaration.placements:
+            by_identity.setdefault(entry.placement.document.identity, []).append(entry)
+    findings: list[FunctionalPyramidFinding] = []
+    for entries in by_identity.values():
+        layers = {entry.placement.document.layer for entry in entries}
+        if len(layers) > 1:
+            findings.extend(
+                _finding(
+                    FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_LAYER,
+                    "canonical document is placed at more than one layer",
+                    "retain one authoritative layer for the document",
+                    repository_id=entry.placement.declaring_repository_id,
+                    placement=entry.placement,
+                )
+                for entry in entries
+            )
+        for index, entry in enumerate(entries):
+            placement = entry.placement
+            if placement.declaring_repository_id not in roots:
+                continue
+            region = _declaration_region(entry, roots)
+            for other in entries[:index]:
+                if (
+                    placement == other.placement
+                    or other.placement.declaring_repository_id not in roots
+                ):
+                    continue
+                if coverage_intersection(
+                    (region,), (_declaration_region(other, roots),)
+                ):
+                    findings.extend(
+                        _finding(
+                            FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_SCOPE,
+                            "distinct branches of one document have overlapping coverage",
+                            "declare disjoint effective coverage for one document",
+                            repository_id=branch.declaring_repository_id,
+                            placement=branch,
+                        )
+                        for branch in (placement, other.placement)
+                    )
+    return tuple(findings)
+
+
+def _declaration_region(
+    entry: FunctionalDocumentDeclaration,
+    roots: _collections_abc.Mapping[str, str],
+) -> CoverageRegion:
+    placement = entry.placement
+    return coverage_region(
+        placement.declaring_repository_id,
+        placement.scope,
+        entry.excluded_subtrees,
+        roots,
+    )
+
+
+def _owned_region(
+    repository_id: str,
+    roots: _collections_abc.Mapping[str, str],
+) -> tuple[CoverageRegion, ...]:
+    """The registered owner's extent excludes every independent descendant root."""
+    region = coverage_region(repository_id, ".", (), roots)
+    children = tuple(
+        other
+        for owner in roots
+        if owner != repository_id
+        and _qualified_contains(
+            region[0], (other := coverage_region(owner, ".", (), roots))[0]
+        )
+    )
+    return coverage_difference((region,), children)
+
+
+def _uncovered_foundation(
+    member_ids: frozenset[str],
+    index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    regions: dict[FunctionalDocumentPlacement, CoverageRegion],
+    roots: _collections_abc.Mapping[str, str],
+) -> tuple[CoverageRegion, ...]:
+    required = tuple(
+        region
+        for repository_id in member_ids
+        if repository_id in roots
+        for region in _owned_region(repository_id, roots)
+    )
+    foundation = tuple(
+        regions[placement]
+        for placement, entry in index.items()
+        if placement in regions
+        and placement.document.layer is FunctionalPyramidLayer.P0
+        and entry.governing_placements == ("ROOT",)
+    )
+    return coverage_difference(required, foundation)
+
+
+def _root_findings(
+    member_ids: frozenset[str],
+    uncovered: tuple[CoverageRegion, ...],
+    roots: _collections_abc.Mapping[str, str],
+) -> tuple[FunctionalPyramidFinding, ...]:
+    """One missing-foundation finding per outermost participating root."""
+    members = {
+        owner: coverage_region(owner, ".", (), roots)
+        for owner in member_ids
+        if owner in roots
+    }
+    return tuple(
+        _finding(
+            FunctionalPyramidFindingReason.MISSING_ROOT_PLACEMENT,
+            "foundational coverage does not contain the required participating extent",
+            "declare applicable P0 coverage governed by ROOT for the missing region",
+            repository_id=owner,
+            directory=".",
+        )
+        for owner, region in sorted(members.items())
+        if not any(
+            other != owner and _qualified_contains(parent[0], region[0])
+            for other, parent in members.items()
+        )
+        and coverage_intersection((region,), uncovered)
+    )
+
+
+def _structural_findings(
+    declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
+    *,
+    member_ids: frozenset[str],
+    available_repositories: frozenset[str],
+    roots: _collections_abc.Mapping[str, str],
+    declaration_findings: tuple[FunctionalPyramidFinding, ...] = (),
+) -> tuple[
+    dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    tuple[FunctionalPyramidFinding, ...],
+]:
+    by_repository: dict[str, list[FunctionalPyramidDeclaration]] = {}
+    for repository_id, declaration in declarations:
+        by_repository.setdefault(repository_id, []).append(declaration)
+    source_findings: list[FunctionalPyramidFinding] = []
+    for repository_id in sorted(by_repository):
+        repository_declarations = tuple(by_repository[repository_id])
+        source_findings.extend(
+            _source_set_findings(repository_id, repository_declarations)
+        )
+        for declaration in repository_declarations:
+            source_findings.extend(_source_local_findings(repository_id, declaration))
+    source_findings.extend(_complete_membership_findings(declarations, roots))
+    index, duplicate_findings = _indexes(declarations)
+    regions = {
+        placement: _declaration_region(entry, roots)
+        for placement, entry in index.items()
+        if placement.declaring_repository_id in roots
+    }
+    findings = (
+        *declaration_findings,
+        *source_findings,
+        *duplicate_findings,
+        *_member_availability_findings(member_ids, available_repositories),
+        *_placement_graph_findings(
+            index,
+            ambiguous=frozenset(
+                item.placement
+                for item in duplicate_findings
+                if item.reason
+                is FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_PLACEMENT
+                and item.placement is not None
+            ),
+            member_ids=member_ids,
+            available_repositories=available_repositories,
+            regions=regions,
+        ),
+        *_cycle_findings(index, regions),
+    )
+    findings = (
+        *findings,
+        *_root_findings(
+            member_ids, _uncovered_foundation(member_ids, index, regions, roots), roots
+        ),
+    )
+    return index, _ordered_findings(findings)
+
+
+def _graph_findings(
     members: tuple[FunctionalPyramidMemberView, ...],
     declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
     available_repositories: frozenset[str],
+    roots: _collections_abc.Mapping[str, str],
     declaration_findings: tuple[FunctionalPyramidFinding, ...] = (),
+) -> tuple[
+    dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    tuple[FunctionalPyramidFinding, ...],
+]:
+    return _structural_findings(
+        declarations,
+        member_ids=frozenset(member.repository_id for member in members),
+        available_repositories=available_repositories,
+        roots=roots,
+        declaration_findings=declaration_findings,
+    )
+
+
+def evaluate_functional_pyramid_source_structure(
+    declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
+    declaration_findings: tuple[FunctionalPyramidFinding, ...] = (),
+    *,
+    roots: _collections_abc.Mapping[str, str],
 ) -> tuple[FunctionalPyramidFinding, ...]:
-    contexts, rules, duplicate_contexts, duplicate_rules = _declaration_indexes(
-        declarations
+    """Pure structural validation over one declared source set (installer preflight)."""
+    member_ids = frozenset(repository_id for repository_id, _ in declarations)
+    _, findings = _structural_findings(
+        declarations,
+        member_ids=member_ids,
+        available_repositories=member_ids,
+        roots=roots,
+        declaration_findings=declaration_findings,
     )
-    member_repositories = frozenset(member.repository_id for member in members)
-    findings: list[FunctionalPyramidFinding] = list(declaration_findings)
-    findings.extend(_availability_findings(members, available_repositories))
-    findings.extend(_duplicate_identity_findings(duplicate_contexts, duplicate_rules))
-    findings.extend(
-        _context_reference_findings(
-            contexts, rules, member_repositories, available_repositories
-        )
-    )
-    findings.extend(
-        _context_cycle_findings(contexts, member_repositories, available_repositories)
-    )
-    for (repository_id, rule_id), rule in rules.items():
-        findings.extend(
-            _rule_edge_findings(
-                repository_id,
-                rule_id,
-                rule,
-                contexts=contexts,
-                rules=rules,
-                member_repositories=member_repositories,
-                available_repositories=available_repositories,
-            )
-        )
-    findings.extend(
-        _rule_cycle_findings(rules, member_repositories, available_repositories)
-    )
-    findings.extend(_complete_coverage_findings(members, contexts))
-    return _ordered_findings(findings)
+    return findings
 
 
 def evaluate_functional_pyramid_health(
@@ -991,664 +1736,483 @@ def evaluate_functional_pyramid_health(
     declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
     available_repositories: frozenset[str],
     declaration_findings: tuple[FunctionalPyramidFinding, ...] = (),
+    *,
+    roots: _collections_abc.Mapping[str, str],
 ) -> tuple[FunctionalPyramidHealth, tuple[FunctionalPyramidFinding, ...]]:
-    """Compute FD-83 live structural health without persisting it."""
-    findings = _graph_structural_findings(
-        members,
-        declarations,
-        available_repositories,
-        declaration_findings,
+    """Evaluate current structural graph health without authority/support currency."""
+    _, findings = _graph_findings(
+        members, declarations, available_repositories, roots, declaration_findings
     )
-    health = (
-        FunctionalPyramidHealth.VALID
-        if not findings
-        else FunctionalPyramidHealth.DEGRADED
+    return (
+        (
+            FunctionalPyramidHealth.VALID
+            if not findings
+            else FunctionalPyramidHealth.DEGRADED
+        ),
+        findings,
     )
-    return health, findings
 
 
-def _context_direct_refs(
+def _directory_for_file(path: str) -> str:
+    parent = _posixpath.dirname(path)
+    return "." if parent in ("", ".") else normalize_directory_scope(parent)
+
+
+# Each seed retains the exact semantic portion and point/subtree selection.
+_Seed = tuple[str, bool, EvidenceScope | None]
+_Regions = dict[FunctionalDocumentPlacement, CoverageRegion]
+
+
+def _semantic_seeds(
+    surface: SurfaceKey,
+    semantic_scope: EvidenceScope,
+    exact_files: frozenset[str],
+) -> tuple[_Seed, ...]:
+    if surface.kind is SurfaceKind.FILE:
+        return ((_directory_for_file(surface.locator), False, semantic_scope),)
+    if surface.kind is SurfaceKind.SYMBOL:
+        owner = _containment.surface_file_locator(surface.locator)
+        if owner is None:
+            raise ValueError("SYMBOL surface has no canonical owning file")
+        return ((_directory_for_file(owner), False, semantic_scope),)
+    if not semantic_scope.paths and not semantic_scope.evidence_refs:
+        return ((".", True, semantic_scope),)
+
+    seeds: list[_Seed] = []
+    known_files = exact_files | frozenset(
+        ref.locator for ref in semantic_scope.evidence_refs
+    )
+    for path in semantic_scope.paths:
+        owner = _containment.surface_file_locator(path)
+        is_file = owner is not None or path in known_files
+        directory = (
+            _directory_for_file(owner or path)
+            if is_file
+            else normalize_directory_scope(path)
+        )
+        seeds.append((directory, not is_file, EvidenceScope(paths=(path,))))
+    for ref in semantic_scope.evidence_refs:
+        if ref.repository_id != surface.repository_id:
+            raise ValueError("semantic scope crosses its owning repository")
+        owner = _containment.surface_file_locator(ref.locator)
+        seeds.append(
+            (
+                _directory_for_file(owner or ref.locator),
+                False,
+                EvidenceScope(evidence_refs=(ref,)),
+            )
+        )
+    return tuple(seeds)
+
+
+def _seed_extent(
     repository_id: str,
-    selector: FunctionalScopeSelector,
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration],
-    duplicate_contexts: frozenset[str],
-) -> tuple[FunctionalGraphRef, ...]:
-    refs: list[FunctionalGraphRef] = []
-    for (owner_repository, context_id), context in contexts.items():
-        if owner_repository != repository_id:
+    seed: _Seed,
+    roots: _collections_abc.Mapping[str, str],
+) -> tuple[CoverageRegion, ...]:
+    directory, subtree, _ = seed
+    region = coverage_region(repository_id, directory, (), roots)
+    if not subtree:
+        return (region,)
+    return coverage_intersection((region,), _owned_region(repository_id, roots))
+
+
+def _selected_coverage(
+    regions: tuple[CoverageRegion, ...],
+    extent: tuple[CoverageRegion, ...],
+    *,
+    subtree: bool,
+) -> tuple[CoverageRegion, ...]:
+    if subtree:
+        return coverage_intersection(regions, extent)
+    return tuple(region for region in extent if coverage_point(regions, region[0]))
+
+
+def _direct_selection(
+    regions: _Regions,
+    extent: tuple[CoverageRegion, ...],
+    *,
+    subtree: bool,
+) -> tuple[FunctionalDocumentPlacement, ...]:
+    """Select every applicable branch; governing edges never add membership."""
+    return tuple(
+        sorted(
+            (
+                placement
+                for placement, region in regions.items()
+                if _selected_coverage((region,), extent, subtree=subtree)
+            ),
+            key=_placement_sort_key,
+        )
+    )
+
+
+def _downstream(
+    placement: FunctionalDocumentPlacement,
+    index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    regions: _Regions,
+) -> tuple[FunctionalDocumentPlacement, ...]:
+    return tuple(
+        sorted(
+            (
+                child
+                for child, declaration in index.items()
+                if placement in declaration.governing_placements
+                and _governing_edge_is_valid(child, placement, regions)
+            ),
+            key=_placement_sort_key,
+        )
+    )
+
+
+def _matches_selection(
+    coverage: tuple[CoverageRegion, ...],
+    extents: tuple[tuple[CoverageRegion, ...], ...],
+    seeds: tuple[_Seed, ...],
+) -> bool:
+    return any(
+        _selected_coverage(coverage, extent, subtree=seed[1])
+        for seed, extent in zip(seeds, extents, strict=True)
+    )
+
+
+def _relevant_findings(
+    findings: tuple[FunctionalPyramidFinding, ...],
+    *,
+    repository_id: str,
+    selected: tuple[FunctionalDocumentPlacement, ...],
+    index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    seeds: tuple[_Seed, ...],
+    extents: tuple[tuple[CoverageRegion, ...], ...],
+    uncovered: tuple[CoverageRegion, ...],
+    roots: _collections_abc.Mapping[str, str],
+    declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
+) -> tuple[FunctionalPyramidFinding, ...]:
+    required = set(selected)
+    for placement in selected:
+        required.update(
+            parent
+            for parent in index[placement].governing_placements
+            if not isinstance(parent, str)
+        )
+    relevant_repositories = {repository_id}
+    for placement in required:
+        relevant_repositories.update(
+            (placement.declaring_repository_id, placement.document.repository_id)
+        )
+    relevant: list[FunctionalPyramidFinding] = []
+    for finding in findings:
+        if finding.placement is not None:
+            if finding.placement in selected or (
+                finding.placement in required
+                and finding.placement.declaring_repository_id not in roots
+            ):
+                relevant.append(finding)
+                continue
+            if finding.placement in index:
+                continue
+            # Excluded ambiguous placements retain every decoded coverage claim,
+            # not whichever declaration happened to enter the index first.
+            claims = tuple(
+                _declaration_region(entry, roots)
+                for _, declaration in declarations
+                for entry in declaration.placements
+                if entry.placement == finding.placement
+                and entry.placement.declaring_repository_id in roots
+            )
+            if claims:
+                if _matches_selection(claims, extents, seeds):
+                    relevant.append(finding)
+                continue
+            # Undecodable branches retain only recoverable inclusion coordinates.
+        owner = (
+            finding.placement.declaring_repository_id
+            if finding.placement is not None
+            else finding.repository_id
+        )
+        scope = finding.directory or (
+            finding.placement.scope if finding.placement is not None else "."
+        )
+        if finding.reason is FunctionalPyramidFindingReason.MISSING_ROOT_PLACEMENT:
+            if owner is not None and owner in roots:
+                missing = coverage_intersection(
+                    uncovered, (coverage_region(owner, ".", (), roots),)
+                )
+                if _matches_selection(missing, extents, seeds):
+                    relevant.append(finding)
             continue
-        if any(
-            functional_scope_selector_intersects(selector, coverage)
-            for coverage in context.coverage.selectors
+        if owner is not None and owner in roots:
+            source = coverage_region(owner, scope, (), roots)
+            if _matches_selection((source,), extents, seeds):
+                relevant.append(finding)
+                continue
+        if (
+            owner in relevant_repositories
+            and finding.directory is None
+            and finding.placement is None
         ):
-            refs.append(FunctionalGraphRef(owner_repository, context_id))
-    return tuple(refs)
+            relevant.append(finding)
+    return _ordered_findings(relevant)
 
 
-def _resolve_context_refs(
-    direct_refs: tuple[FunctionalGraphRef, ...],
-    *,
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration],
-    rules: dict[tuple[str, str], FunctionalRuleDeclaration],
-    duplicate_contexts: frozenset[str],
-    member_repositories: frozenset[str],
-    available_repositories: frozenset[str],
-) -> tuple[
-    tuple[tuple[FunctionalGraphRef, bool], ...],
-    tuple[FunctionalPyramidFinding, ...],
-]:
-    ordered: list[tuple[FunctionalGraphRef, bool]] = []
-    emitted: set[tuple[str, str]] = set()
-    valid_direct: list[FunctionalGraphRef] = []
-    findings: list[FunctionalPyramidFinding] = []
+def _witness_key(
+    placement: FunctionalDocumentPlacement,
+) -> tuple[str, str, str, str]:
+    return (
+        placement.declaring_repository_id,
+        placement.document.repository_id,
+        placement.document.document_ref,
+        placement.document.layer.value,
+    )
 
-    def validate(ref: FunctionalGraphRef) -> bool:
-        if ref.identity in duplicate_contexts:
-            findings.append(
-                _finding(
-                    FunctionalPyramidFindingReason.DUPLICATE_CONTEXT_OWNER,
-                    "context identity has more than one declaration owner",
-                    "retain exactly one canonical context declaration",
-                    repository_id=ref.repository_id,
-                    context_id=ref.identity,
-                )
-            )
-            return False
-        ref_finding = _ref_finding(
-            ref,
-            member_repositories=member_repositories,
-            available_repositories=available_repositories,
-            contexts=contexts,
-            rules=rules,
-            context=True,
+
+def _region_payload(regions: tuple[CoverageRegion, ...]) -> list[object]:
+    return [
+        (
+            (root.repository_id, root.path),
+            [(hole.repository_id, hole.path) for hole in holes],
         )
-        if ref_finding is not None:
-            findings.append(ref_finding)
-            return False
-        return True
-
-    # FD-72: every direct context precedes every inherited context.
-    for ref in direct_refs:
-        key = (ref.repository_id, ref.identity)
-        if key in emitted or not validate(ref):
-            continue
-        emitted.add(key)
-        valid_direct.append(ref)
-        ordered.append((ref, True))
-
-    def visit_inherited(
-        ref: FunctionalGraphRef, stack: tuple[tuple[str, str], ...]
-    ) -> None:
-        key = (ref.repository_id, ref.identity)
-        if key in stack:
-            findings.append(
-                _finding(
-                    FunctionalPyramidFindingReason.CONTEXT_CYCLE,
-                    "context inheritance contains a cycle",
-                    "remove the cyclic inheritance edge",
-                    repository_id=ref.repository_id,
-                    context_id=ref.identity,
-                )
-            )
-            return
-        if not validate(ref):
-            return
-        if key not in emitted:
-            emitted.add(key)
-            ordered.append((ref, False))
-        context = contexts[key]
-        for inherited in context.inherits:
-            visit_inherited(inherited, stack + (key,))
-
-    for ref in valid_direct:
-        key = (ref.repository_id, ref.identity)
-        for inherited in contexts[key].inherits:
-            visit_inherited(inherited, (key,))
-
-    return tuple(ordered), _ordered_findings(findings)
+        for root, holes in regions
+    ]
 
 
-def _resolve_rule_refs(
-    initial_refs: tuple[FunctionalGraphRef, ...],
-    *,
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration],
-    rules: dict[tuple[str, str], FunctionalRuleDeclaration],
-    duplicate_rules: frozenset[str],
-    member_repositories: frozenset[str],
-    available_repositories: frozenset[str],
-) -> tuple[
-    tuple[FunctionalGraphRef, ...],
-    tuple[FunctionalPyramidFinding, ...],
-]:
-    emitted: list[FunctionalGraphRef] = []
-    seen: set[tuple[str, str]] = set()
-    active: set[tuple[str, str]] = set()
-    findings: list[FunctionalPyramidFinding] = []
-
-    def visit(ref: FunctionalGraphRef) -> None:
-        key = (ref.repository_id, ref.identity)
-        if ref.identity in duplicate_rules:
-            findings.append(
-                _finding(
-                    FunctionalPyramidFindingReason.DUPLICATE_RULE_OWNER,
-                    "rule identity has more than one declaration owner",
-                    "retain exactly one canonical rule declaration",
-                    repository_id=ref.repository_id,
-                    rule_id=ref.identity,
-                )
-            )
-            return
-        ref_finding = _ref_finding(
-            ref,
-            member_repositories=member_repositories,
-            available_repositories=available_repositories,
-            contexts=contexts,
-            rules=rules,
-            context=False,
-        )
-        if ref_finding is not None:
-            findings.append(ref_finding)
-            return
-        if key in active:
-            findings.append(
-                _finding(
-                    FunctionalPyramidFindingReason.RULE_CYCLE,
-                    "governing rules contain a cycle",
-                    "remove the cyclic governing edge",
-                    repository_id=ref.repository_id,
-                    rule_id=ref.identity,
-                )
-            )
-            return
-        if key in seen:
-            return
-        seen.add(key)
-        active.add(key)
-        emitted.append(ref)
-        rule = rules[key]
-        if rule.layer is FunctionalPyramidLayer.P0:
-            if rule.governing_rule_ids != ("ROOT",):
-                findings.append(
-                    _finding(
-                        FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
-                        "P0 rule must be governed by ROOT exactly",
-                        "declare ROOT as the sole P0 governing terminal",
-                        repository_id=ref.repository_id,
-                        rule_id=ref.identity,
-                    )
-                )
-        elif not rule.governing_rule_ids:
-            findings.append(
-                _finding(
-                    FunctionalPyramidFindingReason.UNRESOLVED_RULE_PARENT,
-                    "non-P0 rule has no governing rule",
-                    "declare at least one valid higher governing rule",
-                    repository_id=ref.repository_id,
-                    rule_id=ref.identity,
-                )
-            )
-        for parent in rule.governing_rule_ids:
-            if isinstance(parent, str):
-                if rule.layer is not FunctionalPyramidLayer.P0:
-                    findings.append(
-                        _finding(
-                            FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
-                            "ROOT may govern only a P0 rule",
-                            "replace ROOT with a valid higher governing rule",
-                            repository_id=ref.repository_id,
-                            rule_id=ref.identity,
-                        )
-                    )
-                continue
-            parent_finding = _ref_finding(
-                parent,
-                member_repositories=member_repositories,
-                available_repositories=available_repositories,
-                contexts=contexts,
-                rules=rules,
-                context=False,
-            )
-            if parent_finding is not None:
-                findings.append(parent_finding)
-                continue
-            target = rules[(parent.repository_id, parent.identity)]
-            if not _governing_edge_is_valid(rule.layer, target.layer):
-                findings.append(
-                    _finding(
-                        FunctionalPyramidFindingReason.INVALID_GOVERNING_EDGE,
-                        "governing edge violates the Functional Pyramid layer relation",
-                        "point the edge to a valid higher governing rule",
-                        repository_id=ref.repository_id,
-                        rule_id=ref.identity,
-                    )
-                )
-                continue
-            visit(parent)
-        active.remove(key)
-
-    for ref in initial_refs:
-        visit(ref)
-    return tuple(emitted), _ordered_findings(findings)
-
-
-def _downstream_rule_ids(
-    key: tuple[str, str],
-    rules: dict[tuple[str, str], FunctionalRuleDeclaration],
-) -> tuple[str, ...]:
-    found: set[tuple[str, str]] = set()
-    frontier = [key]
-    while frontier:
-        current = frontier.pop()
-        for candidate_key, rule in rules.items():
-            if candidate_key in found or candidate_key == key:
-                continue
-            if any(
-                isinstance(parent, FunctionalGraphRef)
-                and (parent.repository_id, parent.identity) == current
-                for parent in rule.governing_rule_ids
-            ):
-                found.add(candidate_key)
-                frontier.append(candidate_key)
-    return tuple(sorted(identity for _, identity in found))
-
-
-def _downstream_context_ids(
-    rule_ids: frozenset[str],
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration],
-) -> tuple[str, ...]:
-    found: set[tuple[str, str]] = {
-        key
-        for key, context in contexts.items()
-        if any(ref.identity in rule_ids for ref in context.rules)
-    }
-    frontier = list(found)
-    while frontier:
-        current = frontier.pop()
-        for candidate_key, context in contexts.items():
-            if candidate_key in found:
-                continue
-            if any(
-                (inherited.repository_id, inherited.identity) == current
-                for inherited in context.inherits
-            ):
-                found.add(candidate_key)
-                frontier.append(candidate_key)
-    return tuple(sorted(identity for _, identity in found))
+def _region_key(item: CoverageRegion) -> tuple[str, str]:
+    return item[0].repository_id, item[0].path
 
 
 def _route_identity(
-    surface: SurfaceKey,
-    semantic_scope: EvidenceScope,
-    contexts: tuple[FunctionalContextRoute, ...],
-    rule_refs: tuple[FunctionalGraphRef, ...],
-    rules: dict[tuple[str, str], FunctionalRuleDeclaration],
+    *,
+    repository_id: str,
+    seeds: tuple[_Seed, ...],
+    extents: tuple[tuple[CoverageRegion, ...], ...],
+    selected: tuple[FunctionalDocumentPlacement, ...],
+    index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    regions: _Regions,
+    roots: _collections_abc.Mapping[str, str],
 ) -> FunctionalRouteIdentity:
-    payload = {
-        "scope": {
-            "paths": tuple(semantic_scope.paths),
-            "refs": [
-                (
-                    ref.repository_id,
-                    ref.locator,
-                    ref.section_or_span,
+    """Hash effective applicability, not raw declaration partitions or prose."""
+    subtrees = coverage_union(
+        tuple(
+            region
+            for seed, extent in zip(seeds, extents, strict=True)
+            if seed[1]
+            for region in extent
+        )
+    )
+    points = tuple(
+        sorted(
+            {
+                region
+                for seed, extent in zip(seeds, extents, strict=True)
+                if not seed[1]
+                for region in extent
+                if not coverage_point(subtrees, region[0])
+            },
+            key=_region_key,
+        )
+    )
+    witnesses: dict[tuple[str, str, str, str], list[CoverageRegion]] = {}
+    relationships: dict[
+        tuple[tuple[str, str, str, str], tuple[str, ...]], list[CoverageRegion]
+    ] = {}
+    witness_points: dict[tuple[str, str, str, str], set[CoverageRegion]] = {}
+    relationship_points: dict[
+        tuple[tuple[str, str, str, str], tuple[str, ...]], set[CoverageRegion]
+    ] = {}
+    required_owners = {repository_id}
+    for placement in selected:
+        key = _witness_key(placement)
+        required_owners.update(
+            (placement.declaring_repository_id, placement.document.repository_id)
+        )
+        branch = (regions[placement],)
+        effective = coverage_intersection(branch, subtrees)
+        effective_points = _selected_coverage(branch, points, subtree=False)
+        witnesses.setdefault(key, []).extend(effective)
+        witness_points.setdefault(key, set()).update(effective_points)
+        for parent in index[placement].governing_placements:
+            if isinstance(parent, str):
+                parent_key: tuple[str, ...] = ("ROOT",)
+                parent_regions = effective
+                parent_points = effective_points
+            elif parent in regions:
+                parent_key = _witness_key(parent)
+                parent_regions = coverage_intersection(effective, (regions[parent],))
+                parent_points = _selected_coverage(
+                    (regions[parent],), effective_points, subtree=False
                 )
-                for ref in semantic_scope.evidence_refs
-            ],
-        },
-        "contexts": [
-            (
-                context.repository_id,
-                context.context_id,
-                context.direct,
-                [
-                    (selector.kind.value, selector.path, selector.locator)
-                    for selector in context.coverage.selectors
-                ],
-                tuple(context.inherits),
-                tuple(context.rule_ids),
-            )
-            for context in contexts
-        ],
-        "rules": [
-            (
-                ref.repository_id,
-                ref.identity,
-                rules[(ref.repository_id, ref.identity)].layer.value,
-                rules[(ref.repository_id, ref.identity)].owner.repository_id,
-                rules[(ref.repository_id, ref.identity)].owner.authority_ref,
-                [
-                    (
-                        parent
-                        if isinstance(parent, str)
-                        else (parent.repository_id, parent.identity)
-                    )
-                    for parent in rules[
-                        (ref.repository_id, ref.identity)
-                    ].governing_rule_ids
-                ],
-            )
-            for ref in rule_refs
-            if (ref.repository_id, ref.identity) in rules
-        ],
-        "members": sorted(
-            {surface.repository_id}
-            | {context.repository_id for context in contexts}
-            | {ref.repository_id for ref in rule_refs}
-            | {
-                rules[(ref.repository_id, ref.identity)].owner.repository_id
-                for ref in rule_refs
-                if (ref.repository_id, ref.identity) in rules
-            }
-        ),
-    }
-    encoded = _json.dumps(
-        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    ).encode("utf-8")
-    return FunctionalRouteIdentity(_hashlib.sha256(encoded).hexdigest())
-
-
-def _unique_graph_refs(
-    refs: _collections.Iterable[FunctionalGraphRef],
-) -> tuple[FunctionalGraphRef, ...]:
-    result: list[FunctionalGraphRef] = []
-    seen: set[tuple[str, str]] = set()
-    for ref in refs:
-        key = (ref.repository_id, ref.identity)
-        if key in seen:
-            continue
-        seen.add(key)
-        result.append(ref)
-    return tuple(result)
-
-
-def _semantic_portions(
-    surface: SurfaceKey,
-    semantic_scope: EvidenceScope,
-    member_scope: FunctionalScope,
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration],
-    duplicate_contexts: frozenset[str],
-) -> tuple[
-    tuple[
-        tuple[
-            EvidenceScope,
-            FunctionalScopeSelector | None,
-            FunctionalScopeRelation,
-            tuple[FunctionalGraphRef, ...],
-        ],
-        ...,
-    ],
-    tuple[FunctionalGraphRef, ...],
-    tuple[FunctionalPyramidFinding, ...],
-]:
-    portions: list[
-        tuple[
-            EvidenceScope,
-            FunctionalScopeSelector | None,
-            FunctionalScopeRelation,
-            tuple[FunctionalGraphRef, ...],
-        ]
-    ] = []
-    direct_refs: list[FunctionalGraphRef] = []
-    findings: list[FunctionalPyramidFinding] = []
-
-    for atom_scope, semantic_selector in _semantic_atoms(surface, semantic_scope):
-        intersections = _intersection_selectors(semantic_selector, member_scope)
-        if not intersections:
-            portions.append(
-                (
-                    atom_scope,
-                    None,
-                    FunctionalScopeRelation.OUTSIDE_FUNCTIONAL_SCOPE,
-                    (),
+                if not parent_regions and not parent_points:
+                    continue
+                required_owners.update(
+                    (parent.declaring_repository_id, parent.document.repository_id)
                 )
-            )
-            continue
-
-        if _semantic_has_outside_remainder(semantic_selector, member_scope):
-            portions.append(
-                (
-                    atom_scope,
-                    None,
-                    FunctionalScopeRelation.OUTSIDE_FUNCTIONAL_SCOPE,
-                    (),
-                )
-            )
-
-        for intersection in intersections:
-            direct = _context_direct_refs(
-                surface.repository_id,
-                intersection,
-                contexts,
-                duplicate_contexts,
-            )
-            relation = (
-                FunctionalScopeRelation.COVERED
-                if direct
-                else FunctionalScopeRelation.UNCOVERED
-            )
-            portions.append((atom_scope, intersection, relation, direct))
-            direct_refs.extend(direct)
-            if direct:
+            else:
                 continue
-            findings.append(
-                _finding(
-                    FunctionalPyramidFindingReason.UNCOVERED_PATH,
-                    "functional semantic scope has no applicable context",
-                    "declare applicable Functional Context coverage",
-                    repository_id=surface.repository_id,
-                )
-            )
-
-    return tuple(portions), _unique_graph_refs(direct_refs), _ordered_findings(findings)
-
-
-def _context_projection(
-    resolved_contexts: tuple[tuple[FunctionalGraphRef, bool], ...],
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration],
-) -> tuple[
-    tuple[FunctionalContextRoute, ...],
-    tuple[FunctionalGraphRef, ...],
-    frozenset[tuple[str, str]],
-]:
-    routes: list[FunctionalContextRoute] = []
-    rule_refs: list[FunctionalGraphRef] = []
-    keys: set[tuple[str, str]] = set()
-    for ref, direct in resolved_contexts:
-        key = (ref.repository_id, ref.identity)
-        keys.add(key)
-        context = contexts[key]
-        routes.append(
-            FunctionalContextRoute(
-                context_id=ref.identity,
-                repository_id=ref.repository_id,
-                direct=direct,
-                coverage=context.coverage,
-                inherits=tuple(value.identity for value in context.inherits),
-                rule_ids=tuple(value.identity for value in context.rules),
-            )
-        )
-        rule_refs.extend(context.rules)
-    return tuple(routes), _unique_graph_refs(rule_refs), frozenset(keys)
-
-
-def _canonical_owner_rule_refs(
-    *,
-    surface: SurfaceKey,
-    semantic_scope: EvidenceScope,
-    rules: dict[tuple[str, str], FunctionalRuleDeclaration],
-    authority_bindings: _collections.Mapping[tuple[str, str], AuthorityBinding],
-) -> tuple[FunctionalGraphRef, ...]:
-    """Seed FD-88 reverse navigation from an exact canonical owner selection."""
-    exact_locators = set(semantic_scope.paths)
-    exact_locators.update(ref.locator for ref in semantic_scope.evidence_refs)
-    if not exact_locators:
-        return ()
-
-    refs: list[FunctionalGraphRef] = []
-    for (repository_id, rule_id), rule in rules.items():
-        if rule.owner.repository_id != surface.repository_id:
-            continue
-        authority = authority_bindings.get(
-            (rule.owner.repository_id, rule.owner.authority_ref)
-        )
-        if authority is None:
-            continue
-        if authority.evidence_ref.locator not in exact_locators:
-            continue
-        refs.append(
-            FunctionalGraphRef(
-                repository_id=repository_id,
-                identity=rule_id,
-            )
-        )
-    return _unique_graph_refs(refs)
-
-
-def _rule_projection(
-    resolved_rules: tuple[FunctionalGraphRef, ...],
-    *,
-    rules: dict[tuple[str, str], FunctionalRuleDeclaration],
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration],
-    authority_bindings: _collections.Mapping[tuple[str, str], AuthorityBinding],
-) -> tuple[
-    tuple[FunctionalRuleRoute, ...],
-    tuple[FunctionalGraphRef, ...],
-    tuple[FunctionalPyramidFinding, ...],
-]:
-    routes: list[FunctionalRuleRoute] = []
-    valid_refs: list[FunctionalGraphRef] = []
-    findings: list[FunctionalPyramidFinding] = []
-
-    for ref in resolved_rules:
-        key = (ref.repository_id, ref.identity)
-        rule = rules[key]
-        authority = authority_bindings.get(
-            (rule.owner.repository_id, rule.owner.authority_ref)
-        )
-        if authority is None:
-            findings.append(
-                _finding(
-                    FunctionalPyramidFindingReason.INVALID_DECLARATION,
-                    "functional rule owner does not resolve to a declared authority binding",
-                    "declare the exact canonical authority binding or correct the owner",
-                    repository_id=rule.owner.repository_id,
-                    rule_id=rule.rule_id,
-                )
-            )
-            continue
-        if authority.evidence_ref.repository_id != rule.owner.repository_id:
-            findings.append(
-                _finding(
-                    FunctionalPyramidFindingReason.INVALID_DECLARATION,
-                    "functional rule authority binding belongs to another repository",
-                    "correct the rule owner or canonical authority binding",
-                    repository_id=rule.owner.repository_id,
-                    rule_id=rule.rule_id,
-                )
-            )
-            continue
-
-        valid_refs.append(ref)
-        downstream = frozenset(_downstream_rule_ids(key, rules))
-        routes.append(
-            FunctionalRuleRoute(
-                rule_id=rule.rule_id,
-                layer=rule.layer,
-                authority=authority,
-                governing_rule_ids=tuple(
-                    value if isinstance(value, str) else value.identity
-                    for value in rule.governing_rule_ids
-                ),
-                downstream_rule_ids=tuple(sorted(downstream)),
-                downstream_context_ids=_downstream_context_ids(
-                    downstream | frozenset({rule.rule_id}), contexts
-                ),
-            )
-        )
-
-    routes.sort(key=lambda item: (_layer_rank(item.layer), item.rule_id))
-    return tuple(routes), tuple(valid_refs), _ordered_findings(findings)
-
-
-def _provenance_projection(
-    portions: tuple[
-        tuple[
-            EvidenceScope,
-            FunctionalScopeSelector | None,
-            FunctionalScopeRelation,
-            tuple[FunctionalGraphRef, ...],
+            edge = (key, parent_key)
+            relationships.setdefault(edge, []).extend(parent_regions)
+            relationship_points.setdefault(edge, set()).update(parent_points)
+    payload = {
+        "repository_id": repository_id,
+        "subtrees": _region_payload(subtrees),
+        "points": _region_payload(points),
+        "bindings": [
+            (owner, roots[owner]) for owner in sorted(required_owners) if owner in roots
         ],
-        ...,
-    ],
-    *,
-    contexts: dict[tuple[str, str], FunctionalContextDeclaration],
-    rules: dict[tuple[str, str], FunctionalRuleDeclaration],
-    duplicate_contexts: frozenset[str],
-    duplicate_rules: frozenset[str],
-    member_repositories: frozenset[str],
-    available_repositories: frozenset[str],
-    resolved_context_keys: frozenset[tuple[str, str]],
-    resolved_rule_keys: frozenset[tuple[str, str]],
-) -> tuple[FunctionalRouteProvenance, ...]:
-    projection: list[FunctionalRouteProvenance] = []
-    for atom_scope, _, relation, direct_refs in portions:
-        if relation is FunctionalScopeRelation.OUTSIDE_FUNCTIONAL_SCOPE:
-            projection.append(
-                FunctionalRouteProvenance(
-                    semantic_scope=atom_scope,
-                    relation=relation,
-                )
+        "witnesses": [
+            (
+                key,
+                _region_payload(coverage_union(tuple(witnesses[key]))),
+                _region_payload(tuple(sorted(witness_points[key], key=_region_key))),
             )
-            continue
-
-        portion_contexts, _ = _resolve_context_refs(
-            direct_refs,
-            contexts=contexts,
-            rules=rules,
-            duplicate_contexts=duplicate_contexts,
-            member_repositories=member_repositories,
-            available_repositories=available_repositories,
-        )
-        context_keys = tuple(
-            (ref.repository_id, ref.identity)
-            for ref, _ in portion_contexts
-            if (ref.repository_id, ref.identity) in resolved_context_keys
-        )
-        initial_rules = (ref for key in context_keys for ref in contexts[key].rules)
-        portion_rules, _ = _resolve_rule_refs(
-            _unique_graph_refs(initial_rules),
-            contexts=contexts,
-            rules=rules,
-            duplicate_rules=duplicate_rules,
-            member_repositories=member_repositories,
-            available_repositories=available_repositories,
-        )
-        projection.append(
-            FunctionalRouteProvenance(
-                semantic_scope=atom_scope,
-                relation=relation,
-                context_ids=tuple(identity for _, identity in context_keys),
-                rule_ids=tuple(
-                    ref.identity
-                    for ref in portion_rules
-                    if (ref.repository_id, ref.identity) in resolved_rule_keys
+            for key in sorted(witnesses)
+        ],
+        "relationships": [
+            (
+                key,
+                _region_payload(coverage_union(tuple(relationships[key]))),
+                _region_payload(
+                    tuple(sorted(relationship_points[key], key=_region_key))
                 ),
             )
+            for key in sorted(relationships)
+        ],
+    }
+    return FunctionalRouteIdentity(
+        _hashlib.sha256(
+            _json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+    )
+
+
+def _grouped_placements(
+    selected: tuple[FunctionalDocumentPlacement, ...],
+    index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    roots: _collections_abc.Mapping[str, str],
+) -> tuple[FunctionalPyramidPlacementView, ...]:
+    grouped: dict[FunctionalDocumentIdentity, list[FunctionalDocumentDeclaration]] = {}
+    for placement in selected:
+        if (
+            placement.declaring_repository_id in roots
+            and placement.document.repository_id in roots
+        ):
+            grouped.setdefault(placement.document.identity, []).append(index[placement])
+    # Conflicting authoritative layers have no unique document projection.
+    # Their exact branches remain visible through structural findings.
+    return tuple(
+        public_pyramid_placement(tuple(entries), roots)
+        for entries in sorted(
+            grouped.values(),
+            key=lambda entries: (
+                _LAYER_RANK[entries[0].placement.document.layer],
+                entries[0].placement.document.repository_id,
+                entries[0].placement.document.document_ref,
+            ),
         )
-    return tuple(projection)
+        if len({entry.placement.document.layer for entry in entries}) == 1
+    )
 
 
-def _scope_relation(
-    provenance: tuple[FunctionalRouteProvenance, ...],
-) -> FunctionalScopeRelation:
-    relations = frozenset(item.relation for item in provenance)
-    if relations == frozenset({FunctionalScopeRelation.OUTSIDE_FUNCTIONAL_SCOPE}):
-        return FunctionalScopeRelation.OUTSIDE_FUNCTIONAL_SCOPE
-    if relations == frozenset({FunctionalScopeRelation.COVERED}):
-        return FunctionalScopeRelation.COVERED
-    if relations == frozenset({FunctionalScopeRelation.UNCOVERED}):
-        return FunctionalScopeRelation.UNCOVERED
-    return FunctionalScopeRelation.MIXED
+def _resolve(
+    *,
+    pyramid_id: FunctionalPyramidId,
+    version: FunctionalPyramidVersion,
+    repository_id: str,
+    member_ids: frozenset[str],
+    seeds: tuple[_Seed, ...],
+    selection: str | EvidenceScope,
+    index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
+    structural: tuple[FunctionalPyramidFinding, ...],
+    authority_bindings: dict[tuple[str, str], AuthorityBinding],
+    roots: _collections_abc.Mapping[str, str],
+    declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
+) -> FunctionalPyramidResolution:
+    regions = {
+        placement: _declaration_region(entry, roots)
+        for placement, entry in index.items()
+        if placement.declaring_repository_id in roots
+    }
+    extents = tuple(_seed_extent(repository_id, seed, roots) for seed in seeds)
+    provenance = tuple(
+        FunctionalRouteProvenance(
+            directory=seed[0],
+            semantic_scope=seed[2],
+            placements=_direct_selection(regions, extent, subtree=seed[1]),
+        )
+        for seed, extent in zip(seeds, extents, strict=True)
+    )
+    selected = tuple(
+        sorted(
+            {placement for portion in provenance for placement in portion.placements},
+            key=_placement_sort_key,
+        )
+    )
+    unresolved = _relevant_findings(
+        structural,
+        repository_id=repository_id,
+        selected=selected,
+        index=index,
+        seeds=seeds,
+        extents=extents,
+        uncovered=_uncovered_foundation(member_ids, index, regions, roots),
+        roots=roots,
+        declarations=declarations,
+    )
+    routes = tuple(
+        FunctionalDocumentRoute(
+            placement=placement,
+            authority=authority_bindings[
+                (placement.document.repository_id, placement.document.document_ref)
+            ],
+            governing_placements=index[placement].governing_placements,
+            downstream_placements=_downstream(placement, index, regions),
+        )
+        for placement in selected
+        if (placement.document.repository_id, placement.document.document_ref)
+        in authority_bindings
+    )
+    declared = tuple(
+        layer
+        for layer in _LAYER_ORDER
+        if any(placement.document.layer is layer for placement in selected)
+    )
+    absent = tuple(layer for layer in _LAYER_ORDER if layer not in declared)
+    directory_selection = (
+        public_pyramid_path(repository_id, selection, roots)
+        if isinstance(selection, str)
+        else None
+    )
+    return FunctionalPyramidResolution(
+        view=FunctionalPyramidView(
+            pyramid_id=pyramid_id,
+            version=version,
+            status=(
+                FunctionalPyramidRouteStatus.UNRESOLVED
+                if unresolved
+                else FunctionalPyramidRouteStatus.RESOLVED
+            ),
+            resolved_repository_id=repository_id if directory_selection else None,
+            directory=directory_selection,
+            semantic_scope=selection if isinstance(selection, EvidenceScope) else None,
+            placements=_grouped_placements(selected, index, roots),
+            unresolved=tuple(
+                public_pyramid_finding(item, roots, index) for item in unresolved
+            ),
+            declared_layers=declared,
+            absent_layers=absent,
+        ),
+        identity=_route_identity(
+            repository_id=repository_id,
+            seeds=seeds,
+            extents=extents,
+            selected=selected,
+            index=index,
+            regions=regions,
+            roots=roots,
+        ),
+        routes=routes,
+        provenance=provenance,
+        findings=unresolved,
+    )
 
 
 def resolve_functional_pyramid_route(
@@ -1660,118 +2224,67 @@ def resolve_functional_pyramid_route(
     semantic_scope: EvidenceScope,
     declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
     available_repositories: frozenset[str],
-    authority_bindings: _collections.Mapping[tuple[str, str], AuthorityBinding],
+    authority_bindings: dict[tuple[str, str], AuthorityBinding],
+    roots: _collections_abc.Mapping[str, str],
     declaration_findings: tuple[FunctionalPyramidFinding, ...] = (),
-) -> tuple[FunctionalPyramidView, FunctionalRouteIdentity]:
-    """Resolve one governing route from explicit declarations only."""
-    selected = next(
-        (member for member in members if member.repository_id == surface.repository_id),
-        None,
+    exact_files: frozenset[str] = frozenset(),
+) -> FunctionalPyramidResolution:
+    """Resolve the exact effective semantic scope through document placements."""
+    index, structural = _graph_findings(
+        members,
+        declarations,
+        available_repositories,
+        roots,
+        declaration_findings,
     )
-    if selected is None:
-        raise ValueError("selected surface repository is not an active pyramid member")
-
-    health, _ = evaluate_functional_pyramid_health(
-        members, declarations, available_repositories, declaration_findings
-    )
-    contexts, rules, duplicate_contexts, duplicate_rules = _declaration_indexes(
-        declarations
-    )
-    member_repositories = frozenset(member.repository_id for member in members)
-    route_findings: list[FunctionalPyramidFinding] = [
-        finding
-        for finding in declaration_findings
-        if finding.repository_id in (None, surface.repository_id)
-    ]
-
-    portions, direct_refs, scope_findings = _semantic_portions(
-        surface,
-        semantic_scope,
-        selected.functional_scope,
-        contexts,
-        duplicate_contexts,
-    )
-    route_findings.extend(scope_findings)
-
-    resolved_contexts, context_findings = _resolve_context_refs(
-        direct_refs,
-        contexts=contexts,
-        rules=rules,
-        duplicate_contexts=duplicate_contexts,
-        member_repositories=member_repositories,
-        available_repositories=available_repositories,
-    )
-    route_findings.extend(context_findings)
-    context_routes, initial_rules, context_keys = _context_projection(
-        resolved_contexts, contexts
-    )
-    owner_rules = _canonical_owner_rule_refs(
-        surface=surface,
-        semantic_scope=semantic_scope,
-        rules=rules,
+    seeds = _semantic_seeds(surface, semantic_scope, exact_files)
+    return _resolve(
+        pyramid_id=pyramid_id,
+        version=version,
+        repository_id=surface.repository_id,
+        member_ids=frozenset(member.repository_id for member in members),
+        seeds=seeds,
+        selection=semantic_scope,
+        index=index,
+        structural=structural,
         authority_bindings=authority_bindings,
+        roots=roots,
+        declarations=declarations,
     )
 
-    resolved_rules, rule_findings = _resolve_rule_refs(
-        _unique_graph_refs((*initial_rules, *owner_rules)),
-        contexts=contexts,
-        rules=rules,
-        duplicate_rules=duplicate_rules,
-        member_repositories=member_repositories,
-        available_repositories=available_repositories,
+
+def resolve_functional_pyramid_directory_route(
+    *,
+    pyramid_id: FunctionalPyramidId,
+    version: FunctionalPyramidVersion,
+    members: tuple[FunctionalPyramidMemberView, ...],
+    repository_id: str,
+    directory: str,
+    declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
+    available_repositories: frozenset[str],
+    authority_bindings: dict[tuple[str, str], AuthorityBinding],
+    roots: _collections_abc.Mapping[str, str],
+    declaration_findings: tuple[FunctionalPyramidFinding, ...] = (),
+) -> FunctionalPyramidResolution:
+    """Resolve one exact directory as a point in the repository tree."""
+    normalized = normalize_directory_scope(directory)
+    index, structural = _graph_findings(
+        members,
+        declarations,
+        available_repositories,
+        roots,
+        declaration_findings,
     )
-    route_findings.extend(rule_findings)
-    rule_routes, valid_rule_refs, authority_findings = _rule_projection(
-        resolved_rules,
-        rules=rules,
-        contexts=contexts,
+    return _resolve(
+        pyramid_id=pyramid_id,
+        version=version,
+        repository_id=repository_id,
+        member_ids=frozenset(member.repository_id for member in members),
+        seeds=((normalized, False, None),),
+        selection=normalized,
+        index=index,
+        structural=structural,
         authority_bindings=authority_bindings,
-    )
-    route_findings.extend(authority_findings)
-
-    resolved_rule_keys = frozenset(
-        (ref.repository_id, ref.identity) for ref in resolved_rules
-    )
-    provenance = _provenance_projection(
-        portions,
-        contexts=contexts,
-        rules=rules,
-        duplicate_contexts=duplicate_contexts,
-        duplicate_rules=duplicate_rules,
-        member_repositories=member_repositories,
-        available_repositories=available_repositories,
-        resolved_context_keys=context_keys,
-        resolved_rule_keys=resolved_rule_keys,
-    )
-    relation = _scope_relation(provenance)
-    unresolved = _ordered_findings(route_findings)
-    status = (
-        FunctionalPyramidRouteStatus.RESOLVED
-        if not unresolved
-        else FunctionalPyramidRouteStatus.UNRESOLVED
-    )
-    if relation is FunctionalScopeRelation.OUTSIDE_FUNCTIONAL_SCOPE:
-        context_routes = ()
-        rule_routes = ()
-        unresolved = ()
-        status = FunctionalPyramidRouteStatus.RESOLVED
-
-    identity = _route_identity(
-        surface, semantic_scope, context_routes, resolved_rules, rules
-    )
-    return (
-        FunctionalPyramidView(
-            pyramid_id=pyramid_id,
-            version=version,
-            health=health,
-            coverage=selected.coverage,
-            scope_relation=relation,
-            status=status,
-            semantic_scope=semantic_scope,
-            contexts=context_routes,
-            rules=rule_routes,
-            provenance=provenance,
-            unresolved=unresolved,
-        ),
-        identity,
+        roots=roots,
+        declarations=declarations,
     )

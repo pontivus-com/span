@@ -9,8 +9,8 @@ flowchart LR
   I --> S[Repository lifecycle services]
   S --> C[Pure core rules]
   S --> P[Typed ports]
-  P --> E[Filesystem and structural evidence]
-  P --> D[Repository schema-15 SQLite store]
+  P --> E[Exact filesystem evidence]
+  P --> D[Repository SQLite store]
   I --> F[Installation Functional Pyramid store]
   S --> M
   M --> A
@@ -34,7 +34,7 @@ A change belongs at the lowest layer that actually owns the decision.
 | `src/span/core/support_rules.py` and Functional Pyramid core rules | Pure support/state/graph decisions |
 | `src/span/ports/` | Typed capabilities for evidence, structure, stores, authority, declarations, and repository-qualified governance |
 | `src/span/service/` | Lifecycle composition across core rules and ports |
-| `src/span/shell/` | Filesystem, clocks, Git, structural provider, SQLite transactions, installation, host integration, MCP transport |
+| `src/span/shell/` | Filesystem, clocks, Git, SQLite transactions, installation, host integration, MCP transport |
 
 The functional core imports no filesystem, database, MCP SDK, network client, or
 model provider.
@@ -53,7 +53,9 @@ Each registered repository has its own lifecycle store containing repository
 semantic/audit state: retained understanding, observations, challenges,
 verification, receipts, and repository-local support indexes.
 
-The current Beta-3 repository store is schema **15**.
+[Technical Design §14](technical-design.md#14-offline-schema-transition) owns
+repository and installation schema/format identity and offline transition.
+The [acceptance record](acceptance.md) records implementation verification.
 
 ### Installation state
 
@@ -151,9 +153,11 @@ silently migrates them.
 
 - [Repository overview](overview.md) — where code and tests live.
 - [Port contracts](ports.md) — exact typed capability boundaries.
-- [Structural evidence and indexing](indexing.md) — structural-provider role.
+- [Structural navigation and demand-driven understanding](indexing.md) — host ownership and provider retirement target.
 - [MCP reference](mcp.md) — public transport grammar.
 - [Contributing](contributing.md) — development and verification workflow.
 
 Binding behavior is owned by the Functional Pyramid documents, not by this
-architecture guide.
+architecture guide. The current PUB remediation's detailed construction
+ownership is in [TD §9.2](technical-design.md#92-contract-implementation-decisions-amended-2026-11-14),
+with execution/verification in the single [plan §3B](implementation-plans/functional-pyramid-governance-implementation-plan.md#3b-public-lifecycle-boundary-remediation--2026-11-27).

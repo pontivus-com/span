@@ -12,6 +12,7 @@ import pathlib
 import re
 import typing
 import unittest
+from unittest import mock
 
 from jsonschema import Draft202012Validator
 
@@ -25,6 +26,7 @@ from span.shell.mcp import (
     TOOL_SCHEMAS,
     decode_request,
 )
+from span.shell.mcp.adapter import McpAdapter, _call_functional_pyramid
 
 CORE = {"ask", "record", "reconsider"}
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -44,23 +46,50 @@ def _fd38_section() -> str:
     return doc.split("**FD-38 — Closed unions.**", 1)[1].split("**FD-39", 1)[0]
 
 
-def _lifecycle_ask_union() -> set[str]:
+def _lifecycle_section(start: str, end: str) -> str:
     doc = (DOCS / "lifecycle-contract.md").read_text(encoding="utf-8")
-    section = doc.split("**The agent receives** exactly one of:", 1)[1]
-    names: set[str] = set()
-    for line in section.splitlines():
-        if not line.startswith("| `"):
-            if names:
-                break
-            continue
-        names.add(line.split("|")[1].strip().strip("`"))
-    return names
+    section = doc.partition(start)
+    if not section[1] or end not in section[2]:
+        raise AssertionError(f"missing lifecycle section {start!r} / {end!r}")
+    return section[2].split(end, 1)[0]
+
+
+def _lifecycle_ask_union() -> set[str]:
+    section = _lifecycle_section("### 4.1 `ask`", "### 4.2 `record`")
+    table = re.search(
+        r"^\| Result \| Meaning \|\n\|[^\n]+\|\n"
+        r"((?:\| `[A-Z][A-Za-z0-9]+` \|[^\n]*\n)+)",
+        section,
+        re.M,
+    )
+    if table is None:
+        raise AssertionError("missing lifecycle ask result table")
+    return set(re.findall(r"^\| `([A-Z][A-Za-z0-9]+)` \|", table.group(1), re.M))
+
+
+def _lifecycle_record_union() -> set[str]:
+    section = _lifecycle_section("### 4.2 `record`", "### 4.3 `reconsider`")
+    result = re.search(r"\*\*The agent receives\*\* exactly one of ([^.]+)\.", section)
+    if result is None:
+        raise AssertionError("missing lifecycle record result declaration")
+    return _backticked(result.group(1))
+
+
+def _lifecycle_reconsider_union() -> set[str]:
+    section = _lifecycle_section("### 4.3 `reconsider`", "## 5. The internal boundary")
+    result = re.search(r"Results are a closed union: ([^.]+)\.", section)
+    if result is None:
+        raise AssertionError("missing lifecycle reconsider result declaration")
+    return _backticked(result.group(1))
 
 
 def _mcp_record_union() -> set[str]:
     doc = (DOCS / "mcp.md").read_text(encoding="utf-8")
+    # SurfaceDeclared occurs only in the record declaration. Ask now also
+    # names the refreshed effect families, so selecting by
+    # UnderstandingRecorded alone would read the wrong Results sentence.
     for chunk in doc.split("Results:"):
-        if "UnderstandingRecorded" in chunk:
+        if "SurfaceDeclared" in chunk:
             return _backticked(chunk.split(".", 1)[0])
     raise AssertionError("the record Results declaration is missing")
 
@@ -89,6 +118,141 @@ class SurfaceConformanceTest(unittest.TestCase):
             self.assertIn(name, TOOL_SCHEMAS)
             self.assertIn(name, TOOL_OUTPUT_SCHEMAS)
 
+    def test_functional_pyramid_view_is_compact_and_routes_are_internal(self):
+        schema = TOOL_OUTPUT_SCHEMAS["ask"]
+        view = schema["$defs"]["FunctionalPyramidView__tag"]
+        properties = set(view["properties"])
+        self.assertTrue(
+            {"placements", "declared_layers", "absent_layers", "unresolved"}
+            <= properties
+        )
+        self.assertFalse({"routes", "provenance", "health"} & properties)
+        self.assertNotIn("FunctionalDocumentRoute", schema["$defs"])
+        self.assertNotIn("FunctionalRouteProvenance", schema["$defs"])
+
+    def test_result_page_is_typed_advancing_and_schema_valid(self):
+        from span.core.schema import canonical_result_payload
+
+        finding = m.FunctionalPyramidPublicFinding(
+            m.FunctionalPyramidPublicReason.GOVERNANCE_UNAVAILABLE,
+            "Unavailable",
+            "Restore governance",
+        )
+        page = m.ResultPage(
+            "selection",
+            m.ResultKind.FUNCTIONAL_PYRAMID_VIEW,
+            (m.UnresolvedPart(1, 2, (finding,)),),
+            None,
+            (),
+            False,
+        )
+        payload = canonical_result_payload(page)
+        Draft202012Validator(TOOL_OUTPUT_SCHEMAS["ask"]).validate(payload)
+        self.assertEqual(m.from_canonical(m.ResultPage, m.to_canonical(page)), page)
+        with self.assertRaises(ValueError):
+            m.UnresolvedPart(2, 2, (finding,))
+        with self.assertRaises(ValueError):
+            m.UnresolvedPart(0, 2, ())
+        with self.assertRaises(ValueError):
+            m.ResultPage("selection", page.result_kind, (), "cursor", ("more",), True)
+
+    def test_public_result_schemas_exclude_private_semantic_carriers(self):
+        """P2 §4.2/§5, API-10/15/18: inspect all reachable definitions."""
+        # The canonical generator already prunes definitions unreachable
+        # from each output root. This includes nested and tagged variants.
+        private = {
+            "VerificationRun",
+            "Challenge",
+            "ChallengeResolution",
+            "ResolvedChallengeRecord",
+            "AuthorityBinding",
+            "AuthoritySupportDependency",
+            "ConclusionRevision",
+            "DependencyFinding",
+            "DiscoverySupport",
+            "FunctionalRouteIdentity",
+            "FunctionalRouteSupport",
+            "PremiseSupport",
+            "RecordReceipt",
+            "FunctionalPyramidReceipt",
+            "SemanticBasis",
+            "SourceSupport",
+            "SupportEvaluation",
+            "SupportedConclusion",
+            "UnderstandingSupport",
+            "WithdrawnConclusion",
+        }
+        for tool in TOOL_NAMES:
+            with self.subTest(tool=tool):
+                definitions = TOOL_OUTPUT_SCHEMAS[tool]["$defs"]
+                reachable = {name.removesuffix("__tag") for name in definitions}
+                self.assertEqual(private & reachable, set())
+
+    def test_public_result_schema_fields_match_consumer_boundary(self):
+        """API-01/02/03/11/14/19: assert the owning result shapes."""
+        cases = (
+            (
+                "ask",
+                "FunctionalPyramidStatus",
+                {"member_repository_ids", "findings"},
+                {"members"},
+            ),
+            (
+                "ask",
+                "FunctionalPyramidCandidate",
+                {"activation_ready", "validation_findings", "graph_findings"},
+                {"members"},
+            ),
+            (
+                "ask",
+                "RetrievedFunctionalPyramidReceipt",
+                {
+                    "member_repository_ids",
+                    "member_declaration_refs",
+                    "dependency_effects",
+                },
+                {"members", "content_digest"},
+            ),
+            (
+                "record",
+                "FunctionalPyramidRecorded",
+                {"receipt_selector", "participation_effects", "dependent_effects"},
+                {"members"},
+            ),
+            (
+                "record",
+                "UnderstandingRecorded",
+                {
+                    "receipt_selector",
+                    "revision_effects",
+                    "surface",
+                    "challenge_dispositions",
+                    "reestablishment_contexts",
+                },
+                {"affected_revisions", "qualification", "status"},
+            ),
+            (
+                "record",
+                "SurfaceDeclared",
+                {"receipt_selector", "committed_at", "surface", "boundary_version"},
+                set(),
+            ),
+            (
+                "reconsider",
+                "Challenged",
+                {"receipt_selector", "committed_at", "prior_conclusions", "context"},
+                set(),
+            ),
+        )
+        for tool, carrier, required, forbidden in cases:
+            with self.subTest(tool=tool, carrier=carrier):
+                fields = set(
+                    TOOL_OUTPUT_SCHEMAS[tool]["$defs"][f"{carrier}__tag"]["properties"]
+                )
+                self.assertEqual(
+                    (required - fields, forbidden & fields), (set(), set())
+                )
+
     def test_ask_has_no_context_input(self):
         text = json.dumps(TOOL_SCHEMAS["ask"])
         self.assertNotIn("context_id", text)
@@ -107,9 +271,8 @@ class SurfaceConformanceTest(unittest.TestCase):
     def test_record_is_one_request_with_kind_and_actions(self):
         schema = TOOL_SCHEMAS["record"]
         text = json.dumps(schema)
-        self.assertIn('"kind"', text)
-        self.assertIn('"actions"', text)
-        self.assertIn('"conclusion"', text)
+        for field in ("kind", "actions", "conclusion"):
+            self.assertIn(f'"{field}"', text)
         self.assertNotIn("record_create", text)
         request = decode_request(
             "record",
@@ -132,6 +295,16 @@ class SurfaceConformanceTest(unittest.TestCase):
         for field in ("surface", "reference", "continuation", "selector"):
             self.assertIn(field, text)
 
+    def test_directory_selector_dispatches_to_installation_service(self):
+        selector = m.FunctionalPyramidDirectorySelector("repo-1", "src")
+        request = m.AskRequest(selector=selector)
+        service = mock.Mock()
+        expected = object()
+        service.directory.return_value = expected
+
+        self.assertIs(_call_functional_pyramid("ask", request, service), expected)
+        service.directory.assert_called_once_with(selector)
+
     def test_reconsider_takes_paths_or_a_challenge(self):
         schema = TOOL_SCHEMAS["reconsider"]
         text = json.dumps(schema)
@@ -139,21 +312,15 @@ class SurfaceConformanceTest(unittest.TestCase):
         self.assertIn("challenge", text)
 
     def test_result_unions_are_closed(self):
-        self.assertIn(
-            m.RetrievedUnderstanding, set(__import__("typing").get_args(m.AskResult))
-        )
-        self.assertIn(
-            m.SurfaceDeclared, set(__import__("typing").get_args(m.RecordResult))
-        )
+        self.assertIn(m.RetrievedUnderstanding, typing.get_args(m.AskResult))
+        self.assertIn(m.SurfaceDeclared, typing.get_args(m.RecordResult))
 
     def test_request_examples_decode(self):
         for name, examples in TOOL_EXAMPLES.items():
             self.assertTrue(examples, name)
             for example in examples:
-                try:
-                    decode_request(name, example)
-                except ValueError as exc:
-                    self.fail(f"{name} example does not decode: {exc}")
+                Draft202012Validator(TOOL_SCHEMAS[name]).validate(example)
+                decode_request(name, example)
 
     def test_contract_action_vocabulary_matches_the_wire(self):
         """Layer 2's action vocabulary is the wire's, not a second copy."""
@@ -242,22 +409,10 @@ class SurfaceConformanceTest(unittest.TestCase):
             "expected_version": 1,
             "provenance": "reviewer",
         }
+        review = {"conclusion_id": "c-1", "reasoning": "reviewed"}
         for alias in ("publish", "approve"):
             with self.subTest(alias=alias), self.assertRaises(ValueError):
-                decode_request(
-                    "record",
-                    {
-                        **base,
-                        "actions": {
-                            alias: [
-                                {
-                                    "conclusion_id": "c-1",
-                                    "reasoning": "reviewed",
-                                }
-                            ]
-                        },
-                    },
-                )
+                decode_request("record", {**base, "actions": {alias: [review]}})
 
     def test_public_metadata_matches_the_release_identity(self):
         from scripts.release_identity import derive
@@ -288,6 +443,21 @@ class SurfaceConformanceTest(unittest.TestCase):
         self.assertEqual(errors, [])
         request = decode_request("ask", payload)
         self.assertIsInstance(request, m.AskRequest)
+        for producer in ("decode_request", "repository_route"):
+            for failure in (ValueError, RuntimeError):
+                with (
+                    self.subTest(producer=producer, failure=failure),
+                    mock.patch(
+                        f"span.shell.mcp.adapter.{producer}",
+                        side_effect=failure("private-boundary-sentinel"),
+                    ),
+                    self.assertLogs("span.shell.mcp.adapter", level="ERROR"),
+                ):
+                    result = McpAdapter().dispatch("ask", payload)
+                self.assertTrue(result.is_error)
+                self.assertEqual(json.loads(result.content), result.structured_content)
+                self.assertEqual(result.structured_content["kind"], "internal")
+                self.assertNotIn("private-boundary-sentinel", result.content)
 
     def test_schema_and_decoder_agree_on_conflicting_evidence_modes(self):
         payload = {
@@ -627,8 +797,14 @@ class SurfaceConformanceTest(unittest.TestCase):
         ask = _runtime_union(m.AskResult)
         record = _runtime_union(m.RecordResult)
         reconsider = _runtime_union(m.ReconsiderResult)
-        self.assertEqual(_lifecycle_ask_union(), ask)
-        self.assertEqual(_mcp_record_union(), record)
+        for name, declared, actual in (
+            ("ask", _lifecycle_ask_union(), ask),
+            ("record", _lifecycle_record_union(), record),
+            ("reconsider", _lifecycle_reconsider_union(), reconsider),
+            ("record guide", _mcp_record_union(), record),
+        ):
+            with self.subTest(tool=name):
+                self.assertEqual(declared, actual)
         # FD-38 owns the invariant, not a second copy of the unions.
         section = _fd38_section()
         self.assertNotIn("`ask` →", section)

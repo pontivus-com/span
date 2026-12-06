@@ -5,12 +5,6 @@ from __future__ import annotations
 INSTALL_VERSION = 2
 
 
-STRUCTURAL_INDEXER_PACKAGE = "@nanonets/graft"
-
-
-STRUCTURAL_INDEXER_VERSION = "0.25.0"
-
-
 PLATFORM_PATHS = {
     "linux": {
         "venv_dir": ("~/.local/share/span/venv",),

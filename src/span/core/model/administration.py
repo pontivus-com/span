@@ -33,7 +33,6 @@ class InitializeRepositoryResult:
     canonical_root: str
     schema_version: int
     store_ready: bool
-    structural_status: str
     authority_seeds: tuple[EvidenceRef, ...] = ()
     authority_bindings: tuple[AuthorityBinding, ...] = ()
     warnings: tuple[str, ...] = ()

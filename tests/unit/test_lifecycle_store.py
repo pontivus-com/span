@@ -16,6 +16,11 @@ from span.core.recording import (
     RecordingValidationError,
     create_challenge,
 )
+from span.core.support_rules import RetainedChallengeHistoryUnavailable
+from span.shell.sqlite_store.functional_pyramid import (
+    FunctionalPyramidInstallationStore,
+    functional_pyramid_installation_path,
+)
 from span.shell.sqlite_store.lifecycle import (
     LifecycleStore,
     LifecycleStoreDataError,
@@ -158,7 +163,7 @@ def _update_command(
         confirm=(
             m.ConfirmConclusion(
                 conclusion_id=m.ConclusionId("c-1"),
-                **_content("A does X, reassessed"),
+                **_content("A does X"),
             ),
         ),
     )
@@ -254,13 +259,7 @@ def _challenge_command(
         identity=_identity(submission),
         understanding_id=m.UnderstandingId("u-1"),
         target_version=m.UnderstandingVersionNumber(1),
-        target_conclusions=(
-            m.ConclusionRevisionRef(
-                understanding_id=m.UnderstandingId("u-1"),
-                conclusion_id=m.ConclusionId("c-1"),
-                revision=m.ConclusionRevisionNumber(1),
-            ),
-        ),
+        target_conclusions=_challenge().target_conclusions,
         reason=reason,
         evidence=(_evidence(),),
         provenance="test",
@@ -297,7 +296,7 @@ def _disposition_command(
         confirm=(
             m.ConfirmConclusion(
                 conclusion_id=m.ConclusionId("c-1"),
-                **_content("A does X, reassessed"),
+                **_content("A does X"),
             ),
         ),
         challenge_dispositions=dispositions,
@@ -318,7 +317,7 @@ class LifecycleStoreTest(unittest.TestCase):
         row = self.store._connection.execute(
             "SELECT value FROM meta WHERE key='schema_version'"
         ).fetchone()
-        self.assertEqual(row["value"], "15")
+        self.assertEqual(row["value"], "16")
 
     def test_schema_fifteen_adds_only_curation_to_repository_lifecycle(self) -> None:
         tables = {
@@ -377,7 +376,7 @@ class LifecycleStoreTest(unittest.TestCase):
         receipt = self.store.record_understanding(
             command, understanding_id=m.UnderstandingId("u-1")
         )
-        self.assertEqual(receipt.accepted_understanding_versions[0].value, 1)
+        self.assertEqual(receipt.understanding_versions[0].version.value, 1)
         self.assertEqual(receipt.replay_expires_at, NOW + RETENTION.replay_retention)
         replay = self.store.record_understanding(
             command, understanding_id=m.UnderstandingId("u-1")
@@ -389,6 +388,33 @@ class LifecycleStoreTest(unittest.TestCase):
                 understanding_id=m.UnderstandingId("u-1"),
             )
 
+    def test_noop_acceptance_rechecks_expected_version_and_replays(self) -> None:
+        self.store.put_context(_context())
+        self.store.record_understanding(
+            _create_command(), understanding_id=m.UnderstandingId("u-1")
+        )
+        command = _same_confirm_command(expected=1, submission="sub-noop")
+        version = self.store.get_version("u-1", 1)
+        current = frozenset(version.conclusions)
+        receipt = self.store.record_understanding(
+            command, current_confirmations=current
+        )
+        self.assertEqual(
+            tuple(item.version for item in receipt.understanding_versions),
+            (version.version,),
+        )
+        self.assertEqual(self.store.get_version("u-1", 1), version)
+        self.store.record_understanding(_update_command())
+        self.assertEqual(
+            self.store.record_understanding(command, current_confirmations=current),
+            receipt,
+        )
+        with self.assertRaises(RecordingConflict):
+            self.store.record_understanding(
+                _same_confirm_command(expected=1, submission="sub-stale-noop"),
+                current_confirmations=current,
+            )
+
     def test_update_cas_and_history(self) -> None:
         self.store.put_context(_context())
         self.store.record_understanding(
@@ -397,7 +423,7 @@ class LifecycleStoreTest(unittest.TestCase):
         receipt = self.store.record_understanding(
             _update_command(), understanding_id=m.UnderstandingId("u-1")
         )
-        self.assertEqual(receipt.accepted_understanding_versions[0].value, 2)
+        self.assertEqual(receipt.understanding_versions[0].version.value, 2)
         understanding = self.store.get_understanding("u-1")
         self.assertEqual(understanding.current_version.value, 2)
         version = self.store.get_version("u-1", 2)
@@ -420,7 +446,7 @@ class LifecycleStoreTest(unittest.TestCase):
 
         receipt = self.store.record_understanding(command)
 
-        self.assertEqual(receipt.accepted_understanding_versions[0].value, 2)
+        self.assertEqual(receipt.understanding_versions[0].version.value, 2)
         self.assertEqual(self.store.get_understanding("u-1").current_version.value, 2)
         self.assertEqual(len(self.store.get_conclusions("u-1")), 1)
         version = self.store.get_version("u-1", 2)
@@ -478,7 +504,7 @@ class LifecycleStoreTest(unittest.TestCase):
         confirm_receipt = self.store.record_understanding(
             _same_confirm_command(expected=2, submission="sub-confirm")
         )
-        self.assertEqual(confirm_receipt.accepted_understanding_versions[0].value, 3)
+        self.assertEqual(confirm_receipt.understanding_versions[0].version.value, 3)
         confirmed_ref = self.store.get_version("u-1", 3).conclusions[0]
         self.assertEqual(confirmed_ref.revision.value, 2)
         inherited = self.store.find_curation(confirmed_ref)
@@ -675,11 +701,9 @@ class LifecycleStoreTest(unittest.TestCase):
     def test_verification_run(self) -> None:
         self.store.put_context(_context())
         receipt = self.store.record_verification(_verification_command())
-        self.assertEqual(len(receipt.accepted_verification_run_ids), 1)
-        run = self.store.get_verification_run(
-            receipt.accepted_verification_run_ids[0].value
-        )
-        self.assertEqual(run.outcome, m.VerificationOutcome.PASS)
+        self.assertEqual(len(receipt.verification_run_ids), 1)
+        run = self.store.get_verification_run(receipt.verification_run_ids[0].value)
+        self.assertEqual(run.facts.outcome, m.VerificationOutcome.PASS)
 
     def _seed_understanding(self) -> None:
         self.store.put_context(_context())
@@ -791,17 +815,16 @@ class LifecycleStoreTest(unittest.TestCase):
         for thread in threads:
             thread.join()
         self.assertEqual(sorted(outcomes), ["committed", "conflict"])
-        self.assertEqual(self.store.get_challenge("ch-1").challenge_revision.value, 2)
+        self.assertEqual(
+            self.store.get_challenge("ch-1").facts.challenge_revision.value, 2
+        )
         self.assertEqual(self.store.get_understanding("u-1").current_version.value, 2)
 
     def test_challenge_create_replay_and_conflict(self) -> None:
         self._seed_understanding()
         command = _challenge_command()
         receipt = self.store.record_challenge(command)
-        self.assertEqual(
-            receipt.accepted_challenge_ids[0].value,
-            "ch:sub-ch-create",
-        )
+        self.assertEqual(receipt.challenge_ids[0].value, "ch:sub-ch-create")
         replay = self.store.record_challenge(command)
         self.assertEqual(replay.committed_at, receipt.committed_at)
         self.assertEqual(len(self.store.get_challenges("u-1")), 1)
@@ -821,15 +844,17 @@ class LifecycleStoreTest(unittest.TestCase):
         receipt = self.store.record_understanding(
             _disposition_command(1, "sub-ch-1", (_unresolved("ch-1", 1),))
         )
-        self.assertEqual(receipt.accepted_understanding_versions[0].value, 2)
+        self.assertEqual(receipt.understanding_versions[0].version.value, 2)
         updated = self.store.get_challenge("ch-1")
-        self.assertEqual(updated.challenge_revision.value, 2)
-        self.assertEqual(updated.state, m.ChallengeState.UNRESOLVED)
+        self.assertEqual(updated.facts.challenge_revision.value, 2)
+        self.assertEqual(updated.facts.state, m.ChallengeState.UNRESOLVED)
         replay = self.store.record_understanding(
             _disposition_command(1, "sub-ch-1", (_unresolved("ch-1", 1),))
         )
         self.assertEqual(replay.committed_at, receipt.committed_at)
-        self.assertEqual(self.store.get_challenge("ch-1").challenge_revision.value, 2)
+        self.assertEqual(
+            self.store.get_challenge("ch-1").facts.challenge_revision.value, 2
+        )
 
     def test_challenge_resolved_disposition(self) -> None:
         self._seed_understanding()
@@ -837,13 +862,13 @@ class LifecycleStoreTest(unittest.TestCase):
         receipt = self.store.record_understanding(
             _disposition_command(1, "sub-ch-r", (_resolved("ch-1", 1),))
         )
-        self.assertEqual(receipt.accepted_understanding_versions[0].value, 2)
+        self.assertEqual(receipt.understanding_versions[0].version.value, 2)
         updated = self.store.get_challenge("ch-1")
-        self.assertEqual(updated.state, m.ChallengeState.RESOLVED)
-        self.assertEqual(updated.challenge_revision.value, 2)
+        self.assertEqual(updated.facts.state, m.ChallengeState.RESOLVED)
+        self.assertEqual(updated.facts.challenge_revision.value, 2)
         self.assertIsNotNone(updated.resolution)
         assert updated.resolution is not None
-        self.assertEqual(updated.resolution.resulting_version.value, 2)
+        self.assertEqual(updated.resolution.facts.resulting_version.value, 2)
 
     def test_mixed_resolved_and_unresolved_challenges(self) -> None:
         self._seed_understanding()
@@ -857,14 +882,18 @@ class LifecycleStoreTest(unittest.TestCase):
             )
         )
         self.assertEqual(
-            self.store.get_challenge("ch-1").state, m.ChallengeState.RESOLVED
+            self.store.get_challenge("ch-1").facts.state, m.ChallengeState.RESOLVED
         )
         self.assertEqual(
-            self.store.get_challenge("ch-2").state,
+            self.store.get_challenge("ch-2").facts.state,
             m.ChallengeState.UNRESOLVED,
         )
-        self.assertEqual(self.store.get_challenge("ch-1").challenge_revision.value, 2)
-        self.assertEqual(self.store.get_challenge("ch-2").challenge_revision.value, 2)
+        self.assertEqual(
+            self.store.get_challenge("ch-1").facts.challenge_revision.value, 2
+        )
+        self.assertEqual(
+            self.store.get_challenge("ch-2").facts.challenge_revision.value, 2
+        )
 
     def test_multi_challenge_mismatch_rejects_all(self) -> None:
         self._seed_understanding()
@@ -878,8 +907,12 @@ class LifecycleStoreTest(unittest.TestCase):
                     (_unresolved("ch-1", 1), _unresolved("ch-2", 9)),
                 )
             )
-        self.assertEqual(self.store.get_challenge("ch-1").challenge_revision.value, 1)
-        self.assertEqual(self.store.get_challenge("ch-2").challenge_revision.value, 1)
+        self.assertEqual(
+            self.store.get_challenge("ch-1").facts.challenge_revision.value, 1
+        )
+        self.assertEqual(
+            self.store.get_challenge("ch-2").facts.challenge_revision.value, 1
+        )
         self.assertEqual(self.store.get_understanding("u-1").current_version.value, 1)
 
     def test_multiple_challenge_settlement_advances_each_once(self) -> None:
@@ -892,13 +925,21 @@ class LifecycleStoreTest(unittest.TestCase):
             (_unresolved("ch-1", 1), _unresolved("ch-2", 1)),
         )
         receipt = self.store.record_understanding(command)
-        self.assertEqual(receipt.accepted_understanding_versions[0].value, 2)
-        self.assertEqual(self.store.get_challenge("ch-1").challenge_revision.value, 2)
-        self.assertEqual(self.store.get_challenge("ch-2").challenge_revision.value, 2)
+        self.assertEqual(receipt.understanding_versions[0].version.value, 2)
+        self.assertEqual(
+            self.store.get_challenge("ch-1").facts.challenge_revision.value, 2
+        )
+        self.assertEqual(
+            self.store.get_challenge("ch-2").facts.challenge_revision.value, 2
+        )
         replay = self.store.record_understanding(command)
         self.assertEqual(replay.committed_at, receipt.committed_at)
-        self.assertEqual(self.store.get_challenge("ch-1").challenge_revision.value, 2)
-        self.assertEqual(self.store.get_challenge("ch-2").challenge_revision.value, 2)
+        self.assertEqual(
+            self.store.get_challenge("ch-1").facts.challenge_revision.value, 2
+        )
+        self.assertEqual(
+            self.store.get_challenge("ch-2").facts.challenge_revision.value, 2
+        )
 
     def test_duplicate_challenge_ids_reject(self) -> None:
         with self.assertRaises(ValueError):
@@ -943,7 +984,7 @@ class LifecycleStoreTest(unittest.TestCase):
         self.assertIs(
             raised.exception.cause_kind, m.RejectionCauseKind.CONTEXT_REQUIRED
         )
-        self.assertEqual(self.store.get_receipt(_identity()), receipt)
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
 
     def test_reaping_preserves_accepted_history(self) -> None:
         self.store.put_context(_context(expires_at=NOW + RETENTION.context_lifetime))
@@ -952,7 +993,7 @@ class LifecycleStoreTest(unittest.TestCase):
         )
         self.store.create_challenge(_challenge())
         verification = self.store.record_verification(_verification_command())
-        run_id = verification.accepted_verification_run_ids[0]
+        run_id = verification.verification_run_ids[0]
         self.store.reap_expired(
             NOW + RETENTION.context_lifetime + datetime.timedelta(minutes=1)
         )
@@ -960,7 +1001,9 @@ class LifecycleStoreTest(unittest.TestCase):
             self.store.get_context("ctx-1")
         self.assertEqual(self.store.get_understanding("u-1").current_version.value, 1)
         self.assertEqual(len(self.store.get_challenges("u-1")), 1)
-        self.assertEqual(self.store.get_verification_run(run_id.value).run_id, run_id)
+        self.assertEqual(
+            self.store.get_verification_run(run_id.value).facts.run_id, run_id
+        )
 
     def test_restart_recovers_context_and_receipt_by_identity(self) -> None:
         path = pathlib.Path(self._tmp.name) / "restart.db"
@@ -1007,7 +1050,7 @@ class LifecycleStoreTest(unittest.TestCase):
         receipt = self.store.record_understanding(
             _create_command(), understanding_id=m.UnderstandingId("u-1")
         )
-        self.assertEqual(receipt.accepted_understanding_versions[0].value, 1)
+        self.assertEqual(receipt.understanding_versions[0].version.value, 1)
 
     def test_abandon_context_keeps_accepted_state(self) -> None:
         self.store.put_context(_context())
@@ -1022,7 +1065,7 @@ class LifecycleStoreTest(unittest.TestCase):
             "SELECT COUNT(*) FROM context_evidence"
         ).fetchone()[0]
         self.assertEqual(remaining, 0)
-        self.assertEqual(self.store.get_receipt(_identity()), receipt)
+        self.assertEqual(self.store.get_receipt(receipt.key), receipt)
         self.assertEqual(
             self.store.record_understanding(
                 _create_command(), understanding_id=m.UnderstandingId("u-1")
@@ -1115,6 +1158,61 @@ class LifecycleStoreTest(unittest.TestCase):
         self.assertEqual(self.store.resolve_authority("repo-1", "auth-ev-1"), binding)
         with self.assertRaises(RecordingValidationError):
             self.store.resolve_authority("repo-1", "auth-missing")
+
+    def test_accepted_dependents_traverse_historical_premises(self) -> None:
+        self._seed_understanding()
+        root = self.store.get_version("u-1", 1).conclusions[0]
+        for index, lineage in enumerate(("c-2", "c-3"), start=1):
+            self.store.record_understanding(
+                m.UpdateUnderstandingCommand(
+                    identity=_identity(f"chain-{lineage}"),
+                    understanding_id=root.understanding_id,
+                    expected_version=m.UnderstandingVersionNumber(index),
+                    add=(
+                        _proposed_with(
+                            lineage,
+                            lineage,
+                            (
+                                m.PremiseSupport(
+                                    premise=m.ConclusionRevisionRef(
+                                        root.understanding_id,
+                                        m.ConclusionId(f"c-{index}"),
+                                        m.ConclusionRevisionNumber(1),
+                                    )
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            )
+        # Replace the intermediate revision's support; the historical edge
+        # must still lead to the current third conclusion.
+        self.store.record_understanding(
+            m.UpdateUnderstandingCommand(
+                identity=_identity("change-intermediate"),
+                understanding_id=root.understanding_id,
+                expected_version=m.UnderstandingVersionNumber(3),
+                correct=(
+                    m.CorrectConclusion(
+                        conclusion_id=m.ConclusionId("c-2"),
+                        **_content("new intermediate"),
+                    ),
+                ),
+            )
+        )
+        receipt = self.store.record_understanding(
+            _update_command(expected=4, submission="change-root")
+        )
+        self.assertEqual(
+            receipt.dependency_refs,
+            (
+                m.ConclusionRevisionRef(
+                    root.understanding_id,
+                    m.ConclusionId("c-3"),
+                    m.ConclusionRevisionNumber(1),
+                ),
+            ),
+        )
 
     def test_support_dependency_index(self) -> None:
         self._seed_understanding()
@@ -1301,10 +1399,7 @@ class LifecycleStoreTest(unittest.TestCase):
             thread.join()
 
         self.assertEqual(sorted(outcomes), ["accepted", "conflict"])
-        self.assertEqual(
-            self.store.get_understanding("u-1").current_version.value,
-            2,
-        )
+        self.assertEqual(self.store.get_understanding("u-1").current_version.value, 2)
 
     def test_concurrent_same_submission_commits_once(self) -> None:
         self.store.put_context(_context())
@@ -1338,16 +1433,37 @@ class LifecycleStoreTest(unittest.TestCase):
         self.assertEqual(receipts[0].committed_at, receipts[1].committed_at)
         self.assertEqual(len(self.store.get_conclusions("u-1")), 1)
 
-    def test_replay_survives_context_expiry_within_replay_retention(self) -> None:
-        now = [NOW]
+    def _retention_store(self, name, now, expires_at=NOW + RETENTION.context_lifetime):
         store = LifecycleStore(
-            pathlib.Path(self._tmp.name) / "replay.db",
-            retention=RETENTION,
-            clock=lambda: now[0],
+            self.path.with_name(name), retention=RETENTION, clock=lambda: now[0]
         )
         self.addCleanup(store.close)
         store.register_repository("repo-1", "/repo/one")
-        store.put_context(_context(expires_at=NOW + RETENTION.context_lifetime))
+        store.put_context(_context(expires_at=expires_at))
+        return store
+
+    def _retention_service(self, store, now):
+        from span.service.functional_pyramid import FunctionalPyramidService
+        from span.shell.filesystem_evidence import FilesystemRegisteredRoots
+
+        installation = FunctionalPyramidInstallationStore.create(
+            functional_pyramid_installation_path(self._tmp.name), retention=RETENTION
+        )
+        self.addCleanup(installation.close)
+        return installation, FunctionalPyramidService(
+            declarations=mock.Mock(),
+            authority=store,
+            state=installation,
+            registered_roots=FilesystemRegisteredRoots(
+                store.require_repository, lambda: ("repo-1",)
+            ),
+            repository_paths=lambda _: (("repo-1", str(store.path)),),
+            clock=lambda: now[0],
+        )
+
+    def test_replay_survives_context_expiry_within_replay_retention(self) -> None:
+        now = [NOW]
+        store = self._retention_store("replay.db", now)
         command = _create_command()
         receipt = store.record_understanding(
             command, understanding_id=m.UnderstandingId("u-1")
@@ -1365,25 +1481,106 @@ class LifecycleStoreTest(unittest.TestCase):
             receipt,
         )
 
-    def test_receipt_is_not_retained_after_replay_expiry(self) -> None:
+    def test_receipt_expires_only_after_authorized_reaping(self) -> None:
         now = [NOW]
-        store = LifecycleStore(
-            pathlib.Path(self._tmp.name) / "expiry.db",
-            retention=RETENTION,
-            clock=lambda: now[0],
-        )
-        self.addCleanup(store.close)
-        store.register_repository("repo-1", "/repo/one")
-        store.put_context(_context(expires_at=NOW + RETENTION.context_lifetime))
-        receipt = store.record_understanding(
-            _create_command(), understanding_id=m.UnderstandingId("u-1")
-        )
+        store = self._retention_store("expiry.db", now)
+        command = _create_command()
+        owner = m.UnderstandingId("u-1")
+        receipt = store.record_understanding(command, understanding_id=owner)
         now[0] = NOW + RETENTION.replay_retention + datetime.timedelta(minutes=1)
-        self.assertIsNone(store.get_receipt(receipt.identity))
-        with self.assertRaises(Exception):
-            store.record_understanding(
-                _create_command(), understanding_id=m.UnderstandingId("u-1")
+        # Expiry alone cannot hide acceptance or permit reuse of an occupied key.
+        self.assertEqual(store.get_receipt(receipt.key), receipt)
+        self.assertEqual(
+            store.record_understanding(command, understanding_id=owner), receipt
+        )
+        installation, service = self._retention_service(store, now)
+        with installation.transaction((("repo-1", str(store.path)),)) as transaction:
+            self.assertEqual(
+                transaction.expired_receipts(now[0]),
+                ((receipt, receipt.replay_expires_at),),
             )
+        service.reap_expired()
+        self.assertIsNone(store.get_receipt(receipt.key))
+        with self.assertRaises(Exception):
+            store.record_understanding(command, understanding_id=owner)
+
+    def test_expired_replacement_receipt_survives_reaping(self) -> None:
+        """FD-37/43: real coordinated reaping preserves unresolved lineage."""
+        now = [NOW]
+        store = self._retention_store("replacement-expiry.db", now, None)
+        owner = m.UnderstandingId("u-1")
+        created = store.record_understanding(_create_command(), understanding_id=owner)
+        opening = store.record_challenge(_challenge_command())
+        challenge = opening.challenge_ids[0].value
+        store.create_challenge(_challenge("ch-independent"))
+        old = created.accepted_effect.revision_effects[0].ref
+
+        def update(version, submission, **actions):
+            return m.UpdateUnderstandingCommand(
+                identity=_identity(submission),
+                understanding_id=owner,
+                expected_version=m.UnderstandingVersionNumber(version),
+                **actions,
+            )
+
+        successor = m.ConclusionId("c-2")
+        replacement = m.ReplaceConclusion(
+            old=old,
+            new_conclusion_id=successor,
+            replacement_basis=_basis(),
+            **_content("A is replaced"),
+        )
+        replaced = store.record_understanding(
+            update(1, "sub-replace", replace=(replacement,))
+        )
+        withdrawal = m.WithdrawConclusion(conclusion_id=successor, basis=_basis())
+        withdrawn = store.record_understanding(
+            update(2, "sub-withdraw", withdraw=(withdrawal,))
+        )
+        self.assertTrue(replaced.has_obligations)
+        _, service = self._retention_service(store, now)
+        now[0] = NOW + RETENTION.replay_retention + datetime.timedelta(minutes=1)
+        service.reap_expired()
+        self.assertIsNone(store.get_receipt(created.key))
+        self.assertEqual(store.get_receipt(opening.key), opening)
+        self.assertEqual(store.get_receipt(replaced.key), replaced)
+        effects = store.accepted_understanding_effects(owner)
+        self.assertIn(replaced.accepted_effect, effects)
+        prior_challenge = store.get_challenge(challenge)
+        with (
+            mock.patch.object(store, "accepted_understanding_effects", return_value=()),
+            self.assertRaises(RetainedChallengeHistoryUnavailable) as missing,
+        ):
+            store.record_understanding(
+                update(3, "settle-3", challenge_dispositions=(_resolved(challenge, 1),))
+            )
+        self.assertEqual(missing.exception.challenge_id.value, challenge)
+        self.assertEqual(missing.exception.target, old)
+        self.assertEqual(store.get_understanding(owner.value).current_version.value, 3)
+        self.assertEqual(store.get_challenge(challenge), prior_challenge)
+        self.assertEqual(
+            store.get_version(owner.value, 3).conclusions,
+            (withdrawn.accepted_effect.revision_effects[0].ref,),
+        )
+        for version, challenge_id in ((3, challenge), (4, "ch-independent")):
+            command = update(
+                version,
+                f"settle-{version}",
+                challenge_dispositions=(_resolved(challenge_id, 1),),
+            )
+            settled = store.record_understanding(command)
+            self.assertEqual(store.record_understanding(command), settled)
+            resolution = store.get_challenge(challenge_id).resolution
+            self.assertEqual(resolution.conclusions, ())
+            self.assertEqual(
+                resolution.withdrawn,
+                (withdrawn.accepted_effect.revision_effects[0].ref,),
+            )
+            service.reap_expired()
+            if version == 3:
+                self.assertEqual(store.get_receipt(replaced.key), replaced)
+                self.assertIsNone(store.get_receipt(opening.key))
+        self.assertIsNone(store.get_receipt(replaced.key))
 
 
 if __name__ == "__main__":

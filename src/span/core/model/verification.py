@@ -35,6 +35,22 @@ class VerificationScope:
         _require_non_empty("VerificationScope.description", self.description)
 
 
+def _validate_execution(
+    *,
+    repository_id: str,
+    command: str | None,
+    scenario: str | None,
+    observer: str,
+    observed_at: _datetime.datetime,
+) -> None:
+    _require_non_empty("VerificationRun.repository_id", repository_id)
+    if not command and not scenario:
+        raise ValueError("a verification run requires a command or scenario")
+    _require_non_empty("VerificationRun.observer", observer)
+    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+        raise ValueError("VerificationRun.observed_at must be aware")
+
+
 def _validate_run(
     *,
     repository_id: str,
@@ -44,14 +60,15 @@ def _validate_run(
     observer: str,
     observed_at: _datetime.datetime,
 ) -> None:
-    _require_non_empty("VerificationRun.repository_id", repository_id)
     if not observations:
         raise ValueError("a verification run requires source observations")
-    if not command and not scenario:
-        raise ValueError("a verification run requires a command or scenario")
-    _require_non_empty("VerificationRun.observer", observer)
-    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
-        raise ValueError("VerificationRun.observed_at must be aware")
+    _validate_execution(
+        repository_id=repository_id,
+        command=command,
+        scenario=scenario,
+        observer=observer,
+        observed_at=observed_at,
+    )
 
 
 @_dataclass(frozen=True)
@@ -81,27 +98,37 @@ class ProposedVerificationRun:
 
 
 @_dataclass(frozen=True)
-class VerificationRun:
-    """One immutable accepted execution, independent of semantic submission."""
+class VerificationRunFacts:
+    """Fixed immutable execution facts shared by retained runs and delivery."""
 
     run_id: VerificationRunId
     repository_id: str
     scope: VerificationScope
-    observations: tuple[SourceObservationId, ...]
     command: str | None
     scenario: str | None
     outcome: VerificationOutcome
     observed_at: _datetime.datetime
     observer: str
-    environment_limitations: tuple[str, ...] = ()
-    provenance: str = ""
+    provenance: str
 
     def __post_init__(self) -> None:
-        _validate_run(
+        _validate_execution(
             repository_id=self.repository_id,
-            observations=self.observations,
             command=self.command,
             scenario=self.scenario,
             observer=self.observer,
             observed_at=self.observed_at,
         )
+
+
+@_dataclass(frozen=True)
+class VerificationRun:
+    """Complete immutable execution; fixed facts are shared with audit delivery."""
+
+    facts: VerificationRunFacts
+    observations: tuple[SourceObservationId, ...]
+    environment_limitations: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.observations:
+            raise ValueError("a verification run requires source observations")

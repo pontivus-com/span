@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib as _contextlib
+import dataclasses as _dataclasses
 import datetime as _datetime
 import typing as _typing
 
@@ -9,13 +11,19 @@ from span.core import containment
 from span.core import functional_pyramid as _fp
 from span.core import model as m
 from span.core import support_rules as _support_rules
-from span.core.identity import functional_pyramid_identity, payload_digest
+from span.core.identity import (
+    functional_pyramid_candidate_coordinate,
+    functional_pyramid_record_digest,
+    payload_digest,
+)
 from span.core.recording import (
     RecordingConflict,
     RecordingValidationError,
     receipt_content_decision,
+    accepted_detail_unavailable,
 )
 from span.core.rejection import RejectionCauseKind
+from span.ports.evidence import RegisteredRepositoryRoots
 from span.ports.functional_pyramid import (
     FunctionalPyramidDeclarationInvalid,
     FunctionalPyramidDeclarationPort,
@@ -24,14 +32,69 @@ from span.ports.functional_pyramid import (
     FunctionalPyramidStatePort,
     FunctionalPyramidStateTransaction,
 )
-from span.ports.lifecycle import LifecycleAuthorityResolver
+from span.ports.lifecycle import LifecycleAuthorityResolver, LifecycleStorePort
+from span.service.bounds import (
+    DEFAULT_SERVICE_BOUNDS_POLICY,
+    require_acceptance_capacity,
+)
+from span.service.continuation import ContinuationService, deliver_committed
+from span.service.ordinary_delivery import AcceptedResult
 from span.service.contexts import ContextBinding, build_context
 from span.service.effects import DependencyEffectService
 from span.service.ids import server_context_id
-from span.service.support import SupportService
+from span.service.support import SupportService, revision_owner
 
 _DeclarationEntry = tuple[str, m.FunctionalPyramidDeclaration]
 _AuthorityMap = dict[tuple[str, str], m.AuthorityBinding]
+
+
+@_dataclasses.dataclass(frozen=True)
+class _ActiveContext:
+    """One live declaration and authority evaluation shared by one ask."""
+
+    current_members: tuple[m.FunctionalPyramidMemberView, ...]
+    declarations: tuple[_DeclarationEntry, ...]
+    available: frozenset[str]
+    authority_bindings: _AuthorityMap
+    findings: tuple[m.FunctionalPyramidFinding, ...]
+
+
+def _active_health(
+    context: _ActiveContext, roots: dict[str, str]
+) -> tuple[m.FunctionalPyramidHealth, tuple[m.FunctionalPyramidFinding, ...]]:
+    return _fp.evaluate_functional_pyramid_health(
+        context.current_members,
+        context.declarations,
+        context.available,
+        context.findings,
+        roots=roots,
+    )
+
+
+def _read_fingerprint(
+    result: (
+        m.FunctionalPyramidView
+        | m.FunctionalPyramidStatus
+        | m.FunctionalPyramidCandidate
+    ),
+    roots: dict[str, str],
+    members: tuple[m.FunctionalPyramidMemberView, ...],
+    authorities: _AuthorityMap | None = None,
+    route: m.FunctionalRouteIdentity | None = None,
+) -> m.ContentDigest:
+    bindings = authorities or {}
+    return payload_digest(
+        {
+            "result": m.to_canonical(result),
+            "roots": sorted(roots.items()),
+            "members": m.to_canonical(members),
+            "authorities": m.to_canonical(
+                tuple(bindings[key] for key in sorted(bindings))
+            ),
+            "route": m.to_canonical(route),
+        }
+    )
+
 
 _RepositoryPaths = _typing.Callable[
     [tuple[str, ...]],
@@ -40,8 +103,8 @@ _RepositoryPaths = _typing.Callable[
 
 
 def _ordered_validation_findings(
-    findings: list[m.FunctionalPyramidValidationFinding],
-) -> tuple[m.FunctionalPyramidValidationFinding, ...]:
+    findings: list[m.FunctionalPyramidValidationIssue],
+) -> tuple[m.FunctionalPyramidValidationIssue, ...]:
     return tuple(
         sorted(
             findings,
@@ -65,8 +128,8 @@ def _validation_finding(
     declaration_locator: str | None = None,
     expected_version: m.FunctionalPyramidVersion | None = None,
     current_version: m.FunctionalPyramidVersion | None = None,
-) -> m.FunctionalPyramidValidationFinding:
-    return m.FunctionalPyramidValidationFinding(
+) -> m.FunctionalPyramidValidationIssue:
+    return m.FunctionalPyramidValidationIssue(
         reason=reason,
         repository_id=repository_id,
         pyramid_id=pyramid_id,
@@ -85,16 +148,141 @@ def _graph_finding(
     recovery: str,
     *,
     declaration_locator: str | None = None,
-    rule_id: str | None = None,
+    placement: m.FunctionalDocumentPlacement | None = None,
 ) -> m.FunctionalPyramidFinding:
     return m.FunctionalPyramidFinding(
         reason=reason,
         repository_id=repository_id,
         declaration_locator=declaration_locator,
-        rule_id=rule_id,
+        placement=placement,
         detail=detail,
         recovery=recovery,
     )
+
+
+def resolve_document_authorities(
+    members: tuple[m.FunctionalPyramidMemberView, ...],
+    declarations: tuple[_DeclarationEntry, ...],
+    available: frozenset[str],
+    *,
+    is_servable: _typing.Callable[[str, str], bool],
+    load_bindings: _typing.Callable[[str], tuple[m.AuthorityBinding, ...]],
+) -> tuple[_AuthorityMap, tuple[m.FunctionalPyramidFinding, ...]]:
+    """Resolve document availability and binding identity for runtime and read-only verification."""
+    member_repositories = frozenset(member.repository_id for member in members)
+    placements = {
+        entry.placement
+        for _, declaration in declarations
+        for entry in declaration.placements
+    }
+    bindings: _AuthorityMap = {}
+    findings: list[m.FunctionalPyramidFinding] = []
+    evaluated_documents: set[tuple[str, str]] = set()
+    unavailable_documents: set[tuple[str, str]] = set()
+    repository_bindings: dict[str, tuple[m.AuthorityBinding, ...]] = {}
+
+    for placement in sorted(
+        placements,
+        key=lambda item: (
+            item.document.repository_id,
+            item.document.document_ref,
+            item.document.layer.value,
+            item.declaring_repository_id,
+            item.scope,
+        ),
+    ):
+        document = placement.document
+        key = (document.repository_id, document.document_ref)
+        if document.repository_id not in member_repositories:
+            findings.append(
+                _graph_finding(
+                    m.FunctionalPyramidFindingReason.INVALID_DOCUMENT_REFERENCE,
+                    document.repository_id,
+                    "canonical document owner repository is outside the active pyramid",
+                    "reference a canonical document owned by an instance member",
+                    placement=placement,
+                )
+            )
+            continue
+        if document.repository_id not in available:
+            findings.append(
+                _graph_finding(
+                    m.FunctionalPyramidFindingReason.REPOSITORY_UNAVAILABLE,
+                    document.repository_id,
+                    "canonical document owner repository is unavailable",
+                    "restore the named member repository",
+                    placement=placement,
+                )
+            )
+            continue
+
+        if key not in evaluated_documents:
+            if not is_servable(document.repository_id, document.document_ref):
+                unavailable_documents.add(key)
+            evaluated_documents.add(key)
+        if key in unavailable_documents:
+            findings.append(
+                _graph_finding(
+                    m.FunctionalPyramidFindingReason.DOCUMENT_UNAVAILABLE,
+                    document.repository_id,
+                    "canonical Functional Pyramid document is unavailable",
+                    "restore the canonical document at its declared locator",
+                    placement=placement,
+                )
+            )
+        if key in bindings:
+            continue
+
+        candidates = repository_bindings.get(document.repository_id)
+        if candidates is None:
+            candidates = load_bindings(document.repository_id)
+            repository_bindings[document.repository_id] = candidates
+        candidates = tuple(
+            binding
+            for binding in candidates
+            if binding.evidence_ref.locator == document.document_ref
+        )
+        canonical = tuple(
+            binding
+            for binding in candidates
+            if binding.evidence_ref.section_or_span is None
+        )
+        if not candidates:
+            findings.append(
+                _graph_finding(
+                    m.FunctionalPyramidFindingReason.MISSING_DOCUMENT_AUTHORITY,
+                    document.repository_id,
+                    "canonical document has no declared authority binding",
+                    "declare one whole-document authority binding for the canonical document",
+                    placement=placement,
+                )
+            )
+            continue
+        if not canonical:
+            findings.append(
+                _graph_finding(
+                    m.FunctionalPyramidFindingReason.NONCANONICAL_DOCUMENT_AUTHORITY,
+                    document.repository_id,
+                    "canonical document is bound only through section/span authority",
+                    "declare one whole-document authority binding",
+                    placement=placement,
+                )
+            )
+            continue
+        if len(canonical) != 1:
+            findings.append(
+                _graph_finding(
+                    m.FunctionalPyramidFindingReason.AMBIGUOUS_DOCUMENT_AUTHORITY,
+                    document.repository_id,
+                    "canonical document resolves to more than one whole-document authority binding",
+                    "retain one canonical whole-document authority binding",
+                    placement=placement,
+                )
+            )
+            continue
+        bindings[key] = canonical[0]
+
+    return bindings, tuple(findings)
 
 
 class FunctionalPyramidService:
@@ -106,18 +294,25 @@ class FunctionalPyramidService:
         declarations: FunctionalPyramidDeclarationPort,
         authority: LifecycleAuthorityResolver,
         state: FunctionalPyramidStatePort | None = None,
-        registered_repository_ids: _typing.Callable[[], tuple[str, ...]] | None = None,
+        registered_roots: RegisteredRepositoryRoots | None = None,
         repository_paths: _RepositoryPaths | None = None,
         repository_runtime: (
             _typing.Callable[[str], FunctionalPyramidRepositoryRuntime] | None
         ) = None,
         clock: _typing.Callable[[], _datetime.datetime] | None = None,
         new_context_id: _typing.Callable[[], str] | None = None,
+        policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
+        pending_participation: (
+            _typing.Callable[[], tuple[bool, m.FunctionalPyramidReceiptSelector | None]]
+            | None
+        ) = None,
     ) -> None:
+        self._pending_participation = pending_participation
+        self._policy = policy
         self._declarations = declarations
         self._authority = authority
         self._state = state
-        self._registered_repository_ids = registered_repository_ids
+        self._registered_roots = registered_roots
         self._repository_paths = repository_paths
         self._repository_runtime = repository_runtime
         self._clock = clock or (lambda: _datetime.datetime.now(_datetime.timezone.utc))
@@ -128,10 +323,162 @@ class FunctionalPyramidService:
             raise ValueError("Functional Pyramid state service is not configured")
         return self._state
 
-    def _registered(self) -> frozenset[str]:
-        if self._registered_repository_ids is None:
+    def reap_expired(self) -> int:
+        """FD-43: qualify locked candidates before approving any receipt deletion."""
+        repositories = self.registered_repository_ids()
+        paths = self._attached_paths(repositories)
+        now = self._clock()
+        with self._require_state().transaction(paths) as transaction:
+            candidates = transaction.expired_receipts(now)
+            pending_verified, pending = (
+                self._pending_participation()
+                if self._pending_participation is not None
+                else (False, None)
+            )
+            required_governance = frozenset(
+                repository_id
+                for repository_id in repositories
+                if transaction.active_pyramid_id(repository_id) is not None
+            )
+            effects = self.transaction_effects(transaction)
+            completed = transaction.retained_completed_selections()
+            completed_approved = []
+            completed_refs: list[m.ConclusionRevisionRef] = []
+            for selection in completed:
+                binding = selection.binding
+                assert isinstance(binding, m.CompletedChangeBinding)
+                if selection.expires_at < now:
+                    pinned = m.AcceptedDependencyEffects(
+                        tuple(
+                            item
+                            for surface in binding.surfaces
+                            for item in surface.effects
+                        )
+                    )
+                    dispositions = effects.retained_dispositions(
+                        pinned, required_governance=required_governance
+                    )
+                    if _support_rules.effects_disposed(binding.refs, dispositions):
+                        completed_approved.append(selection)
+                        continue
+                completed_refs.extend(binding.refs)
+            approved: list[
+                tuple[m.RecordReceipt | m.FunctionalPyramidReceipt, _datetime.datetime]
+            ] = []
+            for receipt, expiry in candidates:
+                challenge: m.Challenge | None = None
+                if isinstance(receipt, m.RecordReceipt) and isinstance(
+                    receipt.accepted_effect, m.AcceptedChallengeOpeningEffect
+                ):
+                    owner = transaction.repository_store(receipt.key.repository_id)
+                    try:
+                        challenge = owner.get_challenge(
+                            receipt.accepted_effect.challenge_id.value
+                        )
+                    except (OSError,) + owner.operational_errors:
+                        continue
+                try:
+                    dispositions = effects.receipt_dispositions(
+                        receipt, required_governance=required_governance
+                    )
+                except (OSError, RecordingValidationError):
+                    continue
+                if _support_rules.receipt_reap_eligible(
+                    receipt,
+                    now=now,
+                    replay_expires_at=expiry,
+                    dispositions=dispositions,
+                    challenge=challenge,
+                    pending_ownership_verified=pending_verified,
+                    pending_request=pending,
+                ):
+                    approved.append((receipt, expiry))
+            if (
+                self._pending_participation is not None
+                and self._pending_participation() != (pending_verified, pending)
+            ):
+                # A changed administrative handoff cannot prove receipt disposal.
+                approved = [
+                    item for item in approved if isinstance(item[0], m.RecordReceipt)
+                ]
+            if any(
+                isinstance(receipt, m.RecordReceipt)
+                and isinstance(receipt.accepted_effect, m.AcceptedUnderstandingEffect)
+                and any(
+                    effect.replaced_ref is not None
+                    for effect in receipt.accepted_effect.revision_effects
+                )
+                for receipt, _ in approved
+            ):
+                challenged_understandings = {
+                    (receipt.key.repository_id, effect.understanding_id)
+                    for receipt, _ in approved
+                    if isinstance(receipt, m.RecordReceipt)
+                    and isinstance(
+                        effect := receipt.accepted_effect, m.AcceptedUnderstandingEffect
+                    )
+                }
+                challenge_refs = tuple(
+                    target
+                    for repository_id, understanding_id in challenged_understandings
+                    for challenge in transaction.repository_store(
+                        repository_id
+                    ).get_challenges(understanding_id.value)
+                    if challenge.facts.state is not m.ChallengeState.RESOLVED
+                    for target in challenge.target_conclusions
+                )
+                protected = _support_rules.replacement_receipts_to_retain(
+                    transaction.retained_receipts(),
+                    tuple(receipt for receipt, _ in approved),
+                    completed_refs=tuple(completed_refs),
+                    challenge_refs=challenge_refs,
+                )
+                approved = [
+                    (receipt, expiry)
+                    for receipt, expiry in approved
+                    if not isinstance(receipt, m.RecordReceipt)
+                    or receipt.key not in protected
+                ]
+            return transaction.reap_completed_selections(
+                now, tuple(completed_approved)
+            ) + transaction.reap_approved(now, tuple(approved))
+
+    def continuation_service(
+        self, transaction: FunctionalPyramidStateTransaction | None = None
+    ) -> ContinuationService:
+        """The one bound-delivery owner, including transaction-bound admission."""
+        return ContinuationService(
+            self._require_state(),
+            self._clock,
+            transaction=(
+                None
+                if transaction is None
+                else lambda: _contextlib.nullcontext(transaction)
+            ),
+        )
+
+    def fit_accepted(
+        self, result: AcceptedResult
+    ) -> AcceptedResult | m.AcceptedDetailUnavailable:
+        """An already accepted receipt survives unavailable delivery composition."""
+        return self.continuation_service().initial_accepted(
+            result, self._policy.max_response_bytes
+        )
+
+    def _roots(self) -> RegisteredRepositoryRoots:
+        if self._registered_roots is None:
             raise ValueError("Functional Pyramid repository registry is not configured")
-        return frozenset(self._registered_repository_ids())
+        return self._registered_roots
+
+    def _registered(self) -> frozenset[str]:
+        return frozenset(self._roots().repository_ids())
+
+    def _root_coordinates(
+        self, members: tuple[m.FunctionalPyramidMemberView, ...]
+    ) -> dict[str, str]:
+        return self._roots().coordinates(
+            frozenset(member.repository_id for member in members)
+        )
 
     def registered_repository_ids(self) -> tuple[str, ...]:
         """Return the exact installation registry used by Functional Pyramid state."""
@@ -144,20 +491,41 @@ class FunctionalPyramidService:
             )
         return self._repository_runtime(repository_id)
 
-    def _support_for_repository(self, repository_id: str) -> SupportService:
+    def support_for_repository(
+        self,
+        repository_id: str,
+        *,
+        store_for_repository: _typing.Callable[[str], LifecycleStorePort] | None = None,
+    ) -> SupportService:
         runtime = self._runtime(repository_id)
+        lookup = store_for_repository or (lambda repo: self._runtime(repo).store)
+        store = lookup(repository_id)
+
+        def premise_service(ref: m.ConclusionRevisionRef) -> SupportService | None:
+            owner = revision_owner(ref, self.registered_repository_ids(), lookup)
+            if owner is None:
+                return None
+            return self.support_for_repository(owner, store_for_repository=lookup)
+
         return SupportService(
-            store=runtime.store,
+            store=store,
             evidence=runtime.evidence,
-            authority=runtime.store,
+            authority=store,
+            policy=self._policy,
+            clock=self._clock,
             functional_route_resolver=self.support_route,
             repository_runtime=self._runtime,
+            store_for_repository=lookup,
+            premise_service=premise_service,
         )
 
-    def status(
-        self, selector: m.FunctionalPyramidSelector
-    ) -> m.FunctionalPyramidStatus:
-        """Project exact durable participation plus live ACTIVE health (FD-83)."""
+    def _active_participation(self, selector: m.FunctionalPyramidSelector) -> tuple[
+        m.FunctionalPyramidParticipationState,
+        m.FunctionalPyramidId | None,
+        m.FunctionalPyramidVersion | None,
+        tuple[m.FunctionalPyramidMemberView, ...],
+    ]:
+        """Resolve durable participation and its current member intent (FD-83)."""
         state = self._require_state()
         pyramid_id = selector.pyramid_id
         if selector.repository_id is not None:
@@ -177,7 +545,7 @@ class FunctionalPyramidService:
                     if state.is_excluded(repository_id)
                     else m.FunctionalPyramidParticipationState.UNCONFIGURED
                 )
-                return m.FunctionalPyramidStatus(state=participation)
+                return participation, None, None, ()
 
         assert pyramid_id is not None
         version = state.pyramid_version(pyramid_id)
@@ -191,14 +559,59 @@ class FunctionalPyramidService:
                 ),
             )
         members = state.pyramid_members(pyramid_id, version)
-        health, findings = self.health(members)
-        return m.FunctionalPyramidStatus(
+        return (
+            m.FunctionalPyramidParticipationState.ACTIVE,
+            pyramid_id,
+            version,
+            members,
+        )
+
+    def status(
+        self, selector: m.FunctionalPyramidSelector
+    ) -> m.FunctionalPyramidStatus:
+        """Complete administrative verdict; delivery never limits validation."""
+        return self._status_projection(selector)[0]
+
+    def _status_projection(
+        self, selector: m.FunctionalPyramidSelector
+    ) -> tuple[m.FunctionalPyramidStatus, m.ContentDigest]:
+        participation, pyramid_id, version, members = self._active_participation(
+            selector
+        )
+        if participation is not m.FunctionalPyramidParticipationState.ACTIVE:
+            result = m.FunctionalPyramidStatus(state=participation)
+            return result, _read_fingerprint(result, {}, ())
+        roots = self._root_coordinates(members)
+        assert pyramid_id is not None
+        assert version is not None
+        context = self._load_active_context(members)
+        health, findings = _active_health(context, roots)
+        result = m.FunctionalPyramidStatus(
             state=m.FunctionalPyramidParticipationState.ACTIVE,
             health=health,
             pyramid_id=pyramid_id,
             version=version,
-            members=members,
-            findings=findings,
+            member_repository_ids=tuple(sorted(item.repository_id for item in members)),
+            findings=_fp.project_functional_pyramid_findings(
+                findings, context.declarations, roots
+            ),
+        )
+        return result, _read_fingerprint(
+            result, roots, context.current_members, context.authority_bindings
+        )
+
+    def obtain_status(self, selector: m.FunctionalPyramidSelector) -> m.AskResult:
+        result, fingerprint = self._status_projection(selector)
+        return ContinuationService(self._require_state(), self._clock).initial(
+            selector, result, fingerprint, self._policy.max_response_bytes
+        )
+
+    def obtain_candidate(
+        self, selector: m.FunctionalPyramidCandidateSelector
+    ) -> m.AskResult:
+        result, _, fingerprint = self._candidate(selector, self._require_state())
+        return ContinuationService(self._require_state(), self._clock).initial(
+            selector, result, fingerprint, self._policy.max_response_bytes
         )
 
     def route(
@@ -209,24 +622,213 @@ class FunctionalPyramidService:
     ) -> (
         m.FunctionalPyramidParticipation
         | m.FunctionalPyramidUnavailable
-        | tuple[m.FunctionalPyramidView, m.FunctionalRouteIdentity]
+        | m.FunctionalPyramidResolution
     ):
         """Resolve the current repository route through the installation state."""
         try:
-            status = self.status(
+            participation, pyramid_id, version, members = self._active_participation(
                 m.FunctionalPyramidSelector(repository_id=repository_id)
             )
-            if status.state is not m.FunctionalPyramidParticipationState.ACTIVE:
-                return m.FunctionalPyramidParticipation(status.state)
-            assert status.pyramid_id is not None
-            assert status.version is not None
+            if participation is not m.FunctionalPyramidParticipationState.ACTIVE:
+                return m.FunctionalPyramidParticipation(participation)
+            assert pyramid_id is not None
+            assert version is not None
             return self.resolve(
-                pyramid_id=status.pyramid_id,
-                version=status.version,
-                members=status.members,
+                pyramid_id=pyramid_id,
+                version=version,
+                members=members,
                 surface=surface,
                 semantic_scope=semantic_scope,
             )
+        except (OSError, FunctionalPyramidRepositoryUnavailable):
+            return m.FunctionalPyramidUnavailable(
+                failure="Functional Pyramid governance cannot be evaluated",
+                recovery="restore the registered member repository and retry",
+            )
+
+    def directory(
+        self, selector: m.FunctionalPyramidDirectorySelector
+    ) -> (
+        m.FunctionalPyramidParticipation
+        | m.FunctionalPyramidUnavailable
+        | m.FunctionalPyramidView
+        | m.ResultPage
+        | m.Unavailable
+    ):
+        """Resolve the exact directory or its previously issued delivery position."""
+        if selector.after is not None:
+            return self.continue_delivery(
+                selector.after, _dataclasses.replace(selector, after=None)
+            )
+        return self._directory_obtain(selector)
+
+    def continue_delivery(
+        self,
+        cursor_id: str,
+        selector: m.FunctionalPyramidDirectorySelector | None = None,
+    ) -> (
+        m.FunctionalPyramidParticipation
+        | m.FunctionalPyramidUnavailable
+        | m.FunctionalPyramidView
+        | m.ResultPage
+        | m.Unavailable
+    ):
+        bound = self.continuation_service().load(cursor_id, selector)
+        return self.resume_delivery(bound)
+
+    def resume_delivery(
+        self,
+        bound: tuple[m.DeliverySelection, m.DeliveryPosition],
+    ) -> (
+        m.FunctionalPyramidParticipation
+        | m.FunctionalPyramidUnavailable
+        | m.FunctionalPyramidView
+        | m.ResultPage
+        | m.Unavailable
+    ):
+        """Resume a selection already loaded by the installation delivery owner."""
+        delivery = self.continuation_service()
+        binding = bound[0].binding
+        if isinstance(binding, m.CompletedChangeBinding):
+            with self.semantic_transaction() as (transaction, effects):
+                completed = effects.completed_effects(
+                    binding,
+                    required_governance=frozenset(
+                        owner
+                        for owner in transaction.repository_ids
+                        if transaction.active_pyramid_id(owner) is not None
+                    ),
+                )
+                return self.continuation_service(transaction).resume_effect(
+                    bound, completed, self._policy.max_response_bytes
+                )
+        if isinstance(binding, m.AcceptedWriteBinding):
+            if not isinstance(binding.selector, m.FunctionalPyramidReceiptSelector):
+                raise delivery.stale(bound[0])
+            with self.semantic_transaction() as (transaction, _):
+                retained = transaction.receipt(binding.selector.request_id)
+                if retained is None:
+                    raise delivery.stale(bound[0])
+                accepted = self._project_receipt(
+                    transaction, retained, retained_contexts=binding.contexts
+                )
+                if not isinstance(accepted, m.FunctionalPyramidRecorded):
+                    return m.Unavailable(
+                        "ask",
+                        "accepted participation detail is unavailable",
+                        "retrieve the named receipt or retry the continuation",
+                    )
+                return self.continuation_service(transaction).resume_effect(
+                    bound, accepted, self._policy.max_response_bytes
+                )
+        if isinstance(binding, m.DirectoryReadBinding):
+            return self._directory_obtain(binding.selector, bound)
+        if isinstance(binding, m.PyramidStatusReadBinding):
+            result, fingerprint = self._status_projection(binding.selector)
+            return delivery.resume(
+                bound, result, fingerprint, self._policy.max_response_bytes
+            )
+        if isinstance(binding, m.PyramidReceiptReadBinding):
+            receipt = self.receipt(binding.selector)
+            if receipt is None:
+                raise delivery.stale(bound[0])
+            return delivery.resume(
+                bound,
+                receipt,
+                payload_digest(m.to_canonical(receipt)),
+                self._policy.max_response_bytes,
+            )
+        if not isinstance(binding, m.PyramidCandidateReadBinding):
+            raise delivery.stale(bound[0])
+        candidate, _, fingerprint = self._candidate(
+            binding.selector, self._require_state()
+        )
+        return delivery.resume(
+            bound, candidate, fingerprint, self._policy.max_response_bytes
+        )
+
+    def _directory_obtain(
+        self,
+        selector: m.FunctionalPyramidDirectorySelector,
+        bound: tuple[m.DeliverySelection, m.DeliveryPosition] | None = None,
+    ) -> (
+        m.FunctionalPyramidParticipation
+        | m.FunctionalPyramidUnavailable
+        | m.FunctionalPyramidView
+        | m.ResultPage
+        | m.Unavailable
+    ):
+        delivery = ContinuationService(self._require_state(), self._clock)
+        try:
+            owner, directory = self._roots().resolve(
+                selector.repository_id, selector.directory
+            )
+        except ValueError as exc:
+            if bound is not None:
+                raise delivery.stale(bound[0]) from exc
+            raise RecordingValidationError(
+                "directory ownership cannot be resolved",
+                public_identity=selector.directory,
+                public_cause="select a directory with one registered repository owner",
+            ) from exc
+        except (OSError, FunctionalPyramidRepositoryUnavailable):
+            return m.FunctionalPyramidUnavailable(
+                failure="Registered repository roots cannot be resolved",
+                recovery="restore the registered repository and retry",
+            )
+        participation, pyramid_id, version, members = self._active_participation(
+            m.FunctionalPyramidSelector(repository_id=owner)
+        )
+        try:
+            if participation is not m.FunctionalPyramidParticipationState.ACTIVE:
+                if bound is not None:
+                    raise delivery.stale(bound[0])
+                return m.FunctionalPyramidParticipation(
+                    participation,
+                    resolved_repository_id=owner,
+                    directory=m.public_pyramid_path(
+                        owner,
+                        directory,
+                        self._roots().coordinates(frozenset({owner}), subtrees=False),
+                    ),
+                )
+            assert pyramid_id is not None
+            assert version is not None
+            roots = self._root_coordinates(members)
+            if not self._declarations.directory_exists(owner, directory):
+                if bound is not None:
+                    raise delivery.stale(bound[0])
+                raise RecordingValidationError(
+                    f"Functional Pyramid directory does not exist: {selector.directory!r}",
+                    public_identity=selector.directory,
+                    public_cause="the exact repository-relative directory is not present",
+                )
+            context = self._load_active_context(members)
+            resolution = _fp.resolve_functional_pyramid_directory_route(
+                pyramid_id=pyramid_id,
+                version=version,
+                members=context.current_members,
+                repository_id=owner,
+                directory=directory,
+                declarations=context.declarations,
+                available_repositories=context.available,
+                authority_bindings=context.authority_bindings,
+                roots=roots,
+                declaration_findings=context.findings,
+            )
+            fingerprint = _read_fingerprint(
+                resolution.view,
+                roots,
+                context.current_members,
+                context.authority_bindings,
+                resolution.identity,
+            )
+            limit = self._policy.max_response_bytes
+            if bound is not None:
+                return delivery.resume(bound, resolution.view, fingerprint, limit)
+            initial = delivery.initial(selector, resolution.view, fingerprint, limit)
+            assert isinstance(initial, (m.FunctionalPyramidView, m.Unavailable))
+            return initial
         except (OSError, FunctionalPyramidRepositoryUnavailable):
             return m.FunctionalPyramidUnavailable(
                 failure="Functional Pyramid governance cannot be evaluated",
@@ -244,25 +846,27 @@ class FunctionalPyramidService:
         | m.FunctionalPyramidUnavailable
     ):
         """Project ordinary ask orientation without requiring ACTIVE-only scope early."""
-        status = self.status(m.FunctionalPyramidSelector(repository_id=repository_id))
-        if status.state is not m.FunctionalPyramidParticipationState.ACTIVE:
-            return m.FunctionalPyramidParticipation(status.state)
+        participation, pyramid_id, version, members = self._active_participation(
+            m.FunctionalPyramidSelector(repository_id=repository_id)
+        )
+        if participation is not m.FunctionalPyramidParticipationState.ACTIVE:
+            return m.FunctionalPyramidParticipation(participation)
         if semantic_scope is None:
             return m.FunctionalPyramidUnavailable(
                 failure="Functional Pyramid semantic scope cannot be resolved",
                 recovery="select a canonical file, symbol, service, or domain surface",
             )
-        assert status.pyramid_id is not None
-        assert status.version is not None
+        assert pyramid_id is not None
+        assert version is not None
         try:
-            view, _ = self.resolve(
-                pyramid_id=status.pyramid_id,
-                version=status.version,
-                members=status.members,
+            resolution = self.resolve(
+                pyramid_id=pyramid_id,
+                version=version,
+                members=members,
                 surface=surface,
                 semantic_scope=semantic_scope,
             )
-            return view
+            return resolution.view
         except (OSError, FunctionalPyramidRepositoryUnavailable):
             return m.FunctionalPyramidUnavailable(
                 failure="Functional Pyramid governance cannot be evaluated",
@@ -285,115 +889,155 @@ class FunctionalPyramidService:
             surface,
             dependency.semantic_scope,
         )
-        if isinstance(current, tuple):
-            view, route_identity = current
-            return view, route_identity
+        if isinstance(current, m.FunctionalPyramidResolution):
+            return current.view, current.identity
         return current, None
+
+    def _indexed_route_dependencies(
+        self,
+        pyramid_id: m.FunctionalPyramidId,
+        repository_ids: _typing.Iterable[str],
+    ) -> _typing.Iterator[tuple[m.SurfaceKey, m.FunctionalRouteSupport]]:
+        """Read current indexed route dependencies only from relevant owners."""
+        for owner in sorted(set(repository_ids)):
+            store = self._runtime(owner).store
+            for ref in store.current_functional_route_dependents(pyramid_id.value):
+                understanding = store.get_understanding(ref.understanding_id.value)
+                revisions = store.get_version_conclusions(
+                    ref.understanding_id.value, understanding.current_version.value
+                )
+                revision = next(
+                    (
+                        item
+                        for item in revisions
+                        if item.conclusion_id == ref.conclusion_id
+                        and item.revision == ref.revision
+                    ),
+                    None,
+                )
+                if revision is None or not isinstance(
+                    revision.content, m.SupportedConclusion
+                ):
+                    raise OSError("indexed current route revision is unavailable")
+                dependencies = tuple(
+                    dependency
+                    for dependency in revision.content.support
+                    if isinstance(dependency, m.FunctionalRouteSupport)
+                    and dependency.pyramid_id == pyramid_id
+                )
+                if (
+                    understanding.repository_id != owner
+                    or not dependencies
+                    or any(
+                        dependency.repository_id != owner for dependency in dependencies
+                    )
+                ):
+                    raise OSError(
+                        "indexed current route owner or dependency is inconsistent"
+                    )
+                for dependency in dependencies:
+                    yield understanding.surface, dependency
 
     def changed_route_identities(
         self,
         repository_id: str,
-        changed_paths: tuple[str, ...],
-        changed_surfaces: tuple[m.SurfaceKey, ...],
+        changed_scope: m.EvidenceScope,
     ) -> tuple[m.FunctionalRouteIdentity, ...]:
-        """Return recorded routes whose governing declaration change is now non-current."""
-        changed = list(changed_paths)
-        for surface in changed_surfaces:
-            if surface.kind is m.SurfaceKind.FILE:
-                changed.append(surface.locator)
-            elif surface.kind is m.SurfaceKind.SYMBOL:
-                owner = containment.surface_file_locator(surface.locator)
-                if owner is not None:
-                    changed.append(owner)
-        changed_scope = m.EvidenceScope(paths=tuple(dict.fromkeys(changed)))
-        if not changed_scope.paths:
+        """Qualify retained routes after a relevant declaration or member-root change."""
+        state = self._require_state()
+        pyramid_id = state.active_pyramid_id(repository_id)
+        if pyramid_id is None:
+            return ()
+        version = state.pyramid_version(pyramid_id)
+        if version is None:
+            raise OSError("active Functional Pyramid version is unavailable")
+        members = state.pyramid_members(pyramid_id, version)
+        changed_member = next(
+            (member for member in members if member.repository_id == repository_id),
+            None,
+        )
+        if changed_member is None:
+            raise OSError("active Functional Pyramid member is unavailable")
+        whole_member = (
+            not (changed_scope.paths or changed_scope.evidence_refs)
+            or "." in changed_scope.paths
+        )
+        if not whole_member and not any(
+            containment.scope_intersects(
+                changed_scope, m.EvidenceScope(evidence_refs=(ref,))
+            )
+            for ref in changed_member.declaration_refs
+        ):
             return ()
 
+        # Removed members can still have current revisions supported by this
+        # instance. Retain those owners; do not enumerate unrelated stores.
+        owners = {member.repository_id for member in members}
+        for number in range(1, version.value):
+            prior = state.pyramid_members(
+                pyramid_id, m.FunctionalPyramidVersion(number)
+            )
+            if not prior:
+                raise OSError("retained Functional Pyramid membership is unavailable")
+            owners.update(member.repository_id for member in prior)
+
         impacted: set[m.FunctionalRouteIdentity] = set()
-        for owner_repository_id in sorted(self._registered()):
-            store = self._runtime(owner_repository_id).store
-            for understanding in store.list_understandings(owner_repository_id):
-                version = store.get_version(
-                    understanding.understanding_id.value,
-                    understanding.current_version.value,
-                )
-                revisions = {
-                    (revision.conclusion_id, revision.revision): revision
-                    for revision in store.get_conclusions(
-                        understanding.understanding_id.value
-                    )
-                }
-                for ref in version.conclusions:
-                    revision = revisions.get((ref.conclusion_id, ref.revision))
-                    if revision is None or not isinstance(
-                        revision.content, m.SupportedConclusion
-                    ):
-                        continue
-                    for dependency in revision.content.support:
-                        if not isinstance(dependency, m.FunctionalRouteSupport):
-                            continue
-                        members = self._require_state().pyramid_members(
-                            dependency.pyramid_id
-                        )
-                        changed_member = next(
-                            (
-                                member
-                                for member in members
-                                if member.repository_id == repository_id
-                            ),
-                            None,
-                        )
-                        if changed_member is None or not any(
-                            m.evidence_scope_allows(ref.locator, changed_scope)
-                            for ref in changed_member.declaration_refs
-                        ):
-                            continue
-                        current, route_identity = self.support_route(
-                            dependency, understanding.surface
-                        )
-                        evaluation = _support_rules.functional_route_state(
-                            recorded=dependency,
-                            current=current,
-                            current_route_identity=route_identity,
-                            observed_at=self._clock(),
-                        )
-                        if evaluation.state is not m.SupportState.CURRENT:
-                            impacted.add(dependency.route_identity)
+        for surface, dependency in self._indexed_route_dependencies(pyramid_id, owners):
+            current, route_identity = self.support_route(dependency, surface)
+            evaluation = _support_rules.functional_route_state(
+                recorded=dependency,
+                current=current,
+                current_route_identity=route_identity,
+                observed_at=self._clock(),
+            )
+            if evaluation.state is not m.SupportState.CURRENT:
+                impacted.add(dependency.route_identity)
         return tuple(sorted(impacted, key=lambda item: item.value))
 
     def candidate(
         self, selector: m.FunctionalPyramidCandidateSelector
     ) -> m.FunctionalPyramidCandidate:
         """Pure action-aware candidate validation (FD-84)."""
-        return self._candidate(selector, self._require_state())
+        candidate, _, _ = self._candidate(selector, self._require_state())
+        return candidate
 
     def _candidate(
         self,
         selector: m.FunctionalPyramidCandidateSelector,
         state: FunctionalPyramidStatePort | FunctionalPyramidStateTransaction,
-    ) -> m.FunctionalPyramidCandidate:
+    ) -> tuple[
+        m.FunctionalPyramidCandidate,
+        tuple[m.FunctionalPyramidMemberView, ...],
+        m.ContentDigest,
+    ]:
         (
             target_id,
             target_version,
             eligible,
             validation,
         ) = self._candidate_lifecycle(selector, state)
+        roots = self._roots().coordinates(
+            frozenset(intent.repository_id for intent in eligible)
+        )
         if not eligible:
-            return m.FunctionalPyramidCandidate(
+            result = m.FunctionalPyramidCandidate(
                 action=selector.action,
                 pyramid_id=target_id,
                 version=target_version,
-                members=(),
                 activation_ready=False,
-                validation_findings=_ordered_validation_findings(validation),
+                validation_findings=tuple(
+                    m.public_pyramid_validation_finding(item, roots)
+                    for item in _ordered_validation_findings(validation)
+                ),
                 graph_findings=(),
             )
+            return result, (), _read_fingerprint(result, roots, ())
 
         members, declarations, available, source_validation, source_graph = (
             self.load_candidate_members(eligible)
         )
         validation.extend(source_validation)
-        _, authority_findings = self._authority_bindings(
+        authorities, authority_findings = self._authority_bindings(
             members, declarations, available
         )
         _, structural = _fp.evaluate_functional_pyramid_health(
@@ -401,32 +1045,23 @@ class FunctionalPyramidService:
             declarations,
             available,
             source_graph + authority_findings,
+            roots=roots,
         )
-
-        graph: list[m.FunctionalPyramidFinding] = []
-        for finding in structural:
-            if finding.reason is m.FunctionalPyramidFindingReason.UNCOVERED_PATH:
-                validation.append(
-                    _validation_finding(
-                        m.FunctionalPyramidValidationReason.INCOMPLETE_COMPLETE_COVERAGE,
-                        finding.repository_id,
-                        finding.detail,
-                        finding.recovery,
-                    )
-                )
-            else:
-                graph.append(finding)
-
         ordered_validation = _ordered_validation_findings(validation)
-        return m.FunctionalPyramidCandidate(
+        result = m.FunctionalPyramidCandidate(
             action=selector.action,
             pyramid_id=target_id,
             version=target_version,
-            members=members,
-            activation_ready=not ordered_validation and not graph,
-            validation_findings=ordered_validation,
-            graph_findings=tuple(graph),
+            activation_ready=not ordered_validation and not structural,
+            validation_findings=tuple(
+                m.public_pyramid_validation_finding(item, roots)
+                for item in ordered_validation
+            ),
+            graph_findings=_fp.project_functional_pyramid_findings(
+                structural, declarations, roots
+            ),
         )
+        return result, members, _read_fingerprint(result, roots, members, authorities)
 
     def _candidate_lifecycle(
         self,
@@ -436,10 +1071,10 @@ class FunctionalPyramidService:
         m.FunctionalPyramidId | None,
         m.FunctionalPyramidVersion | None,
         tuple[m.FunctionalPyramidMemberIntent, ...],
-        list[m.FunctionalPyramidValidationFinding],
+        list[m.FunctionalPyramidValidationIssue],
     ]:
         registered = self._registered()
-        validation: list[m.FunctionalPyramidValidationFinding] = []
+        validation: list[m.FunctionalPyramidValidationIssue] = []
         intents: dict[str, m.FunctionalPyramidMemberIntent] = {}
         duplicates: set[str] = set()
         for intent in selector.members:
@@ -520,7 +1155,23 @@ class FunctionalPyramidService:
         self, selector: m.FunctionalPyramidReceiptSelector
     ) -> m.RetrievedFunctionalPyramidReceipt | None:
         """Retrieve one immutable installation-scoped Functional Pyramid receipt."""
-        return self._require_state().receipt(selector.request_id)
+        retained = self._require_state().receipt(selector.request_id)
+        return (
+            None if retained is None else m.project_functional_pyramid_receipt(retained)
+        )
+
+    def obtain_receipt(
+        self, selector: m.FunctionalPyramidReceiptSelector
+    ) -> m.AskResult | None:
+        receipt = self.receipt(selector)
+        if receipt is None:
+            return None
+        return ContinuationService(self._require_state(), self._clock).initial(
+            selector,
+            receipt,
+            payload_digest(m.to_canonical(receipt)),
+            self._policy.max_response_bytes,
+        )
 
     def record(
         self,
@@ -531,8 +1182,14 @@ class FunctionalPyramidService:
         pyramid_id: m.FunctionalPyramidId | None = None,
         expected_version: m.FunctionalPyramidVersion | None = None,
         repository_id: str | None = None,
-    ) -> m.FunctionalPyramidRecorded:
-        """Accept/replay one installation-scoped participation write (FD-85/FD-93)."""
+        changed_authority_refs: tuple[m.EvidenceRef, ...] = (),
+        replay_only: bool = False,
+    ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
+        """Accept/replay one installation-scoped participation write (FD-85/FD-93).
+
+        The administrative caller alone supplies old/new authority identities
+        retained in pending installer provenance; these are not record-wire fields.
+        """
         state = self._require_state()
         self._validate_record_shape(
             action=action,
@@ -541,7 +1198,7 @@ class FunctionalPyramidService:
             expected_version=expected_version,
             repository_id=repository_id,
         )
-        digest = self._record_digest(
+        digest = functional_pyramid_record_digest(
             action=action,
             members=members,
             pyramid_id=pyramid_id,
@@ -562,13 +1219,24 @@ class FunctionalPyramidService:
                 cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
             )
 
+        if replay_only:
+            raise RecordingValidationError(
+                "new participation must be initialized by span-install",
+                public_cause="initialize the Functional Pyramid using span-install and the classification document",
+            )
+
+        require_acceptance_capacity(
+            m.FunctionalPyramidReceiptSelector(request_id),
+            self._policy.max_response_bytes,
+        )
         if action is m.FunctionalPyramidAction.EXCLUDE:
             assert repository_id is not None
-            return self._record_exclude(
+            receipt = self._record_exclude(
                 request_id=request_id,
                 digest=digest,
                 repository_id=repository_id,
             )
+            return self._committed_record(receipt, (), ())
 
         if action is m.FunctionalPyramidAction.ACTIVATE:
             repository_ids = tuple(sorted({item.repository_id for item in members}))
@@ -581,6 +1249,7 @@ class FunctionalPyramidService:
                     | {item.repository_id for item in members}
                 )
             )
+        repository_ids = tuple(sorted(set(repository_ids) | set(self._registered())))
         repository_paths = self._attached_paths(repository_ids)
         with state.transaction(repository_paths) as transaction:
             replay = transaction.receipt(request_id)
@@ -588,19 +1257,19 @@ class FunctionalPyramidService:
                 None if replay is None else replay.content_digest,
                 digest,
             )
-            if transaction_decision is m.ReceiptDecisionKind.REPLAY:
-                assert replay is not None
-                return self._project_receipt(transaction, replay)
             if transaction_decision is m.ReceiptDecisionKind.CONFLICT:
                 raise RecordingConflict(
                     "this Functional Pyramid request identity already committed different content",
                     cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
                 )
-            if action in (
+            if transaction_decision is m.ReceiptDecisionKind.REPLAY:
+                assert replay is not None
+                acceptance = None
+            elif action in (
                 m.FunctionalPyramidAction.ACTIVATE,
                 m.FunctionalPyramidAction.REVISE,
             ):
-                return self._record_active(
+                acceptance = self._record_active(
                     transaction=transaction,
                     request_id=request_id,
                     digest=digest,
@@ -608,17 +1277,23 @@ class FunctionalPyramidService:
                     members=members,
                     pyramid_id=pyramid_id,
                     expected_version=expected_version,
+                    changed_authority_refs=changed_authority_refs,
                 )
-            assert action is m.FunctionalPyramidAction.DEACTIVATE
-            assert pyramid_id is not None
-            assert expected_version is not None
-            return self._record_deactivate(
-                transaction=transaction,
-                request_id=request_id,
-                digest=digest,
-                pyramid_id=pyramid_id,
-                expected_version=expected_version,
-            )
+            else:
+                assert action is m.FunctionalPyramidAction.DEACTIVATE
+                assert pyramid_id is not None
+                assert expected_version is not None
+                acceptance = self._record_deactivate(
+                    transaction=transaction,
+                    request_id=request_id,
+                    digest=digest,
+                    pyramid_id=pyramid_id,
+                    expected_version=expected_version,
+                )
+        if acceptance is None:
+            assert replay is not None
+            return self._replay_record(replay)
+        return self._committed_record(*acceptance)
 
     @staticmethod
     def _validate_record_shape(
@@ -634,7 +1309,7 @@ class FunctionalPyramidService:
                 value is not None
                 for value in (pyramid_id, expected_version, repository_id)
             ):
-                raise ValueError(
+                raise RecordingValidationError(
                     "activate requires members and no pyramid/version/repository selector"
                 )
             return
@@ -645,7 +1320,7 @@ class FunctionalPyramidService:
                 or expected_version is None
                 or repository_id is not None
             ):
-                raise ValueError(
+                raise RecordingValidationError(
                     "revise requires members, pyramid_id and expected_version"
                 )
             return
@@ -656,7 +1331,7 @@ class FunctionalPyramidService:
                 or expected_version is None
                 or repository_id is not None
             ):
-                raise ValueError(
+                raise RecordingValidationError(
                     "deactivate requires pyramid_id and expected_version only"
                 )
             return
@@ -668,30 +1343,9 @@ class FunctionalPyramidService:
                 or repository_id is None
                 or not repository_id
             ):
-                raise ValueError("exclude requires repository_id only")
+                raise RecordingValidationError("exclude requires repository_id only")
             return
         raise ValueError(f"unsupported Functional Pyramid action: {action!r}")
-
-    @staticmethod
-    def _record_digest(
-        *,
-        action: m.FunctionalPyramidAction,
-        members: tuple[m.FunctionalPyramidMemberIntent, ...],
-        pyramid_id: m.FunctionalPyramidId | None,
-        expected_version: m.FunctionalPyramidVersion | None,
-        repository_id: str | None,
-    ) -> m.ContentDigest:
-        return payload_digest(
-            {
-                "action": action.value,
-                "members": [m.to_canonical(item) for item in members],
-                "pyramid_id": None if pyramid_id is None else pyramid_id.value,
-                "expected_version": (
-                    None if expected_version is None else expected_version.value
-                ),
-                "repository_id": repository_id,
-            }
-        )
 
     def _attached_paths(
         self, repository_ids: tuple[str, ...]
@@ -719,20 +1373,36 @@ class FunctionalPyramidService:
         members: tuple[m.FunctionalPyramidMemberIntent, ...],
         pyramid_id: m.FunctionalPyramidId | None,
         expected_version: m.FunctionalPyramidVersion | None,
-    ) -> m.FunctionalPyramidRecorded:
+        changed_authority_refs: tuple[m.EvidenceRef, ...] = (),
+    ) -> tuple[
+        m.FunctionalPyramidReceipt,
+        tuple[m.ChangedSurface, ...],
+        tuple[m.InvestigationContextRef, ...],
+    ]:
         selector = m.FunctionalPyramidCandidateSelector(
             action=action,
             members=members,
             pyramid_id=pyramid_id,
             expected_version=expected_version,
         )
-        candidate = self._candidate(selector, transaction)
+        selected_id, version = functional_pyramid_candidate_coordinate(
+            request_id, selector
+        )
+        if (
+            action is m.FunctionalPyramidAction.ACTIVATE
+            and transaction.pyramid_members(selected_id, version)
+        ):
+            raise RecordingConflict(
+                "activation identity has retained history but no receipt",
+                cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
+            )
+        candidate, validated_members, _ = self._candidate(selector, transaction)
         stale = next(
             (
                 finding
                 for finding in candidate.validation_findings
                 if finding.reason
-                is m.FunctionalPyramidValidationReason.STALE_PYRAMID_VERSION
+                is m.FunctionalPyramidPublicReason.STALE_PYRAMID_VERSION
             ),
             None,
         )
@@ -749,16 +1419,13 @@ class FunctionalPyramidService:
             reasons = tuple(
                 item.reason.value for item in candidate.validation_findings
             ) + tuple(item.reason.value for item in candidate.graph_findings)
-            raise ValueError(
+            raise RecordingValidationError(
                 "Functional Pyramid candidate is not activation-ready: "
                 + ", ".join(reasons)
             )
 
         old_members: tuple[m.FunctionalPyramidMemberView, ...] = ()
-        if action is m.FunctionalPyramidAction.ACTIVATE:
-            selected_id = functional_pyramid_identity(request_id)
-            version = m.FunctionalPyramidVersion(1)
-        else:
+        if action is m.FunctionalPyramidAction.REVISE:
             assert pyramid_id is not None
             assert expected_version is not None
             current = transaction.pyramid_version(pyramid_id)
@@ -771,20 +1438,19 @@ class FunctionalPyramidService:
                     current_version=observed,
                 )
             old_members = transaction.pyramid_members(pyramid_id, current)
-            selected_id = pyramid_id
-            version = m.FunctionalPyramidVersion(expected_version.value + 1)
 
         effects = self._participation_effects(
             action=action,
             old_members=old_members,
-            new_members=candidate.members,
+            new_members=validated_members,
         )
-        dependent, contexts, refs = self._change_effects(
+        dependent, contexts, accepted = self._change_effects(
             transaction,
             action,
             selected_id,
             old_members,
-            candidate.members,
+            validated_members,
+            changed_authority_refs=changed_authority_refs,
         )
         now = self._clock()
         transaction.write_pyramid_version(
@@ -792,29 +1458,29 @@ class FunctionalPyramidService:
             version=version,
             content_digest=digest,
             committed_at=now,
-            members=candidate.members,
+            members=validated_members,
         )
         transaction.set_current_pyramid(
             pyramid_id=selected_id,
             version=version,
-            members=candidate.members,
+            members=validated_members,
         )
-        receipt = m.RetrievedFunctionalPyramidReceipt(
+        receipt = m.FunctionalPyramidReceipt(
             request_id=request_id,
             content_digest=digest,
             committed_at=now,
             action=action,
             pyramid_id=selected_id,
             version=version,
-            members=candidate.members,
+            members=validated_members,
             participation_effects=effects,
-            dependent_effect_refs=refs,
+            dependency_effects=accepted,
         )
         transaction.write_receipt(
             receipt,
             replay_expires_at=now + self._require_state().retention.replay_retention,
         )
-        return self._recorded(receipt, dependent, contexts)
+        return receipt, dependent, contexts
 
     def _record_deactivate(
         self,
@@ -824,7 +1490,11 @@ class FunctionalPyramidService:
         digest: m.ContentDigest,
         pyramid_id: m.FunctionalPyramidId,
         expected_version: m.FunctionalPyramidVersion,
-    ) -> m.FunctionalPyramidRecorded:
+    ) -> tuple[
+        m.FunctionalPyramidReceipt,
+        tuple[m.ChangedSurface, ...],
+        tuple[m.InvestigationContextRef, ...],
+    ]:
         current = transaction.pyramid_version(pyramid_id)
         if current != expected_version:
             observed = None if current is None else current.value
@@ -836,8 +1506,10 @@ class FunctionalPyramidService:
             )
         old_members = transaction.pyramid_members(pyramid_id, current)
         if not old_members:
-            raise ValueError("cannot deactivate an unknown Functional Pyramid")
-        dependent, contexts, refs = self._change_effects(
+            raise RecordingValidationError(
+                "cannot deactivate an unknown Functional Pyramid"
+            )
+        dependent, contexts, accepted = self._change_effects(
             transaction,
             m.FunctionalPyramidAction.DEACTIVATE,
             pyramid_id,
@@ -855,7 +1527,7 @@ class FunctionalPyramidService:
         for member in old_members:
             transaction.set_excluded(member.repository_id, True)
         now = self._clock()
-        receipt = m.RetrievedFunctionalPyramidReceipt(
+        receipt = m.FunctionalPyramidReceipt(
             request_id=request_id,
             content_digest=digest,
             committed_at=now,
@@ -864,13 +1536,13 @@ class FunctionalPyramidService:
             version=current,
             members=(),
             participation_effects=effects,
-            dependent_effect_refs=refs,
+            dependency_effects=accepted,
         )
         transaction.write_receipt(
             receipt,
             replay_expires_at=now + self._require_state().retention.replay_retention,
         )
-        return self._recorded(receipt, dependent, contexts)
+        return receipt, dependent, contexts
 
     def _record_exclude(
         self,
@@ -878,9 +1550,9 @@ class FunctionalPyramidService:
         request_id: m.RequestId,
         digest: m.ContentDigest,
         repository_id: str,
-    ) -> m.FunctionalPyramidRecorded:
+    ) -> m.FunctionalPyramidReceipt:
         if repository_id not in self._registered():
-            raise ValueError("cannot exclude an unregistered repository")
+            raise RecordingValidationError("cannot exclude an unregistered repository")
         state = self._require_state()
         with state.transaction() as transaction:
             replay = transaction.receipt(request_id)
@@ -890,14 +1562,14 @@ class FunctionalPyramidService:
             )
             if decision is m.ReceiptDecisionKind.REPLAY:
                 assert replay is not None
-                return self._recorded(replay, (), ())
+                return replay
             if decision is m.ReceiptDecisionKind.CONFLICT:
                 raise RecordingConflict(
                     "this Functional Pyramid request identity already committed different content",
                     cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
                 )
             if transaction.active_pyramid_id(repository_id) is not None:
-                raise ValueError("ACTIVE repository cannot be excluded")
+                raise RecordingValidationError("ACTIVE repository cannot be excluded")
             changed = not transaction.is_excluded(repository_id)
             transaction.set_excluded(repository_id, True)
             effects = (
@@ -911,7 +1583,7 @@ class FunctionalPyramidService:
                 else ()
             )
             now = self._clock()
-            receipt = m.RetrievedFunctionalPyramidReceipt(
+            receipt = m.FunctionalPyramidReceipt(
                 request_id=request_id,
                 content_digest=digest,
                 committed_at=now,
@@ -920,29 +1592,147 @@ class FunctionalPyramidService:
                 version=None,
                 members=(),
                 participation_effects=effects,
-                dependent_effect_refs=(),
+                dependency_effects=m.AcceptedDependencyEffects(()),
             )
             transaction.write_receipt(
                 receipt,
                 replay_expires_at=now
                 + self._require_state().retention.replay_retention,
             )
-            return self._recorded(receipt, (), ())
+            return receipt
 
     def _replay_record(
-        self, receipt: m.RetrievedFunctionalPyramidReceipt
-    ) -> m.FunctionalPyramidRecorded:
-        repository_ids = tuple(
-            sorted(
-                {member.repository_id for member in receipt.members}
-                | {effect.repository_id for effect in receipt.participation_effects}
-            )
-        )
-        paths = self._attached_paths(repository_ids) if repository_ids else ()
-        with self._require_state().transaction(paths) as transaction:
-            return self._project_receipt(transaction, receipt)
+        self, receipt: m.FunctionalPyramidReceipt
+    ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
+        state = self._require_state()
 
-    def _effect_service(
+        def compose() -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
+            repository_ids = tuple(
+                sorted(
+                    {member.repository_id for member in receipt.members}
+                    | {effect.repository_id for effect in receipt.participation_effects}
+                )
+            )
+            if receipt.dependency_refs:
+                repository_ids = tuple(
+                    sorted(set(repository_ids) | set(self._registered()))
+                )
+            paths = self._attached_paths(repository_ids) if repository_ids else ()
+            with state.transaction(paths) as transaction:
+                result = self._project_receipt(transaction, receipt)
+            if isinstance(result, m.FunctionalPyramidRecorded):
+                fitted = self.fit_accepted(result)
+                assert isinstance(
+                    fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable)
+                )
+                return fitted
+            return result
+
+        return deliver_committed(
+            m.FunctionalPyramidReceiptSelector(receipt.request_id),
+            receipt.committed_at,
+            compose,
+            operational_errors=state.operational_errors,
+        )
+
+    def _committed_record(
+        self,
+        receipt: m.FunctionalPyramidReceipt,
+        dependent: tuple[m.ChangedSurface, ...],
+        contexts: tuple[m.InvestigationContextRef, ...],
+    ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
+        """Render only after durable acceptance; failure cannot undo it."""
+
+        def compose() -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
+            result = self._recorded(receipt, dependent, contexts)
+            fitted = self.fit_accepted(result)
+            assert isinstance(
+                fitted, (m.FunctionalPyramidRecorded, m.AcceptedDetailUnavailable)
+            )
+            return fitted
+
+        return deliver_committed(
+            m.FunctionalPyramidReceiptSelector(receipt.request_id),
+            receipt.committed_at,
+            compose,
+            operational_errors=self._require_state().operational_errors,
+        )
+
+    @_contextlib.contextmanager
+    def addressed_transaction(
+        self,
+        binding: m.RequestBinding,
+        kind: m.AddressBindingKind,
+        new_owner: _typing.Callable[[], str],
+        *,
+        include_effects: bool = False,
+    ) -> _typing.Iterator[
+        tuple[
+            FunctionalPyramidStateTransaction,
+            str,
+            m.InvestigationContext | m.RecordReceipt | None,
+        ]
+    ]:
+        """Resolve retained origin first, reserve both keys and attach exact owners."""
+        state = self._require_state()
+        origin = binding.repository_id
+        owner: str | None = None
+
+        def paths() -> tuple[tuple[str, str], ...]:
+            nonlocal owner
+            retained = state.addressed_owner(origin, binding.request_id)
+            if retained is not None:
+                owner, retained_kind = retained
+                if retained_kind is not kind:
+                    raise RecordingConflict(
+                        "request identity belongs to a different operation",
+                        cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
+                    )
+            else:
+                # A pre-addressing direct binding retains its canonical owner.
+                store = self._runtime(origin).store
+                if (
+                    store.get_receipt(m.RecordingKey(origin, binding.request_id))
+                    is not None
+                    or store.find_context_by_request(origin, binding.request_id)
+                    is not None
+                ):
+                    owner = origin
+                else:
+                    owner = new_owner()
+            owners = {origin, owner}
+            if include_effects:
+                owners.update(self.registered_repository_ids())
+            return self._attached_paths(tuple(sorted(owners)))
+
+        with state.transaction(paths) as transaction:
+            assert owner is not None
+            retained = transaction.reserve_request(binding, owner, kind)
+            yield transaction, owner, retained
+
+    @_contextlib.contextmanager
+    def repository_transaction(
+        self, repository_id: str
+    ) -> _typing.Iterator[LifecycleStorePort]:
+        """Bind admission and its repository membership under installation ownership."""
+        with self._require_state().transaction(
+            self._attached_paths((repository_id,))
+        ) as transaction:
+            yield transaction.repository_store(repository_id)
+
+    @_contextlib.contextmanager
+    def semantic_transaction(
+        self,
+    ) -> _typing.Iterator[
+        tuple[FunctionalPyramidStateTransaction, DependencyEffectService]
+    ]:
+        """Reserve the installation and all registered owners for exact effects."""
+        with self._require_state().transaction(
+            self._attached_paths(self.registered_repository_ids())
+        ) as transaction:
+            yield transaction, self.transaction_effects(transaction)
+
+    def transaction_effects(
         self,
         transaction: FunctionalPyramidStateTransaction,
     ) -> DependencyEffectService:
@@ -953,9 +1743,8 @@ class FunctionalPyramidService:
             source_observation_ids: tuple[str, ...],
             discovery_observation_ids: tuple[str, ...],
         ) -> m.InvestigationContextRef:
-            runtime = self._runtime(repository_id)
             context = build_context(
-                retention=runtime.store.retention,
+                retention=transaction.repository_store(repository_id).retention,
                 binding=binding,
                 repository_id=repository_id,
                 request_id=m.RequestId(f"effects:{context_id}"),
@@ -975,7 +1764,10 @@ class FunctionalPyramidService:
         return DependencyEffectService(
             repository_runtime=self._runtime,
             registered_repository_ids=lambda: tuple(sorted(self._registered())),
-            support_for_repository=self._support_for_repository,
+            support_for_repository=lambda repo: self.support_for_repository(
+                repo, store_for_repository=transaction.repository_store
+            ),
+            store_for_repository=transaction.repository_store,
             functional_route_impacts=self.changed_route_identities,
             clock=self._clock,
             new_context_id=self._new_context_id,
@@ -985,13 +1777,26 @@ class FunctionalPyramidService:
     def _project_receipt(
         self,
         transaction: FunctionalPyramidStateTransaction,
-        receipt: m.RetrievedFunctionalPyramidReceipt,
-    ) -> m.FunctionalPyramidRecorded:
-        if not receipt.dependent_effect_refs:
+        receipt: m.FunctionalPyramidReceipt,
+        *,
+        retained_contexts: tuple[m.InvestigationContextRef, ...] = (),
+    ) -> m.FunctionalPyramidRecorded | m.AcceptedDetailUnavailable:
+        if isinstance(
+            receipt.dependency_effects, m.HistoricalAcceptanceDetailUnavailable
+        ):
+            return accepted_detail_unavailable(receipt)
+        if not receipt.dependency_effects.effects:
             return self._recorded(receipt, (), ())
-        surfaces, contexts = self._effect_service(
-            transaction
-        ).retained_functional_pyramid_effects(receipt.dependent_effect_refs)
+        surfaces, contexts = self.transaction_effects(transaction).retained_effects(
+            receipt.dependency_effects,
+            retained_contexts=retained_contexts,
+            required_governance=frozenset(
+                effect.surface.repository_id
+                for effect in receipt.dependency_effects.effects
+                if transaction.active_pyramid_id(effect.surface.repository_id)
+                is not None
+            ),
+        )
         return self._recorded(receipt, surfaces, contexts)
 
     def _proposed_changed_route_identities(
@@ -1006,47 +1811,21 @@ class FunctionalPyramidService:
             member.repository_id for member in new_members
         }
         changed: set[m.FunctionalRouteIdentity] = set()
-        for repository_id in sorted(retained):
-            store = self._runtime(repository_id).store
-            for understanding in store.list_understandings(repository_id):
-                version = store.get_version(
-                    understanding.understanding_id.value,
-                    understanding.current_version.value,
-                )
-                revisions = {
-                    (revision.conclusion_id, revision.revision): revision
-                    for revision in store.get_conclusions(
-                        understanding.understanding_id.value
-                    )
-                }
-                for ref in version.conclusions:
-                    revision = revisions.get((ref.conclusion_id, ref.revision))
-                    if revision is None or not isinstance(
-                        revision.content, m.SupportedConclusion
-                    ):
-                        continue
-                    for dependency in revision.content.support:
-                        if (
-                            not isinstance(dependency, m.FunctionalRouteSupport)
-                            or dependency.pyramid_id != pyramid_id
-                        ):
-                            continue
-                        try:
-                            view, identity = self.resolve(
-                                pyramid_id=pyramid_id,
-                                version=proposed_version,
-                                members=new_members,
-                                surface=understanding.surface,
-                                semantic_scope=dependency.semantic_scope,
-                            )
-                        except (OSError, ValueError):
-                            changed.add(dependency.route_identity)
-                            continue
-                        if (
-                            view.status is not m.FunctionalPyramidRouteStatus.RESOLVED
-                            or identity != dependency.route_identity
-                        ):
-                            changed.add(dependency.route_identity)
+        for surface, dependency in self._indexed_route_dependencies(
+            pyramid_id, retained
+        ):
+            resolution = self.resolve(
+                pyramid_id=pyramid_id,
+                version=proposed_version,
+                members=new_members,
+                surface=surface,
+                semantic_scope=dependency.semantic_scope,
+            )
+            if (
+                resolution.view.status is not m.FunctionalPyramidRouteStatus.RESOLVED
+                or resolution.identity != dependency.route_identity
+            ):
+                changed.add(dependency.route_identity)
         return tuple(sorted(changed, key=lambda item: item.value))
 
     def _change_effects(
@@ -1056,10 +1835,12 @@ class FunctionalPyramidService:
         pyramid_id: m.FunctionalPyramidId,
         old_members: tuple[m.FunctionalPyramidMemberView, ...],
         new_members: tuple[m.FunctionalPyramidMemberView, ...],
+        *,
+        changed_authority_refs: tuple[m.EvidenceRef, ...] = (),
     ) -> tuple[
         tuple[m.ChangedSurface, ...],
         tuple[m.InvestigationContextRef, ...],
-        tuple[m.ConclusionRevisionRef, ...],
+        m.AcceptedDependencyEffects,
     ]:
         old = {member.repository_id for member in old_members}
         new = {member.repository_id for member in new_members}
@@ -1067,15 +1848,18 @@ class FunctionalPyramidService:
         if action is m.FunctionalPyramidAction.REVISE:
             current = transaction.pyramid_version(pyramid_id)
             if current is None:
-                raise ValueError("Functional Pyramid version is unavailable")
+                raise RecordingValidationError(
+                    "Functional Pyramid version is unavailable"
+                )
             route_ids = self._proposed_changed_route_identities(
                 pyramid_id=pyramid_id,
                 proposed_version=m.FunctionalPyramidVersion(current.value + 1),
                 old_members=old_members,
                 new_members=new_members,
             )
-        return self._effect_service(transaction).functional_pyramid_change(
+        return self.transaction_effects(transaction).functional_pyramid_change(
             changed_route_identities=route_ids,
+            changed_authority_refs=changed_authority_refs,
             newly_active_repositories=tuple(sorted(new - old)),
             deliberately_inactive_repositories=tuple(sorted(old - new)),
         )
@@ -1116,7 +1900,7 @@ class FunctionalPyramidService:
 
     @staticmethod
     def _recorded(
-        receipt: m.RetrievedFunctionalPyramidReceipt,
+        receipt: m.FunctionalPyramidReceipt,
         dependent_effects: tuple[m.ChangedSurface, ...],
         contexts: tuple[m.InvestigationContextRef, ...],
     ) -> m.FunctionalPyramidRecorded:
@@ -1126,7 +1910,6 @@ class FunctionalPyramidService:
             action=receipt.action,
             pyramid_id=receipt.pyramid_id,
             version=receipt.version,
-            members=receipt.members,
             participation_effects=receipt.participation_effects,
             dependent_effects=dependent_effects,
             reestablishment_contexts=contexts,
@@ -1142,39 +1925,43 @@ class FunctionalPyramidService:
         self,
         repository_id: str,
         requests: tuple[m.EvidenceRequest, ...],
+        *,
+        candidate: bool,
     ) -> tuple[
         tuple[m.EvidenceRef, ...],
         tuple[_DeclarationEntry, ...],
         bool,
-        tuple[m.FunctionalPyramidValidationFinding, ...],
+        tuple[m.FunctionalPyramidValidationIssue, ...],
         tuple[m.FunctionalPyramidFinding, ...],
     ]:
         refs: list[m.EvidenceRef] = []
         declarations: list[_DeclarationEntry] = []
-        validation: list[m.FunctionalPyramidValidationFinding] = []
+        validation: list[m.FunctionalPyramidValidationIssue] = []
         graph: list[m.FunctionalPyramidFinding] = []
         available = True
 
         for request in requests:
             if request.ranges:
-                validation.append(
-                    _validation_finding(
-                        m.FunctionalPyramidValidationReason.INVALID_DECLARATION_SOURCE,
-                        repository_id,
-                        "Functional Pyramid declaration source is ranged",
-                        "select the complete declaration document",
-                        declaration_locator=request.locator,
+                if candidate:
+                    validation.append(
+                        _validation_finding(
+                            m.FunctionalPyramidValidationReason.INVALID_DECLARATION_SOURCE,
+                            repository_id,
+                            "Functional Pyramid declaration source is ranged",
+                            "select the complete declaration document",
+                            declaration_locator=request.locator,
+                        )
                     )
-                )
-                graph.append(
-                    _graph_finding(
-                        m.FunctionalPyramidFindingReason.INVALID_DECLARATION,
-                        repository_id,
-                        "Functional Pyramid declaration source is ranged",
-                        "select the complete declaration document",
-                        declaration_locator=request.locator,
+                else:
+                    graph.append(
+                        _graph_finding(
+                            m.FunctionalPyramidFindingReason.INVALID_DECLARATION,
+                            repository_id,
+                            "ACTIVE Functional Pyramid declaration source is ranged",
+                            "replace the active member intent with whole-document declaration sources",
+                            declaration_locator=request.locator,
+                        )
                     )
-                )
                 continue
 
             try:
@@ -1191,56 +1978,67 @@ class FunctionalPyramidService:
                     )
                 )
                 break
-            except FunctionalPyramidDeclarationInvalid:
-                validation.append(
-                    _validation_finding(
-                        m.FunctionalPyramidValidationReason.INVALID_DECLARATION_SOURCE,
-                        repository_id,
-                        "Functional Pyramid declaration violates the Version-1 contract",
-                        "correct the named declaration document",
-                        declaration_locator=request.locator,
+            except FunctionalPyramidDeclarationInvalid as exc:
+                if candidate:
+                    validation.append(
+                        _validation_finding(
+                            m.FunctionalPyramidValidationReason.INVALID_DECLARATION_SOURCE,
+                            repository_id,
+                            "Functional Pyramid declaration violates the Version-4 contract",
+                            "replace the named source with a valid Version-4 declaration",
+                            declaration_locator=request.locator,
+                        )
                     )
-                )
-                graph.append(
-                    _graph_finding(
-                        m.FunctionalPyramidFindingReason.INVALID_DECLARATION,
-                        repository_id,
-                        "Functional Pyramid declaration violates the Version-1 contract",
-                        "correct the named declaration document",
-                        declaration_locator=request.locator,
+                else:
+                    detail = (
+                        "ACTIVE Functional Pyramid declaration uses unsupported "
+                        f"Version {exc.unsupported_version}"
+                        if exc.unsupported_version in (1, 2, 3)
+                        else "ACTIVE Functional Pyramid declaration cannot be decoded"
                     )
-                )
+                    graph.append(
+                        _graph_finding(
+                            m.FunctionalPyramidFindingReason.INVALID_DECLARATION,
+                            repository_id,
+                            detail,
+                            "revise the ACTIVE instance with valid Version-4 declarations",
+                            declaration_locator=request.locator,
+                        )
+                    )
                 continue
 
             if isinstance(result, m.EvidenceSourceFailure):
-                reason = (
-                    m.FunctionalPyramidValidationReason.MISSING_DECLARATION_SOURCE
-                    if result.kind is m.EvidenceSourceFailureKind.MISSING
-                    else m.FunctionalPyramidValidationReason.INVALID_DECLARATION_SOURCE
-                )
-                validation.append(
-                    _validation_finding(
-                        reason,
-                        repository_id,
-                        "Functional Pyramid declaration source cannot be loaded",
-                        "restore or correct the named declaration document",
-                        declaration_locator=request.locator,
+                if candidate:
+                    reason = (
+                        m.FunctionalPyramidValidationReason.MISSING_DECLARATION_SOURCE
+                        if result.kind is m.EvidenceSourceFailureKind.MISSING
+                        else m.FunctionalPyramidValidationReason.INVALID_DECLARATION_SOURCE
                     )
-                )
-                graph.append(
-                    _graph_finding(
-                        m.FunctionalPyramidFindingReason.INVALID_DECLARATION,
-                        repository_id,
-                        "Functional Pyramid declaration source cannot be loaded",
-                        "restore or correct the named declaration document",
-                        declaration_locator=request.locator,
+                    validation.append(
+                        _validation_finding(
+                            reason,
+                            repository_id,
+                            "Functional Pyramid declaration source cannot be loaded",
+                            "restore or correct the named declaration document",
+                            declaration_locator=request.locator,
+                        )
                     )
-                )
+                else:
+                    graph.append(
+                        _graph_finding(
+                            m.FunctionalPyramidFindingReason.INVALID_DECLARATION,
+                            repository_id,
+                            "required ACTIVE Functional Pyramid declaration source cannot be loaded",
+                            "restore the named declaration source or revise the ACTIVE instance",
+                            declaration_locator=request.locator,
+                        )
+                    )
                 continue
 
-            evidence_ref, declaration = result
+            evidence_ref, declaration, decode_findings = result
             refs.append(evidence_ref)
             declarations.append((repository_id, declaration))
+            graph.extend(decode_findings)
 
         return (
             tuple(refs),
@@ -1256,19 +2054,23 @@ class FunctionalPyramidService:
         tuple[m.FunctionalPyramidMemberView, ...],
         tuple[_DeclarationEntry, ...],
         frozenset[str],
-        tuple[m.FunctionalPyramidValidationFinding, ...],
+        tuple[m.FunctionalPyramidValidationIssue, ...],
         tuple[m.FunctionalPyramidFinding, ...],
     ]:
         """Resolve candidate source requests without changing participation."""
         members: list[m.FunctionalPyramidMemberView] = []
         declarations: list[_DeclarationEntry] = []
         available: set[str] = set()
-        validation: list[m.FunctionalPyramidValidationFinding] = []
+        validation: list[m.FunctionalPyramidValidationIssue] = []
         graph: list[m.FunctionalPyramidFinding] = []
 
         for intent in intents:
             refs, loaded, is_available, source_validation, source_graph = (
-                self._load_requests(intent.repository_id, intent.declaration_sources)
+                self._load_requests(
+                    intent.repository_id,
+                    intent.declaration_sources,
+                    candidate=True,
+                )
             )
             if is_available:
                 available.add(intent.repository_id)
@@ -1280,8 +2082,6 @@ class FunctionalPyramidService:
                     m.FunctionalPyramidMemberView(
                         repository_id=intent.repository_id,
                         declaration_refs=refs,
-                        functional_scope=intent.functional_scope,
-                        coverage=intent.coverage,
                     )
                 )
 
@@ -1291,6 +2091,24 @@ class FunctionalPyramidService:
             frozenset(available),
             tuple(validation),
             tuple(graph),
+        )
+
+    def _load_active_context(
+        self, members: tuple[m.FunctionalPyramidMemberView, ...]
+    ) -> _ActiveContext:
+        """Load declarations and authority once for one ask."""
+        current_members, declarations, available, source_findings = (
+            self._load_active_members(members)
+        )
+        authorities, authority_findings = self._authority_bindings(
+            current_members, declarations, available
+        )
+        return _ActiveContext(
+            current_members=current_members,
+            declarations=declarations,
+            available=available,
+            authority_bindings=authorities,
+            findings=source_findings + authority_findings,
         )
 
     def _load_active_members(
@@ -1311,7 +2129,9 @@ class FunctionalPyramidService:
                 m.EvidenceRequest(ref.locator) for ref in member.declaration_refs
             )
             refs, loaded, is_available, _, source_graph = self._load_requests(
-                member.repository_id, requests
+                member.repository_id,
+                requests,
+                candidate=False,
             )
             if is_available:
                 available.add(member.repository_id)
@@ -1321,8 +2141,6 @@ class FunctionalPyramidService:
                 m.FunctionalPyramidMemberView(
                     repository_id=member.repository_id,
                     declaration_refs=refs or member.declaration_refs,
-                    functional_scope=member.functional_scope,
-                    coverage=member.coverage,
                 )
             )
 
@@ -1339,52 +2157,19 @@ class FunctionalPyramidService:
         declarations: tuple[_DeclarationEntry, ...],
         available: frozenset[str],
     ) -> tuple[_AuthorityMap, tuple[m.FunctionalPyramidFinding, ...]]:
-        member_repositories = frozenset(member.repository_id for member in members)
-        bindings: _AuthorityMap = {}
-        findings: list[m.FunctionalPyramidFinding] = []
-
-        for _, declaration in declarations:
-            for rule in declaration.rules:
-                owner = rule.owner
-                if owner.repository_id not in member_repositories:
-                    findings.append(
-                        _graph_finding(
-                            m.FunctionalPyramidFindingReason.INVALID_DECLARATION,
-                            owner.repository_id,
-                            "functional rule owner repository is outside the active pyramid",
-                            "move the authority owner into the instance or correct the rule owner",
-                            rule_id=rule.rule_id,
-                        )
-                    )
-                    continue
-                if owner.repository_id not in available:
-                    findings.append(
-                        _graph_finding(
-                            m.FunctionalPyramidFindingReason.REPOSITORY_UNAVAILABLE,
-                            owner.repository_id,
-                            "functional rule authority owner repository is unavailable",
-                            "restore the named member repository",
-                            rule_id=rule.rule_id,
-                        )
-                    )
-                    continue
-                key = (owner.repository_id, owner.authority_ref)
-                if key in bindings:
-                    continue
-                try:
-                    bindings[key] = self._authority.resolve_authority(*key)
-                except ValueError:
-                    findings.append(
-                        _graph_finding(
-                            m.FunctionalPyramidFindingReason.INVALID_DECLARATION,
-                            owner.repository_id,
-                            "functional rule owner is not a declared authority binding",
-                            "declare the canonical authority binding or correct the owner reference",
-                            rule_id=rule.rule_id,
-                        )
-                    )
-
-        return bindings, tuple(findings)
+        return resolve_document_authorities(
+            members,
+            declarations,
+            available,
+            is_servable=lambda repository_id, locator: self._runtime(
+                repository_id
+            ).evidence.is_servable(repository_id, locator),
+            load_bindings=lambda repository_id: tuple(
+                self._runtime(repository_id).store.load_authority_bindings(
+                    repository_id
+                )
+            ),
+        )
 
     def resolve(
         self,
@@ -1394,39 +2179,34 @@ class FunctionalPyramidService:
         members: tuple[m.FunctionalPyramidMemberView, ...],
         surface: m.SurfaceKey,
         semantic_scope: m.EvidenceScope,
-    ) -> tuple[m.FunctionalPyramidView, m.FunctionalRouteIdentity]:
+    ) -> m.FunctionalPyramidResolution:
         """Load current declarations and resolve one route."""
-        current_members, declarations, available, source_findings = (
-            self._load_active_members(members)
-        )
-        authorities, authority_findings = self._authority_bindings(
-            current_members, declarations, available
-        )
+        context = self._load_active_context(members)
         return _fp.resolve_functional_pyramid_route(
             pyramid_id=pyramid_id,
             version=version,
-            members=current_members,
+            members=context.current_members,
             surface=surface,
             semantic_scope=semantic_scope,
-            declarations=declarations,
-            available_repositories=available,
-            authority_bindings=authorities,
-            declaration_findings=source_findings + authority_findings,
+            declarations=context.declarations,
+            available_repositories=context.available,
+            authority_bindings=context.authority_bindings,
+            roots=self._root_coordinates(members),
+            declaration_findings=context.findings,
+            exact_files=frozenset(
+                path
+                for path in semantic_scope.paths
+                if surface.kind.is_declared
+                and self._runtime(surface.repository_id).evidence.is_servable(
+                    surface.repository_id, path
+                )
+            ),
         )
 
     def health(
         self, members: tuple[m.FunctionalPyramidMemberView, ...]
     ) -> tuple[m.FunctionalPyramidHealth, tuple[m.FunctionalPyramidFinding, ...]]:
         """Evaluate live structural health from current declarations."""
-        current_members, declarations, available, source_findings = (
-            self._load_active_members(members)
-        )
-        _, authority_findings = self._authority_bindings(
-            current_members, declarations, available
-        )
-        return _fp.evaluate_functional_pyramid_health(
-            current_members,
-            declarations,
-            available,
-            source_findings + authority_findings,
+        return _active_health(
+            self._load_active_context(members), self._root_coordinates(members)
         )

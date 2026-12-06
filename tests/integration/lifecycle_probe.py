@@ -23,11 +23,8 @@ def _text(result) -> str:
 
 async def _call(session, name, arguments):
     result = await session.call_tool(name, arguments)
-    text = _text(result)
-    try:
-        payload = json.loads(text)
-    except ValueError:
-        payload = {"raw": text}
+    payload = json.loads(_text(result))
+    assert payload == result.structured_content, (name, payload)
     return payload, bool(result.is_error)
 
 
@@ -74,7 +71,9 @@ async def _run(exe, repo, data_dir, repository_id):
                 },
             )
             understanding_id = created["understanding_id"]["value"]
-            conclusion_id = created["affected_revisions"][0]["conclusion_id"]["value"]
+            conclusion_id = created["revision_effects"][0]["effect"]["ref"][
+                "conclusion_id"
+            ]["value"]
             curated, curated_error = await _call(
                 session,
                 "record",
@@ -120,18 +119,15 @@ async def _run(exe, repo, data_dir, repository_id):
                 "declaration_sources": [
                     {"locator": "docs/functional-pyramid.json", "ranges": []}
                 ],
-                "functional_scope": {"selectors": [{"kind": "PREFIX", "path": "src"}]},
-                "coverage": "PARTIAL",
+            }
+            status_request = {
+                "selector": {
+                    "$type": "FunctionalPyramidSelector",
+                    "repository_id": repository_id,
+                }
             }
             fp_status_before, fp_status_before_error = await _call(
-                session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "FunctionalPyramidSelector",
-                        "repository_id": repository_id,
-                    }
-                },
+                session, "ask", status_request
             )
             fp_candidate, fp_candidate_error = await _call(
                 session,
@@ -155,14 +151,7 @@ async def _run(exe, repo, data_dir, repository_id):
                 },
             )
             fp_status_after, fp_status_after_error = await _call(
-                session,
-                "ask",
-                {
-                    "selector": {
-                        "$type": "FunctionalPyramidSelector",
-                        "repository_id": repository_id,
-                    }
-                },
+                session, "ask", status_request
             )
             fp_receipt, fp_receipt_error = await _call(
                 session,
@@ -189,7 +178,7 @@ async def _run(exe, repo, data_dir, repository_id):
                 "understanding_id": understanding_id,
                 "found_kind": warm.get("$type"),
                 "statement": warm["groups"][0]["conclusions"][0]["statement"],
-                "version": retrieved["version"]["version"]["value"],
+                "version": retrieved["version"]["value"],
                 "fp_status_before_error": fp_status_before_error,
                 "fp_status_before_kind": fp_status_before.get("$type"),
                 "fp_status_before_state": fp_status_before.get("state"),

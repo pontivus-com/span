@@ -13,7 +13,7 @@ apparent evidence. This gate keeps the two aligned:
 
 The two scans below back rows whose evidence is a property of the source
 tree rather than a behavioural exchange (I-18 annotation discipline,
-I-20 demand-driven indexing). They live here because the matrix names
+I-20 demand-driven evidence). They live here because the matrix names
 them; the matrix cannot claim them without this module.
 """
 
@@ -28,6 +28,7 @@ from span.core import model as m
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 MATRIX = REPO_ROOT / "docs" / "invariants.md"
 FUNCTIONAL_ACCEPTANCE = REPO_ROOT / "docs" / "functional-acceptance.md"
+FUNCTIONAL_DESIGN = REPO_ROOT / "docs" / "functional-design.md"
 
 _ROW = re.compile(
     r"^\|\s*(I-\d{2})\s*\|\s*(.+?)\s*\|\s*(Test|Review)\s*\|\s*(.+?)\s*\|\s*$"
@@ -72,6 +73,10 @@ def _live_tests() -> dict[str, list[str]]:
                 node.name.startswith("test_")
             ):
                 index.setdefault(node.name, []).append(f"{relative}::{node.name}")
+    for path in sorted((REPO_ROOT / "tests" / "plugin").glob("test_*.mjs")):
+        relative = str(path.relative_to(REPO_ROOT))
+        index.setdefault(path.name, []).append(relative)
+        index.setdefault(relative, []).append(relative)
     return index
 
 
@@ -85,7 +90,7 @@ def _claimed_tests(evidence: str) -> list[str]:
     claimed = []
     for raw in _BACKTICK.findall(evidence):
         token = raw.strip()
-        if token.endswith(".py"):
+        if token.endswith((".py", ".mjs")):
             claimed.append(token)
         elif _IDENTIFIER.match(token) and (
             token.endswith("Test") or token.startswith("test_")
@@ -146,10 +151,19 @@ class FunctionalAcceptanceMatrixTest(unittest.TestCase):
         self.index = _live_tests()
 
     def test_matrix_lists_every_version_one_acceptance_case_once_in_order(self):
+        design = FUNCTIONAL_DESIGN.read_text(encoding="utf-8")
+        _, heading, remainder = design.partition(
+            "## 15. Version 1 Beta functional acceptance\n"
+        )
+        self.assertTrue(heading, "the governing acceptance section is missing")
+        section, _, _ = remainder.partition("\n## 16.")
+        cases = [int(number) for number in re.findall(r"(?m)^(\d+)\. \*\*", section)]
+        self.assertTrue(cases, "the governing acceptance cases are missing")
+        self.assertEqual(cases, list(range(1, len(cases) + 1)))
         self.assertEqual(
             [row[0] for row in self.rows],
-            [f"FA-{number:02d}" for number in range(1, 65)],
-            "the Version-1 acceptance matrix must carry FA-01..FA-64 in order",
+            [f"FA-{number:02d}" for number in cases],
+            "the matrix must carry each governing §15 case exactly once in order",
         )
 
     def test_every_acceptance_case_names_live_boundary_tests(self):
@@ -283,16 +297,21 @@ class FunctionalPyramidArchitectureTest(unittest.TestCase):
             for node in ast.walk(owner)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
         }
-        self.assertNotIn("_layer_rank", owner_calls)
+        self.assertIn("_governing_layer_is_valid", owner_calls)
+        self.assertIn("coverage_intersection", owner_calls)
 
-        for consumer_name in ("_rule_edge_findings", "_resolve_rule_refs"):
+        for consumer_name in (
+            "_governing_findings",
+            "_cycle_findings",
+            "_downstream",
+        ):
             calls = {
                 node.func.id
                 for node in ast.walk(functions[consumer_name])
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
             }
             self.assertIn("_governing_edge_is_valid", calls)
-            self.assertNotIn("_layer_rank", calls)
+            self.assertNotIn("_governing_layer_is_valid", calls)
 
         edge_calls = [
             node
@@ -301,34 +320,45 @@ class FunctionalPyramidArchitectureTest(unittest.TestCase):
             and isinstance(node.func, ast.Name)
             and node.func.id == "_governing_edge_is_valid"
         ]
-        rank_calls = [
+        layer_calls = [
             node
             for node in ast.walk(tree)
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
-            and node.func.id == "_layer_rank"
+            and node.func.id == "_governing_layer_is_valid"
         ]
-        self.assertEqual(len(edge_calls), 2)
-        self.assertEqual(len(rank_calls), 1)
+        self.assertEqual(len(edge_calls), 4)
+        self.assertEqual(len(layer_calls), 1)
 
     def test_context_composition_wires_all_mandatory_pyramid_capabilities(self):
-        path = REPO_ROOT / "src/span/shell/context.py"
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        calls: dict[str, ast.Call] = {}
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
-                continue
-            if node.func.id in {
-                "SupportService",
-                "LifecycleService",
-                "DependencyEffectService",
-                "AnswerService",
-            }:
-                calls[node.func.id] = node
+        calls: dict[str, list[ast.Call]] = {}
+        for owner in (
+            "src/span/shell/context.py",
+            "src/span/service/functional_pyramid.py",
+        ):
+            path = REPO_ROOT / owner
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call) or not isinstance(
+                    node.func, ast.Name
+                ):
+                    continue
+                if node.func.id in {
+                    "SupportService",
+                    "LifecycleService",
+                    "DependencyEffectService",
+                    "AnswerService",
+                }:
+                    calls.setdefault(node.func.id, []).append(node)
 
         expected = {
-            "SupportService": {"functional_route_resolver", "repository_runtime"},
-            "LifecycleService": {"functional_pyramid_route"},
+            "SupportService": {
+                "functional_route_resolver",
+                "repository_runtime",
+                "store_for_repository",
+                "premise_service",
+            },
+            "LifecycleService": {"functional_pyramid_route", "semantic_transaction"},
             "DependencyEffectService": {
                 "functional_route_impacts",
                 "repository_runtime",
@@ -339,12 +369,13 @@ class FunctionalPyramidArchitectureTest(unittest.TestCase):
         }
         self.assertEqual(set(calls), set(expected))
         for service, required in expected.items():
-            supplied = {keyword.arg for keyword in calls[service].keywords}
-            self.assertTrue(
-                required <= supplied,
-                f"{service} missing mandatory Functional Pyramid wiring: "
-                f"{sorted(required - supplied)}",
-            )
+            for call in calls[service]:
+                supplied = {keyword.arg for keyword in call.keywords}
+                self.assertTrue(
+                    required <= supplied,
+                    f"{service} missing mandatory Functional Pyramid wiring: "
+                    f"{sorted(required - supplied)}",
+                )
 
 
 class Beta2CurationArchitectureTest(unittest.TestCase):
@@ -374,7 +405,10 @@ class Beta2CurationArchitectureTest(unittest.TestCase):
         writers = []
         for path in sorted((REPO_ROOT / "src" / "span").rglob("*.py")):
             source = path.read_text(encoding="utf-8")
-            if "INSERT INTO conclusion_curations" in source:
+            if re.search(
+                r"INSERT INTO (?:\{self\._schema\}\.)?conclusion_curations\b",
+                source,
+            ):
                 writers.append(str(path.relative_to(REPO_ROOT)))
         self.assertEqual(writers, ["src/span/shell/sqlite_store/lifecycle.py"])
 
@@ -407,9 +441,55 @@ class Beta2CurationArchitectureTest(unittest.TestCase):
         self.assertNotIn("CurationState.CURATED", shell)
 
     def test_missing_curation_never_defaults_to_approval(self):
-        answer = (REPO_ROOT / "src/span/service/answer.py").read_text(encoding="utf-8")
-        self.assertIn("and self._store.find_curation(", answer)
-        self.assertIn("is not None", answer)
+        import datetime
+        from unittest import mock
+
+        from span.service.surface_status import compose_surface_status
+
+        ref = m.ConclusionRevisionRef(
+            m.UnderstandingId("u"), m.ConclusionId("c"), m.ConclusionRevisionNumber(1)
+        )
+        version = m.UnderstandingVersionNumber(1)
+        subject = m.UnderstandingStatusSubject(
+            m.SurfaceKey("repo", m.SurfaceKind.FILE, "src/a.py"),
+            ref.understanding_id,
+            version,
+        )
+        observed_at = datetime.datetime(2026, 12, 4, tzinfo=datetime.timezone.utc)
+        understanding = m.Understanding(
+            ref.understanding_id,
+            subject.surface.repository_id,
+            subject.surface,
+            "What is retained?",
+            m.EvidenceScope(paths=(subject.surface.locator,)),
+            version,
+            observed_at,
+        )
+        qualification = m.UnderstandingSupport(
+            ref.understanding_id,
+            version,
+            (
+                m.ConclusionSupport(
+                    ref, m.SupportEvaluation(m.SupportState.CURRENT, ())
+                ),
+            ),
+            m.SupportState.CURRENT,
+            observed_at,
+        )
+        store = mock.Mock()
+        store.find_curation.return_value = None
+        status = compose_surface_status(
+            subject,
+            store=store,
+            support=mock.Mock(),
+            evidence=mock.Mock(),
+            selected=(understanding,),
+            evaluations=(qualification,),
+        )
+        store.find_curation.assert_called_once_with(ref, as_of_version=version)
+        self.assertEqual(status.current, 0)
+        self.assertEqual(status.pending, 1)
+        self.assertEqual(status.pending_refs, (m.PendingConclusionRef(ref, version),))
         transition = (
             REPO_ROOT / "src/span/shell/store_transition_schema14.py"
         ).read_text(encoding="utf-8")
@@ -453,7 +533,7 @@ class SemanticTypingTest(unittest.TestCase):
 
 
 class DemandDrivenIndexingTest(unittest.TestCase):
-    """I-20: indexing is provider-owned, never a semantic-layer crawl."""
+    """I-20: filesystem evidence is shell-owned, never a semantic-layer crawl."""
 
     _ENUMERATION = ("os.walk", "rglob(", "iterdir(", "listdir(")
 
@@ -469,7 +549,7 @@ class DemandDrivenIndexingTest(unittest.TestCase):
         self.assertEqual(
             offenders,
             [],
-            "demand-driven units are provider-owned; the service layer "
+            "filesystem evidence is shell-owned; the service layer "
             "must not enumerate the filesystem",
         )
 

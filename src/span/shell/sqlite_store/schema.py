@@ -1,6 +1,71 @@
-"""Schema-15 lifecycle SQLite definition."""
+"""Schema-16 lifecycle SQLite definition and open-time validation."""
 
-SCHEMA_VERSION = 15
+from __future__ import annotations
+
+import sqlite3 as _sqlite3
+import typing as _typing
+
+SCHEMA_VERSION = 16
+FORMAT_IDENTITY = "beta5-domain-coverage-v1"
+
+
+def mark_format(connection: _sqlite3.Connection) -> None:
+    """Stamp only newly provisioned or explicitly migrated stores."""
+    connection.execute(
+        "INSERT OR IGNORE INTO meta(key, value) VALUES('format_identity', ?)",
+        (FORMAT_IDENTITY,),
+    )
+    require_format(connection, error_factory=ValueError)
+
+
+def require_format(
+    connection: _sqlite3.Connection,
+    *,
+    error_factory: _typing.Callable[[str], Exception],
+    schema: str = "main",
+) -> None:
+    """Reject unidentified preview formats, even with equal schema numbers."""
+    row = connection.execute(
+        f"SELECT value FROM {schema}.meta WHERE key='format_identity'"
+    ).fetchone()
+    if row is None or row[0] != FORMAT_IDENTITY:
+        raise error_factory(
+            "unsupported persisted format; preserve the store for offline transition"
+        )
+
+
+def validate_schema(
+    connection: _sqlite3.Connection,
+    *,
+    allow_empty: bool,
+    error_factory: _typing.Callable[[str], Exception],
+) -> None:
+    """Validate one existing lifecycle database without mutating it."""
+    tables = {
+        str(row["name"])
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master"
+            " WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        )
+    }
+    if "meta" not in tables and (tables or not allow_empty):
+        raise error_factory(
+            "existing store has no schema version marker; refusing to open"
+        )
+    if "meta" not in tables:
+        return
+    row = connection.execute(
+        "SELECT value FROM meta WHERE key='schema_version'"
+    ).fetchone()
+    if row is None:
+        raise error_factory("existing store has no schema version; refusing to open")
+    if int(row["value"]) != SCHEMA_VERSION:
+        raise error_factory(
+            f"unsupported lifecycle store schema {row['value']}; "
+            f"expected {SCHEMA_VERSION}"
+        )
+    require_format(connection, error_factory=error_factory)
+
 
 DDL = (
     """

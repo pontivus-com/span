@@ -114,18 +114,19 @@ def required_action_for(kind: RejectionCauseKind) -> str:
     if kind is RejectionCauseKind.CONTEXT_BINDING_CONFLICT:
         return "reuse the original content for this request identity, or use a new request identity"
     if kind is RejectionCauseKind.CONTEXT_SCOPE_CONFLICT:
-        return "use evidence inside this context's scope, or omit context_id and supply direct scope/evidence so Span derives a recording context"
+        return "use evidence inside this context's scope, or omit context and supply direct scope/evidence so Span derives a recording context"
     if kind is RejectionCauseKind.CONTEXT_REQUIRED:
         return "supply the context that admitted these references, or provide explicit scope with direct source/discovery evidence"
     if kind is RejectionCauseKind.CONTINUATION_INVALID:
         return (
-            "start a new explicit evidence admission for the surface and use its "
-            "returned continuation"
+            "use a previously issued continuation for the same selection; "
+            "repeat the original obtain for a pure read, retrieve the accepted "
+            "receipt for an accepted write, or report an unavailable completed-effect selection"
         )
     if kind is RejectionCauseKind.OBSERVATION_NOT_ADMITTED:
         return (
             "use an observation admitted to this context, or cite a direct locator "
-            "inside its scope; otherwise omit context_id and supply explicit "
+            "inside its scope; otherwise omit context and supply explicit "
             "scope/direct evidence"
         )
     if kind is RejectionCauseKind.REPLAY_CONFLICT:
@@ -153,11 +154,12 @@ class Rejection(ValueError):
         current_boundary_version: int | None = None,
         public_identity: str | None = None,
         public_cause: str | None = None,
+        required_action: str | None = None,
     ) -> None:
         super().__init__(cause)
         self.cause = cause
         self.cause_kind = cause_kind
-        self.required_action = required_action_for(cause_kind)
+        self.required_action = required_action or required_action_for(cause_kind)
         self.current_version = current_version
         self.current_boundary_version = current_boundary_version
         self.public_identity = public_identity

@@ -8,9 +8,6 @@ or read behaviour. Fixture-shell policy: exceeding byte bounds raises
 
 from __future__ import annotations
 
-import datetime as _datetime
-
-from span.core import model as m
 from span.shell.evidence_source import EvidenceSourceBase
 
 __all__ = ["FixtureEvidenceSource"]
@@ -29,17 +26,11 @@ class FixtureEvidenceSource(EvidenceSourceBase):
     def _exists(self, locator: str) -> bool:
         return locator in self._files
 
+    def _is_servable(self, locator: str) -> bool:
+        return locator in self._files
+
     def _read_bytes(self, locator: str) -> bytes:
         content = self._files.get(locator)
         if content is None:
             raise ValueError(f"unknown evidence locator: {locator}")
         return content.encode("utf-8")
-
-    def _repository_state(self) -> m.RepositoryState:
-        return m.RepositoryState(
-            repository_id=self._repository_id,
-            revision_id="fixture",
-            dirty=False,
-            state_fingerprint="fixture",
-            observed_at=_datetime.datetime.now(_datetime.timezone.utc),
-        )

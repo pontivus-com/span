@@ -9,30 +9,41 @@ as the effects/adapter owner and prevents a ServiceContext -> Functional Pyramid
 
 from __future__ import annotations
 
+import contextlib as _contextlib
 import pathlib as _pathlib
 import typing as _typing
 from dataclasses import dataclass as _dataclass
 
 from span.core import model as m
-from span.ports.functional_pyramid import FunctionalPyramidRepositoryRuntime
-from span.ports.structural import StructuralSource
+from span.ports.functional_pyramid import (
+    FunctionalPyramidRepositoryRuntime,
+    FunctionalPyramidStateTransaction,
+)
+from span.ports.lifecycle import LifecycleStorePort
+from span.ports.evidence import RegisteredRepositoryRoots
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
 from span.shell.mcp import ServiceContext
 from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
+from span.shell.sqlite_ownership import store_use_ownership
 from span.shell.sqlite_store.lifecycle import (
     LifecycleStore,
     LifecycleStoreError,
+    UnknownRepository,
 )
 from span.shell.sqlite_store.functional_pyramid import (
+    FunctionalPyramidInstallationStore,
+    FunctionalPyramidInstallationStoreError,
     ensure_functional_pyramid_installation_store,
+    functional_pyramid_installation_path,
 )
-from span.shell.structural import (
+from span.shell.repository_identity import (
     canonical_root_from_config,
-    structural_source_from_config,
+    repository_id_from_config,
 )
 from span.service.administration import initialize_repository
 from span.service.answer import AnswerService
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+from span.service.addressing import AddressingService
 from span.service.effects import DependencyEffectService
 from span.service.evidence import EvidenceService
 from span.service.functional_pyramid import FunctionalPyramidService
@@ -54,7 +65,7 @@ __all__ = [
 ]
 
 
-class RepositoryNotInitialized(LifecycleStoreError):
+class RepositoryNotInitialized(UnknownRepository):
     """No compatible store exists for this repository; explicit setup is due."""
 
 
@@ -64,7 +75,6 @@ class RepositoryRuntime:
 
     repository_id: str
     root: str
-    structural: StructuralSource
     evidence: FilesystemEvidenceSource
     store: LifecycleStore
 
@@ -77,25 +87,23 @@ def _open_store(
 ) -> LifecycleStore:
     store_path = data_root / f"{repository_id}.db"
     if not store_path.is_file():
-        raise RepositoryNotInitialized(
-            f"repository {repository_id} is not initialized; run the installer "
-            "to bind it"
-        )
-    store = LifecycleStore(store_path, retention=DEFAULT_LIFECYCLE_RETENTION)
+        raise RepositoryNotInitialized(repository_id)
+    store = LifecycleStore(
+        store_path,
+        retention=DEFAULT_LIFECYCLE_RETENTION,
+        initialize_schema=False,
+        ownership_root=data_root,
+    )
     try:
         try:
             bound_root = store.require_repository(repository_id)
-        except LifecycleStoreError:
-            raise RepositoryNotInitialized(
-                f"store {store_path} has no binding for {repository_id}; "
-                "run the installer to bind this repository"
-            ) from None
+        except UnknownRepository:
+            raise RepositoryNotInitialized(repository_id) from None
         if bound_root != root:
             raise LifecycleStoreError(
                 f"repository {repository_id} is bound to {bound_root!r}, "
                 f"not {root!r}; refusing to serve a different root"
             )
-        store.reap_expired()
     except BaseException:
         store.close()
         raise
@@ -105,19 +113,20 @@ def _open_store(
 def open_repository_runtime(
     data_dir: str | _pathlib.Path,
     repository_locator: str,
+    *,
+    registered_roots: RegisteredRepositoryRoots | None = None,
 ) -> RepositoryRuntime:
     """Open raw repository capabilities without composing semantic services."""
     data_root = _pathlib.Path(data_dir)
-    structural, repository_id = structural_source_from_config(
-        repository_locator, data_dir=data_root
-    )
+    repository_id = repository_id_from_config(repository_locator)
     root = canonical_root_from_config(repository_locator)
     store = _open_store(data_root, repository_id=repository_id, root=root)
     return RepositoryRuntime(
         repository_id=repository_id,
         root=root,
-        structural=structural,
-        evidence=FilesystemEvidenceSource(repository_id, root),
+        evidence=FilesystemEvidenceSource(
+            repository_id, root, registered_roots=registered_roots
+        ),
         store=store,
     )
 
@@ -136,60 +145,120 @@ def compose_context(
     functional_pyramid: FunctionalPyramidService,
     repository_runtime: _typing.Callable[[str], FunctionalPyramidRepositoryRuntime],
     policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
+    addressing: AddressingService | None = None,
+    observational: bool = False,
+    transaction: FunctionalPyramidStateTransaction | None = None,
+    request_binding: m.RequestBinding | None = None,
 ) -> ServiceContext:
-    """Compose one repository context from raw + installation capabilities."""
+    """Compose the same lifecycle services over raw or transaction-bound ports."""
     repository_id = runtime.repository_id
-    store = runtime.store
+    store: LifecycleStorePort = (
+        runtime.store
+        if transaction is None
+        else transaction.repository_store(repository_id)
+    )
+    # Failure to acquire the complete retention transaction proves no receipt
+    # eligible. Context membership expiry remains independently authorized.
+    if not observational and transaction is None:
+        try:
+            functional_pyramid.reap_expired()
+        except FunctionalPyramidInstallationStoreError:
+            runtime.store.reap_expired()
     evidence = runtime.evidence
     seeds = store.load_authority_seeds(repository_id)
 
-    def support_for(repository: str) -> SupportService:
-        selected = repository_runtime(repository)
-        return SupportService(
-            store=selected.store,
-            evidence=selected.evidence,
-            authority=selected.store,
-            policy=policy,
-            functional_route_resolver=functional_pyramid.support_route,
-            repository_runtime=repository_runtime,
+    def store_for(repo: str) -> LifecycleStorePort:
+        if transaction is not None and repo in transaction.repository_ids:
+            return transaction.repository_store(repo)
+        return repository_runtime(repo).store
+
+    def support_for(repo: str) -> SupportService:
+        if transaction is None:
+            return functional_pyramid.support_for_repository(repo)
+        return functional_pyramid.support_for_repository(
+            repo, store_for_repository=store_for
         )
 
     support = support_for(repository_id)
-    evidence_service = EvidenceService(store=store, evidence=evidence, policy=policy)
+    evidence_service = EvidenceService(
+        store=store,
+        evidence=evidence,
+        policy=policy,
+        transaction=(
+            (lambda: functional_pyramid.repository_transaction(repository_id))
+            if transaction is None
+            else store.transaction
+        ),
+    )
+    semantic_transaction: _typing.Callable[
+        [],
+        _typing.ContextManager[
+            tuple[FunctionalPyramidStateTransaction, DependencyEffectService]
+        ],
+    ]
+    if transaction is None:
+        effects = DependencyEffectService(
+            repository_runtime=repository_runtime,
+            registered_repository_ids=lambda: tuple(
+                sorted(functional_pyramid.registered_repository_ids())
+            ),
+            support_for_repository=support_for,
+            functional_route_impacts=functional_pyramid.changed_route_identities,
+        )
+        semantic_transaction = functional_pyramid.semantic_transaction
+    else:
+        effects = functional_pyramid.transaction_effects(transaction)
+
+        def bound_semantic_transaction() -> (
+            _typing.ContextManager[
+                tuple[FunctionalPyramidStateTransaction, DependencyEffectService]
+            ]
+        ):
+            assert transaction is not None
+            return _contextlib.nullcontext((transaction, effects))
+
+        semantic_transaction = bound_semantic_transaction
     lifecycle = LifecycleService(
         store=store,
         authority=store,
         support=support,
         evidence=evidence_service,
         functional_pyramid_route=functional_pyramid.route,
-    )
-    effects = DependencyEffectService(
-        repository_runtime=repository_runtime,
-        registered_repository_ids=lambda: tuple(
-            sorted(functional_pyramid.registered_repository_ids())
-        ),
-        support_for_repository=support_for,
-        functional_route_impacts=functional_pyramid.changed_route_identities,
+        effects=effects,
+        semantic_transaction=semantic_transaction,
         policy=policy,
+        request_binding=request_binding,
     )
+    understand = UnderstandService(store=store, support=support)
     reconsider = ReconsiderService(
         store=store,
         effects=effects,
+        understand=understand,
         evidence=evidence_service,
         policy=policy,
+        addressing=addressing,
+        semantic_transaction=semantic_transaction,
+        continuation_for_transaction=functional_pyramid.continuation_service,
+    )
+    continuation = (
+        functional_pyramid.continuation_service()
+        if transaction is None
+        else functional_pyramid.continuation_service(transaction)
     )
     answer = AnswerService(
         store=store,
         support=support,
+        understand=understand,
         evidence=evidence_service,
         policy=policy,
         functional_pyramid_orientation=functional_pyramid.orientation,
+        continuation=continuation,
+        governance_continuation=functional_pyramid.continue_delivery,
+        addressing=addressing,
     )
-    understand = UnderstandService(store=store, support=support)
     return ServiceContext(
         repository_id=repository_id,
         root=runtime.root,
-        structural=runtime.structural,
         evidence=evidence,
         store=store,
         lifecycle=lifecycle,
@@ -233,52 +302,62 @@ def close_repository_context(context: ServiceContext) -> None:
     store.close()
 
 
+def create_empty_repository_store(path: _pathlib.Path) -> None:
+    """Create canonical empty schema; no authority or semantic registration."""
+    LifecycleStore(path, retention=DEFAULT_LIFECYCLE_RETENTION).close()
+
+
+def create_empty_installation_store(path: _pathlib.Path) -> None:
+    FunctionalPyramidInstallationStore.create(
+        path, retention=DEFAULT_LIFECYCLE_RETENTION
+    ).close()
+
+
 def provision_repository_runtime(
     data_dir: str | _pathlib.Path,
     request: m.InitializeRepositoryRequest,
+    *,
+    registered_roots: RegisteredRepositoryRoots | None = None,
+    prepare_store: (
+        _typing.Callable[[_pathlib.Path, _typing.Callable[[_pathlib.Path], None]], None]
+        | None
+    ) = None,
 ) -> tuple[RepositoryRuntime, m.InitializeRepositoryResult]:
     """Explicit setup, returning raw capabilities rather than partial services."""
     data_root = _pathlib.Path(data_dir)
-    structural, repository_id = structural_source_from_config(
-        request.repository_locator, data_dir=data_root
-    )
+    repository_id = repository_id_from_config(request.repository_locator)
     root = canonical_root_from_config(request.repository_locator)
-    currency = structural.ensure_current(repository_id)
-    from span.shell.structural.graft import GraftStructuralSource
-
-    has_index = (
-        structural.has_index()
-        if isinstance(structural, GraftStructuralSource)
-        else True
-    )
-    if not has_index:
-        raise ValueError(
-            f"structural indexer unavailable for {root!r}: {currency.state.value}; "
-            "rerun installation to provision the indexer, then retry setup"
+    with store_use_ownership(data_root):
+        repository_path = data_root / f"{repository_id}.db"
+        if prepare_store is not None:
+            prepare_store(
+                functional_pyramid_installation_path(data_root),
+                create_empty_installation_store,
+            )
+            prepare_store(repository_path, create_empty_repository_store)
+        installation_store = ensure_functional_pyramid_installation_store(
+            data_root, retention=DEFAULT_LIFECYCLE_RETENTION
         )
-    data_root.mkdir(parents=True, exist_ok=True)
-    installation_store = ensure_functional_pyramid_installation_store(
-        data_root, retention=DEFAULT_LIFECYCLE_RETENTION
-    )
-    installation_store.close()
-    store = LifecycleStore(
-        data_root / f"{repository_id}.db",
-        retention=DEFAULT_LIFECYCLE_RETENTION,
-    )
+        installation_store.close()
+        store = LifecycleStore(
+            repository_path,
+            retention=DEFAULT_LIFECYCLE_RETENTION,
+            ownership_root=data_root,
+        )
     try:
-        evidence = FilesystemEvidenceSource(repository_id, root)
+        evidence = FilesystemEvidenceSource(
+            repository_id, root, registered_roots=registered_roots
+        )
         result = initialize_repository(
             request,
             repository_id=repository_id,
             canonical_root=root,
             store=store,
             evidence=evidence,
-            structural_status=f"index:{currency.state.value}",
         )
         runtime = RepositoryRuntime(
             repository_id=repository_id,
             root=root,
-            structural=structural,
             evidence=evidence,
             store=store,
         )

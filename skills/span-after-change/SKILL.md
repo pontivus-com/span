@@ -15,7 +15,9 @@ Call `reconsider` with the paths you just changed:
 {"repository_id": "repo-1", "changed_paths": ["src/retention.py"]}
 ```
 
-The result is `Changed`, `Challenged`, `Rejected`, or `Unavailable`.
+The result is `Changed`, `Challenged`, `AcceptedDetailUnavailable`,
+`Rejected`, or `Unavailable`. An accepted-detail failure preserves acceptance;
+retrieve the named receipt instead of reconstructing the write.
 
 `Changed` names every affected surface and why it was considered:
 
@@ -26,12 +28,19 @@ The result is `Changed`, `Challenged`, `Rejected`, or `Unavailable`.
 Each conclusion carries its own support state. Reconsider traverses retained
 CAPTURED and CURATED revisions; it does not change curation. `CURRENT` means
 the conclusion was considered and its required support remains current; it is
-not a semantic-truth certification.
+not a semantic-truth certification or proof of dispute settlement. Unresolved
+direct challenges withhold shared reuse; premise disputes qualify reuse without
+manufacturing support loss.
 `REASSESSMENT_REQUIRED` or `UNVERIFIABLE` means actual support loss:
 investigate and re-establish it. A CURATED revision with non-current support is
 not shared Answer content but keeps its curation history. A surface with no
 `conclusions` is containment-only. Keep the returned order; re-establish
 returned conclusions whose state is `REASSESSMENT_REQUIRED` or `UNVERIFIABLE`.
+
+If delivery is truncated, follow its opaque continuation through `ask` and
+use each page's exact affected revision positions and re-establishment contexts.
+Do not repeat changed paths to recover an issued selection. A blocked indivisible
+unit is an explicit unresolved obligation, not completion.
 
 ## Then
 
@@ -50,10 +59,12 @@ A semantic-preserving
 confirm can re-establish support while preserving inherited curation; a semantic
 correction/replacement becomes CAPTURED and requires separate curation for
 shared reuse. Settle a challenge through `record` with named
-`challenge_dispositions`. A resolved
-disposition supplies semantic intent (challenge/revision, reasoning, optional
-target lineage IDs and context-bound evidence refs); Span derives the resulting
-version/revision coordinates. Record new supported conclusions established
+`challenge_dispositions` and `actions: {}` if no semantic action is needed.
+A resolved disposition supplies semantic intent (challenge/revision, reasoning, optional
+target lineage IDs and context-bound evidence refs). Omit targets or supply the
+complete original challenged lineage set; use an unresolved disposition for
+partial settlement. Span follows accepted successor relationships and derives the
+resulting version/revision coordinates. Record new supported conclusions established
 during the investigation too.
 Containment alone does not require changing a conclusion.
 

@@ -1,186 +1,153 @@
-"""Version-1 Functional Pyramid domain/algebra tests (T01)."""
-
-import datetime
+import json
 import unittest
 
+from span.core import functional_pyramid as fp
 from span.core import model as m
-from span.core.functional_pyramid import (
-    functional_scope_contains,
-    functional_scope_intersects,
-    functional_scope_selector_contains,
-    functional_scope_selector_intersects,
-    functional_scope_uncovered,
-    functional_scope_union,
-    normalize_functional_scope,
-)
 
 
-def _selector(
-    kind: m.FunctionalScopeSelectorKind,
-    path: str | None = None,
-    locator: str | None = None,
-) -> m.FunctionalScopeSelector:
-    return m.FunctionalScopeSelector(kind=kind, path=path, locator=locator)
+def _doc(
+    repository_id: str,
+    locator: str,
+    layer: m.FunctionalPyramidLayer,
+) -> dict[str, object]:
+    return {
+        "repository_id": repository_id,
+        "document_ref": locator,
+        "layer": layer.value,
+    }
 
 
-def _scope(*selectors: m.FunctionalScopeSelector) -> m.FunctionalScope:
-    return m.FunctionalScope(selectors=selectors)
+class FunctionalDirectoryScopeTest(unittest.TestCase):
+    def test_root_and_canonical_relative_scopes_are_valid(self) -> None:
+        self.assertEqual(fp.normalize_directory_scope("."), ".")
+        self.assertEqual(fp.normalize_directory_scope("src"), "src")
+        self.assertEqual(fp.normalize_directory_scope("src/service"), "src/service")
 
-
-def _member_intent(repository_id: str = "repo-a") -> m.FunctionalPyramidMemberIntent:
-    return m.FunctionalPyramidMemberIntent(
-        repository_id=repository_id,
-        declaration_sources=(m.EvidenceRequest("docs/functional-pyramid.json"),),
-        functional_scope=_scope(_selector(m.FunctionalScopeSelectorKind.PREFIX, "src")),
-        coverage=m.FunctionalPyramidCoverage.PARTIAL,
-    )
-
-
-def _declaration_ref(repository_id: str = "repo-a") -> m.EvidenceRef:
-    return m.EvidenceRef(
-        evidence_id=m.EvidenceId(f"ev-{repository_id}-functional-pyramid"),
-        repository_id=repository_id,
-        source_kind=m.EvidenceSourceKind.CONFIGURATION,
-        locator="docs/functional-pyramid.json",
-        revision_or_fingerprint="digest",
-    )
-
-
-def _member_view(repository_id: str = "repo-a") -> m.FunctionalPyramidMemberView:
-    return m.FunctionalPyramidMemberView(
-        repository_id=repository_id,
-        declaration_refs=(_declaration_ref(repository_id),),
-        functional_scope=_scope(_selector(m.FunctionalScopeSelectorKind.PREFIX, "src")),
-        coverage=m.FunctionalPyramidCoverage.PARTIAL,
-    )
-
-
-class FunctionalScopeCarrierTest(unittest.TestCase):
-    def test_selector_grammar_is_closed_and_strict(self):
-        whole = _selector(m.FunctionalScopeSelectorKind.REPOSITORY)
-        self.assertIsNone(whole.path)
-
-        with self.assertRaises(ValueError):
-            _selector(m.FunctionalScopeSelectorKind.REPOSITORY, "src")
-        with self.assertRaises(ValueError):
-            _selector(m.FunctionalScopeSelectorKind.PATH)
-        with self.assertRaises(ValueError):
-            _selector(m.FunctionalScopeSelectorKind.PATH, "src/a.py", "symbol")
-        with self.assertRaises(ValueError):
-            _selector(m.FunctionalScopeSelectorKind.SYMBOL, "src/a.py")
-
-        for invalid in (
+    def test_noncanonical_scopes_are_rejected(self) -> None:
+        for value in (
             "",
-            "/src/a.py",
-            "./src/a.py",
-            "src/../a.py",
-            "src//a.py",
-            "src/a.py/",
-            r"src\a.py",
+            "/src",
+            "src/",
+            "src//service",
+            "./src",
+            "src/./service",
+            "src/../service",
+            r"src\service",
         ):
-            with self.subTest(path=invalid):
-                with self.assertRaises(ValueError):
-                    _selector(m.FunctionalScopeSelectorKind.PATH, invalid)
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                fp.normalize_directory_scope(value)
 
-    def test_scope_is_non_empty_and_has_no_duplicate_selector(self):
-        path = _selector(m.FunctionalScopeSelectorKind.PATH, "src/a.py")
-        with self.assertRaises(ValueError):
-            m.FunctionalScope(())
-        with self.assertRaises(ValueError):
-            m.FunctionalScope((path, path))
+    def test_containment_and_intersection_are_directionally_correct(self) -> None:
+        self.assertTrue(fp.directory_scope_contains(".", "src/service"))
+        self.assertTrue(fp.directory_scope_contains("src", "src/service"))
+        self.assertFalse(fp.directory_scope_contains("src/service", "src"))
+        self.assertTrue(fp.directory_scope_intersects("src/service", "src"))
+        self.assertFalse(fp.directory_scope_intersects("src", "docs"))
 
-    def test_selector_containment_and_intersection_follow_symbolic_rules(self):
-        repo = _selector(m.FunctionalScopeSelectorKind.REPOSITORY)
-        prefix = _selector(m.FunctionalScopeSelectorKind.PREFIX, "src")
-        nested = _selector(m.FunctionalScopeSelectorKind.PREFIX, "src/service")
-        path = _selector(m.FunctionalScopeSelectorKind.PATH, "src/service/a.py")
-        symbol = _selector(
-            m.FunctionalScopeSelectorKind.SYMBOL,
-            "src/service/a.py",
-            "Service.run",
-        )
-        other = _selector(m.FunctionalScopeSelectorKind.PATH, "ui/view.py")
 
-        self.assertTrue(functional_scope_selector_contains(repo, other))
-        self.assertTrue(functional_scope_selector_contains(prefix, nested))
-        self.assertTrue(functional_scope_selector_contains(prefix, path))
-        self.assertTrue(functional_scope_selector_contains(path, symbol))
-        self.assertFalse(functional_scope_selector_contains(path, nested))
-        self.assertTrue(functional_scope_selector_intersects(nested, path))
-        self.assertFalse(functional_scope_selector_intersects(prefix, other))
+class QualifiedCoverageTest(unittest.TestCase):
+    def test_coverage_union_difference_and_intersection(self) -> None:
+        roots = {
+            "parent": "/work/main",
+            "child": "/work/main/src/child",
+            "unrelated": "/other",
+        }
+        parent = fp.coverage_region("parent", "src", ("src/child",), roots)
+        child = fp.coverage_region("child", ".", ("legacy",), roots)
+        legacy = fp.coverage_region("child", "legacy", (), roots)
+        whole = fp.coverage_region("parent", "src", (), roots)
+        unrelated = fp.coverage_region("unrelated", "src", (), roots)
+        self.assertEqual(fp.coverage_union((child, parent, legacy, child)), (whole,))
+        self.assertEqual(fp.coverage_difference((whole,), (child,)), (parent, legacy))
+        self.assertEqual(fp.coverage_intersection((parent,), (child,)), ())
+        self.assertEqual(fp.coverage_intersection((whole,), (child,)), (child,))
+        self.assertEqual(fp.coverage_intersection((whole,), (unrelated,)), ())
+        self.assertTrue(fp.coverage_contains((parent, child, legacy), (whole,)))
+        self.assertFalse(fp.coverage_contains((parent, child), (whole,)))
+        self.assertEqual(fp.coverage_difference((whole,), (parent, child)), (legacy,))
 
-    def test_normalization_removes_redundancy_deterministically(self):
-        prefix = _selector(m.FunctionalScopeSelectorKind.PREFIX, "src")
-        path = _selector(m.FunctionalScopeSelectorKind.PATH, "src/a.py")
-        symbol = _selector(m.FunctionalScopeSelectorKind.SYMBOL, "src/a.py", "main")
-        other = _selector(m.FunctionalScopeSelectorKind.PATH, "README.md")
-
-        normalized = normalize_functional_scope((symbol, path, prefix, other))
-        self.assertEqual(
-            normalized,
-            _scope(prefix, other),
-        )
-        self.assertEqual(
-            normalize_functional_scope(reversed((symbol, path, prefix, other))),
-            normalized,
-        )
-
-    def test_scope_union_containment_and_intersection_are_symbolic(self):
-        src = _scope(_selector(m.FunctionalScopeSelectorKind.PREFIX, "src"))
-        child = _scope(
-            _selector(m.FunctionalScopeSelectorKind.PATH, "src/service/a.py")
-        )
-        docs = _scope(_selector(m.FunctionalScopeSelectorKind.PREFIX, "docs"))
-
-        self.assertTrue(functional_scope_contains(src, child))
-        self.assertFalse(functional_scope_contains(child, src))
-        self.assertTrue(functional_scope_intersects(src, child))
-        self.assertFalse(functional_scope_intersects(src, docs))
-        self.assertEqual(
-            functional_scope_union((child, src)),
-            src,
-        )
-
-    def test_child_prefixes_do_not_prove_open_parent_complete(self):
-        member = _scope(_selector(m.FunctionalScopeSelectorKind.PREFIX, "src"))
+    def test_point_membership_is_not_subtree_membership(self) -> None:
+        roots = {"r": "/work"}
         coverage = (
-            _scope(_selector(m.FunctionalScopeSelectorKind.PREFIX, "src/a")),
-            _scope(_selector(m.FunctionalScopeSelectorKind.PREFIX, "src/b")),
+            fp.coverage_region("r", "src", ("src/legacy",), roots),
+            fp.coverage_region("r", "src/legacy/new", (), roots),
         )
-        self.assertEqual(
-            functional_scope_uncovered(member, coverage),
-            member.selectors,
+        expected = {
+            ".": False,
+            "src": True,
+            "src2": False,
+            "src/current": True,
+            "src/legacy": False,
+            "src/legacy/old": False,
+            "src/legacy/new": True,
+            "src/legacy/new/sub": True,
+        }
+        for path, included in expected.items():
+            with self.subTest(path=path):
+                self.assertEqual(
+                    fp.coverage_point(coverage, m.FunctionalPyramidPath("r", path)),
+                    included,
+                )
+        self.assertEqual(fp.coverage_union(coverage), coverage)
+        self.assertFalse(
+            fp.coverage_point(coverage, m.FunctionalPyramidPath("other", "src"))
         )
 
-    def test_repository_selector_absorbs_every_narrow_selector(self):
-        repo = _scope(_selector(m.FunctionalScopeSelectorKind.REPOSITORY))
-        narrow = _scope(_selector(m.FunctionalScopeSelectorKind.PREFIX, "src"))
-        self.assertEqual(functional_scope_union((narrow, repo)), repo)
-        self.assertTrue(functional_scope_contains(repo, narrow))
-        self.assertEqual(functional_scope_uncovered(repo, (narrow,)), repo.selectors)
+    def test_invalid_exclusions_are_not_normalized_away(self) -> None:
+        for exclusions in (
+            ("src",),
+            (".",),
+            ("src-other",),
+            ("src/a", "src/a"),
+            ("src/a/b", "src/a"),
+            ("src/../other",),
+        ):
+            with self.subTest(exclusions=exclusions), self.assertRaises(ValueError):
+                fp.coverage_region("r", "src", exclusions, {"r": "/work"})
 
 
 class FunctionalPyramidCarrierTest(unittest.TestCase):
-    def test_closed_vocabularies_match_functional_design(self):
+    def test_retired_model_is_absent_from_public_carriers(self) -> None:
+        retired = {
+            "FunctionalScope",
+            "FunctionalScopeRelation",
+            "FunctionalPyramidCoverage",
+            "FunctionalRuleDeclaration",
+            "FunctionalRuleRoute",
+            "FunctionalContextDeclaration",
+            "FunctionalContextRoute",
+            "FunctionalGraphRef",
+        }
+        self.assertTrue(retired.isdisjoint(set(m.__all__)))
+
+    def test_closed_finding_vocabularies_match_beta5_contract(self) -> None:
         self.assertEqual(
-            {item.value for item in m.FunctionalPyramidFindingReason},
+            {reason.value for reason in m.FunctionalPyramidFindingReason},
             {
-                "UNCOVERED_PATH",
                 "INVALID_DECLARATION",
-                "UNRESOLVED_SCOPE_INTERSECTION",
-                "DUPLICATE_CONTEXT_OWNER",
-                "UNKNOWN_CONTEXT",
-                "CONTEXT_CYCLE",
-                "REPOSITORY_UNAVAILABLE",
-                "DUPLICATE_RULE_OWNER",
-                "UNKNOWN_RULE",
-                "RULE_CYCLE",
+                "INVALID_PLACEMENT_SCOPE",
+                "DUPLICATE_DOCUMENT_PLACEMENT",
+                "DUPLICATE_DOCUMENT_SOURCE",
+                "DUPLICATE_DOCUMENT_LAYER",
+                "DUPLICATE_DOCUMENT_SCOPE",
+                "DOCUMENT_SCOPE_MISMATCH",
+                "MISSING_AREA_DOCUMENT",
+                "UNLISTED_AREA_DOCUMENT",
+                "INVALID_DOCUMENT_REFERENCE",
+                "MISSING_DOCUMENT_AUTHORITY",
+                "AMBIGUOUS_DOCUMENT_AUTHORITY",
+                "NONCANONICAL_DOCUMENT_AUTHORITY",
+                "DOCUMENT_UNAVAILABLE",
+                "UNKNOWN_DOCUMENT",
+                "DOCUMENT_CYCLE",
                 "INVALID_GOVERNING_EDGE",
-                "UNRESOLVED_RULE_PARENT",
+                "UNRESOLVED_DOCUMENT_PARENT",
+                "REPOSITORY_UNAVAILABLE",
+                "MISSING_ROOT_PLACEMENT",
             },
         )
         self.assertEqual(
-            {item.value for item in m.FunctionalPyramidValidationReason},
+            {reason.value for reason in m.FunctionalPyramidValidationReason},
             {
                 "UNREGISTERED_MEMBER",
                 "DUPLICATE_MEMBER",
@@ -189,196 +156,316 @@ class FunctionalPyramidCarrierTest(unittest.TestCase):
                 "STALE_PYRAMID_VERSION",
                 "MISSING_DECLARATION_SOURCE",
                 "INVALID_DECLARATION_SOURCE",
-                "INVALID_FUNCTIONAL_SCOPE",
-                "INCOMPLETE_COMPLETE_COVERAGE",
+            },
+        )
+
+    def test_public_governance_findings_exclude_internal_diagnostics(self) -> None:
+        from span.core.schema import schema_for_result, to_wire_root
+
+        for reason in m.FunctionalPyramidFindingReason:
+            finding = m.public_pyramid_finding(
+                m.FunctionalPyramidFinding(
+                    reason=reason,
+                    detail="internal secret.json",
+                    recovery="secret.json",
+                    declaration_locator="secret.json",
+                ),
+                {},
+                {},
+            )
+            payload = json.dumps(to_wire_root(type(finding), m.to_canonical(finding)))
+            self.assertNotIn("declaration_locator", payload)
+            self.assertNotIn("secret.json", payload)
+            self.assertIn(finding.reason, tuple(m.FunctionalPyramidPublicReason))
+        for carrier in (
+            m.FunctionalPyramidView,
+            m.FunctionalPyramidStatus,
+            m.FunctionalPyramidCandidate,
+        ):
+            schema = json.dumps(schema_for_result(carrier))
+            self.assertNotIn("declaration_locator", schema)
+            self.assertNotIn("INVALID_PLACEMENT_SCOPE", schema)
+            self.assertNotIn("INVALID_DECLARATION_SOURCE", schema)
+
+    def test_public_validation_and_graph_findings_have_exact_distinct_shapes(self):
+        from span.core.schema import schema_for_result, to_wire_root
+
+        candidate = schema_for_result(m.FunctionalPyramidCandidate)["$defs"]
+        validation = candidate["FunctionalPyramidValidationFinding"]["properties"]
+        graph = candidate["FunctionalPyramidPublicFinding"]["properties"]
+        self.assertEqual(
+            set(validation),
+            {
+                "reason",
+                "detail",
+                "recovery",
+                "repository_id",
+                "pyramid_id",
+                "directory",
+                "expected_version",
+                "current_version",
             },
         )
         self.assertEqual(
-            {item.value for item in m.FunctionalPyramidLayer},
-            {"P0", "P1", "P2S", "P2W", "P3", "P4"},
+            set(graph),
+            {"reason", "detail", "recovery", "repository_id", "directory", "placement"},
         )
-
-    def test_graph_reference_is_repository_qualified(self):
-        ref = m.FunctionalGraphRef("repo-a", "C1")
-        self.assertEqual(ref.repository_id, "repo-a")
-        self.assertEqual(ref.identity, "C1")
-        with self.assertRaises(ValueError):
-            m.FunctionalGraphRef("", "C1")
-        with self.assertRaises(ValueError):
-            m.FunctionalGraphRef("repo-a", "")
-
-    def test_functional_pyramid_carries_references_not_governing_prose(self):
-        declaration_fields = set(m.FunctionalRuleDeclaration.__dataclass_fields__)
-        route_fields = set(m.FunctionalRuleRoute.__dataclass_fields__)
-        for forbidden in ("text", "content", "summary", "prose", "chunk"):
-            self.assertNotIn(forbidden, declaration_fields)
-            self.assertNotIn(forbidden, route_fields)
-        self.assertIn("owner", declaration_fields)
-        self.assertIn("authority", route_fields)
-
-    def test_conformance_uses_existing_normative_assertion_contract(self):
-        self.assertEqual(
-            {nature.value for nature in m.AssertionNature},
-            {"DESCRIPTIVE", "NORMATIVE"},
-        )
-        self.assertIs(m.AssertionNature.NORMATIVE, m.AssertionNature["NORMATIVE"])
-
-    def test_nominal_identity_and_version_are_strict(self):
-        with self.assertRaises(ValueError):
-            m.FunctionalPyramidId("")
-        with self.assertRaises(ValueError):
-            m.FunctionalRouteIdentity("")
-        with self.assertRaises(ValueError):
-            m.FunctionalPyramidVersion(0)
-
-    def test_member_intent_requires_repository_and_declaration_source(self):
-        with self.assertRaises(ValueError):
-            m.FunctionalPyramidMemberIntent(
-                repository_id="",
-                declaration_sources=(m.EvidenceRequest("decl.json"),),
-                functional_scope=_scope(
-                    _selector(m.FunctionalScopeSelectorKind.REPOSITORY)
-                ),
-                coverage=m.FunctionalPyramidCoverage.PARTIAL,
-            )
-        with self.assertRaises(ValueError):
-            m.FunctionalPyramidMemberIntent(
+        for reason in m.FunctionalPyramidValidationReason:
+            issue = m.FunctionalPyramidValidationIssue(
+                reason=reason,
+                detail="validation detail",
+                recovery="validation recovery",
                 repository_id="repo-a",
-                declaration_sources=(),
-                functional_scope=_scope(
-                    _selector(m.FunctionalScopeSelectorKind.REPOSITORY)
-                ),
-                coverage=m.FunctionalPyramidCoverage.PARTIAL,
+                declaration_locator="private.json",
+                directory="src",
+                expected_version=m.FunctionalPyramidVersion(1),
+                current_version=m.FunctionalPyramidVersion(2),
             )
-
-    def test_candidate_selector_is_action_aware(self):
-        member = _member_intent()
-        activate = m.FunctionalPyramidCandidateSelector(
-            action=m.FunctionalPyramidAction.ACTIVATE,
-            members=(member,),
-        )
-        self.assertIsNone(activate.pyramid_id)
-
-        with self.assertRaises(ValueError):
-            m.FunctionalPyramidCandidateSelector(
-                action=m.FunctionalPyramidAction.REVISE,
-                members=(member,),
+            result = m.public_pyramid_validation_finding(issue, {"repo-a": "/repo-a"})
+            self.assertEqual(result.directory, m.FunctionalPyramidPath("repo-a", "src"))
+            self.assertEqual(result.expected_version, issue.expected_version)
+            self.assertEqual(result.current_version, issue.current_version)
+            self.assertIn(result.reason.value, validation["reason"]["enum"])
+            wire = to_wire_root(type(result), m.to_canonical(result))
+            self.assertNotIn("private.json", json.dumps(wire))
+            self.assertEqual(
+                m.from_canonical(type(result), m.to_canonical(result)), result
             )
-
-        revise = m.FunctionalPyramidCandidateSelector(
-            action=m.FunctionalPyramidAction.REVISE,
-            members=(member,),
-            pyramid_id=m.FunctionalPyramidId("fp-1"),
-            expected_version=m.FunctionalPyramidVersion(2),
-        )
-        self.assertEqual(revise.expected_version.value, 2)
-
-    def test_status_keeps_participation_and_health_distinct(self):
         self.assertEqual(
-            m.FunctionalPyramidStatus(
-                state=m.FunctionalPyramidParticipationState.UNCONFIGURED
-            ).health,
-            None,
+            set(validation["reason"]["enum"]),
+            {
+                "DECLARATION_INVALID",
+                "UNREGISTERED_MEMBER",
+                "DUPLICATE_MEMBER",
+                "MEMBER_ALREADY_ACTIVE",
+                "UNKNOWN_PYRAMID",
+                "STALE_PYRAMID_VERSION",
+            },
         )
-        with self.assertRaises(ValueError):
-            m.FunctionalPyramidStatus(
-                state=m.FunctionalPyramidParticipationState.UNCONFIGURED,
-                health=m.FunctionalPyramidHealth.VALID,
-            )
 
-        active = m.FunctionalPyramidStatus(
-            state=m.FunctionalPyramidParticipationState.ACTIVE,
-            health=m.FunctionalPyramidHealth.VALID,
-            pyramid_id=m.FunctionalPyramidId("fp-1"),
-            version=m.FunctionalPyramidVersion(1),
-            members=(_member_view(),),
-        )
-        self.assertEqual(active.findings, ())
-
-        finding = m.FunctionalPyramidFinding(
-            reason=m.FunctionalPyramidFindingReason.REPOSITORY_UNAVAILABLE,
+    def test_document_placement_identity_includes_scope_and_layer(self) -> None:
+        ref = m.FunctionalDocumentRef(
             repository_id="repo-a",
-            detail="member cannot be read",
-            recovery="restore repository availability",
+            document_ref="docs/foundation.md",
+            layer=m.FunctionalPyramidLayer.P0,
         )
+        root = m.FunctionalDocumentPlacement("repo-a", ref, ".")
+        local = m.FunctionalDocumentPlacement("repo-a", ref, "src")
+        self.assertNotEqual(root, local)
+
+    def test_view_requires_one_selection_and_complete_layer_partition(self) -> None:
         with self.assertRaises(ValueError):
-            m.FunctionalPyramidStatus(
-                state=m.FunctionalPyramidParticipationState.ACTIVE,
-                health=m.FunctionalPyramidHealth.DEGRADED,
-                pyramid_id=m.FunctionalPyramidId("fp-1"),
+            m.FunctionalPyramidView(
+                pyramid_id=m.FunctionalPyramidId("p"),
                 version=m.FunctionalPyramidVersion(1),
-                members=(_member_view(),),
-            )
-        degraded = m.FunctionalPyramidStatus(
-            state=m.FunctionalPyramidParticipationState.ACTIVE,
-            health=m.FunctionalPyramidHealth.DEGRADED,
-            pyramid_id=m.FunctionalPyramidId("fp-1"),
-            version=m.FunctionalPyramidVersion(1),
-            members=(_member_view(),),
-            findings=(finding,),
-        )
-        self.assertEqual(degraded.findings, (finding,))
-
-    def test_declaration_wire_decode_is_strict(self):
-        rule = m.FunctionalRuleDeclaration(
-            rule_id="R1",
-            layer=m.FunctionalPyramidLayer.P1,
-            owner=m.FunctionalRuleOwner("repo-a", "docs/rules.md#r1"),
-            governing_rule_ids=("ROOT",),
-        )
-        payload = m.to_canonical(rule)
-        self.assertIsInstance(payload, dict)
-        assert isinstance(payload, dict)
-
-        with self.assertRaises(m.CanonicalDecodeError):
-            m.from_canonical(
-                m.FunctionalRuleDeclaration,
-                {**payload, "unexpected": True},
+                status=m.FunctionalPyramidRouteStatus.RESOLVED,
+                resolved_repository_id="repo-a",
+                directory=m.FunctionalPyramidPath("repo-a", "."),
+                semantic_scope=m.EvidenceScope(),
+                placements=(),
+                declared_layers=(),
+                absent_layers=tuple(m.FunctionalPyramidLayer),
             )
 
-        invalid_layer = {**payload, "layer": "P9"}
-        with self.assertRaises(m.CanonicalDecodeError):
-            m.from_canonical(m.FunctionalRuleDeclaration, invalid_layer)
 
-    def test_route_support_uses_existing_support_union_shape(self):
-        support = m.FunctionalRouteSupport(
-            repository_id="repo-a",
-            pyramid_id=m.FunctionalPyramidId("fp-1"),
-            semantic_scope=m.EvidenceScope(paths=("src/a.py",)),
-            route_identity=m.FunctionalRouteIdentity("route-1"),
+class FunctionalPyramidVersion4DecodeTest(unittest.TestCase):
+    def test_bootstrap_is_version2_only(self) -> None:
+        bootstrap = fp.decode_functional_pyramid_bootstrap(
+            json.dumps(
+                {
+                    "version": 2,
+                    "declaration_sources": [{"locator": ".span/pyramid.json"}],
+                }
+            )
         )
-        encoded = m.to_canonical(support)
-        self.assertEqual(encoded["$type"], "FunctionalRouteSupport")
+        self.assertEqual(bootstrap.version, 2)
+        with self.assertRaises(ValueError):
+            fp.decode_functional_pyramid_bootstrap(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "declaration_sources": [{"locator": ".span/pyramid.json"}],
+                    }
+                )
+            )
 
-    def test_receipt_action_shape_is_explicit(self):
-        committed = datetime.datetime(2026, 11, 21, tzinfo=datetime.timezone.utc)
-        receipt = m.RetrievedFunctionalPyramidReceipt(
-            request_id=m.RequestId("fp-request-1"),
-            content_digest=m.ContentDigest("digest-1"),
-            committed_at=committed,
-            action=m.FunctionalPyramidAction.ACTIVATE,
-            pyramid_id=m.FunctionalPyramidId("fp-1"),
-            version=m.FunctionalPyramidVersion(1),
-            members=(_member_view(),),
-            participation_effects=(
-                m.FunctionalPyramidParticipationEffect(
-                    repository_id="repo-a",
-                    state=m.FunctionalPyramidParticipationState.ACTIVE,
+    @staticmethod
+    def _baseline() -> dict[str, object]:
+        return {
+            "version": 4,
+            "source_id": "repo-a:repository",
+            "kind": "repository",
+            "scope": ".",
+            "documents": [
+                {"repository_id": "repo-a", "document_ref": "docs/foundation.md"}
+            ],
+            "placements": [
+                {
+                    "document": _doc(
+                        "repo-a", "docs/foundation.md", m.FunctionalPyramidLayer.P0
+                    ),
+                    "scope": ".",
+                    "excluded_subtrees": [],
+                    "governing_placements": ["ROOT"],
+                }
+            ],
+        }
+
+    def test_decode_requires_fully_qualified_governing_placement(self) -> None:
+        payload = self._baseline()
+        payload["placements"] = [
+            *payload["placements"],  # type: ignore[misc]
+            {
+                "document": _doc(
+                    "repo-a", "docs/design.md", m.FunctionalPyramidLayer.P3
                 ),
-            ),
-            dependent_effect_refs=(),
-        )
-        self.assertEqual(receipt.action, m.FunctionalPyramidAction.ACTIVATE)
-
+                "scope": ".",
+                "excluded_subtrees": [],
+                "governing_placements": [
+                    {
+                        "document": _doc(
+                            "repo-a",
+                            "docs/foundation.md",
+                            m.FunctionalPyramidLayer.P0,
+                        ),
+                        "scope": ".",
+                    }
+                ],
+            },
+        ]
+        payload["documents"] = [
+            *payload["documents"],  # type: ignore[misc]
+            {"repository_id": "repo-a", "document_ref": "docs/design.md"},
+        ]
         with self.assertRaises(ValueError):
-            m.RetrievedFunctionalPyramidReceipt(
-                request_id=m.RequestId("fp-request-2"),
-                content_digest=m.ContentDigest("digest-2"),
-                committed_at=committed,
-                action=m.FunctionalPyramidAction.EXCLUDE,
-                pyramid_id=m.FunctionalPyramidId("fp-1"),
-                version=m.FunctionalPyramidVersion(1),
-                members=(),
-                participation_effects=(),
-                dependent_effect_refs=(),
+            fp.decode_functional_pyramid_declaration(
+                json.dumps(payload),
+                repository_id="repo-a",
+                declaration_locator=".span/pyramid.json",
             )
+
+    def test_invalid_scope_is_graph_finding_not_source_failure(self) -> None:
+        payload = self._baseline()
+        payload["placements"] = [
+            {
+                "document": _doc(
+                    "repo-a", "docs/foundation.md", m.FunctionalPyramidLayer.P0
+                ),
+                "scope": "../outside",
+                "excluded_subtrees": [],
+                "governing_placements": ["ROOT"],
+            }
+        ]
+        declaration, findings = fp.decode_functional_pyramid_declaration(
+            json.dumps(payload),
+            repository_id="repo-a",
+            declaration_locator=".span/pyramid.json",
+        )
+        self.assertEqual(declaration.version, 4)
+        self.assertEqual(declaration.placements, ())
+        self.assertEqual(
+            declaration.documents,
+            (m.FunctionalDocumentIdentity("repo-a", "docs/foundation.md"),),
+        )
+        self.assertEqual(
+            tuple(finding.reason for finding in findings),
+            (m.FunctionalPyramidFindingReason.INVALID_PLACEMENT_SCOPE,),
+        )
+        self.assertEqual(findings[0].repository_id, "repo-a")
+        self.assertIsNone(findings[0].placement)
+
+    def test_invalid_json_and_unsupported_versions_are_source_failures(self) -> None:
+        payloads: list[str] = ["{"]
+        for version in (1, 2, 3):
+            payload = self._baseline()
+            payload["version"] = version
+            payloads.append(json.dumps(payload))
+        for payload in payloads:
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                fp.decode_functional_pyramid_declaration(
+                    payload,
+                    repository_id="repo-a",
+                    declaration_locator=".span/pyramid.json",
+                )
+
+    def test_malformed_source_metadata_is_a_decoding_failure(self) -> None:
+        mutations = (
+            ("source_id", ""),
+            ("kind", "unknown"),
+            ("scope", "../outside"),
+        )
+        for field, value in mutations:
+            with self.subTest(field=field):
+                payload = self._baseline()
+                payload[field] = value
+                with self.assertRaises(ValueError):
+                    fp.decode_functional_pyramid_declaration(
+                        json.dumps(payload),
+                        repository_id="repo-a",
+                        declaration_locator=".span/pyramid.json",
+                    )
+        missing = self._baseline()
+        del missing["documents"]
+        with self.assertRaises(ValueError):
+            fp.decode_functional_pyramid_declaration(
+                json.dumps(missing),
+                repository_id="repo-a",
+                declaration_locator=".span/pyramid.json",
+            )
+
+    def test_valid_declaration_round_trips_canonical_carriers(self) -> None:
+        payload = self._baseline()
+        payload["placements"] = [
+            {
+                "document": _doc(
+                    "repo-a", "docs/foundation.md", m.FunctionalPyramidLayer.P0
+                ),
+                "scope": ".",
+                "excluded_subtrees": [],
+                "governing_placements": ["ROOT"],
+            },
+            {
+                "document": _doc(
+                    "repo-a", "docs/design.md", m.FunctionalPyramidLayer.P3
+                ),
+                "scope": "src/service",
+                "excluded_subtrees": ["src/service/internal"],
+                "governing_placements": [
+                    {
+                        "declaring_repository_id": "repo-a",
+                        "document": _doc(
+                            "repo-a",
+                            "docs/foundation.md",
+                            m.FunctionalPyramidLayer.P0,
+                        ),
+                        "scope": ".",
+                    }
+                ],
+            },
+        ]
+        payload["documents"] = [
+            {"repository_id": "repo-a", "document_ref": "docs/foundation.md"},
+            {"repository_id": "repo-a", "document_ref": "docs/design.md"},
+        ]
+        declaration, findings = fp.decode_functional_pyramid_declaration(
+            json.dumps(payload),
+            repository_id="repo-a",
+            declaration_locator=".span/pyramid.json",
+        )
+        self.assertEqual(findings, ())
+        self.assertEqual(declaration.source_id, "repo-a:repository")
+        self.assertEqual(declaration.scope, ".")
+        self.assertEqual(len(declaration.documents), 2)
+        self.assertEqual(len(declaration.placements), 2)
+        self.assertEqual(
+            declaration.placements[1].excluded_subtrees, ("src/service/internal",)
+        )
+        restored = m.from_canonical(
+            m.FunctionalPyramidDeclaration,
+            m.to_canonical(declaration),
+        )
+        self.assertEqual(restored, declaration)
+
+
+if __name__ == "__main__":
+    unittest.main()

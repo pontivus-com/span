@@ -10,6 +10,7 @@ explicit offline protocol; the runtime never migrates at open.
 
 from __future__ import annotations
 
+import contextlib as _contextlib
 import dataclasses as _dataclasses
 import datetime as _datetime
 import json as _json
@@ -29,6 +30,7 @@ from span.core.recording import (
     RecordingConflict,
     RecordingValidationError,
     UnderstandingTransition,
+    accepted_challenge_opening,
     apply_update,
     build_receipt,
     create_challenge as build_challenge,
@@ -36,6 +38,7 @@ from span.core.recording import (
     receipt_decision,
 )
 from span.core.rejection import RejectionCauseKind, SurfaceConflict
+from span.shell.sqlite_ownership import store_use_ownership
 from span.shell.sqlite_store import curation as _curation
 from span.shell.sqlite_store import dependents as _dependents
 from span.shell.sqlite_store.contexts import (
@@ -43,7 +46,12 @@ from span.shell.sqlite_store.contexts import (
     add_context_evidence_row as _add_context_evidence_row,
     insert_context_row as _insert_context_row,
 )
-from span.shell.sqlite_store.schema import DDL as _DDL, SCHEMA_VERSION
+from span.shell.sqlite_store.schema import (
+    DDL as _DDL,
+    SCHEMA_VERSION,
+    mark_format,
+    validate_schema as _validate_schema,
+)
 from span.shell.sqlite_store.transactions import immediate_transaction as _transaction
 
 __all__ = [
@@ -96,6 +104,12 @@ class SchemaVersionError(LifecycleStoreOperationalError):
 class UnknownRepository(LifecycleStoreConfigurationError):
     """The repository has not been bound by the installer."""
 
+    def __init__(self, repository_id: str) -> None:
+        self.repository_id = repository_id
+        super().__init__(
+            f"repository {repository_id!r} is not bound; run the installer"
+        )
+
 
 SourceObservationRecord = m.SourceObservation
 
@@ -124,54 +138,112 @@ class LifecycleStore:
         *,
         retention: m.LifecycleRetention,
         clock: _typing.Callable[[], _datetime.datetime] | None = None,
+        initialize_schema: bool = True,
+        ownership_root: _pathlib.Path | None = None,
     ) -> None:
         self.path = _pathlib.Path(path)
+        self._schema = "main"
+        self._bound = False
+        self._request_binding: m.RequestBinding | None = None
         self.retention = retention
         self._clock = clock or _now
-        self._connection = _sqlite3.connect(str(self.path), check_same_thread=False)
-        self._connection.row_factory = _sqlite3.Row
-        self._connection.execute("PRAGMA foreign_keys = ON")
-        self._initialize_schema()
+        database = (
+            str(self.path)
+            if initialize_schema
+            else f"{self.path.resolve().as_uri()}?mode=rw"
+        )
+        with _contextlib.ExitStack() as resources:
+            if ownership_root is not None:
+                resources.enter_context(store_use_ownership(ownership_root))
+            self._connection = _sqlite3.connect(
+                database,
+                uri=not initialize_schema,
+                check_same_thread=False,
+            )
+            resources.callback(self._connection.close)
+            self._connection.row_factory = _sqlite3.Row
+            self._connection.execute("PRAGMA foreign_keys = ON")
+            _validate_schema(
+                self._connection,
+                allow_empty=initialize_schema,
+                error_factory=SchemaVersionError,
+            )
+            if initialize_schema:
+                self._initialize_schema()
+            self._resources = resources.pop_all()
+
+    @classmethod
+    def transaction_bound(
+        cls,
+        connection: _sqlite3.Connection,
+        schema: str,
+        *,
+        retention: m.LifecycleRetention,
+        clock: _typing.Callable[[], _datetime.datetime],
+        request_binding: m.RequestBinding | None = None,
+    ) -> LifecycleStore:
+        """Bind the existing canonical store operations to an owned attachment."""
+        if not connection.in_transaction:
+            raise LifecycleStoreInvariantError("repository attachment is not locked")
+        path = next(
+            (
+                row[2]
+                for row in connection.execute("PRAGMA database_list")
+                if row[1] == schema
+            ),
+            None,
+        )
+        if path is None:
+            raise LifecycleStoreInvariantError("unknown repository attachment")
+        store = cls.__new__(cls)
+        store.path = _pathlib.Path(path)
+        store._schema = schema
+        store._bound = True
+        store._request_binding = request_binding
+        store.retention = retention
+        store._clock = clock
+        store._connection = connection
+        store._resources = _contextlib.ExitStack()
+        return store
+
+    @_contextlib.contextmanager
+    def _write_transaction(self) -> _typing.Iterator[_sqlite3.Connection]:
+        if self._bound:
+            if not self._connection.in_transaction:
+                raise LifecycleStoreInvariantError("bound store transaction has ended")
+            yield self._connection
+        else:
+            with _transaction(self._connection) as connection:
+                yield connection
+
+    @_contextlib.contextmanager
+    def transaction(self) -> _typing.Iterator[LifecycleStore]:
+        """Use the existing writer under one caller-owned transaction."""
+        with self._write_transaction() as connection:
+            yield self.transaction_bound(
+                connection,
+                self._schema,
+                retention=self.retention,
+                clock=self._clock,
+                request_binding=self._request_binding,
+            )
 
     def close(self) -> None:
-        self._connection.close()
+        self._resources.close()
 
     def _initialize_schema(self) -> None:
-        tables = {
-            str(row["name"])
-            for row in self._connection.execute(
-                "SELECT name FROM sqlite_master"
-                " WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-            )
-        }
-        if "meta" not in tables and tables:
-            raise SchemaVersionError(
-                "existing store has no schema version marker; refusing to open"
-            )
-        if "meta" in tables:
-            row = self._connection.execute(
-                "SELECT value FROM meta WHERE key='schema_version'"
-            ).fetchone()
-            if row is None:
-                raise SchemaVersionError(
-                    "existing store has no schema version; refusing to open"
-                )
-            if int(row["value"]) != SCHEMA_VERSION:
-                raise SchemaVersionError(
-                    f"unsupported lifecycle store schema {row['value']}; "
-                    f"expected {SCHEMA_VERSION}"
-                )
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             for statement in _DDL:
                 connection.execute(statement)
             row = connection.execute(
-                "SELECT value FROM meta WHERE key='schema_version'"
+                f"SELECT value FROM {self._schema}.meta WHERE key='schema_version'"
             ).fetchone()
             if row is None:
                 connection.execute(
-                    "INSERT INTO meta(key, value) VALUES('schema_version', ?)",
+                    f"INSERT INTO {self._schema}.meta(key, value) VALUES('schema_version', ?)",
                     (str(SCHEMA_VERSION),),
                 )
+                mark_format(connection)
 
     # -- repository binding ------------------------------------------------
 
@@ -196,9 +268,9 @@ class LifecycleStore:
             [m.to_canonical(item) for item in authority_seeds],
             sort_keys=True,
         )
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             row = connection.execute(
-                "SELECT root, authority_bindings_json FROM repositories"
+                f"SELECT root, authority_bindings_json FROM {self._schema}.repositories"
                 " WHERE repository_id=?",
                 (repository_id,),
             ).fetchone()
@@ -211,7 +283,7 @@ class LifecycleStore:
                 )
             if row is None:
                 connection.execute(
-                    "INSERT INTO repositories"
+                    f"INSERT INTO {self._schema}.repositories"
                     "(repository_id, root, authority_seeds_json,"
                     " authority_bindings_json) VALUES(?,?,?,?)",
                     (repository_id, root, seeds, bindings),
@@ -223,7 +295,7 @@ class LifecycleStore:
                     f"not {root!r}"
                 )
             connection.execute(
-                "UPDATE repositories SET authority_seeds_json=?,"
+                f"UPDATE {self._schema}.repositories SET authority_seeds_json=?,"
                 " authority_bindings_json=? WHERE repository_id=?",
                 (seeds, bindings, repository_id),
             )
@@ -245,13 +317,13 @@ class LifecycleStore:
             raise LifecycleStoreConfigurationError(
                 "expected repository root is required"
             )
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             row = connection.execute(
-                "SELECT root FROM repositories WHERE repository_id=?",
+                f"SELECT root FROM {self._schema}.repositories WHERE repository_id=?",
                 (repository_id,),
             ).fetchone()
             if row is None:
-                raise UnknownRepository(f"repository {repository_id!r} is not bound")
+                raise UnknownRepository(repository_id)
             if row["root"] != expected_root:
                 raise LifecycleStoreConfigurationError(
                     f"repository {repository_id} is bound to {row['root']!r}, "
@@ -260,7 +332,7 @@ class LifecycleStore:
             if row["root"] == root:
                 return
             connection.execute(
-                "UPDATE repositories SET root=? WHERE repository_id=?",
+                f"UPDATE {self._schema}.repositories SET root=? WHERE repository_id=?",
                 (root, repository_id),
             )
 
@@ -271,7 +343,8 @@ class LifecycleStore:
         fall back to an empty configuration.
         """
         row = self._connection.execute(
-            "SELECT authority_seeds_json FROM repositories" " WHERE repository_id=?",
+            f"SELECT authority_seeds_json FROM {self._schema}.repositories"
+            " WHERE repository_id=?",
             (repository_id,),
         ).fetchone()
         if row is None:
@@ -298,7 +371,8 @@ class LifecycleStore:
     ) -> tuple[m.AuthorityBinding, ...]:
         """Return the declared authority bindings; malformed data fails closed."""
         row = self._connection.execute(
-            "SELECT authority_bindings_json FROM repositories" " WHERE repository_id=?",
+            f"SELECT authority_bindings_json FROM {self._schema}.repositories"
+            " WHERE repository_id=?",
             (repository_id,),
         ).fetchone()
         if row is None:
@@ -327,7 +401,8 @@ class LifecycleStore:
     ) -> m.AuthorityBinding | None:
         """Find one declared authority binding, or return None."""
         row = self._connection.execute(
-            "SELECT authority_bindings_json FROM repositories" " WHERE repository_id=?",
+            f"SELECT authority_bindings_json FROM {self._schema}.repositories"
+            " WHERE repository_id=?",
             (repository_id,),
         ).fetchone()
         if row is None:
@@ -361,81 +436,140 @@ class LifecycleStore:
         under the same version is rejected. Boundary changes use
         ``update_surface`` so history stays immutable.
         """
+        with self._write_transaction() as connection:
+            return self._put_surface_in(connection, surface)
+
+    def _put_surface_in(
+        self, connection: _sqlite3.Connection, surface: m.Surface
+    ) -> m.Surface:
         key = surface.key
-        with _transaction(self._connection) as connection:
-            row = connection.execute(
-                "SELECT kind, canonical_json FROM surfaces"
-                " WHERE repository_id=? AND locator=?",
-                (key.repository_id, key.locator),
-            ).fetchone()
-            if row is None:
-                self._insert_surface(connection, surface)
-                return surface
-            existing = m.from_canonical(m.Surface, _json.loads(row["canonical_json"]))
-            if row["kind"] != key.kind.value:
-                raise SurfaceConflict(
-                    f"surface {key.locator!r} is already declared as {row['kind']}",
-                    current_boundary_version=existing.boundary_version,
-                )
-            if existing == surface:
-                return existing
+        row = connection.execute(
+            f"SELECT kind, canonical_json FROM {self._schema}.surfaces"
+            " WHERE repository_id=? AND locator=?",
+            (key.repository_id, key.locator),
+        ).fetchone()
+        if row is None:
+            self._insert_surface(connection, surface)
+            return surface
+        existing = m.from_canonical(m.Surface, _json.loads(row["canonical_json"]))
+        if row["kind"] != key.kind.value:
             raise SurfaceConflict(
-                f"surface {key.locator!r} already has boundary version "
-                f"{existing.boundary_version}",
+                f"surface {key.locator!r} is already declared as {row['kind']}",
                 current_boundary_version=existing.boundary_version,
             )
+        if existing == surface:
+            return existing
+        raise SurfaceConflict(
+            f"surface {key.locator!r} already has boundary version "
+            f"{existing.boundary_version}",
+            current_boundary_version=existing.boundary_version,
+        )
 
     def update_surface(
         self, surface: m.Surface, *, expected_boundary_version: int
     ) -> m.Surface:
         """Apply one compare-and-set boundary update, preserving history."""
-        key = surface.key
-        with _transaction(self._connection) as connection:
-            row = connection.execute(
-                "SELECT kind, boundary_version FROM surfaces"
-                " WHERE repository_id=? AND locator=?",
-                (key.repository_id, key.locator),
-            ).fetchone()
-            if row is None:
-                raise LifecycleRecordNotFound("surface", key.locator)
-            current = int(row["boundary_version"])
-            if surface.boundary_version != expected_boundary_version + 1:
-                raise SurfaceConflict(
-                    "a boundary update must advance the version by exactly one",
-                    current_boundary_version=current,
-                )
-            if row["kind"] != key.kind.value:
-                raise SurfaceConflict(
-                    f"surface {key.locator!r} is already declared as {row['kind']}",
-                    current_boundary_version=current,
-                )
-            if current != expected_boundary_version:
-                raise SurfaceConflict(
-                    f"surface {key.locator!r} is at boundary version {current}, "
-                    f"not {expected_boundary_version}",
-                    current_boundary_version=current,
-                )
-            canonical = _json.dumps(m.to_canonical(surface), sort_keys=True)
-            connection.execute(
-                "UPDATE surfaces SET parent_kind=?, parent_locator=?,"
-                " boundary_version=?, canonical_json=?"
-                " WHERE repository_id=? AND kind=? AND locator=?",
-                (
-                    None if surface.parent is None else surface.parent.kind.value,
-                    None if surface.parent is None else surface.parent.locator,
-                    surface.boundary_version,
-                    canonical,
-                    key.repository_id,
-                    key.kind.value,
-                    key.locator,
-                ),
+        with self._write_transaction() as connection:
+            return self._update_surface_in(
+                connection, surface, expected_boundary_version=expected_boundary_version
             )
-            self._insert_boundary(connection, surface, canonical)
-            return surface
+
+    def _update_surface_in(
+        self,
+        connection: _sqlite3.Connection,
+        surface: m.Surface,
+        *,
+        expected_boundary_version: int,
+    ) -> m.Surface:
+        key = surface.key
+        row = connection.execute(
+            f"SELECT kind, boundary_version FROM {self._schema}.surfaces"
+            " WHERE repository_id=? AND locator=?",
+            (key.repository_id, key.locator),
+        ).fetchone()
+        if row is None:
+            raise LifecycleRecordNotFound("surface", key.locator)
+        current = int(row["boundary_version"])
+        if surface.boundary_version != expected_boundary_version + 1:
+            raise SurfaceConflict(
+                "a boundary update must advance the version by exactly one",
+                current_boundary_version=current,
+            )
+        if row["kind"] != key.kind.value:
+            raise SurfaceConflict(
+                f"surface {key.locator!r} is already declared as {row['kind']}",
+                current_boundary_version=current,
+            )
+        if current != expected_boundary_version:
+            raise SurfaceConflict(
+                f"surface {key.locator!r} is at boundary version {current}, "
+                f"not {expected_boundary_version}",
+                current_boundary_version=current,
+            )
+        canonical = _json.dumps(m.to_canonical(surface), sort_keys=True)
+        connection.execute(
+            f"UPDATE {self._schema}.surfaces SET parent_kind=?, parent_locator=?,"
+            " boundary_version=?, canonical_json=?"
+            " WHERE repository_id=? AND kind=? AND locator=?",
+            (
+                None if surface.parent is None else surface.parent.kind.value,
+                None if surface.parent is None else surface.parent.locator,
+                surface.boundary_version,
+                canonical,
+                key.repository_id,
+                key.kind.value,
+                key.locator,
+            ),
+        )
+        self._insert_boundary(connection, surface, canonical)
+        return surface
+
+    def record_surface(
+        self,
+        key: m.RecordingKey,
+        surface: m.Surface,
+        action: m.SurfaceAction,
+        digest: m.ContentDigest,
+    ) -> m.RecordReceipt:
+        """Commit the exact boundary and receipt in the same existing transaction."""
+        with self._write_transaction() as connection:
+            now = self._clock()
+            existing = self._get_receipt_in(connection, key)
+            decision = receipt_decision(existing, key, digest)
+            if decision.kind is m.ReceiptDecisionKind.REPLAY:
+                assert decision.receipt is not None
+                return decision.receipt
+            if decision.kind is m.ReceiptDecisionKind.CONFLICT:
+                raise RecordingConflict(
+                    decision.reason, cause_kind=RejectionCauseKind.REPLAY_CONFLICT
+                )
+            if surface.key.repository_id != key.repository_id:
+                raise RecordingValidationError("surface belongs to another repository")
+            if action is m.SurfaceAction.CREATE:
+                accepted = self._put_surface_in(connection, surface)
+            else:
+                accepted = self._update_surface_in(
+                    connection,
+                    surface,
+                    expected_boundary_version=surface.boundary_version - 1,
+                )
+            receipt = build_receipt(
+                key,
+                digest,
+                now,
+                effect=m.AcceptedSurfaceEffect(
+                    action, accepted.key, accepted.boundary_version
+                ),
+                context=None,
+                original_addressing_repository_id=self._receipt_origin(key, digest),
+                replay_expires_at=now + self.retention.replay_retention,
+            )
+            self._write_receipt(connection, receipt)
+            return receipt
 
     def find_surface(self, key: m.SurfaceKey) -> m.Surface | None:
         row = self._connection.execute(
-            "SELECT canonical_json FROM surfaces"
+            f"SELECT canonical_json FROM {self._schema}.surfaces"
             " WHERE repository_id=? AND kind=? AND locator=?",
             (key.repository_id, key.kind.value, key.locator),
         ).fetchone()
@@ -453,7 +587,7 @@ class LifecycleStore:
 
     def list_surfaces(self, repository_id: str) -> tuple[m.Surface, ...]:
         rows = self._connection.execute(
-            "SELECT canonical_json FROM surfaces WHERE repository_id=?"
+            f"SELECT canonical_json FROM {self._schema}.surfaces WHERE repository_id=?"
             " ORDER BY locator, kind",
             (repository_id,),
         ).fetchall()
@@ -464,7 +598,7 @@ class LifecycleStore:
 
     def surface_boundaries(self, key: m.SurfaceKey) -> tuple[m.Surface, ...]:
         rows = self._connection.execute(
-            "SELECT canonical_json FROM surface_boundary_versions"
+            f"SELECT canonical_json FROM {self._schema}.surface_boundary_versions"
             " WHERE repository_id=? AND kind=? AND locator=?"
             " ORDER BY boundary_version",
             (key.repository_id, key.kind.value, key.locator),
@@ -483,7 +617,7 @@ class LifecycleStore:
         declared surface must already exist and is never inferred.
         """
         row = connection.execute(
-            "SELECT boundary_version FROM surfaces"
+            f"SELECT boundary_version FROM {self._schema}.surfaces"
             " WHERE repository_id=? AND kind=? AND locator=?",
             (key.repository_id, key.kind.value, key.locator),
         ).fetchone()
@@ -502,7 +636,7 @@ class LifecycleStore:
     ) -> None:
         canonical = _json.dumps(m.to_canonical(surface), sort_keys=True)
         connection.execute(
-            "INSERT INTO surfaces(repository_id, kind, locator, parent_kind,"
+            f"INSERT INTO {self._schema}.surfaces(repository_id, kind, locator, parent_kind,"
             " parent_locator, boundary_version, canonical_json)"
             " VALUES(?,?,?,?,?,?,?)",
             (
@@ -525,7 +659,7 @@ class LifecycleStore:
     ) -> None:
         digest = payload_digest(m.to_canonical(surface.boundary))
         connection.execute(
-            "INSERT INTO surface_boundary_versions(repository_id, kind, locator,"
+            f"INSERT INTO {self._schema}.surface_boundary_versions(repository_id, kind, locator,"
             " boundary_version, boundary_digest, canonical_json)"
             " VALUES(?,?,?,?,?,?)",
             (
@@ -541,26 +675,23 @@ class LifecycleStore:
     def require_repository(self, repository_id: str) -> str:
         """Return the registered root or reject an unknown repository."""
         row = self._connection.execute(
-            "SELECT root FROM repositories WHERE repository_id=?",
+            f"SELECT root FROM {self._schema}.repositories WHERE repository_id=?",
             (repository_id,),
         ).fetchone()
         if row is None:
-            raise UnknownRepository(
-                f"unknown repository: {repository_id}; "
-                "initialize it before recording"
-            )
+            raise UnknownRepository(repository_id)
         return str(row["root"])
 
     # -- evidence observations --------------------------------------------
 
     def put_source_observation(self, record: SourceObservationRecord) -> None:
         """Insert one immutable observation; an identity conflict rejects."""
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             ranges = _ranges_json(record.delivered_ranges)
             row = connection.execute(
                 "SELECT repository_id, evidence_id, locator, content_digest,"
                 " captured_at, total_lines, delivered_ranges_json, whole_file"
-                " FROM source_observations WHERE observation_id=?",
+                f" FROM {self._schema}.source_observations WHERE observation_id=?",
                 (record.observation_id.value,),
             ).fetchone()
             if row is not None:
@@ -592,7 +723,7 @@ class LifecycleStore:
                     )
                 return
             connection.execute(
-                "INSERT INTO source_observations"
+                f"INSERT INTO {self._schema}.source_observations"
                 "(observation_id, repository_id, evidence_id, locator,"
                 " content_digest, captured_at, total_lines,"
                 " delivered_ranges_json, whole_file, canonical_json)"
@@ -614,9 +745,9 @@ class LifecycleStore:
     def put_discovery_observation(self, observation: m.DiscoveryObservation) -> None:
         """Insert one immutable discovery observation, rejecting drift."""
         encoded = _json.dumps(m.to_canonical(observation), sort_keys=True)
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             row = connection.execute(
-                "SELECT canonical_json FROM discovery_observations"
+                f"SELECT canonical_json FROM {self._schema}.discovery_observations"
                 " WHERE observation_id=?",
                 (observation.observation_id.value,),
             ).fetchone()
@@ -629,7 +760,7 @@ class LifecycleStore:
                     )
                 return
             connection.execute(
-                "INSERT INTO discovery_observations"
+                f"INSERT INTO {self._schema}.discovery_observations"
                 "(observation_id, repository_id, canonical_json)"
                 " VALUES(?,?,?)",
                 (
@@ -641,21 +772,39 @@ class LifecycleStore:
 
     def has_source_observation(self, observation_id: str) -> bool:
         row = self._connection.execute(
-            "SELECT 1 FROM source_observations WHERE observation_id=?",
+            f"SELECT 1 FROM {self._schema}.source_observations WHERE observation_id=?",
             (observation_id,),
         ).fetchone()
         return row is not None
 
-    def source_observation_ids_for_locator(
-        self, repository_id: str, locator: str
+    def source_observation_ids_for_extent(
+        self, repository_id: str, scope: m.EvidenceScope
     ) -> tuple[str, ...]:
-        """Return observations captured from one repository locator."""
-        rows = self._connection.execute(
-            "SELECT observation_id FROM source_observations"
-            " WHERE repository_id=? AND locator=? ORDER BY observation_id",
-            (repository_id, locator),
-        ).fetchall()
-        return tuple(str(row["observation_id"]) for row in rows)
+        """Read retained source identities through the owner/locator index."""
+        query = (
+            f"SELECT observation_id FROM {self._schema}.source_observations"
+            " WHERE repository_id=?"
+        )
+        if not (scope.paths or scope.evidence_refs) or "." in scope.paths:
+            rows = self._connection.execute(query, (repository_id,))
+            return tuple(sorted(str(row["observation_id"]) for row in rows))
+        identities: set[str] = set()
+        for path in scope.paths:
+            # A slash-delimited subtree is an exact lexical interval. Unlike
+            # LIKE/GLOB, file names containing pattern characters stay literal.
+            rows = self._connection.execute(
+                query + " AND (locator=? OR (locator>=? AND locator<?))",
+                (repository_id, path, path + "/", path + "0"),
+            )
+            identities.update(str(row["observation_id"]) for row in rows)
+        for ref in scope.evidence_refs:
+            if ref.repository_id != repository_id:
+                continue
+            rows = self._connection.execute(
+                query + " AND locator=?", (repository_id, ref.locator)
+            )
+            identities.update(str(row["observation_id"]) for row in rows)
+        return tuple(sorted(identities))
 
     def find_source_observation(
         self, observation_id: str
@@ -664,7 +813,7 @@ class LifecycleStore:
             "SELECT observation_id, repository_id, evidence_id, locator,"
             " content_digest, captured_at, total_lines,"
             " delivered_ranges_json, whole_file, canonical_json"
-            " FROM source_observations WHERE observation_id=?",
+            f" FROM {self._schema}.source_observations WHERE observation_id=?",
             (observation_id,),
         ).fetchone()
         return None if row is None else _observation_from_row(row)
@@ -682,8 +831,8 @@ class LifecycleStore:
             "SELECT o.observation_id, o.repository_id, o.evidence_id,"
             " o.locator, o.content_digest, o.captured_at, o.total_lines,"
             " o.delivered_ranges_json, o.whole_file, o.canonical_json"
-            " FROM context_evidence ce"
-            " JOIN source_observations o"
+            f" FROM {self._schema}.context_evidence ce"
+            f" JOIN {self._schema}.source_observations o"
             " ON o.observation_id = ce.observation_id"
             " AND o.repository_id = ce.repository_id"
             " WHERE ce.context_id=?"
@@ -696,7 +845,7 @@ class LifecycleStore:
         self, observation_id: str
     ) -> m.DiscoveryObservation | None:
         row = self._connection.execute(
-            "SELECT canonical_json FROM discovery_observations"
+            f"SELECT canonical_json FROM {self._schema}.discovery_observations"
             " WHERE observation_id=?",
             (observation_id,),
         ).fetchone()
@@ -716,7 +865,7 @@ class LifecycleStore:
         self, repository_id: str
     ) -> tuple[m.DiscoveryObservation, ...]:
         rows = self._connection.execute(
-            "SELECT canonical_json FROM discovery_observations"
+            f"SELECT canonical_json FROM {self._schema}.discovery_observations"
             " WHERE repository_id=? ORDER BY observation_id",
             (repository_id,),
         ).fetchall()
@@ -730,8 +879,8 @@ class LifecycleStore:
     ) -> m.EvidenceRef | None:
         """Resolve one admitted observation/evidence reference by identity."""
         row = self._connection.execute(
-            "SELECT o.canonical_json FROM context_evidence ce"
-            " JOIN source_observations o"
+            f"SELECT o.canonical_json FROM {self._schema}.context_evidence ce"
+            f" JOIN {self._schema}.source_observations o"
             " ON o.observation_id = ce.observation_id"
             " AND o.repository_id = ce.repository_id"
             " WHERE ce.context_id=?"
@@ -745,8 +894,8 @@ class LifecycleStore:
 
     def has_admitted_observation(self, context_id: str, observation_id: str) -> bool:
         row = self._connection.execute(
-            "SELECT 1 FROM context_evidence ce"
-            " JOIN source_observations o"
+            f"SELECT 1 FROM {self._schema}.context_evidence ce"
+            f" JOIN {self._schema}.source_observations o"
             " ON o.observation_id = ce.observation_id"
             " AND o.repository_id = ce.repository_id"
             " WHERE ce.context_id=? AND ce.observation_id=?",
@@ -758,7 +907,7 @@ class LifecycleStore:
         self, connection: _sqlite3.Connection, context_id: str
     ) -> str:
         row = connection.execute(
-            "SELECT repository_id FROM investigation_contexts WHERE context_id=?",
+            f"SELECT repository_id FROM {self._schema}.investigation_contexts WHERE context_id=?",
             (context_id,),
         ).fetchone()
         if row is None:
@@ -766,31 +915,33 @@ class LifecycleStore:
         return str(row["repository_id"])
 
     def add_context_evidence(self, context_id: str, observation_id: str) -> None:
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             repository_id = self._context_repository(connection, context_id)
             _add_context_evidence_row(
                 connection,
                 repository_id=repository_id,
                 context_id=context_id,
                 observation_id=observation_id,
+                schema=self._schema,
             )
 
     def add_context_discovery_evidence(
         self, context_id: str, observation_id: str
     ) -> None:
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             repository_id = self._context_repository(connection, context_id)
             _add_context_discovery_row(
                 connection,
                 repository_id=repository_id,
                 context_id=context_id,
                 observation_id=observation_id,
+                schema=self._schema,
             )
 
     def has_admitted_discovery(self, context_id: str, observation_id: str) -> bool:
         row = self._connection.execute(
-            "SELECT 1 FROM context_discovery_evidence ce"
-            " JOIN discovery_observations o"
+            f"SELECT 1 FROM {self._schema}.context_discovery_evidence ce"
+            f" JOIN {self._schema}.discovery_observations o"
             " ON o.observation_id = ce.observation_id"
             " AND o.repository_id = ce.repository_id"
             " WHERE ce.context_id=? AND ce.observation_id=?",
@@ -812,10 +963,10 @@ class LifecycleStore:
         The request binding and creation commit in one write transaction, so
         concurrent first calls cannot issue two contexts for one identity.
         """
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             row = connection.execute(
                 "SELECT binding_digest, canonical_json"
-                " FROM investigation_contexts"
+                f" FROM {self._schema}.investigation_contexts"
                 " WHERE repository_id=? AND request_id=?",
                 (repository_id, request_id.value),
             ).fetchone()
@@ -854,7 +1005,7 @@ class LifecycleStore:
             return context
 
     def put_context(self, context: m.InvestigationContext) -> None:
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             self._insert_context(connection, context)
 
     def _insert_context(
@@ -862,7 +1013,7 @@ class LifecycleStore:
         connection: _sqlite3.Connection,
         context: m.InvestigationContext,
     ) -> None:
-        _insert_context_row(connection, context)
+        _insert_context_row(connection, context, schema=self._schema)
 
     def get_context(self, context_id: str) -> m.InvestigationContext:
         return self._get_context_in(self._connection, context_id)
@@ -871,7 +1022,7 @@ class LifecycleStore:
         self, connection: _sqlite3.Connection, context_id: str
     ) -> m.InvestigationContext:
         row = connection.execute(
-            "SELECT canonical_json FROM investigation_contexts WHERE context_id=?",
+            f"SELECT canonical_json FROM {self._schema}.investigation_contexts WHERE context_id=?",
             (context_id,),
         ).fetchone()
         if row is None:
@@ -880,7 +1031,7 @@ class LifecycleStore:
 
     def find_context_by_id(self, context_id: str) -> m.InvestigationContext | None:
         row = self._connection.execute(
-            "SELECT canonical_json FROM investigation_contexts WHERE context_id=?",
+            f"SELECT canonical_json FROM {self._schema}.investigation_contexts WHERE context_id=?",
             (context_id,),
         ).fetchone()
         return None if row is None else _context_from_json(row["canonical_json"])
@@ -889,7 +1040,7 @@ class LifecycleStore:
         self, repository_id: str, request_id: str
     ) -> m.InvestigationContext | None:
         row = self._connection.execute(
-            "SELECT canonical_json FROM investigation_contexts"
+            f"SELECT canonical_json FROM {self._schema}.investigation_contexts"
             " WHERE repository_id=? AND request_id=?",
             (repository_id, request_id),
         ).fetchone()
@@ -902,63 +1053,45 @@ class LifecycleStore:
         not depend on the context row and survives. Returns whether a live row
         was removed.
         """
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             cursor = connection.execute(
-                "DELETE FROM investigation_contexts WHERE context_id=?",
+                f"DELETE FROM {self._schema}.investigation_contexts WHERE context_id=?",
                 (context_id,),
             )
             return cursor.rowcount > 0
 
     # -- receipts ----------------------------------------------------------
 
-    def get_receipt(self, key: m.RecordingKey) -> m.RecordReceipt | None:
-        return self._get_receipt_in(self._connection, key, self._clock())
-
-    def record_noop(
-        self,
-        identity: m.RecordingIdentity,
-        content_digest: m.ContentDigest,
-        understanding_id: m.UnderstandingId,
-    ) -> m.RecordReceipt:
-        """Persist acceptance for an unchanged, already-current version (FD-31)."""
-        with _transaction(self._connection) as connection:
-            now = self._clock()
-            key = recording_key(identity)
-            existing = self._get_receipt_in(connection, key, now)
-            decision = receipt_decision(existing, key, content_digest)
-            if decision.kind is m.ReceiptDecisionKind.REPLAY:
-                if decision.receipt is None:
-                    raise LifecycleStoreInvariantError(
-                        "a replay decision carried no receipt"
-                    )
-                return decision.receipt
-            if decision.kind is m.ReceiptDecisionKind.CONFLICT:
-                raise RecordingConflict(
-                    decision.reason
-                    or "this request identity already committed different content",
-                    cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
+    def accepted_understanding_effects(
+        self, understanding_id: m.UnderstandingId
+    ) -> tuple[m.AcceptedUnderstandingEffect, ...]:
+        rows = self._connection.execute(
+            f"SELECT canonical_json FROM {self._schema}.record_receipts"
+            " WHERE json_extract(canonical_json, '$.accepted_effect.understanding_id.value')=?"
+            " AND json_extract(canonical_json, '$.accepted_effect.\"$type\"')="
+            " 'AcceptedUnderstandingEffect' ORDER BY request_id",
+            (understanding_id.value,),
+        )
+        effects = []
+        for row in rows:
+            receipt = m.from_canonical(
+                m.RecordReceipt, _json.loads(row["canonical_json"])
+            )
+            if not isinstance(receipt.accepted_effect, m.AcceptedUnderstandingEffect):
+                raise LifecycleStoreInvariantError(
+                    "accepted effect index disagrees with receipt"
                 )
-            understanding = self._get_understanding_in(
-                connection, understanding_id.value
-            )
-            receipt = build_receipt(
-                identity,
-                content_digest,
-                now,
-                understanding=(
-                    understanding.understanding_id,
-                    understanding.current_version,
-                ),
-                replay_expires_at=now + self.retention.replay_retention,
-            )
-            self._write_receipt(connection, receipt)
-            return receipt
+            effects.append(receipt.accepted_effect)
+        return tuple(effects)
+
+    def get_receipt(self, key: m.RecordingKey) -> m.RecordReceipt | None:
+        return self._get_receipt_in(self._connection, key)
 
     def find_context_by_request(
         self, repository_id: str, request_id: m.RequestId
     ) -> m.InvestigationContext | None:
         row = self._connection.execute(
-            "SELECT canonical_json FROM investigation_contexts"
+            f"SELECT canonical_json FROM {self._schema}.investigation_contexts"
             " WHERE repository_id=? AND request_id=?",
             (repository_id, request_id.value),
         ).fetchone()
@@ -968,10 +1101,11 @@ class LifecycleStore:
         self,
         connection: _sqlite3.Connection,
         key: m.RecordingKey,
-        now: _datetime.datetime,
     ) -> m.RecordReceipt | None:
+        # FD-43: expiry is eligibility input, not logical absence. Until the
+        # coordinated reaper deletes the row, it remains the replay owner.
         row = connection.execute(
-            "SELECT canonical_json, replay_expires_at FROM record_receipts"
+            f"SELECT canonical_json, replay_expires_at FROM {self._schema}.record_receipts"
             " WHERE repository_id=? AND request_id=?",
             (
                 key.repository_id,
@@ -980,10 +1114,13 @@ class LifecycleStore:
         ).fetchone()
         if row is None:
             return None
+        receipt = m.from_canonical(m.RecordReceipt, _json.loads(row["canonical_json"]))
         expiry = row["replay_expires_at"]
-        if expiry is not None and _datetime.datetime.fromisoformat(expiry) < now:
-            return None
-        return m.from_canonical(m.RecordReceipt, _json.loads(row["canonical_json"]))
+        if receipt.key != key or receipt.replay_expires_at != (
+            None if expiry is None else _datetime.datetime.fromisoformat(expiry)
+        ):
+            raise LifecycleStoreDataError("receipt identity or expiry differs")
+        return receipt
 
     # -- understanding recording ------------------------------------------
 
@@ -993,7 +1130,61 @@ class LifecycleStore:
         *,
         understanding_id: m.UnderstandingId | None = None,
         content_digest: m.ContentDigest | None = None,
+        current_confirmations: frozenset[m.ConclusionRevisionRef] = frozenset(),
     ) -> m.RecordReceipt:
+        """Standalone repository acceptance using the same staged writer."""
+        with self._write_transaction():
+            staged = self.stage_understanding(
+                command,
+                understanding_id=understanding_id,
+                content_digest=content_digest,
+                current_confirmations=current_confirmations,
+            )
+            try:
+                selected = next(staged)
+                if isinstance(selected, m.RecordReceipt):
+                    return selected
+                reached = _dependents.premise_dependents(
+                    self._connection, set(selected), schema=self._schema
+                )
+                dependencies = m.AcceptedDependencyEffects(
+                    tuple(
+                        m.AcceptedDependencyEffect(
+                            self._get_understanding_in(
+                                self._connection, ref.understanding_id.value
+                            ).surface,
+                            ref,
+                            (m.ChangeReason.INDIRECT,),
+                        )
+                        for ref in self._current_dependent_refs(
+                            self._connection, reached
+                        )
+                    )
+                )
+                accepted = staged.send(dependencies)
+                assert isinstance(accepted, m.RecordReceipt)
+                return accepted
+            finally:
+                staged.close()
+
+    def stage_understanding(
+        self,
+        command: m.CreateUnderstandingCommand | m.UpdateUnderstandingCommand,
+        *,
+        understanding_id: m.UnderstandingId | None = None,
+        content_digest: m.ContentDigest | None = None,
+        current_confirmations: frozenset[m.ConclusionRevisionRef] = frozenset(),
+    ) -> _typing.Generator[
+        frozenset[m.ConclusionRevisionRef] | m.RecordReceipt,
+        m.AcceptedDependencyEffects,
+        None,
+    ]:
+        """Stage the one transition; receive complete effects before accepting."""
+        connection = self._connection
+        if not connection.in_transaction:
+            raise LifecycleStoreInvariantError(
+                "recording requires an owned transaction"
+            )
         digest = content_digest or record_content_digest(command)
         if isinstance(command, m.CreateUnderstandingCommand):
             if understanding_id is None:
@@ -1010,112 +1201,105 @@ class LifecycleStore:
                     "the update understanding identity does not match the command"
                 )
             selected = command.understanding_id
-        with _transaction(self._connection) as connection:
-            now = self._clock()
-            key = recording_key(command.identity)
-            existing = self._get_receipt_in(connection, key, now)
-            decision = receipt_decision(existing, key, digest)
-            if decision.kind is m.ReceiptDecisionKind.REPLAY:
-                if decision.receipt is None:
-                    raise LifecycleStoreInvariantError(
-                        "a replay decision carried no receipt"
-                    )
-                return decision.receipt
-            if decision.kind is m.ReceiptDecisionKind.CONFLICT:
-                raise RecordingConflict(
-                    decision.reason
-                    or "this submission identity already committed different content",
-                    cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
+        now = self._clock()
+        key = recording_key(command.identity)
+        existing = self._get_receipt_in(connection, key)
+        decision = receipt_decision(existing, key, digest)
+        if decision.kind is m.ReceiptDecisionKind.REPLAY:
+            if decision.receipt is None:
+                raise LifecycleStoreInvariantError(
+                    "a replay decision carried no receipt"
                 )
-            context = self._get_context_in(
-                connection, command.identity.context_id.value
+            yield decision.receipt
+            return
+        if decision.kind is m.ReceiptDecisionKind.CONFLICT:
+            raise RecordingConflict(
+                decision.reason
+                or "this submission identity already committed different content",
+                cause_kind=RejectionCauseKind.REPLAY_CONFLICT,
             )
-            self._require_live_context(context, now, command.identity.repository_id)
-            if isinstance(command, m.CreateUnderstandingCommand):
-                boundary_version = self._resolve_create_surface(
-                    connection, command.surface
+        context = self._get_context_in(connection, command.identity.context_id.value)
+        self._require_live_context(context, now, command.identity.repository_id)
+        if isinstance(command, m.CreateUnderstandingCommand):
+            boundary_version = self._resolve_create_surface(connection, command.surface)
+            transition = create_understanding(
+                selected,
+                command,
+                context,
+                now,
+                surface_boundary_version=boundary_version,
+            )
+            duplicate = connection.execute(
+                f"SELECT understanding_id FROM {self._schema}.understandings"
+                " WHERE repository_id=? AND surface_kind=?"
+                " AND surface_locator=? AND question=?"
+                " AND understanding_id<>?",
+                (
+                    transition.understanding.repository_id,
+                    transition.understanding.surface.kind.value,
+                    transition.understanding.surface.locator,
+                    transition.understanding.question,
+                    selected.value,
+                ),
+            ).fetchone()
+            if duplicate is not None:
+                raise RecordingConflict(
+                    "an understanding already exists for this surface " "and question",
+                    cause_kind=RejectionCauseKind.ALREADY_EXISTS,
                 )
-                transition = create_understanding(
-                    selected,
-                    command,
-                    context,
-                    now,
-                    surface_boundary_version=boundary_version,
-                )
-                duplicate = connection.execute(
-                    "SELECT understanding_id FROM understandings"
-                    " WHERE repository_id=? AND surface_kind=?"
-                    " AND surface_locator=? AND question=?"
-                    " AND understanding_id<>?",
-                    (
-                        transition.understanding.repository_id,
-                        transition.understanding.surface.kind.value,
-                        transition.understanding.surface.locator,
-                        transition.understanding.question,
-                        selected.value,
-                    ),
-                ).fetchone()
-                if duplicate is not None:
-                    raise RecordingConflict(
-                        "an understanding already exists for this surface "
-                        "and question",
-                        cause_kind=RejectionCauseKind.ALREADY_EXISTS,
-                    )
-            else:
-                understanding = self._get_understanding_in(connection, selected.value)
-                version = self._get_version_in(
+        else:
+            understanding = self._get_understanding_in(connection, selected.value)
+            version = self._get_version_in(
+                connection,
+                selected.value,
+                understanding.current_version.value,
+            )
+            conclusions = self._get_conclusions_in(connection, selected.value)
+            try:
+                existing_curations = _curation.get_curations(
                     connection,
                     selected.value,
-                    understanding.current_version.value,
+                    as_of_version=version.version,
+                    schema=self._schema,
                 )
-                conclusions = self._get_conclusions_in(connection, selected.value)
-                try:
-                    existing_curations = _curation.get_curations(
-                        connection,
-                        selected.value,
-                        as_of_version=version.version,
-                    )
-                except (TypeError, ValueError) as exc:
-                    raise LifecycleStoreDataError(
-                        f"curation disposition is not canonical: {exc}"
-                    ) from None
-                transition = apply_update(
-                    understanding,
-                    version,
-                    conclusions,
-                    command,
-                    context,
-                    now,
-                    existing_challenges=self._get_challenges_in(
-                        connection, selected.value
-                    ),
-                    existing_curations=existing_curations,
-                )
-            self._write_transition(connection, transition)
-            for disposition in transition.curations:
-                self._insert_curation_in(connection, disposition)
-            self._write_challenge_effects(connection, transition.challenge_effects)
-            dependents: tuple[m.ConclusionRevisionRef, ...] = ()
-            if not isinstance(command, m.CreateUnderstandingCommand):
-                before = {
-                    (selected.value, ref.conclusion_id.value, ref.revision.value)
-                    for ref in version.conclusions
-                }
-                after = {
-                    (selected.value, ref.conclusion_id.value, ref.revision.value)
-                    for ref in transition.new_version.conclusions
-                }
-                dependents = _dependents.premise_dependents(connection, before - after)
-            receipt = build_receipt(
-                command.identity,
-                digest,
+            except (TypeError, ValueError) as exc:
+                raise LifecycleStoreDataError(
+                    f"curation disposition is not canonical: {exc}"
+                ) from None
+            transition = apply_update(
+                understanding,
+                version,
+                conclusions,
+                command,
+                context,
                 now,
-                understanding=(selected, transition.new_version.version),
-                dependent_effects=dependents,
-                replay_expires_at=now + self.retention.replay_retention,
+                existing_challenges=self._get_challenges_in(connection, selected.value),
+                existing_curations=existing_curations,
+                existing_effects=(
+                    self.accepted_understanding_effects(selected)
+                    if command.challenge_dispositions or command.curate
+                    else ()
+                ),
+                current_confirmations=current_confirmations,
             )
-            self._write_receipt(connection, receipt)
-            return receipt
+        if isinstance(command, m.CreateUnderstandingCommand) or (
+            transition.new_version.version != command.expected_version
+        ):
+            self._write_transition(connection, transition)
+        for disposition in transition.curations:
+            self._insert_curation_in(connection, disposition)
+        self._write_challenge_effects(connection, transition.challenge_effects)
+        invalidated: frozenset[m.ConclusionRevisionRef] = frozenset()
+        if not isinstance(command, m.CreateUnderstandingCommand):
+            invalidated = frozenset(version.conclusions) - frozenset(
+                transition.new_version.conclusions
+            )
+        dependencies = yield invalidated
+        receipt = self._accepted_receipt(
+            key, context, digest, now, transition.accepted_effect(dependencies)
+        )
+        self._write_receipt(connection, receipt)
+        yield receipt
 
     def record_verification(
         self,
@@ -1124,10 +1308,10 @@ class LifecycleStore:
         content_digest: m.ContentDigest | None = None,
     ) -> m.RecordReceipt:
         digest = content_digest or record_content_digest(command)
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             now = self._clock()
             key = recording_key(command.identity)
-            existing = self._get_receipt_in(connection, key, now)
+            existing = self._get_receipt_in(connection, key)
             decision = receipt_decision(existing, key, digest)
             if decision.kind is m.ReceiptDecisionKind.REPLAY:
                 if decision.receipt is None:
@@ -1150,42 +1334,48 @@ class LifecycleStore:
                     "a verification run belongs to another repository"
                 )
             run = m.VerificationRun(
-                run_id=m.VerificationRunId(
-                    f"run:{command.identity.context_id.value}:"
-                    f"{command.identity.request_id.value}"
+                facts=m.VerificationRunFacts(
+                    run_id=m.VerificationRunId(
+                        f"run:{command.identity.context_id.value}:"
+                        f"{command.identity.request_id.value}"
+                    ),
+                    repository_id=command.run.repository_id,
+                    scope=command.run.scope,
+                    command=command.run.command,
+                    scenario=command.run.scenario,
+                    outcome=command.run.outcome,
+                    observed_at=command.run.observed_at,
+                    observer=command.run.observer,
+                    provenance=command.run.provenance,
                 ),
-                repository_id=command.run.repository_id,
-                scope=command.run.scope,
                 observations=command.run.observations,
-                command=command.run.command,
-                scenario=command.run.scenario,
-                outcome=command.run.outcome,
-                observed_at=command.run.observed_at,
-                observer=command.run.observer,
                 environment_limitations=command.run.environment_limitations,
-                provenance=command.run.provenance,
             )
             connection.execute(
-                "INSERT INTO verification_runs"
+                f"INSERT INTO {self._schema}.verification_runs"
                 "(run_id, repository_id, canonical_json) VALUES(?,?,?)",
                 (
-                    run.run_id.value,
-                    run.repository_id,
+                    run.facts.run_id.value,
+                    run.facts.repository_id,
                     _json.dumps(m.to_canonical(run), sort_keys=True),
                 ),
             )
             for observation in run.observations:
                 connection.execute(
-                    "INSERT INTO verification_observations"
+                    f"INSERT INTO {self._schema}.verification_observations"
                     "(repository_id, run_id, observation_id) VALUES(?,?,?)",
-                    (run.repository_id, run.run_id.value, observation.value),
+                    (
+                        run.facts.repository_id,
+                        run.facts.run_id.value,
+                        observation.value,
+                    ),
                 )
-            receipt = build_receipt(
-                command.identity,
+            receipt = self._accepted_receipt(
+                key,
+                context,
                 digest,
                 now,
-                verification_run_id=run.run_id,
-                replay_expires_at=now + self.retention.replay_retention,
+                m.AcceptedVerificationEffect(run.facts.run_id),
             )
             self._write_receipt(connection, receipt)
             return receipt
@@ -1213,7 +1403,7 @@ class LifecycleStore:
         offset: int = 0,
     ) -> tuple[m.Understanding, ...]:
         statement = (
-            "SELECT canonical_json FROM understandings"
+            f"SELECT canonical_json FROM {self._schema}.understandings"
             " WHERE repository_id=? ORDER BY understanding_id"
         )
         parameters: list[object] = [repository_id]
@@ -1228,7 +1418,7 @@ class LifecycleStore:
 
     def find_understanding(self, understanding_id: str) -> m.Understanding | None:
         row = self._connection.execute(
-            "SELECT canonical_json FROM understandings WHERE understanding_id=?",
+            f"SELECT canonical_json FROM {self._schema}.understandings WHERE understanding_id=?",
             (understanding_id,),
         ).fetchone()
         if row is None:
@@ -1242,7 +1432,7 @@ class LifecycleStore:
         self, connection: _sqlite3.Connection, understanding_id: str
     ) -> m.Understanding:
         row = connection.execute(
-            "SELECT canonical_json FROM understandings WHERE understanding_id=?",
+            f"SELECT canonical_json FROM {self._schema}.understandings WHERE understanding_id=?",
             (understanding_id,),
         ).fetchone()
         if row is None:
@@ -1253,7 +1443,7 @@ class LifecycleStore:
         self, understanding_id: str, version: int
     ) -> m.UnderstandingVersion | None:
         row = self._connection.execute(
-            "SELECT canonical_json FROM understanding_versions"
+            f"SELECT canonical_json FROM {self._schema}.understanding_versions"
             " WHERE understanding_id=? AND version=?",
             (understanding_id, version),
         ).fetchone()
@@ -1275,7 +1465,7 @@ class LifecycleStore:
         version: int,
     ) -> m.UnderstandingVersion:
         row = connection.execute(
-            "SELECT canonical_json FROM understanding_versions"
+            f"SELECT canonical_json FROM {self._schema}.understanding_versions"
             " WHERE understanding_id=? AND version=?",
             (understanding_id, version),
         ).fetchone()
@@ -1296,7 +1486,7 @@ class LifecycleStore:
         self, connection: _sqlite3.Connection, understanding_id: str
     ) -> tuple[m.ConclusionRevision, ...]:
         rows = connection.execute(
-            "SELECT canonical_json FROM conclusions"
+            f"SELECT canonical_json FROM {self._schema}.conclusions"
             " WHERE understanding_id=? ORDER BY conclusion_id, revision",
             (understanding_id,),
         ).fetchall()
@@ -1308,10 +1498,11 @@ class LifecycleStore:
     def get_version_conclusions(
         self, understanding_id: str, version: int
     ) -> tuple[m.ConclusionRevision, ...]:
-        """Return only the conclusion revisions in one exact version."""
+        """Return exact canonical version membership or report unavailable data."""
+        selected = self.get_version(understanding_id, version)
         rows = self._connection.execute(
-            "SELECT c.canonical_json FROM understanding_membership m"
-            " JOIN conclusions c"
+            f"SELECT c.canonical_json FROM {self._schema}.understanding_membership m"
+            f" JOIN {self._schema}.conclusions c"
             " ON c.understanding_id = m.understanding_id"
             " AND c.conclusion_id = m.conclusion_id"
             " AND c.revision = m.revision"
@@ -1319,10 +1510,23 @@ class LifecycleStore:
             " ORDER BY m.conclusion_id",
             (understanding_id, version),
         ).fetchall()
-        return tuple(
+        revisions = tuple(
             m.from_canonical(m.ConclusionRevision, _json.loads(row["canonical_json"]))
             for row in rows
         )
+        by_ref = {
+            m.ConclusionRevisionRef(
+                revision.understanding_id, revision.conclusion_id, revision.revision
+            ): revision
+            for revision in revisions
+        }
+        if len(revisions) != len(selected.conclusions) or set(by_ref) != set(
+            selected.conclusions
+        ):
+            raise LifecycleStoreDataError(
+                "exact understanding membership is unavailable"
+            )
+        return tuple(by_ref[ref] for ref in selected.conclusions)
 
     def has_conclusion_revision(
         self, understanding_id: str, conclusion_id: str, revision: int
@@ -1339,7 +1543,7 @@ class LifecycleStore:
         revision: int,
     ) -> bool:
         row = connection.execute(
-            "SELECT 1 FROM conclusions"
+            f"SELECT 1 FROM {self._schema}.conclusions"
             " WHERE understanding_id=? AND conclusion_id=? AND revision=?",
             (understanding_id, conclusion_id, revision),
         ).fetchone()
@@ -1357,6 +1561,7 @@ class LifecycleStore:
                 self._connection,
                 ref,
                 as_of_version=as_of_version,
+                schema=self._schema,
             )
         except (TypeError, ValueError) as exc:
             raise LifecycleStoreDataError(
@@ -1375,6 +1580,7 @@ class LifecycleStore:
                 self._connection,
                 understanding_id,
                 as_of_version=as_of_version,
+                schema=self._schema,
             )
         except (TypeError, ValueError) as exc:
             raise LifecycleStoreDataError(
@@ -1392,6 +1598,7 @@ class LifecycleStore:
             self._connection,
             repository_id,
             after=after,
+            schema=self._schema,
         )
 
     def _insert_curation_in(
@@ -1423,7 +1630,7 @@ class LifecycleStore:
         )
         try:
             connection.execute(
-                "INSERT INTO conclusion_curations"
+                f"INSERT INTO {self._schema}.conclusion_curations"
                 "(understanding_id, conclusion_id, revision,"
                 " accepted_in_version, origin, inherited_from_revision,"
                 " canonical_json) VALUES(?,?,?,?,?,?,?)",
@@ -1446,12 +1653,42 @@ class LifecycleStore:
         self, dependency_kind: str, dependency_ref: str
     ) -> tuple[m.ConclusionRevisionRef, ...]:
         """Return exact revisions whose support references one identity."""
+        return _dependents.support_dependents(
+            self._connection, dependency_kind, dependency_ref, schema=self._schema
+        )
+
+    def _current_dependent_refs(
+        self,
+        connection: _sqlite3.Connection,
+        reached: tuple[m.ConclusionRevisionRef, ...],
+    ) -> tuple[m.ConclusionRevisionRef, ...]:
+        membership: dict[str, frozenset[m.ConclusionRevisionRef]] = {}
+        for ref in reached:
+            identity = ref.understanding_id.value
+            if identity not in membership:
+                understanding = self._get_understanding_in(connection, identity)
+                version = self._get_version_in(
+                    connection, identity, understanding.current_version.value
+                )
+                membership[identity] = frozenset(version.conclusions)
+        return tuple(
+            ref for ref in reached if ref in membership[ref.understanding_id.value]
+        )
+
+    def current_functional_route_dependents(
+        self, pyramid_id: str
+    ) -> tuple[m.ConclusionRevisionRef, ...]:
+        """Enumerate current route dependents without decoding conclusion payloads."""
         rows = self._connection.execute(
-            "SELECT understanding_id, conclusion_id, revision"
-            " FROM support_dependencies"
-            " WHERE dependency_kind=? AND dependency_ref=?"
-            " ORDER BY understanding_id, conclusion_id, revision",
-            (dependency_kind, dependency_ref),
+            "SELECT DISTINCT route.understanding_id, route.conclusion_id, route.revision"
+            f" FROM {self._schema}.functional_route_dependency_index AS route"
+            f" JOIN {self._schema}.understandings AS understanding ON understanding.understanding_id=route.understanding_id"
+            f" JOIN {self._schema}.understanding_membership AS membership ON membership.understanding_id=route.understanding_id"
+            " AND membership.version=understanding.current_version"
+            " AND membership.conclusion_id=route.conclusion_id"
+            " AND membership.revision=route.revision WHERE route.pyramid_id=?"
+            " ORDER BY route.understanding_id, route.conclusion_id, route.revision",
+            (pyramid_id,),
         ).fetchall()
         return tuple(
             m.ConclusionRevisionRef(
@@ -1468,8 +1705,8 @@ class LifecycleStore:
         self, context_id: str
     ) -> tuple[m.DiscoveryObservation, ...]:
         rows = self._connection.execute(
-            "SELECT o.canonical_json FROM context_discovery_evidence ce"
-            " JOIN discovery_observations o"
+            f"SELECT o.canonical_json FROM {self._schema}.context_discovery_evidence ce"
+            f" JOIN {self._schema}.discovery_observations o"
             " ON o.observation_id = ce.observation_id"
             " AND o.repository_id = ce.repository_id"
             " WHERE ce.context_id=? ORDER BY o.observation_id",
@@ -1482,14 +1719,14 @@ class LifecycleStore:
 
     def create_challenge(self, challenge: m.Challenge) -> None:
         """Persist one explicit dispute at its current revision."""
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             self._validate_challenge_in(connection, challenge)
             if connection.execute(
-                "SELECT 1 FROM challenges WHERE challenge_id=?",
-                (challenge.challenge_id.value,),
+                f"SELECT 1 FROM {self._schema}.challenges WHERE challenge_id=?",
+                (challenge.facts.challenge_id.value,),
             ).fetchone():
                 raise RecordingValidationError(
-                    f"challenge already exists: {challenge.challenge_id.value}",
+                    f"challenge already exists: {challenge.facts.challenge_id.value}",
                     cause_kind=RejectionCauseKind.ALREADY_EXISTS,
                 )
             self._insert_challenge(connection, challenge)
@@ -1500,22 +1737,17 @@ class LifecycleStore:
         challenge: m.Challenge,
     ) -> None:
         understanding = self._get_understanding_in(
-            connection, challenge.understanding_id.value
+            connection, challenge.facts.understanding_id.value
         )
-        self._get_version_in(
+        version = self._get_version_in(
             connection,
-            challenge.understanding_id.value,
-            challenge.target_version.value,
+            challenge.facts.understanding_id.value,
+            challenge.facts.target_version.value,
         )
         for ref in challenge.target_conclusions:
-            if not self._has_conclusion_revision_in(
-                connection,
-                ref.understanding_id.value,
-                ref.conclusion_id.value,
-                ref.revision.value,
-            ):
+            if ref not in version.conclusions:
                 raise RecordingValidationError(
-                    "challenge target revision does not exist: "
+                    "challenge target revision does not belong to the selected version: "
                     f"{ref.conclusion_id.value}@{ref.revision.value}"
                 )
         for evidence_ref in challenge.evidence:
@@ -1530,12 +1762,12 @@ class LifecycleStore:
         challenge: m.Challenge,
     ) -> None:
         connection.execute(
-            "INSERT INTO challenges"
+            f"INSERT INTO {self._schema}.challenges"
             "(challenge_id, understanding_id, canonical_json)"
             " VALUES(?,?,?)",
             (
-                challenge.challenge_id.value,
-                challenge.understanding_id.value,
+                challenge.facts.challenge_id.value,
+                challenge.facts.understanding_id.value,
                 _json.dumps(m.to_canonical(challenge), sort_keys=True),
             ),
         )
@@ -1548,10 +1780,10 @@ class LifecycleStore:
     ) -> m.RecordReceipt:
         """Accept one challenge create with receipt-first replay."""
         digest = content_digest or record_content_digest(command)
-        with _transaction(self._connection) as connection:
+        with self._write_transaction() as connection:
             now = self._clock()
             key = recording_key(command.identity)
-            existing = self._get_receipt_in(connection, key, now)
+            existing = self._get_receipt_in(connection, key)
             decision = receipt_decision(existing, key, digest)
             if decision.kind is m.ReceiptDecisionKind.REPLAY:
                 if decision.receipt is None:
@@ -1582,19 +1814,15 @@ class LifecycleStore:
             )
             self._validate_challenge_in(connection, challenge)
             self._insert_challenge(connection, challenge)
-            receipt = build_receipt(
-                command.identity,
-                digest,
-                now,
-                challenge_id=challenge_id,
-                replay_expires_at=now + self.retention.replay_retention,
+            receipt = self._accepted_receipt(
+                key, context, digest, now, accepted_challenge_opening(challenge)
             )
             self._write_receipt(connection, receipt)
             return receipt
 
     def find_challenge(self, challenge_id: str) -> m.Challenge | None:
         row = self._connection.execute(
-            "SELECT canonical_json FROM challenges WHERE challenge_id=?",
+            f"SELECT canonical_json FROM {self._schema}.challenges WHERE challenge_id=?",
             (challenge_id,),
         ).fetchone()
         if row is None:
@@ -1608,7 +1836,7 @@ class LifecycleStore:
         self, connection: _sqlite3.Connection, challenge_id: str
     ) -> m.Challenge:
         row = connection.execute(
-            "SELECT canonical_json FROM challenges WHERE challenge_id=?",
+            f"SELECT canonical_json FROM {self._schema}.challenges WHERE challenge_id=?",
             (challenge_id,),
         ).fetchone()
         if row is None:
@@ -1622,7 +1850,7 @@ class LifecycleStore:
         self, connection: _sqlite3.Connection, understanding_id: str
     ) -> tuple[m.Challenge, ...]:
         rows = connection.execute(
-            "SELECT canonical_json FROM challenges"
+            f"SELECT canonical_json FROM {self._schema}.challenges"
             " WHERE understanding_id=? ORDER BY challenge_id",
             (understanding_id,),
         ).fetchall()
@@ -1633,7 +1861,7 @@ class LifecycleStore:
 
     def find_verification_run(self, run_id: str) -> m.VerificationRun | None:
         row = self._connection.execute(
-            "SELECT canonical_json FROM verification_runs WHERE run_id=?",
+            f"SELECT canonical_json FROM {self._schema}.verification_runs WHERE run_id=?",
             (run_id,),
         ).fetchone()
         if row is None:
@@ -1650,7 +1878,7 @@ class LifecycleStore:
         self, repository_id: str
     ) -> tuple[m.VerificationRun, ...]:
         rows = self._connection.execute(
-            "SELECT canonical_json FROM verification_runs"
+            f"SELECT canonical_json FROM {self._schema}.verification_runs"
             " WHERE repository_id=? ORDER BY run_id",
             (repository_id,),
         ).fetchall()
@@ -1662,20 +1890,14 @@ class LifecycleStore:
     # -- retention ---------------------------------------------------------
 
     def reap_expired(self, now: _datetime.datetime | None = None) -> int:
-        """Remove expired operational context and replay state only."""
+        """Expire context membership; receipt retention is installation-coordinated."""
         moment = now or self._clock()
-        with _transaction(self._connection) as connection:
-            contexts = connection.execute(
-                "DELETE FROM investigation_contexts"
+        with self._write_transaction() as connection:
+            return connection.execute(
+                f"DELETE FROM {self._schema}.investigation_contexts"
                 " WHERE expires_at IS NOT NULL AND expires_at < ?",
                 (_timestamp(moment),),
-            )
-            receipts = connection.execute(
-                "DELETE FROM record_receipts"
-                " WHERE replay_expires_at IS NOT NULL AND replay_expires_at < ?",
-                (_timestamp(moment),),
-            )
-            return contexts.rowcount + receipts.rowcount
+            ).rowcount
 
     # -- transactional writers --------------------------------------------
 
@@ -1687,7 +1909,7 @@ class LifecycleStore:
         understanding = transition.understanding
         version = transition.new_version
         connection.execute(
-            "INSERT INTO understandings"
+            f"INSERT INTO {self._schema}.understandings"
             "(understanding_id, repository_id, surface_kind, surface_locator,"
             " question, scope_json, current_version, canonical_json)"
             " VALUES(?,?,?,?,?,?,?,?)"
@@ -1711,7 +1933,7 @@ class LifecycleStore:
             ),
         )
         connection.execute(
-            "INSERT INTO understanding_versions"
+            f"INSERT INTO {self._schema}.understanding_versions"
             "(understanding_id, version, canonical_json) VALUES(?,?,?)",
             (
                 version.understanding_id.value,
@@ -1721,7 +1943,7 @@ class LifecycleStore:
         )
         for revision in transition.new_conclusions:
             connection.execute(
-                "INSERT INTO conclusions"
+                f"INSERT INTO {self._schema}.conclusions"
                 "(understanding_id, conclusion_id, revision, canonical_json)"
                 " VALUES(?,?,?,?)",
                 (
@@ -1733,7 +1955,7 @@ class LifecycleStore:
             )
             for dependency_kind, dependency_ref in _support_rows(revision):
                 connection.execute(
-                    "INSERT INTO support_dependencies"
+                    f"INSERT INTO {self._schema}.support_dependencies"
                     "(understanding_id, conclusion_id, revision,"
                     " dependency_kind, dependency_ref) VALUES(?,?,?,?,?)",
                     (
@@ -1746,7 +1968,7 @@ class LifecycleStore:
                 )
             for route in _functional_route_rows(revision):
                 connection.execute(
-                    "INSERT INTO functional_route_dependency_index"
+                    f"INSERT INTO {self._schema}.functional_route_dependency_index"
                     "(understanding_id, conclusion_id, revision, pyramid_id,"
                     " repository_id, route_identity) VALUES(?,?,?,?,?,?)",
                     (
@@ -1760,7 +1982,7 @@ class LifecycleStore:
                 )
         for ref in version.conclusions:
             connection.execute(
-                "INSERT OR REPLACE INTO understanding_membership"
+                f"INSERT OR REPLACE INTO {self._schema}.understanding_membership"
                 "(understanding_id, version, conclusion_id, revision)"
                 " VALUES(?,?,?,?)",
                 (
@@ -1780,29 +2002,60 @@ class LifecycleStore:
             challenge = self._get_challenge_in(connection, effect.challenge_id.value)
             updated = _dataclasses.replace(
                 challenge,
-                challenge_revision=effect.new_revision,
-                state=effect.state,
+                facts=_dataclasses.replace(
+                    challenge.facts,
+                    challenge_revision=effect.new_revision,
+                    state=effect.state,
+                ),
                 resolution=effect.resolution,
                 dispositions=challenge.dispositions + (effect.disposition,),
             )
             connection.execute(
-                "UPDATE challenges SET canonical_json=? WHERE challenge_id=?",
+                f"UPDATE {self._schema}.challenges SET canonical_json=? WHERE challenge_id=?",
                 (
                     _json.dumps(m.to_canonical(updated), sort_keys=True),
-                    updated.challenge_id.value,
+                    updated.facts.challenge_id.value,
                 ),
             )
+
+    def _receipt_origin(self, key: m.RecordingKey, digest: m.ContentDigest) -> str:
+        binding = self._request_binding
+        if binding is None:
+            return key.repository_id
+        if binding.request_id != key.request_id or binding.content_digest != digest:
+            raise LifecycleStoreInvariantError("receipt differs from reserved request")
+        return binding.repository_id
+
+    def _accepted_receipt(
+        self,
+        key: m.RecordingKey,
+        context: m.InvestigationContext,
+        digest: m.ContentDigest,
+        now: _datetime.datetime,
+        effect: m.RuntimeAcceptedEffect,
+    ) -> m.RecordReceipt:
+        return build_receipt(
+            key,
+            digest,
+            now,
+            effect=effect,
+            context=m.InvestigationContextRef(
+                repository_id=context.repository_id, context_id=context.context_id
+            ),
+            original_addressing_repository_id=self._receipt_origin(key, digest),
+            replay_expires_at=now + self.retention.replay_retention,
+        )
 
     def _write_receipt(
         self, connection: _sqlite3.Connection, receipt: m.RecordReceipt
     ) -> None:
         connection.execute(
-            "INSERT INTO record_receipts"
+            f"INSERT INTO {self._schema}.record_receipts"
             "(repository_id, request_id, content_digest,"
             " canonical_json, replay_expires_at) VALUES(?,?,?,?,?)",
             (
-                receipt.identity.repository_id,
-                receipt.identity.request_id.value,
+                receipt.key.repository_id,
+                receipt.key.request_id.value,
                 receipt.content_digest.value,
                 _json.dumps(m.to_canonical(receipt), sort_keys=True),
                 (

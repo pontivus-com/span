@@ -8,18 +8,18 @@ semantic question and performs no coverage work.
 
 from __future__ import annotations
 
+import dataclasses as _dataclasses
 import datetime as _datetime
 import typing as _typing
 
 from span.core import model as m
 from span.core import support_rules
-from span.core.identity import source_observation_identity
+from span.core.identity import payload_digest, source_observation_identity
 from span.core.recording import RecordingValidationError
-from span.core.rejection import RejectionCauseKind
 from span.ports.evidence import EvidenceSource
 from span.ports.lifecycle import LifecycleStorePort
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
-from span.service.contexts import context_binding, issue_context
+from span.service.contexts import ContextBinding
 from span.service.ids import server_context_id
 
 __all__ = ["EvidenceService"]
@@ -36,7 +36,11 @@ class EvidenceService:
         clock: _typing.Callable[[], _datetime.datetime] | None = None,
         new_context_id: _typing.Callable[[], str] | None = None,
         policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
+        transaction: (
+            _typing.Callable[[], _typing.ContextManager[LifecycleStorePort]] | None
+        ) = None,
     ) -> None:
+        self._transaction = transaction or store.transaction
         self._store = store
         self._evidence = evidence
         self._clock = clock or (lambda: _datetime.datetime.now(_datetime.timezone.utc))
@@ -44,6 +48,10 @@ class EvidenceService:
         self._policy = policy
 
     # -- context start / extension ----------------------------------------
+
+    def is_servable(self, repository_id: str, locator: str) -> bool:
+        """Check one path without reading its source content."""
+        return self._evidence.is_servable(repository_id, locator)
 
     def inventory_paths(
         self, repository_id: str, scope: m.EvidenceScope
@@ -68,177 +76,125 @@ class EvidenceService:
             )
         )
 
-    def context_unit(self, record: m.SourceObservation) -> m.EvidenceUnit:
-        """Project one single-fragment observation into an evidence unit."""
-        deliveries = self.context_deliveries(record)
-        if len(deliveries) != 1:
-            raise ValueError(
-                "an observation with disjoint ranges has multiple deliveries"
-            )
-        return deliveries[0].unit
-
-    def context_deliveries(
-        self, record: m.SourceObservation
-    ) -> tuple[m.EvidenceDelivery, ...]:
-        """Re-read the source and verify the admitted content hash."""
-        unit = self._evidence.read_exact(
-            record.repository_id,
-            m.EvidenceRequest(record.evidence.locator, record.delivered_ranges),
-            None,
-        )
-        if isinstance(unit, m.EvidenceSourceFailure):
-            raise RecordingValidationError(
-                f"admitted evidence {record.evidence.locator!r} is unavailable: "
-                f"{unit.reason}",
-                cause_kind=RejectionCauseKind.SOURCE_DRIFT,
-            )
-        fingerprint = record.content_digest.value.split(":", 1)[1]
-        if record.whole_file:
-            if unit.content_fingerprint != fingerprint:
-                raise RecordingValidationError(
-                    f"admitted evidence {record.evidence.locator!r} is no longer "
-                    "current",
-                    cause_kind=RejectionCauseKind.SOURCE_DRIFT,
-                )
-            return (
-                m.EvidenceDelivery(
-                    observation_id=record.observation_id,
-                    unit=m.EvidenceUnit(
-                        evidence_ref=record.evidence,
-                        content=unit.content,
-                        content_fingerprint=fingerprint,
-                    ),
-                ),
-            )
-        ranged = support_rules.ranged_fingerprint(unit.content, record.delivered_ranges)
-        if ranged != fingerprint:
-            raise RecordingValidationError(
-                f"admitted evidence {record.evidence.locator!r} is no longer current",
-                cause_kind=RejectionCauseKind.SOURCE_DRIFT,
-            )
-        lines = unit.content.splitlines(keepends=True)
-        deliveries: list[m.EvidenceDelivery] = []
-        for source_range in record.delivered_ranges:
-            content = "".join(
-                lines[source_range.start_line - 1 : source_range.end_line]
-            )
-            deliveries.append(
-                m.EvidenceDelivery(
-                    observation_id=record.observation_id,
-                    unit=m.EvidenceUnit(
-                        evidence_ref=record.evidence,
-                        content=content,
-                        content_fingerprint=fingerprint,
-                        content_range=m.EvidenceLineRange(
-                            start_line=source_range.start_line,
-                            end_line=source_range.end_line,
-                            total_lines=record.total_lines,
-                        ),
-                    ),
-                )
-            )
-        return tuple(deliveries)
-
-    def start(self, request: m.EvidenceStartRequest) -> m.EvidenceAdmissionResult:
-        """Create or recover the evidence-only context and admit the batch."""
-        self._store.require_repository(request.repository_id)
-        context = issue_context(
-            self._store,
-            binding=context_binding(
-                scope=request.scope,
-                origin=m.ContextOrigin.EVIDENCE_ONLY,
-                source_requests=request.requests,
-            ),
-            repository_id=request.repository_id,
-            request_id=request.request_id,
-            clock=self._clock,
-            new_context_id=self._new_context_id,
-        )
-        return self._admit(context, request.requests, self._policy.default_query_bounds)
-
-    def extend(self, request: m.EvidenceExtendRequest) -> m.EvidenceAdmissionResult:
-        """Admit further exact sources into one existing live context."""
-        self._store.require_repository(request.repository_id)
-        context = self._store.get_context(request.context_id.value)
-        if context.repository_id != request.repository_id:
-            raise RecordingValidationError(
-                f"context belongs to repository {context.repository_id!r}, not "
-                f"{request.repository_id!r}"
-            )
-        self._require_live(context)
-        return self._admit(context, request.requests, self._policy.default_query_bounds)
-
-    # -- retrieval ---------------------------------------------------------
-
     def admit(
         self,
         context: m.InvestigationContext,
         requests: tuple[m.EvidenceRequest, ...],
         bounds: m.QueryBounds,
-    ) -> m.EvidenceAdmissionResult:
-        """Admit exact sources into one live context (internal record step)."""
-        self._require_live(context)
-        return self._admit(context, requests, bounds)
+    ) -> tuple[m.EvidenceAdmissionOutcome, ...]:
+        """Bind exact source references into one live context."""
 
-    def admitted(self, context_id: str) -> tuple[m.AdmittedEvidence, ...]:
-        """Return the context's admitted observations as canonical carriers."""
-        return tuple(
-            m.AdmittedEvidence(
-                request=m.EvidenceRequest(
-                    record.evidence.locator, record.delivered_ranges
+        with self._transaction() as store:
+            retained = store.get_context(context.context_id.value)
+            self._require_live(retained)
+            outcomes, observations = self._stage_admission(
+                store, retained, requests, bounds
+            )
+            self._commit_admission(store, retained, outcomes, observations)
+            return outcomes
+
+    def bind_admission(
+        self,
+        binding: ContextBinding,
+        repository_id: str,
+        request_id: m.RequestId,
+        factory: _typing.Callable[[], m.InvestigationContext],
+        fit: _typing.Callable[[m.EvidenceAdmissionView], m.AskResult],
+    ) -> m.AskResult:
+        """Stage, preflight and atomically bind the original ordered outcomes."""
+        digest = payload_digest(binding)
+        with self._transaction() as store:
+            existing = store.find_context_by_request(repository_id, request_id)
+            if existing is not None:
+                retained = store.resolve_context(
+                    repository_id, request_id, digest, lambda: existing
+                )
+                return self.recover_admission(retained, fit)
+            context = factory()
+            outcomes, observations = self._stage_admission(
+                store,
+                context,
+                binding.source_requests,
+                self._policy.default_query_bounds,
+            )
+            context = _dataclasses.replace(context, admission_outcomes=outcomes)
+            fitted = fit(self._admission_view(context))
+            if isinstance(fitted, m.Unavailable):
+                return fitted
+            store.resolve_context(repository_id, request_id, digest, lambda: context)
+            self._commit_admission(store, context, outcomes, observations)
+            return fitted
+
+    def recover_admission(
+        self,
+        retained: m.InvestigationContext,
+        fit: _typing.Callable[[m.EvidenceAdmissionView], m.AskResult],
+    ) -> m.AskResult:
+        """A live accepted binding is never silently renewed or replaced."""
+        self._require_live(retained)
+        if retained.admission_outcomes is None:
+            fitted: m.AskResult = m.Unavailable(
+                operation="ask",
+                failure="original admission outcomes are historically unavailable",
+                recovery="recover historical detail",
+            )
+        else:
+            try:
+                fitted = fit(self._admission_view(retained))
+            except (OSError, ValueError, TypeError, LookupError) + (
+                self._store.operational_errors
+            ):
+                fitted = m.Unavailable(
+                    operation="ask",
+                    failure="bound admission detail or continuation is unavailable",
+                    recovery="restore delivery availability",
+                )
+        if isinstance(fitted, m.Unavailable):
+            return _dataclasses.replace(
+                fitted,
+                recovery=(
+                    f"original request {retained.request_id.value!r} remains bound "
+                    f"to context {retained.context_id.value!r} in "
+                    f"{retained.repository_id!r}; retry the identical request after "
+                    "resolving the named delivery blocker"
                 ),
-                observation_id=record.observation_id,
-                delivered_ranges=record.delivered_ranges,
-                admitted_at=record.captured_at,
-                whole_file=record.whole_file,
             )
-            for record in self._store.list_context_evidence(context_id)
+        return fitted
+
+    @staticmethod
+    def _admission_view(context: m.InvestigationContext) -> m.EvidenceAdmissionView:
+        if context.admission_outcomes is None:
+            raise ValueError("no complete original admission binding")
+        return m.EvidenceAdmissionView(
+            m.InvestigationContextRef(context.repository_id, context.context_id),
+            context.admission_outcomes,
         )
 
-    def read(
-        self,
-        context_id: str,
-        observation_ids: tuple[str, ...],
-        bounds: m.QueryBounds,
-    ) -> tuple[m.EvidenceUnit, ...]:
-        """Read admitted observations by re-reading and verifying the source."""
-        records = {
-            record.observation_id.value: record
-            for record in self._store.list_context_evidence(context_id)
-        }
-        selected = (
-            tuple(records.values())
-            if not observation_ids
-            else tuple(records[key] for key in observation_ids if key in records)
-        )
-        if observation_ids and len(selected) != len(observation_ids):
-            missing = sorted(set(observation_ids) - set(records))
-            raise RecordingValidationError(
-                "unknown admitted observation(s): " + ", ".join(missing)
-            )
-        units: list[m.EvidenceUnit] = []
-        total_bytes = 0
-        for record in selected:
-            for delivery in self.context_deliveries(record):
-                content = delivery.unit.content
-                total_bytes += len(content.encode("utf-8"))
-                if total_bytes > bounds.max_evidence_bytes:
-                    raise ValueError("evidence exceeds max_evidence_bytes")
-                units.append(delivery.unit)
-                if len(units) > bounds.max_evidence_units:
-                    raise ValueError("evidence exceeds max_evidence_units")
-        return tuple(units)
+    @staticmethod
+    def _commit_admission(
+        store: LifecycleStorePort,
+        context: m.InvestigationContext,
+        outcomes: tuple[m.EvidenceAdmissionOutcome, ...],
+        observations: tuple[m.SourceObservation, ...],
+    ) -> None:
+        for observation in observations:
+            store.put_source_observation(observation)
+        for outcome in outcomes:
+            if isinstance(outcome, (m.AdmittedEvidence, m.AlreadyAdmittedEvidence)):
+                store.add_context_evidence(
+                    context.context_id.value, outcome.observation_id.value
+                )
 
-    # -- admission ---------------------------------------------------------
-
-    def _admit(
+    def _stage_admission(
         self,
+        store: LifecycleStorePort,
         context: m.InvestigationContext,
         requests: tuple[m.EvidenceRequest, ...],
         bounds: m.QueryBounds,
-    ) -> m.EvidenceAdmissionResult:
+    ) -> tuple[tuple[m.EvidenceAdmissionOutcome, ...], tuple[m.SourceObservation, ...]]:
         now = self._clock()
         outcomes: list[m.EvidenceAdmissionOutcome] = []
+        observations: dict[m.SourceObservationId, m.SourceObservation] = {}
         for index, request in enumerate(requests):
             if index >= bounds.max_evidence_units:
                 outcomes.append(
@@ -305,23 +261,20 @@ class EvidenceService:
                 delivered,
                 whole_file,
             )
-            existed = self._store.has_source_observation(observation_id.value)
-            if not existed:
-                self._store.put_source_observation(
-                    m.SourceObservation(
-                        observation_id=observation_id,
-                        repository_id=context.repository_id,
-                        evidence=unit.evidence_ref,
-                        content_digest=digest,
-                        captured_at=now,
-                        total_lines=total_lines,
-                        delivered_ranges=delivered,
-                        whole_file=whole_file,
-                    )
-                )
-            self._store.add_context_evidence(
-                context.context_id.value, observation_id.value
+            existed = observation_id in observations or store.has_source_observation(
+                observation_id.value
             )
+            if not existed:
+                observations[observation_id] = m.SourceObservation(
+                    observation_id=observation_id,
+                    repository_id=context.repository_id,
+                    evidence=unit.evidence_ref,
+                    content_digest=digest,
+                    captured_at=now,
+                    total_lines=total_lines,
+                    delivered_ranges=delivered,
+                    whole_file=whole_file,
+                )
             if existed:
                 outcomes.append(m.AlreadyAdmittedEvidence(request, observation_id))
             else:
@@ -334,7 +287,7 @@ class EvidenceService:
                         whole_file=whole_file,
                     )
                 )
-        return m.EvidenceAdmissionResult(context=context, outcomes=tuple(outcomes))
+        return tuple(outcomes), tuple(observations.values())
 
     def _require_live(self, context: m.InvestigationContext) -> None:
         if context.state is not m.ContextState.LIVE:

@@ -21,7 +21,7 @@ belongs, and why a restatement is a defect. All of these are binding on design,
 contracts, code, tests, prompts, documentation, and releases, and a lower layer
 may not contradict a higher one. Where any plan, ADR, changelog, guide, skill, or
 instruction conflicts with them, they govern; amend them explicitly before
-working around them. Cite the IDs (G1–G8, A1–A10, F1–F14, L1–L17, FD-1–FD-102) in
+working around them. Cite the IDs (G1–G8, A1–A10, F1–F14, L1–L17, FD-1–FD-103) in
 changes and reviews.
 
 ## Layout
@@ -80,12 +80,14 @@ not authority; it is debt, and it never decides what work may proceed.
 
 - Code is the source of truth for what the software does. Documents describe
   contracts; they do not replace code evidence.
+- Documentation changes must follow [requirements-pyramid §§5 and 7](docs/requirements-pyramid.md#5-no-restatement): read the current passages and their binding owners first; replace the exact, unique existing anchor in place; remove superseded statements and link to the single semantic owner rather than restating it. Preserve unrelated text and valid evidence. Audit the complete coordinated diff before committing. No corrective appendices, parallel plans or repeated status/evidence. Public guidance follows F14.
 - Normative claims (ownership, governance, policy) need a cited record or
   must remain explicitly unresolved. Do not infer authority from structure.
 - Keep missing, ambiguous, conflicted, stale, or unverifiable knowledge
   explicit. Never coerce it into certainty.
 - One canonical typed carrier per boundary. Do not add ad-hoc DTOs,
   compatibility bridges, fallback parsing, or parallel semantic writers.
+- Release branch topology is governed by [the release procedure](docs/contributing.md#release-branch-identity): each release version has exactly one release-specific branch, `release/<version>`. Never create or retain a parallel work/fix/candidate branch for the same release; if one exists, consolidate it into the canonical release branch and delete the duplicate before continuing release work.
 - Do not edit generated artifacts or `BUILD_IDENTITY`.
 - Keep raw acceptance captures, transcripts, receipts and manifests out of Git
   and distributions. Exception: the deployable per-repository artifact under
@@ -105,7 +107,9 @@ ruff check .
 black --check .
 ```
 
-The installed-MCP lane also needs `uv`, Node, and npm. It builds a
+The installed-MCP lane also needs `uv`, Node, and npm. The managed navigation provider is absent from the installed test lane;
+S-INIT-02/PUB-04/06 retain the governing boundary and scoped retirement tests.
+The lane builds a
 non-editable install in a temporary virtual environment and drives the
 installed `span-mcp` over stdio.
 
@@ -131,7 +135,8 @@ carried code scope; `support` remains the complete dependency set and
 `observation_id` remains exclusive. `actions` is for understanding updates and `action` for surface or Functional
 Pyramid lifecycle writes. Those are semantic fields, not separate tools.
 Operational repository installation/registration belongs to the installer;
-Functional Pyramid participation is governed through the ordinary MCP lifecycle.
+explicit governed initialization composes it with the existing participation
+writer (lifecycle §7.1, TD §17.2). Ordinary MCP lifecycle contracts are unchanged.
 Structural navigation belongs to the host. Any other
 operation name follows the ordinary unknown-tool path. Span carries no
 retired-name map, aliases, compatibility grammar, or replacement routing for
@@ -159,13 +164,14 @@ is intended; EXCLUDED is the explicit descriptive-only path.
 
 - Before any source access used to understand a surface — native `Read`/`Grep` or shell reads/searches such as `cat`, `rg`, or `grep` — `ask` the exact surface or reference with no question or request identity.
 - Use `RecordedQuestionSelector` only when you already know the exact recorded question; it is exact surface-scoped lookup, not semantic matching.
-- If a Gap's source pointers need bytes, make an explicit evidence-admission `ask`; follow only the continuation it returns.
+- If a Gap's source pointers need bytes, read them with your own tools; an explicit evidence-admission `ask` binds the exact reference, not the semantic target. Supply `question` and semantic scope when recording with an evidence-only context. Span does not return source content or a source-content continuation.
 - Treat returned context references as opaque handles; copy them only into declared `context` fields.
 - After editing: `reconsider`; investigate `REASSESSMENT_REQUIRED`/`UNVERIFIABLE` conclusions and record their dispositions.
-- After establishing a conclusion: `record` it as evidence-near capture. A new or semantically changed conclusion is not shared reusable knowledge until a separate reviewer/curator accepts that exact revision through the curation action inside `record`. Acceptance is not task completion when `UnderstandingRecorded.qualification` is non-current; continue investigation/re-establishment until required dispositions are CURRENT or an explicit blocker remains.
+- After establishing a conclusion: `record` it as evidence-near capture. A new or semantically changed conclusion is not shared reusable knowledge until a separate reviewer/curator accepts that exact revision through the curation action inside `record`. Acceptance is not task completion when a required disposition is REASSESSMENT_REQUIRED or UNVERIFIABLE; continue investigation/re-establishment until required dispositions are CURRENT or an explicit blocker remains.
 - A conformance judgment is a NORMATIVE conclusion; use `assertion_nature=NORMATIVE`.
+- Submit only established semantic meaning and its concern/scope, with references for evidence and governing sources; never put source code, document excerpts, copied or substitute governing prose, raw logs or transcripts into conclusion, question, reasoning, provenance or other semantic fields. Reviewers must not curate such captures.
 - For ACTIVE Functional Pyramid participation, use the governing projection returned by the same `ask`; do not infer or copy governing prose. Functional Pyramid adoption/revision uses the dedicated selector/record branches inside the same three MCP tools.
-- For curation work: obtain `PendingCurationSelector`, review the exact captured revision against retained knowledge and applicable governance, repair semantic defects through the existing challenge/correct/replace/withdraw lifecycle, and curate only a stable exact revision. Curation does not create authority or certify semantic truth.
+- For curation work: obtain `PendingCurationSelector`, review the exact captured revision against retained knowledge and applicable governance, repair semantic defects through the existing challenge/correct/replace/withdraw lifecycle, and curate only a stable, CURRENT, undisputed exact revision. An unresolved direct challenge withholds shared reuse, including inherited curation; an unresolved premise dispute qualifies reuse without changing support currency. Curation does not create authority or certify semantic truth.
 - After accepted Functional Pyramid ACTIVATE/REVISE/DEACTIVATE, inspect returned `dependent_effects` and `reestablishment_contexts`. Dispose actionable effects before calling that lifecycle task complete; do not call `reconsider` again for the participation write itself. Keep its receipt selector until those accepted effect refs are no longer actionable or have been re-established.
 
 Detail: [MCP reference](https://github.com/pontivus-com/span/blob/master/docs/mcp.md),

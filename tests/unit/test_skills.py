@@ -201,14 +201,25 @@ class SpecializedSkillTest(unittest.TestCase):
             "UNVERIFIABLE",
             "CURRENT",
             '"kind": "functional_pyramid"',
-            '"action": "activate"',
             '"action": "exclude"',
         ):
             self.assertIn(required, text, required)
+        # FD-88A replaces caller-managed installation/activation. The
+        # candidate contract remains for separately authorized membership changes.
+        initialization = text.split("## Initialize or revise governed installation")[1]
+        initialization = initialization.split(
+            "## Status and explicit lifecycle operations"
+        )[0]
+        self.assertIn("one file per intended member", initialization)
+        self.assertIn("Span owns every", initialization)
+        self.assertIn("governed `span-install` form", initialization)
+        self.assertIn("do not reconstruct a manual fallback workflow", initialization)
+        self.assertNotIn('"action": "activate"', initialization)
+        self.assertNotIn("FunctionalPyramidCandidateSelector", initialization)
         self.assertIn("Acceptance is not completion", text)
-        self.assertIn("edit them outside Span and then use\n`reconsider`", text)
-        self.assertIn("before candidate validation continues", text)
-        self.assertIn("Do not call\n`reconsider` again", text)
+        self.assertIn("outside Span and then use `reconsider`", text)
+        self.assertIn("before candidate validation", text)
+        self.assertIn("Do not call `reconsider` again", text)
         self.assertIn("Semantic curation is independent", text)
         self.assertIn("does not change participation", text)
 
@@ -237,6 +248,7 @@ class SkillLifecycleConsistencyTest(unittest.TestCase):
             "withdraw",
             "challenge_dispositions",
             "challenge_id",
+            "target_version",
             "expected_challenge_revision",
             "target_conclusion_ids",
             "evidence_refs",
@@ -286,26 +298,24 @@ class SkillLifecycleConsistencyTest(unittest.TestCase):
         """A skill example that the server would reject is a guidance defect."""
         import json as _json
 
+        from jsonschema import Draft202012Validator
+
+        from span.shell.mcp.schemas import TOOL_SCHEMAS
         from span.shell.mcp.wire import decode_request
 
         for path in SKILLS:
-            text = _text(path)
-            for block in re.findall(r"```json\n(.*?)```", text, re.S):
-                try:
+            for block in re.findall(r"```json\n(.*?)```", _text(path), re.S):
+                with self.subTest(path=path, block=block):
                     payload = _json.loads(block)
-                except ValueError as exc:
-                    self.fail(f"{path} has invalid JSON: {exc}")
-                keys = set(payload)
-                if {"changed_paths", "challenge"} & keys:
-                    tool = "reconsider"
-                elif "kind" in keys:
-                    tool = "record"
-                else:
-                    tool = "ask"
-                try:
+                    keys = set(payload)
+                    if {"changed_paths", "challenge"} & keys:
+                        tool = "reconsider"
+                    elif "kind" in keys:
+                        tool = "record"
+                    else:
+                        tool = "ask"
+                    Draft202012Validator(TOOL_SCHEMAS[tool]).validate(payload)
                     decode_request(tool, payload)
-                except ValueError as exc:
-                    self.fail(f"{path}: example does not decode as {tool}: {exc}")
 
 
 if __name__ == "__main__":

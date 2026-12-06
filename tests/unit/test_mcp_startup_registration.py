@@ -28,11 +28,9 @@ from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
     functional_pyramid_installation_path,
 )
-from span.shell.sqlite_store.lifecycle import LifecycleStore
-from span.shell.structural.memory import (
-    InMemoryFile,
-    InMemoryStructuralSource,
-    InMemorySubject,
+from span.shell.sqlite_store.lifecycle import (
+    LifecycleStore,
+    LifecycleStoreOperationalError,
 )
 
 REPO = "startup-svc"
@@ -66,15 +64,9 @@ def _open(tmp: str) -> tuple[pathlib.Path, ServiceContext]:
     data.mkdir()
     store = LifecycleStore(data / f"{REPO}.db", retention=DEFAULT_LIFECYCLE_RETENTION)
     store.register_repository(REPO, str(root.resolve()))
-    structural = InMemoryStructuralSource(
-        REPO,
-        tuple(InMemoryFile(path, body) for path, body in FILES.items()),
-        (InMemorySubject("src/tools.py", m.SubjectKind.COMPONENT, "tools"),),
-    )
     runtime = RepositoryRuntime(
         repository_id=REPO,
         root=str(root.resolve()),
-        structural=structural,
         evidence=FilesystemEvidenceSource(REPO, root),
         store=store,
     )
@@ -139,6 +131,11 @@ class StartupRegistrationTest(unittest.TestCase):
         descriptions = {spec["name"]: spec["description"] for spec in listed}
         for name in TOOL_NAMES:
             self.assertIn(REPO, descriptions[name])
+        ask = next(spec for spec in listed if spec["name"] == "ask")
+        defs = ask["inputSchema"]["$defs"]
+        after = defs["PendingCurationSelector__tag"]["properties"]["after"]
+        self.assertIn({"$ref": "#/$defs/ConclusionRevisionRef"}, after["anyOf"])
+        self.assertEqual(defs["ConclusionRevisionRef"]["type"], "object")
 
     def test_cs03_first_repository_request_opens_once(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -165,19 +162,19 @@ class StartupRegistrationTest(unittest.TestCase):
             adapter = McpAdapter(context_loader=loader)
             adapter.register_repository_locator(REPO, "/tmp/startup-svc")
 
-            result = adapter.dispatch(
-                "ask",
-                {
-                    "selector": {
-                        "$type": "PendingCurationSelector",
-                        "repository_id": REPO,
-                    }
-                },
-            )
-
-            self.assertFalse(result.is_error, result.content)
-            self.assertEqual(json.loads(result.content)["$type"], "PendingCuration")
+            selector = {"$type": "PendingCurationSelector", "repository_id": REPO}
+            after = {
+                "understanding_id": {"value": "u"},
+                "conclusion_id": {"value": "c"},
+                "revision": {"value": 1},
+            }
+            for fields in (selector, {**selector, "after": after}):
+                result = adapter.dispatch("ask", {"selector": fields})
+                self.assertFalse(result.is_error, result.content)
+                self.assertEqual(json.loads(result.content)["$type"], "PendingCuration")
             loader.assert_called_once_with("/tmp/startup-svc")
+            invalid = adapter.dispatch("ask", {"selector": {**selector, "after": "c"}})
+            self.assertEqual(json.loads(invalid.content)["$type"], "Rejected")
 
     def test_cs04_initialize_repository_is_not_public(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -236,17 +233,28 @@ class StartupRegistrationTest(unittest.TestCase):
             root.mkdir()
             data_dir = pathlib.Path(tmp) / "data"
             data_dir.mkdir()
-            with self.assertRaises(RepositoryNotInitialized):
+            with self.assertRaises(RepositoryNotInitialized) as raised:
                 open_repository_runtime(data_dir, str(root))
+            self.assertEqual(raised.exception.repository_id, REPO)
             self.assertEqual(list(data_dir.iterdir()), [])
-            self.assertFalse((data_dir / f"{REPO}.db").exists())
+            store = LifecycleStore(
+                data_dir / f"{REPO}.db", retention=DEFAULT_LIFECYCLE_RETENTION
+            )
+            store.close()
+            failure = LifecycleStoreOperationalError("private store diagnostic")
+            with mock.patch.object(
+                LifecycleStore, "require_repository", side_effect=failure
+            ):
+                with self.assertRaises(LifecycleStoreOperationalError) as raised:
+                    open_repository_runtime(data_dir, str(root))
+            self.assertIs(raised.exception, failure)
 
     def test_cs08_functional_pyramid_ask_is_installation_scoped(self):
         loader = mock.Mock(
             side_effect=AssertionError("must not open repository context")
         )
         service = mock.Mock()
-        service.status.return_value = m.FunctionalPyramidStatus(
+        service.obtain_status.return_value = m.FunctionalPyramidStatus(
             state=m.FunctionalPyramidParticipationState.UNCONFIGURED
         )
         adapter = McpAdapter(
@@ -267,7 +275,7 @@ class StartupRegistrationTest(unittest.TestCase):
 
         self.assertFalse(result.is_error, result.content)
         loader.assert_not_called()
-        selector = service.status.call_args.args[0]
+        selector = service.obtain_status.call_args.args[0]
         self.assertEqual(selector.repository_id, REPO)
 
     def test_cs09_functional_pyramid_record_is_installation_scoped(self):
@@ -283,7 +291,6 @@ class StartupRegistrationTest(unittest.TestCase):
             action=m.FunctionalPyramidAction.EXCLUDE,
             pyramid_id=None,
             version=None,
-            members=(),
             participation_effects=(
                 m.FunctionalPyramidParticipationEffect(
                     repository_id=REPO,

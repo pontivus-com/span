@@ -13,17 +13,19 @@ from dataclasses import dataclass as _dataclass
 
 from span.core.schema import constraints as _constraints
 from span.core.model.primitives import (
+    ContentDigest,
     DiscoveryObservationId,
     EvidenceRef,
     EvidenceScope,
     InvestigationContextId,
     RequestId,
+    RequestBinding,
     SourceObservationId,
     _require_non_empty,
     _require_positive_int,
 )
-from span.core.model.recording import ContentDigest
-from span.core.model.repository import EvidenceUnit
+
+from span.core.model.surfaces import SurfaceKey
 
 
 class ContextOrigin(_enum.Enum):
@@ -245,75 +247,11 @@ EvidenceAdmissionOutcome = _typing.Union[
 
 
 @_dataclass(frozen=True)
-class EvidenceDelivery:
-    """One delivered evidence fragment associated with its admitted observation."""
-
-    observation_id: SourceObservationId
-    unit: EvidenceUnit
-
-
-@_dataclass(frozen=True)
 class EvidenceAdmissionView:
-    """The one public projection of explicit evidence admission."""
+    """The exact source-reference binding recorded as support for an ask."""
 
     context: InvestigationContextRef
     outcomes: tuple[EvidenceAdmissionOutcome, ...]
-    deliveries: tuple[EvidenceDelivery, ...]
-    continuation: str | None
-    omitted: tuple[str, ...]
-    truncated: bool
-
-
-@_dataclass(frozen=True)
-class EvidenceStartRequest:
-    """Start one evidence-only context from a bounded exact-source batch."""
-
-    repository_id: str
-    request_id: RequestId
-    scope: EvidenceScope
-    requests: tuple[EvidenceRequest, ...]
-
-    def __post_init__(self) -> None:
-        _require_non_empty("EvidenceStartRequest.repository_id", self.repository_id)
-        if not self.requests:
-            raise ValueError("an evidence start request requires sources")
-
-
-@_dataclass(frozen=True)
-class EvidenceExtendRequest:
-    """Admit further exact sources into one existing live context."""
-
-    repository_id: str
-    context_id: InvestigationContextId
-    requests: tuple[EvidenceRequest, ...]
-
-    def __post_init__(self) -> None:
-        _require_non_empty("EvidenceExtendRequest.repository_id", self.repository_id)
-        if not self.requests:
-            raise ValueError("an evidence extend request requires sources")
-
-
-@_dataclass(frozen=True)
-class EvidenceAdmissionResult:
-    """The context plus one closed outcome for every submitted item."""
-
-    context: "InvestigationContext"
-    outcomes: tuple[EvidenceAdmissionOutcome, ...]
-
-    def __post_init__(self) -> None:
-        for outcome in self.outcomes:
-            if not isinstance(
-                outcome,
-                (
-                    AdmittedEvidence,
-                    AlreadyAdmittedEvidence,
-                    EvidenceSourceFailure,
-                    OmittedEvidence,
-                ),
-            ):
-                raise TypeError(
-                    "unhandled evidence admission outcome: " f"{type(outcome).__name__}"
-                )
 
 
 @_dataclass(frozen=True)
@@ -333,9 +271,23 @@ class InvestigationContext:
     admitted_evidence: tuple[AdmittedEvidence, ...] = ()
     recovery_ref: str | None = None
     expires_at: _datetime.datetime | None = None
+    admission_outcomes: tuple[EvidenceAdmissionOutcome, ...] | None = None
+    addressing: RequestBinding | None = None
+    admission_surface: SurfaceKey | None = None
 
     def __post_init__(self) -> None:
         _require_non_empty("InvestigationContext.repository_id", self.repository_id)
+        if (self.addressing is None) != (self.admission_surface is None):
+            raise ValueError(
+                "addressed admission requires its exact surface and request"
+            )
+        if self.addressing is not None:
+            assert self.admission_surface is not None
+            if (
+                self.addressing.request_id != self.request_id
+                or self.admission_surface.repository_id != self.repository_id
+            ):
+                raise ValueError("admission binding differs from its canonical context")
         if self.created_at.tzinfo is None or self.created_at.utcoffset() is None:
             raise ValueError("InvestigationContext.created_at must be aware")
         if self.expires_at is not None:

@@ -76,15 +76,15 @@ either side trigger reassessment where appropriate.
 For participating repositories, Span uses the **Functional Pyramid** to connect
 the software scope being worked on to its declared project guidance.
 
-The path can run from project goals and principles through contracts, functional
-design, and technical design to the relevant software scope.
+The governing hierarchy can include shared project goals and principles as well
+as narrower domain contracts and designs. A document can govern several separate
+implementation subtrees, even across repository boundaries. Narrower guidance
+supplements applicable broader guidance rather than replacing it; explicit
+coverage exclusions determine where a particular document stops applying.
 
-The canonical rule text stays at its owning source. Span maintains the declared
-relationships and applicability rather than copying that material into a second
-authority store.
-
-This also allows declared governance to cross repository boundaries without
-assuming that repository layout defines the knowledge boundary.
+The canonical rule text stays at its owning source. Span resolves declared
+applicability, not authority inferred from filenames or proximity. See the
+[worked example](functional-pyramid-example.md) and [F11](foundations.md#f11--governing-applicability-is-explicit-and-mechanically-composable).
 
 ## A normative conclusion still belongs to the investigator
 

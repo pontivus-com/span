@@ -5,114 +5,49 @@ description: Initialize, inspect, revise, deactivate, or explicitly exclude repo
 
 # Functional Pyramid lifecycle
 
-Complete the canonical lifecycle before calling adoption, revision, or deactivation
+Complete the canonical lifecycle before calling adoption, revision or deactivation
 complete. [Lifecycle authority](https://github.com/pontivus-com/span/blob/master/docs/lifecycle-contract.md#71-functional-pyramid-initializationadoption-lifecycle).
 
-The Functional Pyramid adds declared governing applicability to Span's existing
-maintained-understanding lifecycle. It does not replace canonical documents,
-invent rule meaning, generate conformance judgments, or add another MCP tool.
-Use only `ask`, `record`, and `reconsider`.
+## Initialize or revise governed installation
 
-## 1. STATUS
+The repository supplies the owner-approved Functional Pyramid classification
+(one file per intended member) under technical design §17.2. Span owns every
+mechanical initialization step. Do not manually build declarations, membership
+sets, binding files, bootstrap files, candidate payloads or activation requests
+as part of installation. Do not require a commit of generated metadata.
 
-Obtain durable participation and live health:
+1. Obtain or prepare the repository-owned classification only when the user
+   requests help with substantive governance decisions; never infer authority or
+   edit canonical governance without authorization. Validate the owner-supplied
+   member selection, not inferred membership.
+2. Invoke the governed `span-install` form from the installation guide with the
+   repository paths and classification mappings. Use the existing installed
+   command only when the supported build implements it. If unavailable, report
+   the implementation blocker; do not reconstruct a manual fallback workflow.
+3. Inspect the returned initialization outcome and exact receipt/status. If
+   input is invalid, explain the reported defect to the owner; if operationally
+   unavailable, report that blocker. Do not bypass validation.
+4. Acceptance is not completion. For accepted writes with actionable effects,
+   retain the receipt selector and use the returned repository-bound contexts
+   and update coordinates to investigate and `record` the affected conclusions.
+   Do not call `reconsider` again for the participation write. Do not mark
+   initialization complete while actionable effects remain or verification is
+   incomplete.
 
-```json
-{
-  "selector": {
-    "$type": "FunctionalPyramidSelector",
-    "repository_id": "repo-1"
-  }
-}
-```
+## Status and explicit lifecycle operations
 
-- UNCONFIGURED: adoption may proceed when intended.
-- EXCLUDED: remain excluded unless adoption is explicitly intended.
-- ACTIVE + VALID: ordinary runtime may proceed unless a revision is intended.
-- ACTIVE + DEGRADED: investigate/repair governance before treating setup as
-  complete.
-
-## 2. DISCOVER / DECLARE / REALIGN
-
-The agent establishes the intended members, declaration sources, FunctionalScope,
-and PARTIAL/COMPLETE coverage. Span does not manufacture that intent.
-
-If repository-owned declarations must change, edit them outside Span and then use
-`reconsider` for each directly edited repository. Dispose every actionable
-REASSESSMENT_REQUIRED/UNVERIFIABLE result before candidate validation continues.
-
-## 3. VALIDATE
-
-Validate the complete intended member set through `ask`:
-
-```json
-{
-  "selector": {
-    "$type": "FunctionalPyramidCandidateSelector",
-    "action": "activate",
-    "members": [
-      {
-        "repository_id": "repo-1",
-        "declaration_sources": [
-          {"locator": "docs/functional-pyramid.json", "ranges": []}
-        ],
-        "functional_scope": {
-          "selectors": [{"kind": "PREFIX", "path": "src"}]
-        },
-        "coverage": "PARTIAL"
-      }
-    ]
-  }
-}
-```
-
-Proceed only when the returned candidate has no validation/graph blockers and
-activation readiness is true. Source/graph findings require declaration repair;
-registration/membership/version findings require fresh STATUS orientation.
-Rejected means fix the request. Unavailable is an operational blocker.
-
-## 4. ACTIVATE / REVISE
-
-Record the already-validated intent through the existing `record` tool:
-
-```json
-{
-  "request_id": "fp-activate-1",
-  "kind": "functional_pyramid",
-  "action": "activate",
-  "members": [
-    {
-      "repository_id": "repo-1",
-      "declaration_sources": [
-        {"locator": "docs/functional-pyramid.json", "ranges": []}
-      ],
-      "functional_scope": {
-        "selectors": [{"kind": "PREFIX", "path": "src"}]
-      },
-      "coverage": "PARTIAL"
-    }
-  ]
-}
-```
-
-Revision uses the exact current pyramid identity/version and the complete
-replacement member set. Do not send an investigation context: participation
-writes are installation-scoped.
-
-## 5. VERIFY / REESTABLISH
-
-After acceptance, obtain exact status again and verify the returned
-pyramid/version/member set and VALID health.
-
-Acceptance is not completion when the accepted write returns actionable
-dependent effects. Use its repository-bound re-establishment contexts and update
-coordinates to investigate and `record` the affected conclusions. Do not call
-`reconsider` again for the participation write itself: that write already
-returned the canonical affected projection.
-
-Keep the Functional Pyramid receipt selector until all accepted dependent-effect
-identities are no longer actionable or have been re-established CURRENT. If a
-later repair/revision occurs, it does not erase an earlier accepted obligation.
+Use `ask` with `FunctionalPyramidSelector` for exact status. ACTIVE + VALID
+permits ordinary governed work once semantic obligations are disposed.
+UNCONFIGURED routes to governed initialization when intended; EXCLUDED remains
+explicit descriptive use unless adoption is requested; ACTIVE + DEGRADED
+requires repair. Explicit separately authorized membership changes, deactivation
+and exclusion retain their existing candidate/record contracts in the MCP
+reference. For a separately authorized membership revision, use
+`FunctionalPyramidCandidateSelector` with the exact intended member set and
+current instance/version, resolve reported defects before candidate validation
+continues, and record only the separately authorized intent. This is not the
+governed installation workflow. The public operations remain `ask`, `record`,
+`reconsider`.
 
 ## Deactivate / exclude
 
@@ -136,18 +71,28 @@ For ACTIVE repositories, the ordinary lifecycle remains unchanged:
 
 - `ask` returns retained understanding plus governing orientation for the same
   semantic scope;
+- a directory lookup returns the complete applicable canonical authority for
+  that point, including matching coverage branches and unresolved findings.
+  Use the returned references rather than infer applicability from document
+  location or derivation; see the MCP reference;
 - a conformance judgment is NORMATIVE and is recorded with
   assertion_nature=NORMATIVE; Span derives route/authority support;
 - `reconsider` after implementation or governance edits returns the same
   affected-surface/conclusion projection, including cross-repository effects.
 
+For separately authorized edits to canonical governance documents, edit them
+outside Span and then use `reconsider` for the changed scope; do not repeat
+reconsideration for a participation write itself.
+
 An accepted NORMATIVE record with non-current qualification is retained but does
-not complete the task. Continue investigation/re-establishment until required
+not complete the task. Investigate REASSESSMENT_REQUIRED and UNVERIFIABLE
+conclusions using the returned evidence/context; continue until required
 dispositions are CURRENT or report the named operational blocker.
 
 Semantic curation is independent of Functional Pyramid authority. Curating a
 CURRENT NORMATIVE revision does not change participation, health, applicability,
-route identity, or authority support; later governance/support loss still makes
-that curated revision non-servable until support is re-established.
+route identity, or authority support; governance/support loss or an applicable
+unresolved direct challenge withholds reuse. Premise disputes qualify reuse
+independently of support currency.
 
 Detail: [lifecycle](https://github.com/pontivus-com/span/blob/master/docs/lifecycle.md), [MCP reference](https://github.com/pontivus-com/span/blob/master/docs/mcp.md).

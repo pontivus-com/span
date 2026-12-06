@@ -60,8 +60,9 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         result = await session.call_tool(name, arguments)
         if result.is_error:
             self.fail(f"{name} failed: {result.content}")
-        self.assertIsNotNone(result.structured_content)
-        return result.structured_content or {}
+        payload = json.loads(result.content[0].text)
+        self.assertEqual(payload, result.structured_content)
+        return payload
 
     async def _session(
         self,
@@ -94,8 +95,8 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
 
     def _qualification_ids(self, recorded: dict) -> set[str]:
         return {
-            item["ref"]["conclusion_id"]["value"]
-            for item in recorded["qualification"]["conclusions"]
+            item["effect"]["ref"]["conclusion_id"]["value"]
+            for item in recorded["revision_effects"]
         }
 
     def _created_conclusion_id(self, recorded: dict) -> str:
@@ -182,7 +183,9 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                 },
             )
             self.assertEqual(recorded["$type"], "UnderstandingRecorded")
-            self.assertEqual(recorded["qualification"]["state"], "CURRENT")
+            self.assertEqual(
+                recorded["revision_effects"][0]["qualification"]["state"], "CURRENT"
+            )
             curated = await self._curate_recorded(
                 session, recorded, "large-range-curate"
             )
@@ -273,6 +276,17 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(snapshot["$type"], "RetrievedUnderstanding")
             self.assertIn("The explanation is retracted.", str(snapshot))
+            withdrawn = snapshot["conclusions"][0]
+            self.assertEqual(withdrawn["content"]["$type"], "WithdrawnAuditContent")
+            self.assertNotIn("qualification", withdrawn["content"])
+            self.assertNotIn("maturity", withdrawn["content"])
+            original = await self._snapshot(session, uid, 1)
+            self.assertEqual(original["conclusions"][0]["ref"]["revision"]["value"], 1)
+            self.assertEqual(
+                original["conclusions"][0]["content"]["statement"],
+                "The app emits line1.",
+            )
+            self.assertEqual(original["curations"], [])
 
         await self._session(journey)
 
@@ -362,72 +376,60 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         result = await self._session(journey)
         self.assertEqual(result["surface"]["locator"], "src/app.py")
 
+    async def _admission_create(self, session: ClientSession, key: str) -> dict:
+        gap = await self._call(
+            session,
+            "ask",
+            {
+                "repository_id": REPOSITORY_ID,
+                "request_id": f"req-{key}",
+                "reference": "src/app.py",
+                "evidence": [{"locator": "src/app.py"}],
+            },
+        )
+        self.assertEqual(gap["$type"], "Gap")
+        admission = gap["admission"]
+        return {
+            "request_id": f"sub-{key}",
+            "context": admission["context"],
+            "kind": "understanding",
+            "surface": {"kind": "FILE", "locator": "src/app.py"},
+            "question": "What happens in the app?",
+            "scope_paths": ["src/app.py"],
+            "conclusion": "The app emits line1.",
+            "observation_id": admission["outcomes"][0]["observation_id"]["value"],
+        }
+
     async def test_cold_gap_context_is_accepted_by_record(self) -> None:
         async def journey(session: ClientSession) -> dict:
-            gap = await self._call(
-                session,
-                "ask",
-                {
-                    "repository_id": REPOSITORY_ID,
-                    "request_id": "req-context-bound",
-                    "reference": "src/app.py",
-                    "evidence": [{"locator": "src/app.py"}],
-                },
-            )
-            self.assertEqual(gap["$type"], "Gap")
-            admission = gap["admission"]
-            context = admission["context"]
-            observation_id = admission["outcomes"][0]["observation_id"]["value"]
-            recorded = await self._call(
-                session,
-                "record",
-                {
-                    "request_id": "sub-context-bound",
-                    "context": context,
-                    "kind": "understanding",
-                    "surface": {"kind": "FILE", "locator": "src/app.py"},
-                    "question": "What happens in the app?",
-                    "scope_paths": ["src/app.py"],
-                    "conclusion": "The app emits line1.",
-                    "observation_id": observation_id,
-                },
-            )
+            request = await self._admission_create(session, "context-bound")
+            for field, omitted in (
+                ("question", ("question",)),
+                ("scope_paths", ("scope_paths", "surface")),
+            ):
+                invalid = {k: v for k, v in request.items() if k not in omitted}
+                rejected = await self._call(session, "record", invalid)
+                self.assertEqual(rejected["$type"], "Rejected")
+                self.assertIn(field, rejected["cause"])
+                self.assertIn(field, rejected["required_action"])
+            recorded = await self._call(session, "record", request)
             self.assertEqual(recorded["$type"], "UnderstandingRecorded")
             return recorded
 
         recorded = await self._session(journey)
-        self.assertEqual(
-            recorded["understanding_id"]["value"],
-            "u:sub-context-bound",
-        )
+        self.assertEqual(recorded["understanding_id"]["value"], "u:sub-context-bound")
 
     async def test_evidence_context_accepts_an_explicit_target(self) -> None:
         async def journey(session: ClientSession) -> dict:
-            gap = await self._call(
-                session,
-                "ask",
-                {
-                    "repository_id": REPOSITORY_ID,
-                    "request_id": "req-context-conflict",
-                    "reference": "src/app.py",
-                    "evidence": [{"locator": "src/app.py"}],
-                },
-            )
-            context = gap["admission"]["context"]
-            recorded = await self._call(
-                session,
-                "record",
-                {
-                    "request_id": "sub-context-conflict",
-                    "context": context,
-                    "kind": "understanding",
-                    "surface": {"kind": "FILE", "locator": "src/app.py"},
-                    "question": "What happens in the app?",
-                    "scope_paths": ["src/app.py"],
-                    "conclusion": "The app emits line1.",
-                    "locator": "src/app.py",
-                },
-            )
+            request = await self._admission_create(session, "context-conflict")
+            del request["observation_id"]
+            request["locator"] = "outside.py"
+            rejected = await self._call(session, "record", request)
+            self.assertEqual(rejected["$type"], "Rejected")
+            self.assertEqual(rejected["identity"], f"{REPOSITORY_ID}/outside.py")
+            self.assertIn("outside the admitted context scope", rejected["cause"])
+            request["locator"] = "src/app.py"
+            recorded = await self._call(session, "record", request)
             self.assertEqual(recorded["$type"], "UnderstandingRecorded")
             return recorded
 
@@ -501,7 +503,7 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                     },
                 },
             )
-            self.assertEqual(created["surface"]["boundary_version"], 1)
+            self.assertEqual(created["boundary_version"], 1)
             return await self._call(
                 session,
                 "record",
@@ -522,7 +524,7 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
 
         updated = await self._session(journey)
         self.assertEqual(updated["$type"], "SurfaceDeclared")
-        self.assertEqual(updated["surface"]["boundary_version"], 2)
+        self.assertEqual(updated["boundary_version"], 2)
 
     async def test_verification_run_is_returned_with_qualification(self) -> None:
         async def journey(session: ClientSession) -> dict:
@@ -555,7 +557,19 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                 },
             )
             self.assertEqual(recorded["$type"], "VerificationRecorded")
-            return await self._call(
+            selector = {
+                "$type": "ReceiptRetrievalSelector",
+                "repository_id": REPOSITORY_ID,
+                "request_id": "verify-1",
+            }
+            missing = await self._call(
+                session, "ask", {"selector": {**selector, "request_id": "unknown"}}
+            )
+            self.assertEqual(missing["$type"], "Rejected")
+            self.assertIn("request_id", missing["cause"])
+            self.assertIn("receipt selector", missing["required_action"])
+            receipt = await self._call(session, "ask", {"selector": selector})
+            answer = await self._call(
                 session,
                 "ask",
                 {
@@ -563,11 +577,24 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                     "surface": {"kind": "FILE", "locator": "src/app.py"},
                 },
             )
+            self.assertEqual(receipt["$type"], "RetrievedReceipt")
+            run = receipt["accepted_effect"]["verification_runs"][0]
+            live = answer["verification"][0]
+            self.assertEqual(run["facts"], live["facts"])
+            self.assertEqual(run["observations"], live["observations"])
+            self.assertEqual(
+                run["environment_limitations"], live["environment_limitations"]
+            )
+            self.assertIsNone(run["qualification"])
+            _write(self.repo, "src/app.py", "changed\n")
+            after = await self._call(session, "ask", {"selector": selector})
+            self.assertEqual(after, receipt)
+            return answer
 
         answer = await self._session(journey)
         self.assertEqual(answer["$type"], "Answer")
         self.assertEqual(len(answer["verification"]), 1)
-        self.assertEqual(answer["verification"][0]["run"]["outcome"], "PASS")
+        self.assertEqual(answer["verification"][0]["facts"]["outcome"], "PASS")
         self.assertEqual(answer["verification"][0]["qualification"]["state"], "CURRENT")
 
     async def test_invalidated_ask_returns_historical_content(self) -> None:
@@ -651,7 +678,13 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(added["$type"], "UnderstandingRecorded", added)
             added_id = (self._qualification_ids(added) - existing_ids).pop()
-            await self._curate_recorded(session, added, "sub-status-curate")
+            curated = await self._curate_recorded(
+                session,
+                added,
+                "sub-status-curate",
+                conclusion_ids=existing_ids | {added_id},
+            )
+            self.assertEqual(curated["$type"], "UnderstandingRecorded")
             _write(self.repo, "styles/site.css", "body { color: blue; }\n")
             answer = await self._call(
                 session,
@@ -742,71 +775,6 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["app"]["verification"]), 1)
         self.assertEqual(len(result["other"]["verification"]), 1)
 
-    async def test_continuation_recovers_omitted_evidence(self) -> None:
-        content = "line\n" * 500
-        _write(self.repo, "src/big.py", content)
-        budget = len(content.encode("utf-8")) - 1
-
-        async def journey(session: ClientSession) -> dict:
-            first = await self._call(
-                session,
-                "ask",
-                {
-                    "repository_id": REPOSITORY_ID,
-                    "request_id": "req-big",
-                    "surface": {"kind": "FILE", "locator": "src/big.py"},
-                    "evidence": [{"locator": "src/big.py"}],
-                },
-            )
-            self.assertEqual(first["$type"], "Gap")
-            self.assertTrue(first["admission"].get("continuation"))
-            return await self._call(
-                session,
-                "ask",
-                {
-                    "continuation": first["admission"]["continuation"],
-                },
-            )
-
-        page = await self._session(journey, budget=budget)
-        self.assertEqual(page["$type"], "EvidencePage")
-        self.assertTrue(page["deliveries"])
-
-    async def test_continuation_survives_a_fresh_process(self) -> None:
-        content = "line\n" * 500
-        _write(self.repo, "src/big.py", content)
-        budget = len(content.encode("utf-8")) - 1
-
-        async def first(session: ClientSession) -> str:
-            gap = await self._call(
-                session,
-                "ask",
-                {
-                    "repository_id": REPOSITORY_ID,
-                    "request_id": "req-big",
-                    "surface": {"kind": "FILE", "locator": "src/big.py"},
-                    "evidence": [{"locator": "src/big.py"}],
-                },
-            )
-            self.assertEqual(gap["$type"], "Gap")
-            self.assertTrue(gap["admission"].get("continuation"))
-            return gap["admission"]["continuation"]
-
-        token = await self._session(first, budget=budget)
-
-        async def second(session: ClientSession) -> dict:
-            return await self._call(
-                session,
-                "ask",
-                {
-                    "continuation": token,
-                },
-            )
-
-        page = await self._session(second, budget=budget)
-        self.assertEqual(page["$type"], "EvidencePage")
-        self.assertTrue(page["deliveries"])
-
     async def test_malformed_continuation_is_rejected_without_internal_state(
         self,
     ) -> None:
@@ -821,7 +789,7 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["$type"], "Rejected")
         self.assertEqual(result["cause_kind"], "continuation_invalid")
         self.assertNotIn("base64", result["cause"].lower())
-        self.assertIn("explicit evidence admission", result["required_action"])
+        self.assertIn("repeat the original obtain", result["required_action"])
 
     async def test_reconsider_record_succeeds_without_an_intervening_ask(self) -> None:
         async def journey(session: ClientSession) -> dict:
@@ -1189,37 +1157,70 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             "CURRENT",
         )
 
+    async def _snapshot(self, session: ClientSession, uid: str, version: int) -> dict:
+        selector = dict(
+            repository_id=REPOSITORY_ID, understanding_id=uid, version=version
+        )
+        selector["$type"] = "UnderstandingSnapshotSelector"
+        return await self._call(session, "ask", dict(selector=selector))
+
+    def _challenge_request(self, created: dict, request_id: str, reason: str) -> dict:
+        uid = created["understanding_id"]["value"]
+        target = dict(
+            understanding_id=uid,
+            conclusion_id=self._created_conclusion_id(created),
+            revision=1,
+        )
+        challenge = dict(
+            request_id=request_id,
+            understanding_id=uid,
+            target_version=1,
+            target_conclusions=[target],
+            reason=reason,
+            evidence=[],
+        )
+        return dict(repository_id=REPOSITORY_ID, challenge=challenge)
+
+    async def _assert_disputed(
+        self, session: ClientSession, uid: str, cid: str
+    ) -> None:
+        exact = dict(repository_id=REPOSITORY_ID, understanding_id=uid)
+        exact["$type"] = "CurrentUnderstandingSelector"
+        surface = dict(repository_id=REPOSITORY_ID, reference="src/app.py")
+        for args in (surface, dict(selector=exact)):
+            result = await self._call(session, "ask", args)
+            self.assertEqual((result["$type"], result["reason"]), ("Gap", "disputed"))
+            status = result["status"]
+            self.assertEqual(
+                [status[k] for k in ("current", "pending", "stale", "disputed")],
+                [0, 1, 0, 1],
+            )
+            pending = status["pending_refs"][0]
+            self.assertTrue(pending["curated"])
+            self.assertEqual(
+                pending["challenges"],
+                [{"challenge_id": {"value": cid}, "target_version": {"value": 1}}],
+            )
+            self.assertNotIn("challenge_ids", pending)
+            self.assertNotIn("challenge_target_versions", pending)
+
     async def test_challenge_raised_by_reconsider_is_settled_by_record(self) -> None:
         async def journey(session: ClientSession) -> dict:
             created = await self._record_create(session, "sub-challenge")
             self.assertEqual(created["$type"], "UnderstandingRecorded")
             understanding_id = created["understanding_id"]["value"]
             target_id = self._created_conclusion_id(created)
-            challenged = await self._call(
-                session,
-                "reconsider",
-                {
-                    "repository_id": REPOSITORY_ID,
-                    "challenge": {
-                        "request_id": "ch-1",
-                        "understanding_id": understanding_id,
-                        "target_version": 1,
-                        "target_conclusions": [
-                            {
-                                "understanding_id": understanding_id,
-                                "conclusion_id": target_id,
-                                "revision": 1,
-                            }
-                        ],
-                        "reason": ("The cited source does not support the statement."),
-                        "evidence": [],
-                    },
-                },
+            curated = await self._curate_recorded(session, created, "curate-challenge")
+            self.assertEqual(curated["$type"], "UnderstandingRecorded")
+            request = self._challenge_request(
+                created, "ch-1", "The cited source does not support the statement."
             )
+            challenged = await self._call(session, "reconsider", request)
             self.assertEqual(challenged["$type"], "Challenged")
             challenge = challenged["challenge"]
-            challenge_id = challenge["challenge_id"]["value"]
-            challenge_revision = challenge["challenge_revision"]["value"]
+            challenge_id = challenge["facts"]["challenge_id"]["value"]
+            challenge_revision = challenge["facts"]["challenge_revision"]["value"]
+            await self._assert_disputed(session, understanding_id, challenge_id)
             settled = await self._call(
                 session,
                 "record",
@@ -1228,7 +1229,7 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                     "request_id": "sub-challenge-settle",
                     "kind": "understanding",
                     "understanding_id": understanding_id,
-                    "expected_version": 1,
+                    "expected_version": 2,
                     "actions": {
                         "confirm": [
                             {
@@ -1248,6 +1249,27 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                     ],
                 },
             )
+            await self._assert_disputed(session, understanding_id, challenge_id)
+            historical = await self._snapshot(session, understanding_id, 1)
+            self.assertEqual(historical["$type"], "RetrievedUnderstanding")
+            self.assertEqual(len(historical["challenges"]), 1)
+            self.assertEqual(
+                historical["challenges"][0]["facts"]["state"], "UNRESOLVED"
+            )
+            self.assertEqual(
+                historical["challenges"][0]["facts"]["target_version"]["value"], 1
+            )
+            current = await self._snapshot(session, understanding_id, 3)
+            self.assertEqual(current["challenges"], [])
+            replay = await self._call(session, "reconsider", request)
+            self.assertEqual(replay["$type"], "Challenged")
+            self.assertEqual(replay["receipt_selector"], challenged["receipt_selector"])
+            self.assertEqual(replay["committed_at"], challenged["committed_at"])
+            self.assertEqual(replay["challenge"], challenged["challenge"])
+            self.assertEqual(
+                [item["ref"] for item in replay["prior_conclusions"]],
+                [item["ref"] for item in challenged["prior_conclusions"]],
+            )
             return {
                 "challenge_id": challenge_id,
                 "challenge_revision": challenge_revision,
@@ -1257,7 +1279,7 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         outcome = await self._session(journey)
         settled = outcome["settled"]
         self.assertEqual(settled["$type"], "UnderstandingRecorded")
-        self.assertEqual(settled["version"]["value"], 2)
+        self.assertEqual(settled["version"]["value"], 3)
         store = LifecycleStore(
             self.data / f"{REPOSITORY_ID}.db",
             retention=DEFAULT_LIFECYCLE_RETENTION,
@@ -1265,10 +1287,10 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(store.close)
         challenge = store.get_challenge(outcome["challenge_id"])
         self.assertEqual(
-            challenge.challenge_revision.value,
+            challenge.facts.challenge_revision.value,
             outcome["challenge_revision"] + 1,
         )
-        self.assertEqual(challenge.state, m.ChallengeState.UNRESOLVED)
+        self.assertEqual(challenge.facts.state, m.ChallengeState.UNRESOLVED)
 
     async def test_resolved_challenge_reestablishes_with_new_external_support(
         self,
@@ -1284,29 +1306,16 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(created["$type"], "UnderstandingRecorded")
             understanding_id = created["understanding_id"]["value"]
             target_id = self._created_conclusion_id(created)
-            challenged = await self._call(
-                session,
-                "reconsider",
-                {
-                    "repository_id": REPOSITORY_ID,
-                    "challenge": {
-                        "request_id": "ch-resolved",
-                        "understanding_id": understanding_id,
-                        "target_version": 1,
-                        "target_conclusions": [
-                            {
-                                "understanding_id": understanding_id,
-                                "conclusion_id": target_id,
-                                "revision": 1,
-                            }
-                        ],
-                        "reason": "The current support does not settle the dispute.",
-                        "evidence": [],
-                    },
-                },
+            request = self._challenge_request(
+                created,
+                "ch-resolved",
+                "The current support does not settle the dispute.",
             )
+            challenged = await self._call(session, "reconsider", request)
             self.assertEqual(challenged["$type"], "Challenged")
             challenge = challenged["challenge"]
+            rejected = await self._curate_recorded(session, created, "curate-disputed")
+            self.assertEqual(rejected["$type"], "Rejected")
             resolved = await self._call(
                 session,
                 "record",
@@ -1336,8 +1345,8 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                     "challenge_dispositions": [
                         {
                             "$type": "resolved",
-                            "challenge_id": challenge["challenge_id"]["value"],
-                            "expected_challenge_revision": challenge[
+                            "challenge_id": challenge["facts"]["challenge_id"]["value"],
+                            "expected_challenge_revision": challenge["facts"][
                                 "challenge_revision"
                             ]["value"],
                             "reasoning": (
@@ -1349,10 +1358,19 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                     ],
                 },
             )
+            curated = await self._curate_recorded(session, resolved, "curate-resolved")
+            self.assertEqual(curated["$type"], "UnderstandingRecorded")
+            answer = await self._call(
+                session,
+                "ask",
+                dict(repository_id=REPOSITORY_ID, reference="src/app.py"),
+            )
+            self.assertEqual(answer["$type"], "Answer")
+            self.assertEqual(answer["status"]["disputed"], 0)
             return {
                 "understanding_id": understanding_id,
                 "target_id": target_id,
-                "challenge_id": challenge["challenge_id"]["value"],
+                "challenge_id": challenge["facts"]["challenge_id"]["value"],
                 "resolved": resolved,
             }
 
@@ -1367,9 +1385,9 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
         )
         self.addCleanup(store.close)
         challenge = store.get_challenge(outcome["challenge_id"])
-        self.assertEqual(challenge.state, m.ChallengeState.RESOLVED)
+        self.assertEqual(challenge.facts.state, m.ChallengeState.RESOLVED)
         assert challenge.resolution is not None
-        self.assertEqual(challenge.resolution.resulting_version.value, 2)
+        self.assertEqual(challenge.resolution.facts.resulting_version.value, 2)
         self.assertEqual(len(challenge.resolution.conclusions), 1)
         self.assertEqual(
             challenge.resolution.conclusions[0].conclusion_id.value,
@@ -1498,8 +1516,8 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
                     "challenge_dispositions": [
                         {
                             "$type": "resolved",
-                            "challenge_id": challenge["challenge_id"]["value"],
-                            "expected_challenge_revision": challenge[
+                            "challenge_id": challenge["facts"]["challenge_id"]["value"],
+                            "expected_challenge_revision": challenge["facts"][
                                 "challenge_revision"
                             ]["value"],
                             "reasoning": "This payload must reject before the write.",
@@ -1543,12 +1561,14 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             for tool_name, arguments in unavailable_requests:
                 unavailable = await self._call(session, tool_name, arguments)
                 self.assertEqual(unavailable["$type"], "Unavailable", unavailable)
+                self.assertIn("repo-not-registered", unavailable["failure"])
+                self.assertIn("register or initialize", unavailable["recovery"])
 
             unknown = await session.call_tool("span_unknown_tool", {})
             self.assertTrue(unknown.is_error)
             return {
                 "understanding_id": understanding_id,
-                "challenge_id": challenge["challenge_id"]["value"],
+                "challenge_id": challenge["facts"]["challenge_id"]["value"],
                 "surface_rejections": surface_rejections,
             }
 
@@ -1563,7 +1583,7 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             1,
         )
         self.assertEqual(
-            store.get_challenge(outcome["challenge_id"]).state,
+            store.get_challenge(outcome["challenge_id"]).facts.state,
             m.ChallengeState.OPEN,
         )
 
@@ -1698,6 +1718,202 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
             if isinstance(dependency, m.SourceSupport)
         }
         self.assertIn(unchanged_observation, support_ids)
+
+    async def test_parent_address_admits_evidence_at_registered_child(self) -> None:
+        child_id = "repo-child"
+        child = self.repo / "projects" / child_id
+        _write(child, "src/child.py", "child source\n")
+        (self.repo / "alias-to-child").symlink_to(child, target_is_directory=True)
+        store = LifecycleStore(
+            self.data / f"{child_id}.db",
+            retention=DEFAULT_LIFECYCLE_RETENTION,
+        )
+        store.register_repository(child_id, str(child.resolve()))
+        store.close()
+        parent_store = LifecycleStore(
+            self.data / f"{REPOSITORY_ID}.db",
+            retention=DEFAULT_LIFECYCLE_RETENTION,
+        )
+        try:
+            parent_store.put_surface(
+                m.Surface(
+                    key=m.SurfaceKey(
+                        REPOSITORY_ID,
+                        m.SurfaceKind.SERVICE,
+                        f"projects/{child_id}/src/child.py",
+                    ),
+                    boundary=m.SurfaceBoundary(paths=("src/app.py",)),
+                )
+            )
+        finally:
+            parent_store.close()
+
+        async def journey(session: ClientSession) -> dict:
+            member = await self._call(
+                session,
+                "ask",
+                {
+                    "repository_id": child_id,
+                    "surface": {"kind": "FILE", "locator": "src/child.py"},
+                },
+            )
+            parent_path = f"projects/{child_id}/src/child.py"
+            parent = await self._call(
+                session,
+                "ask",
+                {
+                    "repository_id": REPOSITORY_ID,
+                    "surface": {"kind": "FILE", "locator": parent_path},
+                },
+            )
+            self.assertEqual(parent["surface"], member["surface"])
+            ambiguous = await self._call(
+                session,
+                "ask",
+                {"repository_id": REPOSITORY_ID, "reference": parent_path},
+            )
+            self.assertEqual(ambiguous["$type"], "AmbiguousSurface")
+            self.assertEqual(
+                {
+                    (item["repository_id"], item["kind"], item["locator"])
+                    for item in ambiguous["candidates"]
+                },
+                {
+                    (REPOSITORY_ID, "SERVICE", parent_path),
+                    (child_id, "FILE", "src/child.py"),
+                },
+            )
+            rejected = await self._call(
+                session,
+                "ask",
+                {
+                    "repository_id": REPOSITORY_ID,
+                    "request_id": "cross-owner-admission",
+                    "surface": {"kind": "FILE", "locator": parent_path},
+                    "evidence": [{"locator": "src/app.py"}],
+                },
+            )
+            self.assertEqual(rejected["$type"], "Rejected")
+            self.assertIn(REPOSITORY_ID, rejected["cause"])
+            self.assertIn(child_id, rejected["cause"])
+            for invalid_path in (
+                str(child / "src/child.py"),
+                "../outside.py",
+                "alias-to-child/src/child.py",
+            ):
+                invalid = await self._call(
+                    session,
+                    "ask",
+                    {
+                        "repository_id": REPOSITORY_ID,
+                        "reference": invalid_path,
+                    },
+                )
+                self.assertEqual(invalid["$type"], "Rejected")
+            return await self._call(
+                session,
+                "ask",
+                {
+                    "repository_id": REPOSITORY_ID,
+                    "request_id": "nested-admission",
+                    "surface": {"kind": "FILE", "locator": parent_path},
+                    "evidence": [{"locator": parent_path}],
+                },
+            )
+
+        result = await self._session(journey, extra_repos=(child,))
+        self.assertEqual(result["admission"]["context"]["repository_id"], child_id)
+
+    async def test_addressed_request_identity_survives_registry_change(self) -> None:
+        child = self.repo / "projects" / "child"
+        _write(child, "src/child.py", "child source\\n")
+        nested = child / "src"
+        for repository in (child, nested):
+            store = LifecycleStore(
+                self.data / f"{repository.name}.db",
+                retention=DEFAULT_LIFECYCLE_RETENTION,
+            )
+            store.register_repository(repository.name, str(repository.resolve()))
+            store.close()
+        path = "projects/child/src/child.py"
+        admission = {
+            "repository_id": REPOSITORY_ID,
+            "request_id": "addressed-admission",
+            "surface": {"kind": "FILE", "locator": path},
+            "evidence": [{"locator": path}],
+        }
+        recording = {
+            "repository_id": REPOSITORY_ID,
+            "request_id": "addressed-recording",
+            "kind": "understanding",
+            "question": "What is in the child?",
+            "scope_paths": [path],
+            "locator": path,
+            "conclusion": "The child source contains text.",
+        }
+
+        async def initial(session):
+            admitted = await self._call(session, "ask", admission)
+            recorded = await self._call(session, "record", recording)
+            self.assertEqual(admitted["admission"]["context"]["repository_id"], "child")
+            self.assertEqual(recorded["$type"], "UnderstandingRecorded")
+            self.assertEqual(recorded["receipt_selector"]["repository_id"], "child")
+            return admitted["admission"], recorded["receipt_selector"]
+
+        original_admission, original_receipt = await self._session(
+            initial, extra_repos=(child,)
+        )
+
+        async def retry(session):
+            # A deeper registered owner is now available. Neither accepted
+            # identity may be translated again, or issue a replacement.
+            admitted = await self._call(
+                session,
+                "ask",
+                {**admission, "evidence": admission["evidence"] * 2},
+            )
+            self.assertEqual(admitted["admission"], original_admission)
+            replay = await self._call(session, "record", recording)
+            self.assertEqual(replay["receipt_selector"], original_receipt)
+            changed = await self._call(
+                session, "record", {**recording, "conclusion": "Different content."}
+            )
+            self.assertEqual(changed["$type"], "Rejected")
+            other_origin = await self._call(
+                session,
+                "ask",
+                {
+                    **admission,
+                    "repository_id": "child",
+                    "surface": {"kind": "FILE", "locator": "src/child.py"},
+                    "evidence": [{"locator": "src/child.py"}],
+                },
+            )
+            self.assertEqual(other_origin["$type"], "Rejected")
+            cross_operation = await self._call(
+                session,
+                "record",
+                {**recording, "request_id": admission["request_id"]},
+            )
+            self.assertEqual(cross_operation["$type"], "Rejected")
+
+        await self._session(retry, extra_repos=(child, nested))
+        store = LifecycleStore(
+            self.data / "child.db", retention=DEFAULT_LIFECYCLE_RETENTION
+        )
+        try:
+            receipt = store.get_receipt(
+                m.RecordingKey("child", m.RequestId("addressed-recording"))
+            )
+            assert receipt is not None
+            self.assertEqual(receipt.original_addressing_repository_id, REPOSITORY_ID)
+            context = store.find_context_by_request(
+                "child", m.RequestId("addressed-admission")
+            )
+            assert context is not None and context.addressing is not None
+            self.assertEqual(context.addressing.repository_id, REPOSITORY_ID)
+        finally:
+            store.close()
 
     async def test_live_context_cannot_be_misrouted_to_another_repository(self) -> None:
         other_id = "repo-other"

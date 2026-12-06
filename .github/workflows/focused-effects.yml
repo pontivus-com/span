@@ -1,0 +1,43 @@
+name: Focused dependency effects verification
+
+on:
+  push:
+    branches:
+      - release/1.0.0-beta5
+    paths:
+      - 'docs/implementation-plans/functional-pyramid-governance-implementation-plan.md'
+      - 'src/span/core/containment.py'
+      - 'src/span/service/effects.py'
+      - 'src/span/service/functional_pyramid.py'
+      - 'src/span/ports/lifecycle.py'
+      - 'src/span/shell/sqlite_store/lifecycle.py'
+      - 'tests/unit/test_reconsider.py'
+      - 'tests/unit/test_evidence_scope.py'
+      - '.github/workflows/focused-effects.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  effects:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e '.[test,dev]'
+      - name: Focused lint and format
+        run: |
+          ruff check src/span/core/containment.py src/span/service/effects.py src/span/service/functional_pyramid.py src/span/ports/lifecycle.py src/span/shell/sqlite_store/lifecycle.py tests/unit/test_reconsider.py tests/unit/test_evidence_scope.py
+          black --check --diff src/span/core/containment.py src/span/service/effects.py src/span/service/functional_pyramid.py src/span/ports/lifecycle.py src/span/shell/sqlite_store/lifecycle.py tests/unit/test_reconsider.py tests/unit/test_evidence_scope.py
+      - name: Changed extent and dependent consumers
+        run: |
+          python -m pytest -q \
+            tests/unit/test_evidence_scope.py \
+            tests/unit/test_reconsider.py \
+            tests/unit/test_functional_pyramid_service.py \
+            tests/unit/test_functional_pyramid_installation_store.py \
+            tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_three_tool_journey_and_restart \
+            tests/integration/test_lifecycle_mcp.py::LifecycleMcpTest::test_parent_address_admits_evidence_at_registered_child
