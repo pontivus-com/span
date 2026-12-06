@@ -286,9 +286,19 @@ observations, not a separate binary artifact inspection or publication attestati
 The exact candidate had 307 tracked paths; a scoped scan of 77 documentation
 and fixture texts found no working artifacts or known private adopter markers.
 This does not establish complete content provenance or actual operational custody.
-Actual adopter custody, native-host and independent conformance evidence remain
-separate release gates; reconcile existing real-use evidence before repeating
-work.
+The subsequent documentation candidate `0094e17c` passed all six workflows.
+Recovery regression-only commit `190c18b0` reproduced six failing subcases in
+[administration 47587093465](https://github.com/pontivus-com/span/actions/runs/47587093465)
+(241 other tests and 70 subtests passed). The correction `e71832ff` passed
+[administration 47587415317](https://github.com/pontivus-com/span/actions/runs/47587415317):
+241 tests, 76 subtests, unchanged budget gate, four installed lifecycle tests
+and eight installed subtests, and field-scale measurement. The distribution
+build passed; ordinary CI reported formatting and typing failures, which
+require exact-candidate re-verification after correction. The two existing
+recovery test owners exercise refusal before destination mutation and explicit
+same-schema transition handoff. Actual adopter custody, native-host and
+independent conformance evidence remain separate release gates; reconcile
+existing real-use evidence before repeating work.
 
 **Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)

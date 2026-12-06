@@ -150,49 +150,49 @@ class RecoveryTests(unittest.TestCase):
     def test_same_schema_recovery_admission(self):
         from span.shell.sqlite_store.schema import FORMAT_IDENTITY
 
-        with tempfile.TemporaryDirectory() as tmp:
-            data = pathlib.Path(tmp) / "data"
-            data.mkdir()
-            target = pathlib.Path(tmp) / "target"
-            target.mkdir()
-            _make_store(target / "repo.db")
-            before = (target / "repo.db").read_bytes()
-            for marker in (
-                None, "unknown-format", "beta5-pub-contract-v1", FORMAT_IDENTITY
-            ):
-                with self.subTest(marker=marker):
-                    for name, version in (
-                        ("repo.db", 16), ("installation/functional-pyramid.db", 2)
-                    ):
-                        path = data / name
-                        path.parent.mkdir(parents=True, exist_ok=True)
-                        path.unlink(missing_ok=True)
-                        _make_store(path, schema_version=version)
-                        if marker is not None:
-                            with sqlite3.connect(path) as db:
-                                db.execute(
-                                    "INSERT INTO meta VALUES('format_identity', ?)",
-                                    (marker,),
-                                )
-                            db.close()
-                    backup = pathlib.Path(install.create_backup(data))
-                    report = install.verify_backup(backup)
-                    supported = marker in ("beta5-pub-contract-v1", FORMAT_IDENTITY)
-                    self.assertEqual(report.ok, supported, report.failures)
-                    if not supported:
-                        with self.assertRaises(SystemExit):
-                            install.restore_backup(
-                                backup, target, confirm=backup.name
+        data = self.base / "data"
+        data.mkdir()
+        target = self.base / "target"
+        target.mkdir()
+        _make_store(target / "repo.db")
+        before = (target / "repo.db").read_bytes()
+        for marker in (
+            None,
+            "unknown-format",
+            "beta5-pub-contract-v1",
+            FORMAT_IDENTITY,
+        ):
+            with self.subTest(marker=marker):
+                for name, version in (
+                    ("repo.db", 16),
+                    ("installation/functional-pyramid.db", 2),
+                ):
+                    path = data / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.unlink(missing_ok=True)
+                    _make_store(path, schema_version=version)
+                    if marker is not None:
+                        with sqlite3.connect(path) as db:
+                            db.execute(
+                                "INSERT INTO meta VALUES('format_identity', ?)",
+                                (marker,),
                             )
-                        self.assertEqual((target / "repo.db").read_bytes(), before)
-                        self.assertFalse((target / "installation").exists())
-                    else:
-                        result = install.restore_backup(
-                            backup, target, confirm=backup.name
-                        )
-                        self.assertEqual(
-                            bool(result.schema_actions), marker != FORMAT_IDENTITY
-                        )
+                        db.close()
+                backup = pathlib.Path(install.create_backup(data))
+                report = install.verify_backup(backup)
+                supported = marker in ("beta5-pub-contract-v1", FORMAT_IDENTITY)
+                self.assertEqual(report.ok, supported, report.failures)
+                if not supported:
+                    self.assertEqual(len(report.failures), 2)
+                    with self.assertRaises(SystemExit):
+                        install.restore_backup(backup, target, confirm=backup.name)
+                    self.assertEqual((target / "repo.db").read_bytes(), before)
+                    self.assertFalse((target / "installation").exists())
+                else:
+                    result = install.restore_backup(backup, target, confirm=backup.name)
+                    self.assertEqual(
+                        len(result.schema_actions), int(marker != FORMAT_IDENTITY)
+                    )
 
     def test_restore_round_trip_into_isolated_dir(self):
         with tempfile.TemporaryDirectory() as tmp:

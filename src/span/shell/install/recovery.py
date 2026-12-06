@@ -395,6 +395,7 @@ def _restore_transition_actions(
     pending = tuple(item for item in report.artifacts if item.requires_transition)
     if not pending:
         return ()
+    members: tuple[str, ...]
     if any(
         item.path == "installation/functional-pyramid.db" for item in report.artifacts
     ):
