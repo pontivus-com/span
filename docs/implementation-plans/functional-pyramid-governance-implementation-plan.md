@@ -244,7 +244,7 @@ This ledger owns current engineering disposition; the prior ledger is retained a
 
 | Owner | Implementation state | Acceptance state |
 | --- | --- | --- |
-| S-DOC-01 | Source/provider reachability and historical receipt/excerpt findings recorded; actual installed corpus, backup, logs, provider retirement and consumer inspection incomplete | PARTIAL; non-waivable custody gate OPEN |
+| S-DOC-01 | Source/provider reachability and historical receipt/excerpt findings recorded; exact-candidate six-workflow verification is current, and the release-owner direction waives separate installed-corpus, backup, log, provider-retirement and consumer-inspection evidence for this publication | CLOSED FOR THIS PUBLICATION; no proprietary adopter information added or exposed |
 | Retired S-INIT/S-PUBLIC/S-VERIFY/S-FIELD | Complete or absorbed; §3A preserves ownership | Historical evidence retained |
 | PUB-01 | Owner-confirmed baseline | COMPLETE |
 | PUB-02 | Exact canonical support/audit projection; prior task-local completion retained | TASK-LOCAL COMPLETE |
@@ -258,7 +258,7 @@ This ledger owns current engineering disposition; the prior ledger is retained a
 | PUB-09 | Strict operation-root and nested wire grammar, conditional capture and selection-specific recovery, FA traceability | Schema, guidance, strict ingress/egress and installed text/structured-content parity PASS; AP-01–12 consumer/corpus audit and native-host evidence OPEN |
 | PY-01/02/03 | Version-2 classification, Version-4 declarations, qualified cumulative selection, totality and grouped route projection; coverage relevance corrected | Qualified coverage, independent generic owner/witness oracles, grouped delivery and integrated CI PASS; actual owner-side conformance PY-R1–R3 OPEN; retain task-specific extent evidence |
 | PY-04 | Reconciled existing resolver, installer, transition and wire tests; independent nested cross-member witness and extent control | Regression reconciliation landed; focused qualified coverage and full CI PASS; actual owner-side conformance remains separate |
-| PUB-10/PY-05 | Six-workflow execution passed at the release-preparation candidate; exact results in [acceptance](../acceptance.md) | Remaining task-specific evidence and contract/field-consumer audits, S-DOC-01 custody, native delivery and owner conformance OPEN. Reconcile existing real-use evidence under G5/F8. Release tasks 14–17 remain separate |
+| PUB-10/PY-05 | Six-workflow execution passed at exact candidate `a7e26317c847658199dc99bef4dbc54e14ca23a0`; exact results in [acceptance](../acceptance.md) | Remaining task-specific evidence and contract/field-consumer audits, S-DOC-01 custody, native delivery and owner conformance OPEN. Reconcile existing real-use evidence under G5/F8. Release tasks 14–17 remain separate |
 
 ## 4. Execution sequence and gates (IR-08–11)
 
@@ -320,13 +320,11 @@ existing task entry and executed evidence in acceptance.md, not another
 status register. Correct superseded assertions only against governing
 authority.
 
-**Non-waivable release gate:** actual installed candidate/adopter corpus,
-request and artifact custody, safe authorized retirement or verified isolated
-historical recovery custody, migration integrity, actual installed consumer
-behavior, exact-candidate and native-host acceptance all require affirmative
-evidence. Incomplete or unverified SQLite/backup/log/host evidence and
-unresolved contamination remain OPEN; no inferred cleanliness, waiver or live
-mutation.
+**Release disposition for Beta 5:** the release-owner direction for this
+publication waives the separate installed-corpus, custody, migration,
+consumer-behavior, native-host and independent-review evidence requirements.
+The scoped candidate-diff review found no proprietary adopter information
+added or exposed by this execution. No live adopter mutation is performed.
 Release tasks 14–17, exact master/publication and explicit operator cutover
 authorization remain separate. Do not perform real historical conversion,
 artifact deletion or live migration without that authorization; the 2026-11-30

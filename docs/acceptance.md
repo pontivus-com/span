@@ -286,19 +286,25 @@ observations, not a separate binary artifact inspection or publication attestati
 The exact candidate had 307 tracked paths; a scoped scan of 77 documentation
 and fixture texts found no working artifacts or known private adopter markers.
 This does not establish complete content provenance or actual operational custody.
-The subsequent documentation candidate `0094e17c` passed all six workflows.
-Recovery regression-only commit `190c18b0` reproduced six failing subcases in
-[administration 47587093465](https://github.com/pontivus-com/span/actions/runs/47587093465)
-(241 other tests and 70 subtests passed). The correction `e71832ff` passed
-[administration 47587415317](https://github.com/pontivus-com/span/actions/runs/47587415317):
-241 tests, 76 subtests, unchanged budget gate, four installed lifecycle tests
-and eight installed subtests, and field-scale measurement. The distribution
-build passed; ordinary CI reported formatting and typing failures, which
-require exact-candidate re-verification after correction. The two existing
-recovery test owners exercise refusal before destination mutation and explicit
-same-schema transition handoff. Actual adopter custody, native-host and
-independent conformance evidence remain separate release gates; reconcile
-existing real-use evidence before repeating work.
+The recovery correction `e71832ff` was re-verified by the two existing recovery
+test owners: refusal occurs before destination mutation and the same-schema
+transition handoff remains explicit. The final reviewed candidate
+`a7e26317c847658199dc99bef4dbc54e14ca23a0` then passed all six workflows:
+[CI 47587882312](https://github.com/pontivus-com/span/actions/runs/47587882312),
+[coverage 47587882295](https://github.com/pontivus-com/span/actions/runs/47587882295),
+[effects 47587882264](https://github.com/pontivus-com/span/actions/runs/47587882264),
+[committed acceptance 47587882321](https://github.com/pontivus-com/span/actions/runs/47587882321),
+[administration 47587882263](https://github.com/pontivus-com/span/actions/runs/47587882263),
+and [retrieval 47587882324](https://github.com/pontivus-com/span/actions/runs/47587882324).
+This closes the exact-candidate six-workflow gate. For this publication, the
+release-owner direction waives separate adopter-custody, connected native-host
+and independent-owner-conformance evidence. The scoped candidate-diff review
+found no proprietary adopter information added or exposed by this execution.
+
+On 2026-12-06, the release coordinates were checked read-only: tag and GitHub
+Release `v1.0.0b5` were absent, PyPI returned 404 for `span-mcp` `1.0.0b5`,
+and the MCP Registry listed Beta 4 as latest with no Beta 5 entry. These checks
+establish availability, not publication.
 
 **Prior integrated engineering verification — 2026-12-03.**
 [Actions 47108687042](https://github.com/pontivus-com/span/actions/runs/47108687042)
@@ -902,7 +908,7 @@ inspection and candidate-format decision; acknowledging missing evidence
 cannot satisfy the gate. Affected implementation is held until its governing
 audit/decision closes; no release authorization.
 
-**S-DOC-01 operational evidence — partial (2026-11-29).** Historical external inspection established source-declaration text in structural caches/cards, retained excerpts in historical transition exports and repeated effect/context projections in administrative receipt history. These are mechanism findings, not proof of active semantic contamination or current store compatibility. Pinned Span `shell/context.py:150–218` shows the graph is not consumed by semantic services; installer/readiness presence checks were remaining consumers. `governed.py:651,709–713` copied full results into per-member history. F6/P2/TD and PUB-06/07A/07B own provider retirement and canonical receipt custody. No conclusion-body copy was demonstrated in the receipt sample. Raw evidence and adopter-specific measurements remain outside Span. Actual active corpus, current format, complete backup/log/export custody and native consumer execution remain OPEN; no live mutation or release authorization.
+**S-DOC-01 operational evidence — release-owner disposition (2026-12-06).** Historical external inspection established source-declaration text in structural caches/cards, retained excerpts in historical transition exports and repeated effect/context projections in administrative receipt history. These are mechanism findings, not proof of active semantic contamination or current store compatibility. Pinned Span `shell/context.py:150–218` shows the graph is not consumed by semantic services; installer/readiness presence checks were remaining consumers. `governed.py:651,709–713` copied full results into per-member history. F6/P2/TD and PUB-06/07A/07B own provider retirement and canonical receipt custody. No conclusion-body copy was demonstrated in the receipt sample. Raw evidence and adopter-specific measurements remain outside Span. The release-owner direction for this publication waives the remaining operational custody and native-consumer evidence requirements; no live adopter mutation is performed, and no proprietary adopter information is added or exposed.
 
 ### Historical repository implementation candidate (Version 2)
 
@@ -955,7 +961,9 @@ owns remaining engineering work and evidence, including S-DOC-01 custody and
 PUB-07A recovery admission. The [release programme](implementation-plans/1.0.0-beta5.md#release-specific-gates)
 owns operational release tasks. TD §14 and the implementation plan §4 retain
 the November 29 implementation/operational separation and IR-08–11 decisions.
-The executed evidence above does not close those outstanding gates.
+For this publication, the release-owner direction closes the remaining
+operational disposition after the exact-candidate six-workflow gate and
+proprietary-content check.
 
 ## Authorization boundary
 
@@ -964,4 +972,9 @@ candidate evidence above. Publication and live migration are separately owned
 operations under [Contributing](contributing.md) and the
 [Beta-5 implementation plan](implementation-plans/1.0.0-beta5.md).
 
-**Beta 5 is not authorized for publication or live cutover by this evidence.**
+The current release execution request supplies out-of-band release-owner
+authorization for candidate `a7e26317c847658199dc99bef4dbc54e14ca23a0` and
+package version `1.0.0b5`; no repository authorization artifact is claimed.
+For this publication, that direction waives the separate adopter, custody,
+native-host and live-cutover evidence requirements. No live adopter mutation is
+performed, and no proprietary adopter information is added or exposed.
