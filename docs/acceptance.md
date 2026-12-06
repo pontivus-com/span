@@ -931,61 +931,21 @@ later candidate head from those gates.
 
 ## Release identity
 
-| Surface | Identity |
-| --- | --- |
-| Package/PyPI | `1.0.0b5` |
-| Git tag | `v1.0.0b5` |
-| GitHub Release | `Span 1.0.0 Beta 5` |
-| MCP Registry | `1.0.0-beta.5` |
-| Repository lifecycle schema (active candidate target) | **16** |
-| Installation Functional Pyramid schema (active candidate target) | **2** |
-
-The historical Version-2 verification above used schema 15/1. The
-previous candidate used Version-3 declarations and schema 16/2. The amended
-unreleased target uses Version-4 declarations, Version-2 classification and
-TD §14's explicit schema-16/2 format transition.
-The public MCP surface remains exactly ask, record and reconsider.
-The amended format transition and public delivery pass the isolated repository suite; operational transition and complete acceptance remain open.
+See the [release programme](implementation-plans/1.0.0-beta5.md) for the
+release identity and [TD §14](technical-design.md#14-offline-schema-transition)
+for the current schema/format. Historical Version-2 evidence above concerns
+schema 15/1; subsequent Version-3 evidence concerns the earlier 16/2 format.
+The amended transition and public delivery passed the isolated repository suite;
+that evidence does not establish actual operational transition.
 
 ## Remaining gates
 
-**Owner decision (2026-11-29):** unavailable actual preview/adopter-store
-and archive evidence no longer blocks implementation of PUB-07A or its
-dependents. TD §14 requires isolated GitHub Actions transition fixtures,
-strict distinguishable format identity and refusal of incompatible previews.
-Actual conversion, custody and release acceptance remain unverified; no live
-store, receipt or backup is altered by this decision.
-
-**IR-08–11 documentation reconciliation:** confirmed independent refactoring
-may proceed under the implementation plan §4 task-local gates. The provider
-retirement now uses TD §17.2's scoped offline maintenance option; obsolete
-pointer-publication tasks are retired, not ownership/recovery guarantees.
-FD-43 protects accepted pending administrative handoff independently of
-semantic effects; finalized provenance does not perpetually pin receipts.
-Historical conversion requires verified canonical acceptance/disposition or
-explicit unresolved custody. These are design decisions, not executed proof.
-
-- S-DOC-01: continue actual installed corpus/provider/migration/backup/log and
-  consumer-boundary audit in parallel. Implement the confirmed P2 collection
-  allowlist and TD §14 canonical target using isolated fixtures. Verify actual
-  candidate formats and historical acceptance/disposition before operational
-  conversion.
-  Missing evidence, unverified retirement/custody or unresolved contamination
-  remains a non-waivable release blocker, not a blanket hold on independently
-  specified engineering or a release waiver;
-- Engineering dispositions and remaining task-specific evidence, including the
-  repository-backup pre-load format finding, are owned by the [implementation
-  plan §3C](implementation-plans/functional-pyramid-governance-implementation-plan.md#3c-development-handover--2026-11-28).
-  Use existing real-use evidence where sufficient; do not repeat unrelated passing probes;
-
-- task 14: adopter-owned approved classification input and isolated governed cutover
-  rehearsal outside the Span repository;
-- task 15: unreleased preview installation and verification in isolated Codex
-  and OpenCode host configuration;
-- task 16: explicit operator authorization, verified backup, candidate
-  revalidation and atomic live cutover; and
-- task 17: independent design/code review, finding reconciliation and
-  release-owner control.
+The [implementation plan §3C](implementation-plans/functional-pyramid-governance-implementation-plan.md#3c-development-handover--2026-11-28)
+owns remaining engineering work and evidence, including S-DOC-01 custody and
+PUB-07A recovery admission. The [release programme](implementation-plans/1.0.0-beta5.md#release-specific-gates)
+owns operational release tasks. TD §14 and the implementation plan §4 retain
+the November 29 implementation/operational separation and IR-08–11 decisions.
+The executed evidence above does not close those outstanding gates.
 
 ## Authorization boundary
 
