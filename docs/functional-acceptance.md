@@ -6,9 +6,14 @@
 
 This matrix maps [Functional Design §15](functional-design.md#15-version-1-beta-functional-acceptance)
 to existing test owners. It does not define behavior, implementation tasks or
-acceptance status. The [single implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md)
-owns engineering gates (§§3B, 4, 6, 7); [acceptance](acceptance.md) owns executed
-candidate evidence.
+acceptance status. See the [release record](implementation-plans/1.0.0-beta6.md)
+for the current gates.
+
+Beta 6 regression coverage includes the following checks.
+
+- Governance and ordered results (FD-78, FD-29) — `test_working_declarations_do_not_replace_accepted_facts` and `test_surface_set_shares_placements_only_within_each_fitted_page`.
+- Contention and recovery (FD-27) — `test_busy_open_and_read_recover_after_unlock` and `test_busy_cursor_read_recovers_after_unlock`.
+- Cancellation and retention — `test_listing_and_cancellation_during_held_call` and `test_reap_expired_requires_explicit_standalone_command`.
 
 **Amended coverage and lifecycle traceability:** PY-04/PUB-09 reconcile
 FA-02/05–17/19/21–27/29/34–36/68–72/76–77 to the accumulated coverage, format,

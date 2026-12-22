@@ -223,8 +223,31 @@ class StartContextRequest:
             _require_non_empty("StartContextRequest.question", self.question)
 
 
+@_dataclass(frozen=True)
+class SurfaceSetSelector:
+    """Ordered exact surface reads from one addressing repository."""
+
+    __structural_rules__: _typing.ClassVar[tuple[_constraints.PresenceRule, ...]] = (
+        _constraints.PresenceRule(
+            fields=(
+                _constraints.PresenceField("repository_id", non_empty=True),
+                _constraints.PresenceField("surfaces", non_empty=True),
+            ),
+            minimum=2,
+            maximum=2,
+            label="ordered surface obtain",
+        ),
+    )
+    repository_id: str
+    surfaces: tuple[SurfaceReference, ...]
+
+    def __post_init__(self) -> None:
+        _constraints.validate_structural_rules(self)
+
+
 AskSelector = (
-    RecordedQuestionSelector
+    SurfaceSetSelector
+    | RecordedQuestionSelector
     | CurrentUnderstandingSelector
     | PendingCurationSelector
     | UnderstandingSnapshotSelector

@@ -334,6 +334,9 @@ class StoreProbeTest(unittest.TestCase):
 
 
 class ActivationGuidanceTest(unittest.TestCase):
+    def setUp(self):
+        self.declarations = {}
+
     def _installation(self, data):
         return FunctionalPyramidInstallationStore.create(
             data / "installation" / "functional-pyramid.db",
@@ -381,6 +384,13 @@ class ActivationGuidanceTest(unittest.TestCase):
             status=m.AuthorityStatus.ACCEPTED,
         )
         _ready(data, root.name, root, bindings=(binding,))
+        from span.core.functional_pyramid import decode_functional_pyramid_declaration
+
+        self.declarations[root.name] = decode_functional_pyramid_declaration(
+            source.read_text(),
+            repository_id=root.name,
+            declaration_locator="declaration.json",
+        )[0]
         return m.FunctionalPyramidMemberView(
             repository_id=root.name,
             declaration_refs=(
@@ -406,6 +416,10 @@ class ActivationGuidanceTest(unittest.TestCase):
                 content_digest=m.ContentDigest("digest"),
                 committed_at=datetime.datetime.now(datetime.timezone.utc),
                 members=members,
+                declarations=tuple(
+                    (member.repository_id, self.declarations[member.repository_id])
+                    for member in members
+                ),
             )
             transaction.set_current_pyramid(
                 pyramid_id=identity, version=version, members=members
@@ -528,6 +542,97 @@ class ActivationGuidanceTest(unittest.TestCase):
             roots["b"].rename(base / "unavailable")
             report = probe_functional_pyramid_repository(data, "a", roots["a"])
             self.assertEqual(report["activation_readiness"]["status"], "unavailable")
+
+    def test_offline_upgrade_preserves_only_exact_accepted_sources(self):
+        self._upgrade_fixture(write_after=False)
+
+    def test_offline_upgrade_requires_reconciliation_after_writes(self):
+        self._upgrade_fixture(write_after=True)
+
+    def _upgrade_fixture(self, *, write_after):
+        import sqlite3
+        from span.shell import store_transition as transition
+        from span.shell.sqlite_store.functional_pyramid import (
+            FunctionalPyramidInstallationStore,
+            FunctionalPyramidInstallationSchemaError,
+            functional_pyramid_installation_path,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            data = base / "data"
+            data.mkdir()
+            root = base / "demo"
+            member = self._member(data, root)
+            store = self._installation(data)
+            self._activate(store, "active", (member,))
+            store.close()
+            path = functional_pyramid_installation_path(data)
+            with sqlite3.connect(path) as db:
+                db.execute(
+                    "ALTER TABLE functional_pyramid_versions DROP COLUMN declarations_json"
+                )
+                db.execute(
+                    "ALTER TABLE functional_pyramid_versions DROP COLUMN declarations_digest"
+                )
+                db.execute("UPDATE meta SET value='2' WHERE key='schema_version'")
+            before = path.read_bytes()
+            repo = (data / "demo.db").read_bytes()
+            with self.assertRaises(FunctionalPyramidInstallationSchemaError):
+                FunctionalPyramidInstallationStore(
+                    path, retention=DEFAULT_LIFECYCLE_RETENTION
+                )
+            source = root / "declaration.json"
+            original = source.read_bytes()
+            source.write_bytes(original.replace(b"demo:repository", b"demo:other_name"))
+            with self.assertRaisesRegex(
+                transition.TransitionError, "demo/declaration.json"
+            ):
+                transition._apply_installation_cutover(data, (root,))
+            self.assertEqual(path.read_bytes(), before)
+            source.write_bytes(original)
+            reports = transition.dispatch_installation(
+                data, (root,), transition.TransitionPhase.APPLY
+            )
+            self.assertEqual(
+                [report.repository_id for report in reports if report.changed],
+                ["installation"],
+            )
+            transition.dispatch_installation(
+                data, (root,), transition.TransitionPhase.VERIFY
+            )
+            self.assertEqual((data / "demo.db").read_bytes(), repo)
+            source.unlink()
+            restarted = FunctionalPyramidInstallationStore(
+                path, retention=DEFAULT_LIFECYCLE_RETENTION
+            )
+            try:
+                self.assertEqual(
+                    restarted.pyramid_declarations(
+                        m.FunctionalPyramidId("active"), m.FunctionalPyramidVersion(1)
+                    ),
+                    (("demo", self.declarations["demo"]),),
+                )
+            finally:
+                restarted.close()
+            if write_after:
+                with sqlite3.connect(path) as db:
+                    db.execute("INSERT INTO meta VALUES('new-write','kept')")
+                with self.assertRaisesRegex(
+                    transition.TransitionError, "reconciliation"
+                ):
+                    transition._rollback_installation_cutover(data, (root,))
+                with sqlite3.connect(path) as db:
+                    self.assertEqual(
+                        db.execute(
+                            "SELECT value FROM meta WHERE key='new-write'"
+                        ).fetchone()[0],
+                        "kept",
+                    )
+                return
+            transition._rollback_installation_cutover(data, (root,))
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual((data / "demo.db").read_bytes(), repo)
 
     def test_changing_membership_observation_is_unavailable(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -147,6 +147,7 @@ def _embedded_repository(request: object) -> str | None:
             selector,
             (
                 m.RecordedQuestionSelector,
+                m.SurfaceSetSelector,
                 m.CurrentUnderstandingSelector,
                 m.PendingCurationSelector,
                 m.UnderstandingSnapshotSelector,

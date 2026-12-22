@@ -510,20 +510,45 @@ def replacement_receipts_to_retain(
     return frozenset(protected)
 
 
+def replaced_refs(
+    receipt: _m.RecordReceipt | _m.FunctionalPyramidReceipt,
+) -> frozenset[_m.ConclusionRevisionRef]:
+    if isinstance(receipt, _m.RecordReceipt) and isinstance(
+        receipt.accepted_effect, _m.AcceptedUnderstandingEffect
+    ):
+        return frozenset(
+            item.replaced_ref
+            for item in receipt.accepted_effect.revision_effects
+            if item.replaced_ref is not None
+        )
+    return frozenset()
+
+
+def effect_disposed(
+    item: _m.ChangedConclusion | _m.EffectDisposition,
+    replaced: frozenset[_m.ConclusionRevisionRef],
+) -> bool:
+    """A single blocking fact suffices to retain the entire selection."""
+    return (
+        isinstance(item, _m.EffectDisposition)
+        and item.state is not _m.EffectDispositionState.UNAVAILABLE
+        and not (
+            item.ref in replaced and item.state is _m.EffectDispositionState.CURRENT
+        )
+    )
+
+
 def effects_disposed(
     refs: tuple[_m.ConclusionRevisionRef, ...],
     dispositions: tuple[_m.ChangedConclusion | _m.EffectDisposition, ...],
+    replaced: frozenset[_m.ConclusionRevisionRef] = frozenset(),
 ) -> bool:
     """FD-43: exact pinned membership must have verified terminal disposition."""
     if len(dispositions) != len(set(refs)):
         return False
     if {item.ref for item in dispositions} != set(refs):
         return False
-    return all(
-        isinstance(item, _m.EffectDisposition)
-        and item.state is not _m.EffectDispositionState.UNAVAILABLE
-        for item in dispositions
-    )
+    return all(effect_disposed(item, replaced) for item in dispositions)
 
 
 def _challenge_disposed(
@@ -544,22 +569,16 @@ def _challenge_disposed(
     )
 
 
-def receipt_reap_eligible(
+def receipt_reap_candidate(
     receipt: _m.RecordReceipt | _m.FunctionalPyramidReceipt,
     *,
     now: _datetime.datetime,
     replay_expires_at: _datetime.datetime | None,
-    dispositions: tuple[_m.ChangedConclusion | _m.EffectDisposition, ...],
     challenge: _m.Challenge | None = None,
     pending_ownership_verified: bool = False,
     pending_request: _m.FunctionalPyramidReceiptSelector | None = None,
 ) -> bool:
-    """FD-43 / TD 13: decide eligibility from exact transaction-bound facts.
-
-    The service supplies qualified pinned effects and verified pending intent;
-    a missing or unreadable pending record is not proof of absence. Finalized
-    provenance is not a pin. No database, clock or second support evaluator.
-    """
+    """Reject unconditional holds before acquiring dispositions (FD-43)."""
     if (
         now.utcoffset() is None
         or replay_expires_at is None
@@ -578,7 +597,7 @@ def receipt_reap_eligible(
             )
         ):
             return False
-        return effects_disposed(receipt.dependency_refs, dispositions)
+        return True
     if replay_expires_at != receipt.replay_expires_at:
         return False
     effect = receipt.accepted_effect
@@ -587,20 +606,34 @@ def receipt_reap_eligible(
     if isinstance(effect, _m.AcceptedChallengeOpeningEffect):
         if not _challenge_disposed(effect, challenge):
             return False
-    if isinstance(effect, _m.AcceptedUnderstandingEffect):
-        replaced = {
-            item.replaced_ref
-            for item in effect.revision_effects
-            if item.replaced_ref is not None
-        }
-        if any(
-            isinstance(item, _m.EffectDisposition)
-            and item.ref in replaced
-            and item.state is _m.EffectDispositionState.CURRENT
-            for item in dispositions
-        ):
-            return False
-    return effects_disposed(receipt.obligation_refs, dispositions)
+    return True
+
+
+def receipt_reap_eligible(
+    receipt: _m.RecordReceipt | _m.FunctionalPyramidReceipt,
+    *,
+    now: _datetime.datetime,
+    replay_expires_at: _datetime.datetime | None,
+    dispositions: tuple[_m.ChangedConclusion | _m.EffectDisposition, ...],
+    challenge: _m.Challenge | None = None,
+    pending_ownership_verified: bool = False,
+    pending_request: _m.FunctionalPyramidReceiptSelector | None = None,
+) -> bool:
+    """FD-43: require both verified ownership and complete terminal facts."""
+    if not receipt_reap_candidate(
+        receipt,
+        now=now,
+        replay_expires_at=replay_expires_at,
+        challenge=challenge,
+        pending_ownership_verified=pending_ownership_verified,
+        pending_request=pending_request,
+    ):
+        return False
+    if isinstance(receipt, _m.FunctionalPyramidReceipt):
+        return effects_disposed(receipt.dependency_refs, dispositions)
+    return effects_disposed(
+        receipt.obligation_refs, dispositions, replaced_refs(receipt)
+    )
 
 
 def premise_membership_state(

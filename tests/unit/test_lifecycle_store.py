@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import asyncio
 import datetime
 import pathlib
 import sqlite3
@@ -17,12 +19,14 @@ from span.core.recording import (
     create_challenge,
 )
 from span.core.support_rules import RetainedChallengeHistoryUnavailable
+from span.service.cancellation import cancellation_scope, checkpoint
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
     functional_pyramid_installation_path,
 )
 from span.shell.sqlite_store.lifecycle import (
     LifecycleStore,
+    LifecycleStoreBusyError,
     LifecycleStoreDataError,
     LifecycleStoreError,
     SchemaVersionError,
@@ -349,6 +353,47 @@ class LifecycleStoreTest(unittest.TestCase):
             0,
         )
 
+    def test_busy_open_and_read_recover_after_unlock(self) -> None:
+        writer = sqlite3.connect(self.path)
+        self.addCleanup(writer.close)
+        self.store._connection.execute("PRAGMA busy_timeout=0")
+        connect = sqlite3.connect
+        with (
+            writer,
+            mock.patch.object(
+                sqlite3,
+                "connect",
+                side_effect=lambda *a, **kw: connect(*a, timeout=0, **kw),
+            ),
+        ):
+            writer.execute("BEGIN EXCLUSIVE")
+            with self.assertRaises(LifecycleStoreBusyError):
+                LifecycleStore(self.path, retention=RETENTION, initialize_schema=False)
+            with self.assertRaises(LifecycleStoreBusyError):
+                self.store.require_repository("repo-1")
+        self.assertEqual(self.store.require_repository("repo-1"), "/repo/one")
+        with self.assertRaises(sqlite3.OperationalError):
+            self.store._connection.execute("SELECT * FROM absent_table")
+
+    def test_busy_commit_rolls_back_and_releases_writer(self) -> None:
+        reader = sqlite3.connect(self.path)
+        self.addCleanup(reader.close)
+        self.store._connection.execute("PRAGMA busy_timeout=0")
+        with reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT root FROM repositories").fetchall()
+            with self.assertRaises(LifecycleStoreBusyError) as busy:
+                self.store.rebind_repository(
+                    "repo-1", "/repo/two", expected_root="/repo/one"
+                )
+            self.assertEqual(
+                busy.exception.__cause__.sqlite_errorcode, sqlite3.SQLITE_BUSY
+            )
+            self.assertFalse(self.store._connection.in_transaction)
+            self.assertEqual(self.store.require_repository("repo-1"), "/repo/one")
+        self.store.rebind_repository("repo-1", "/repo/two", expected_root="/repo/one")
+        self.assertEqual(self.store.require_repository("repo-1"), "/repo/two")
+
     def test_rebind_repository_moves_only_the_root(self) -> None:
         self.store.rebind_repository("repo-1", "/repo/two", expected_root="/repo/one")
         row = self.store._connection.execute(
@@ -369,6 +414,166 @@ class LifecycleStoreTest(unittest.TestCase):
             self.store.rebind_repository(
                 "missing", "/repo/two", expected_root="/repo/one"
             )
+
+    def test_bound_authorities_decode_once_and_refresh_on_write_and_rollback(
+        self,
+    ) -> None:
+        install, _ = self._retention_service(self.store, [NOW])
+        first, second = _authority_binding(), _authority_binding("second")
+        self.store.register_repository(
+            "repo-1", "/repo/one", authority_bindings=(first,)
+        )
+        owners = (("repo-1", str(self.path)),)
+        with self.assertRaisesRegex(RuntimeError, "abort"):
+            with install.transaction(owners) as transaction:
+                store = transaction.repository_store("repo-1")
+                with mock.patch.object(
+                    m, "from_canonical", wraps=m.from_canonical
+                ) as decode:
+                    self.assertEqual(
+                        store.resolve_authority("repo-1", "auth-ev-1"), first
+                    )
+                    other = transaction.repository_store("repo-1")
+                    self.assertEqual(other.load_authority_bindings("repo-1"), (first,))
+                    self.assertIsNone(other.find_authority("repo-1", "missing"))
+                    self.assertEqual(decode.call_count, 1)
+                store.register_repository(
+                    "repo-1", "/repo/one", authority_bindings=(second,)
+                )
+                self.assertEqual(other.resolve_authority("repo-1", "second"), second)
+                raise RuntimeError("abort")
+        with install.transaction(owners) as transaction:
+            self.assertEqual(
+                transaction.repository_store("repo-1").load_authority_bindings(
+                    "repo-1"
+                ),
+                (first,),
+            )
+
+    def test_unbound_authorities_observe_external_updates_and_owner_changes(
+        self,
+    ) -> None:
+        first, second = _authority_binding(), _authority_binding("second")
+        self.store.register_repository(
+            "repo-1", "/repo/one", authority_bindings=(first,)
+        )
+        self.store.register_repository("other", "/repo/other")
+        peer = LifecycleStore(self.path, retention=RETENTION)
+        self.addCleanup(peer.close)
+        with mock.patch.object(m, "from_canonical", wraps=m.from_canonical) as decode:
+            self.assertEqual(self.store.resolve_authority("repo-1", "auth-ev-1"), first)
+            self.assertEqual(self.store.load_authority_bindings("repo-1"), (first,))
+            self.assertEqual(decode.call_count, 1)
+            peer.register_repository(
+                "repo-1", "/repo/one", authority_bindings=(second,)
+            )
+            self.assertIsNone(self.store.find_authority("repo-1", "auth-ev-1"))
+            self.assertEqual(self.store.resolve_authority("repo-1", "second"), second)
+            self.assertEqual(decode.call_count, 2)
+            self.assertIsNone(self.store.find_authority("other", "second"))
+            # Identical payload under another owner must still undergo validation.
+            peer.register_repository(
+                "other", "/repo/other", authority_bindings=(second,)
+            )
+            self.assertEqual(self.store.resolve_authority("repo-1", "second"), second)
+            with self.assertRaises(LifecycleStoreDataError):
+                self.store.find_authority("other", "second")
+
+    def test_exact_authority_rejects_duplicate_identity_and_foreign_tail(self) -> None:
+        binding = _authority_binding()
+        self.store.register_repository(
+            "repo-1", "/repo/one", authority_bindings=(binding, binding)
+        )
+        self.assertEqual(
+            self.store.load_authority_bindings("repo-1"), (binding, binding)
+        )
+        with self.assertRaises(LifecycleStoreDataError):
+            self.store.find_authority("repo-1", "auth-ev-1")
+        self.store.register_repository(
+            "other", "/repo/other", authority_bindings=(binding,)
+        )
+        with self.assertRaises(LifecycleStoreDataError):
+            self.store.find_authority("other", "missing")
+
+    def test_exact_revision_and_current_scopes(self) -> None:
+        self.store.put_context(_context())
+        self.store.record_understanding(
+            _create_command(), understanding_id=m.UnderstandingId("u-1")
+        )
+        ref = self.store.get_version("u-1", 1).conclusions[0]
+        revision = self.store.get_conclusions("u-1")[0]
+        self.assertEqual(self.store.find_conclusion_revision(ref), revision)
+        self.assertIsNone(
+            self.store.find_conclusion_revision(
+                m.ConclusionRevisionRef(
+                    m.UnderstandingId("other"), ref.conclusion_id, ref.revision
+                )
+            )
+        )
+        self.assertEqual(
+            self.store.current_revision_scopes("repo-1"), (revision.content.scope,)
+        )
+        self.assertEqual(self.store.current_revision_scopes("other"), ())
+
+    def test_cancelled_waiter_releases_reservation_without_mutating(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        waiting = threading.Event()
+        cancelled = threading.Event()
+
+        def write() -> None:
+            peer = LifecycleStore(
+                self.path, retention=RETENTION, initialize_schema=False
+            )
+            try:
+
+                def observe(statement: str) -> None:
+                    if statement == "BEGIN IMMEDIATE":
+                        waiting.set()
+
+                peer._connection.set_trace_callback(observe)
+                with cancellation_scope(cancelled.is_set), peer.transaction():
+                    self.fail("cancelled waiter entered transaction body")
+            finally:
+                peer.close()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with self.store.transaction():
+                waiter = pool.submit(write)
+                self.assertTrue(waiting.wait(timeout=5))
+                cancelled.set()
+            with self.assertRaises(asyncio.CancelledError):
+                waiter.result(timeout=5)
+        self.store.put_context(_context())
+
+    def test_cancellation_before_commit_rolls_back_and_releases_store(self) -> None:
+        cancelled = threading.Event()
+        with (
+            self.assertRaises(asyncio.CancelledError),
+            cancellation_scope(cancelled.is_set),
+        ):
+            with self.store.transaction() as writer:
+                writer.put_context(_context())
+                cancelled.set()
+        self.assertIsNone(self.store.find_context("repo-1", "req-1"))
+        self.store.put_context(_context())
+
+    def test_cancelled_delivery_preserves_exact_committed_receipt(self) -> None:
+        self.store.put_context(_context())
+        command = _create_command()
+        owner = m.UnderstandingId("u-1")
+        cancelled = threading.Event()
+        with (
+            self.assertRaises(asyncio.CancelledError),
+            cancellation_scope(cancelled.is_set),
+        ):
+            receipt = self.store.record_understanding(command, understanding_id=owner)
+            cancelled.set()
+            checkpoint()
+        self.assertEqual(
+            self.store.record_understanding(command, understanding_id=owner), receipt
+        )
+        self.assertEqual(len(self.store.get_conclusions(owner.value)), 1)
 
     def test_create_replay_and_conflict(self) -> None:
         self.store.put_context(_context())
@@ -711,6 +916,34 @@ class LifecycleStoreTest(unittest.TestCase):
             _create_command(), understanding_id=m.UnderstandingId("u-1")
         )
 
+    def test_exact_surface_filter_precedes_paging_in_id_order(self) -> None:
+        from dataclasses import replace
+
+        self._seed_understanding()
+        command = _create_command(submission="sub-other")
+        assert isinstance(command.target, m.ExplicitTarget)
+        self.store.record_understanding(
+            replace(command, target=replace(command.target, question="Why A?")),
+            understanding_id=m.UnderstandingId("u-0"),
+        )
+        surface = command.surface
+        page = self.store.list_understandings
+        self.assertEqual(
+            [u.understanding_id.value for u in page("repo-1", surface=surface)],
+            ["u-0", "u-1"],
+        )
+        self.assertEqual(
+            page("repo-1", surface=surface, limit=1, offset=1),
+            (self.store.get_understanding("u-1"),),
+        )
+        for other in (
+            replace(surface, kind=m.SurfaceKind.SYMBOL),
+            replace(surface, locator="src/b.py"),
+        ):
+            self.assertEqual(page("repo-1", surface=other), ())
+        with self.assertRaisesRegex(ValueError, "another repository"):
+            page("repo-1", surface=replace(surface, repository_id="repo-2"))
+
     def test_source_observation_is_immutable(self) -> None:
         self.store.put_source_observation(_observation())
         changed = SourceObservationRecord(
@@ -1051,6 +1284,32 @@ class LifecycleStoreTest(unittest.TestCase):
             _create_command(), understanding_id=m.UnderstandingId("u-1")
         )
         self.assertEqual(receipt.understanding_versions[0].version.value, 1)
+
+    def test_local_cleanup_never_removes_addressed_contexts(self) -> None:
+        for origin in ("repo-1", "repo-2"):
+            with self.subTest(origin=origin):
+                original = _context(expires_at=LATER)
+                request = m.RequestId(f"request-{origin}")
+                addressed = dataclasses.replace(
+                    original,
+                    context_id=m.InvestigationContextId(f"ctx-{origin}"),
+                    request_id=request,
+                    addressing=m.RequestBinding(
+                        origin, request, original.binding_digest
+                    ),
+                    admission_surface=m.SurfaceKey(
+                        "repo-1", m.SurfaceKind.FILE, "src/a.py"
+                    ),
+                    admission_outcomes=(),
+                )
+                self.store.put_context(addressed)
+                self.assertFalse(self.store.abandon_context(addressed.context_id.value))
+                self.assertEqual(
+                    self.store.reap_expired(LATER + datetime.timedelta(seconds=1)), 0
+                )
+                self.assertEqual(
+                    self.store.find_context_by_request("repo-1", request), addressed
+                )
 
     def test_abandon_context_keeps_accepted_state(self) -> None:
         self.store.put_context(_context())

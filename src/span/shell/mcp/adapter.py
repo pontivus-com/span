@@ -41,6 +41,7 @@ from span.shell.mcp.wire import (
     strip_route,
 )
 from span.shell.sqlite_store.lifecycle import (
+    LifecycleStoreBusyError,
     LifecycleStoreError,
     LifecycleStoreInvariantError,
     SchemaVersionError,
@@ -49,8 +50,10 @@ from span.shell.sqlite_store.lifecycle import (
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationSchemaError,
     FunctionalPyramidInstallationStoreError,
+    InstallationStoreBusyError,
 )
 from span.service.addressing import AddressingService
+from span.service.answer import SurfaceRead
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
 from span.service.continuation import attempt_delivery
 from span.service.functional_pyramid import FunctionalPyramidService
@@ -132,6 +135,24 @@ class McpAdapter:
             return context
         raise UnknownRepository(repository_id)
 
+    def _read_surface(self, index: int, request: m.AskRequest) -> SurfaceRead:
+        """Route one exact position. Installation errors remain shared failures."""
+        key = None
+        try:
+            if self.addressing is not None:
+                request = self.addressing.obtain(request)
+            assert request.repository_id is not None and request.surface is not None
+            key = m.SurfaceKey(
+                request.repository_id, request.surface.kind, request.surface.locator
+            )
+            return self._context(key.repository_id).answer.read_surface(index, request)
+        except Rejection as exc:
+            return m.SurfaceOutcome(index, key, _rejected(request, exc)), ()
+        except LifecycleStoreInvariantError:
+            raise
+        except (OSError, SchemaVersionError, LifecycleStoreError) as exc:
+            return m.SurfaceOutcome(index, key, _unavailable("ask", exc)), ()
+
     def _continue_delivery(self, cursor_id: str) -> m.AskResult:
         """Resolve the issued selection before opening any repository."""
         if self.functional_pyramid is None:
@@ -156,7 +177,7 @@ class McpAdapter:
                     "the bound selection owner is unavailable"
                 )
             return self._context(repository_id).answer.resume_ordinary(
-                selection, position
+                selection, position, surface_reader=self._read_surface
             )
         return self.functional_pyramid.resume_delivery(bound)
 
@@ -240,9 +261,11 @@ class McpAdapter:
                     request = self.addressing.record(request)
                     repository_id = request.bound_repository_id
                 context = self._context(repository_id)
-                if original_selection is not None and isinstance(request, m.AskRequest):
+                if isinstance(request, m.AskRequest):
                     outcome = context.answer.ask(
-                        request, original_selection=original_selection
+                        request,
+                        original_selection=original_selection,
+                        surface_reader=self._read_surface,
                     )
                 else:
                     outcome = _call_operation(tool_name, request, context)
@@ -368,6 +391,11 @@ def _rejected(request: object, exc: Exception) -> m.Rejected:
 
 def _operational_failure(exc: Exception) -> tuple[str, str]:
     """Map typed operational owners to stable public failure/recovery text."""
+    if isinstance(exc, (InstallationStoreBusyError, LifecycleStoreBusyError)):
+        return (
+            "Span storage is temporarily busy",
+            "retry the same request after the competing transaction finishes",
+        )
     if isinstance(exc, RetainedChallengeHistoryUnavailable):
         return (
             f"retained history for challenge {exc.challenge_id.value}, "
@@ -491,8 +519,6 @@ def _call_functional_pyramid(
 
 def _call_operation(tool_name: str, request: object, context: ServiceContext) -> object:
     """Project one tool name onto exactly one canonical service operation."""
-    if tool_name == "ask":
-        return context.answer.ask(_cast(m.AskRequest, request))
     if tool_name == "record":
         return context.lifecycle.record(_cast(_rw.RecordRequestWire, request))
     if tool_name == "reconsider":

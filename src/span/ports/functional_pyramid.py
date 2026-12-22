@@ -78,6 +78,12 @@ class FunctionalPyramidStateTransaction(_typing.Protocol):
         version: m.FunctionalPyramidVersion | None = None,
     ) -> tuple[m.FunctionalPyramidMemberView, ...]: ...
 
+    def pyramid_declarations(
+        self,
+        pyramid_id: m.FunctionalPyramidId,
+        version: m.FunctionalPyramidVersion,
+    ) -> tuple[tuple[str, m.FunctionalPyramidDeclaration], ...]: ...
+
     def is_excluded(self, repository_id: str) -> bool: ...
 
     def receipt(self, request_id: m.RequestId) -> m.FunctionalPyramidReceipt | None: ...
@@ -150,6 +156,7 @@ class FunctionalPyramidStateTransaction(_typing.Protocol):
         content_digest: m.ContentDigest,
         committed_at: _datetime.datetime,
         members: tuple[m.FunctionalPyramidMemberView, ...],
+        declarations: tuple[tuple[str, m.FunctionalPyramidDeclaration], ...],
     ) -> None: ...
 
     def set_current_pyramid(
@@ -197,6 +204,12 @@ class FunctionalPyramidStatePort(_typing.Protocol):
         pyramid_id: m.FunctionalPyramidId,
         version: m.FunctionalPyramidVersion | None = None,
     ) -> tuple[m.FunctionalPyramidMemberView, ...]: ...
+
+    def pyramid_declarations(
+        self,
+        pyramid_id: m.FunctionalPyramidId,
+        version: m.FunctionalPyramidVersion,
+    ) -> tuple[tuple[str, m.FunctionalPyramidDeclaration], ...]: ...
 
     def is_excluded(self, repository_id: str) -> bool: ...
 

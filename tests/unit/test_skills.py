@@ -55,12 +55,9 @@ def _text(path):
 
 
 class SkillNonAuthorityTest(unittest.TestCase):
-    def test_skill_files_exist(self):
-        for path in SKILLS:
-            self.assertTrue(path.is_file(), path)
-
     def test_only_canonical_operations(self):
         for path in SKILLS:
+            self.assertTrue(path.is_file(), path)
             text = _text(path)
             mentioned = set(re.findall(r"`([a-z_]+)`", text)) & CANONICAL_OPS
             self.assertTrue(mentioned, path)
@@ -257,6 +254,7 @@ class SkillLifecycleConsistencyTest(unittest.TestCase):
             "conclusion_id",
             "scope_paths",
             "next_after",
+            "placements_from",
         }
         for path in SKILLS:
             text = _text(path)

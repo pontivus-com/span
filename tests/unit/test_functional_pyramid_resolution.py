@@ -1,5 +1,6 @@
 import unittest
 from functools import partial
+from unittest import mock
 
 from span.core import functional_pyramid as fp
 from span.core import model as m
@@ -184,6 +185,53 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
                 ),
             ),
         )
+
+    def test_resolution_reuses_qualified_coverage_only_within_one_call(self) -> None:
+        extra = _placement(
+            "repo-a", "repo-a", "another.md", m.FunctionalPyramidLayer.P1, "src"
+        )
+        declarations = _declaration_sources(
+            "repo-a", (*self.declaration_entries, _declaration(extra, self.p0))
+        )
+        with (
+            mock.patch.object(
+                fp, "_declaration_region", wraps=fp._declaration_region
+            ) as region,
+            mock.patch.object(
+                fp, "_uncovered_foundation", wraps=fp._uncovered_foundation
+            ) as uncovered,
+        ):
+            for count in (1, 2):
+                self._directory("src", declarations=declarations)
+                self.assertEqual(
+                    region.call_count, len(self.declaration_entries) * count
+                )
+                self.assertEqual(uncovered.call_count, count)
+
+    def test_prefix_checks_match_partition_for_exclusions_and_nested_roots(
+        self,
+    ) -> None:
+        roots = {"a": "/a", "nested": "/a/src/sub", "b": "/b"}
+        regions = (
+            fp.coverage_region("a", ".", (), roots),
+            fp.coverage_region("a", "src", (), roots),
+            fp.coverage_region("a", "src", ("src/sub",), roots),
+            fp.coverage_region("a", "src2", (), roots),
+            fp.coverage_region("nested", ".", ("deep",), roots),
+            fp.coverage_region("nested", "deep", (), roots),
+            fp.coverage_region("b", "src", (), roots),
+        )
+        for left in regions:
+            for right in regions:
+                with self.subTest(left=left, right=right):
+                    self.assertEqual(
+                        fp._regions_overlap(left, right),
+                        bool(fp.coverage_intersection((left,), (right,))),
+                    )
+                    self.assertEqual(
+                        fp.coverage_contains((left,), (right,)),
+                        not fp.coverage_difference((right,), (left,)),
+                    )
 
     def test_equivalent_branch_partitions_preserve_route_identity(self) -> None:
         roots = {"repo-a": "/repos/repo-a"}
@@ -494,6 +542,52 @@ class FunctionalPyramidResolutionTest(unittest.TestCase):
             },
         ).identity
         self.assertNotEqual(first, second)
+
+    def test_reused_structure_does_not_recheck_downstream_edges(self) -> None:
+        roots = {"repo-a": "/repos/repo-a", "repo-b": "/repos/repo-b"}
+        for valid in (True, False):
+            with self.subTest(valid=valid):
+                entries = list(self.declaration_entries)
+                if not valid:
+                    entries[2] = _declaration(self.p3, self.sibling)
+                declarations = _declaration_sources("repo-a", tuple(entries))
+                structure = fp.functional_pyramid_structure(
+                    (_member("repo-a"),), declarations, frozenset({"repo-a"}), roots
+                )
+                expected = self._directory("src/service", declarations=declarations)
+                self.assertEqual(bool(expected.findings), not valid)
+                with mock.patch.object(
+                    fp,
+                    "_governing_edge_is_valid",
+                    side_effect=AssertionError("edge recheck"),
+                ):
+                    for _ in range(2):
+                        route = fp.select_functional_pyramid_route(
+                            structure=structure,
+                            target=m.FunctionalPyramidDirectorySelector(
+                                "repo-a", "src/service"
+                            ),
+                            declarations=declarations,
+                            roots=roots,
+                        )
+                        actual = fp.resolve_selected_route(
+                            route,
+                            pyramid_id=m.FunctionalPyramidId("pyramid"),
+                            version=m.FunctionalPyramidVersion(1),
+                            authority_bindings=self.authorities,
+                        )
+                        self.assertEqual(actual, expected)
+                        self.assertEqual(
+                            {
+                                item.placement: item.downstream_placements
+                                for item in actual.routes
+                            },
+                            {
+                                self.p0: (self.p1, self.sibling),
+                                self.p1: (self.p3,) if valid else (),
+                                self.p3: (),
+                            },
+                        )
 
     def test_authority_currency_does_not_change_route_identity_or_health(self) -> None:
         first_resolution = self._directory("src/service")

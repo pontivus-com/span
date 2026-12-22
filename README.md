@@ -165,7 +165,7 @@ span-install --verify-only
 These commands prepare ordinary descriptive use. For governed use, supply your
 repository's Version-2 classification using the [governed installation command](docs/install.md#governed-installation-beta-5) instead of ordinary registration alone. Span derives the required setup from the declared coverage; you do not write generated declarations or separately activate via MCP.
 
-If upgrading an existing store, follow the [offline transition instructions](docs/install.md#upgrade-an-existing-store) before using it with Beta 5. Reconnect your coding agent after verified setup, then follow [First investigation](docs/onboarding-runbook.md).
+If upgrading an existing store, follow the [offline transition instructions](docs/install.md#upgrade-an-existing-store) before using it with Beta 6. Reconnect your coding agent after verified setup, then follow [First investigation](docs/onboarding-runbook.md).
 
 ## Go deeper
 
@@ -175,6 +175,10 @@ If upgrading an existing store, follow the [offline transition instructions](doc
 3. [Concepts and product model](docs/README.md#concepts) — maintained knowledge,
    change, evidence, and project guidance.
 4. [MCP reference](docs/mcp.md) — exact public tool grammar.
+
+For related files, [ask for an ordered batch](docs/mcp.md) in one call.
+Ordinary lookups enforce expiry. Operators can [reclaim expired state](docs/recovery.md#reclaim-expired-operational-state)
+when needed.
 
 Use [Install and connect](docs/install.md) for host configuration, upgrades, and
 operator detail, and the [documentation index](docs/README.md) for contributor,

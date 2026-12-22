@@ -334,11 +334,7 @@ class LifecycleHooksTest(unittest.TestCase):
             def __exit__(self, exc_type, exc, tb):
                 return False
 
-            def context_for_locator(self, root, *, observational=False):
-                if not observational:
-                    raise AssertionError(
-                        "hook preview must use observational composition"
-                    )
+            def context_for_locator(self, root):
                 return FakeContext(self.reconsider)
 
         reconsider = FakeReconsider()

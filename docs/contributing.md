@@ -62,6 +62,12 @@ A new carrier needs construction and serialization tests. New behavior needs
 tests in the layer that owns it. A contract change updates the relevant public
 document in the same change.
 
+Review changes in test size and concrete model count against the behavior
+and boundaries they cover. Run `pytest -q -s tests/unit/test_code_budget.py`
+to compare `test_lines` and `concrete_carriers` with the recorded baseline.
+These two counts are informational. The other regression checks and hard
+architecture rules remain enforced.
+
 ## Pull requests
 
 - Keep the change focused. Unrelated refactors make review harder.

@@ -95,7 +95,7 @@ a requirements layer.
 These documents answer **what has been demonstrated**, not **what Span is
 required to do**.
 
-- [Acceptance and evidence](acceptance.md) — current Beta-5 candidate verdict and evidence.
+- [Acceptance and evidence](acceptance.md) — current candidate evidence and limitations.
 - [Historical acceptance evidence](acceptance-history.md) — superseded candidate and campaign evidence retained for audit.
 - [Functional acceptance matrix](functional-acceptance.md) — traceability from
   functional requirements to executable tests.
@@ -107,10 +107,8 @@ required to do**.
 Implementation plans track release campaigns. They are useful for programme
 history and audit, but they are not product documentation.
 
-The active Beta-5 records are:
-
-- [Functional Pyramid governance implementation plan](implementation-plans/functional-pyramid-governance-implementation-plan.md) — sole active engineering plan.
-- [Span 1.0.0 Beta 5 release programme](implementation-plans/1.0.0-beta5.md) — release identity, gates and authorization.
+The [Beta 6 release record](implementation-plans/1.0.0-beta6.md) identifies
+the candidate, verification gates and publication procedure.
 
 Completed campaigns are listed in the
 [implementation-plan index](implementation-plans/README.md).

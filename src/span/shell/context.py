@@ -32,7 +32,6 @@ from span.shell.sqlite_store.lifecycle import (
 )
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
-    FunctionalPyramidInstallationStoreError,
     ensure_functional_pyramid_installation_store,
     functional_pyramid_installation_path,
 )
@@ -146,7 +145,6 @@ def compose_context(
     repository_runtime: _typing.Callable[[str], FunctionalPyramidRepositoryRuntime],
     policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
     addressing: AddressingService | None = None,
-    observational: bool = False,
     transaction: FunctionalPyramidStateTransaction | None = None,
     request_binding: m.RequestBinding | None = None,
 ) -> ServiceContext:
@@ -157,13 +155,6 @@ def compose_context(
         if transaction is None
         else transaction.repository_store(repository_id)
     )
-    # Failure to acquire the complete retention transaction proves no receipt
-    # eligible. Context membership expiry remains independently authorized.
-    if not observational and transaction is None:
-        try:
-            functional_pyramid.reap_expired()
-        except FunctionalPyramidInstallationStoreError:
-            runtime.store.reap_expired()
     evidence = runtime.evidence
     seeds = store.load_authority_seeds(repository_id)
 
@@ -251,9 +242,8 @@ def compose_context(
         understand=understand,
         evidence=evidence_service,
         policy=policy,
-        functional_pyramid_orientation=functional_pyramid.orientation,
+        functional_pyramid=functional_pyramid,
         continuation=continuation,
-        governance_continuation=functional_pyramid.continue_delivery,
         addressing=addressing,
     )
     return ServiceContext(

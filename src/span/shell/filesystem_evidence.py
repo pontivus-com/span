@@ -6,13 +6,14 @@ existence and exact byte reads. Retrieval
 mechanics only; filename, path, or search-anchor matching never establishes
 semantic authority (plan §5.3/§6.2).
 
-Skipped unconditionally: `.git/`, `graft/` index output, and files probing
+The text inventory skips `.git/`, `graft/` index output, and files probing
 binary (null byte in the first block). Text decodes as UTF-8 with replacement;
 fingerprints cover raw bytes so preflight comparison stays exact.
 """
 
 from __future__ import annotations
 
+import contextlib as _contextlib
 import errno as _errno
 import os as _os
 import pathlib as _pathlib
@@ -20,6 +21,7 @@ import posixpath as _posixpath
 import typing as _typing
 
 from span.core import containment
+from span.core import model as m
 from span.ports.evidence import RegisteredRepositoryRoots
 from span.shell.evidence_source import EvidenceSourceBase
 
@@ -29,11 +31,16 @@ _SKIP_DIRS = frozenset({".git", "graft", "__pycache__", "node_modules"})
 _PROBE_BYTES = 8192
 
 
+def _text_prefix(handle: _typing.BinaryIO) -> bytes | None:
+    prefix = handle.read(_PROBE_BYTES)
+    return None if b"\x00" in prefix else prefix
+
+
 def is_probably_text(path: _pathlib.Path) -> bool:
     """Null-byte probe: binary files are not evidence text."""
     try:
         with open(path, "rb") as handle:
-            return b"\x00" not in handle.read(_PROBE_BYTES)
+            return _text_prefix(handle) is not None
     except OSError:
         return False
 
@@ -50,6 +57,15 @@ def _canonical_path(path: _pathlib.Path) -> _pathlib.Path:
         raise OSError(_errno.ELOOP, "registered path cannot be resolved") from exc
 
 
+def _within(path: _pathlib.PurePath, root: _pathlib.PurePath) -> bool:
+    """Compare only the ancestor at root depth, using native path equality."""
+    depth = len(path.parts) - len(root.parts)
+    if depth == 0:
+        return path == root
+    parents = path.parents
+    return 0 < depth <= len(parents) and parents[depth - 1] == root
+
+
 class FilesystemRegisteredRoots:
     """Resolve filesystem facts against the installation's existing registry."""
 
@@ -60,6 +76,32 @@ class FilesystemRegisteredRoots:
     ) -> None:
         self._repository_root = repository_root
         self._registered_repository_ids = registered_repository_ids
+        self._pass_roots: dict[str, _pathlib.Path] | None = None
+
+    @_contextlib.contextmanager
+    def declaration_pass(self) -> _typing.Iterator[None]:
+        """Share coordinates for one batch and reject a changed registry."""
+        previous = self._pass_roots
+        observed: dict[str, _pathlib.Path] = {}
+        identities = self.repository_ids()
+        self._pass_roots = observed
+        try:
+            yield
+            if identities != self.repository_ids() or any(
+                _canonical_path(self._locator(key)) != path
+                for key, path in observed.items()
+            ):
+                raise OSError("registered roots changed during declaration reads")
+        finally:
+            self._pass_roots = previous
+
+    def _root_path(self, repository_id: str) -> _pathlib.Path:
+        observed = self._pass_roots
+        if observed is None:
+            return _canonical_path(self._locator(repository_id))
+        if repository_id not in observed:
+            observed[repository_id] = _canonical_path(self._locator(repository_id))
+        return observed[repository_id]
 
     def repository_ids(self) -> tuple[str, ...]:
         return self._registered_repository_ids()
@@ -74,7 +116,7 @@ class FilesystemRegisteredRoots:
             raise OSError("registered root coordinate is unavailable") from exc
 
     def root(self, repository_id: str) -> str:
-        return str(_canonical_path(self._locator(repository_id)))
+        return str(self._root_path(repository_id))
 
     def _related_roots(
         self,
@@ -85,17 +127,16 @@ class FilesystemRegisteredRoots:
     ) -> dict[str, str]:
         def relevant(root: _pathlib.Path) -> bool:
             return any(
-                extent.is_relative_to(root)
-                or (subtrees and root.is_relative_to(extent))
+                _within(extent, root) or (subtrees and _within(root, extent))
                 for extent in extents
             )
 
         roots = dict(required)
         for identity in sorted(set(self.repository_ids()) - required.keys()):
-            locator = self._locator(identity)
             try:
-                root = _canonical_path(locator)
+                root = self._root_path(identity)
             except OSError as exc:
+                locator = self._locator(identity)
                 # A proved cycle cannot alias another root. Its independently
                 # resolved parent still identifies the potentially affected branch.
                 if exc.errno != _errno.ELOOP or relevant(
@@ -125,16 +166,19 @@ class FilesystemRegisteredRoots:
         relative = _pathlib.PurePosixPath(path)
         if not path or relative.is_absolute() or ".." in relative.parts:
             raise ValueError("path must be relative to its requested repository")
-        origin = _pathlib.Path(self.root(repository_id))
+        origin = self._root_path(repository_id)
         addressed = origin / relative
         selected = _canonical_path(addressed)
-        if not selected.is_relative_to(origin):
+        if not _within(selected, origin):
             raise ValueError("path is outside its requested repository")
+        extents = (selected,) if addressed == selected else (addressed, selected)
         roots = self._related_roots(
-            {repository_id: str(origin)}, (addressed, selected), subtrees=False
+            {repository_id: str(origin)}, extents, subtrees=False
         )
-        lexical_owner, _ = containment.registered_path_owner(roots, str(addressed))
         owner, locator = containment.registered_path_owner(roots, str(selected))
+        if addressed == selected:
+            return owner, locator
+        lexical_owner, _ = containment.registered_path_owner(roots, str(addressed))
         if lexical_owner != owner:
             raise ValueError("path alias crosses registered repository ownership")
         return owner, locator
@@ -156,21 +200,38 @@ class FilesystemEvidenceSource(EvidenceSourceBase):
             lambda _owner: str(self._root), lambda: (repository_id,)
         )
 
-    def _owns(self, locator: str) -> bool:
+    def _owned_locator(self, locator: str) -> str | None:
         try:
-            owner, _ = self._registered_roots.resolve(self._repository_id, locator)
+            owner, selected = self._registered_roots.resolve(
+                self._repository_id, locator
+            )
         except ValueError:
-            return False
-        return owner == self._repository_id
+            return None
+        return selected if owner == self._repository_id else None
+
+    def _owns(self, locator: str) -> bool:
+        return self._owned_locator(locator) is not None
 
     def _paths(self) -> list[str]:
+        return self._walk(self._root) if self._owns(".") else []
+
+    def _descendants(self, directory: str) -> list[str]:
+        start = self._root / directory
+        if (
+            not self._inventory_path(directory)
+            or start.is_symlink()
+            or not start.is_dir()
+            or not self._owns(directory)
+        ):
+            return []
+        return self._walk(start)
+
+    def _walk(self, start: _pathlib.Path) -> list[str]:
         found: list[str] = []
         # Prune skipped trees before descending: identical output set to the
         # unpruned walk (same is_file/membership/text filters below), without
         # entering .git/graft/caches.
-        if not self._owns("."):
-            return found
-        for current, dirnames, filenames in _os.walk(self._root):
+        for current, dirnames, filenames in _os.walk(start):
             directory = _pathlib.Path(current)
             dirnames[:] = sorted(
                 name
@@ -199,18 +260,20 @@ class FilesystemEvidenceSource(EvidenceSourceBase):
     def _exists(self, locator: str) -> bool:
         return (self._root / locator).is_file() and self._owns(locator)
 
-    def _is_servable(self, locator: str) -> bool:
-        """Membership rule for one locator, matching the walked inventory."""
-        if not locator or locator.startswith("/"):
+    def _inventory_path(self, locator: str) -> bool:
+        """Match the lexical exclusions of the walked inventory."""
+        if (
+            not locator
+            or _os.path.splitdrive(locator)[0]
+            or locator.startswith(("/", _os.sep))
+        ):
             return False
         if _posixpath.normpath(locator) != locator:
             return False
         candidate = self._root / locator
-        try:
-            relative = candidate.relative_to(self._root)
-        except ValueError:
+        if not _within(candidate, self._root):
             return False
-        parts = relative.parts
+        parts = candidate.parts[len(self._root.parts) :]
         if not parts or any(part in _SKIP_DIRS or part == ".." for part in parts):
             return False
         # os.walk does not descend directory symlinks, so their children are
@@ -220,19 +283,56 @@ class FilesystemEvidenceSource(EvidenceSourceBase):
             prefix = prefix / part
             if prefix.is_symlink():
                 return False
-        if not candidate.is_file() or not self._owns(locator):
-            return False
-        return is_probably_text(candidate)
+        return True
 
-    def _read_bytes(self, locator: str) -> bytes:
-        candidate = self._root / locator
+    def _is_available(self, locator: str) -> bool:
+        if not self._inventory_path(locator) or not self._exists(locator):
+            return False
         try:
-            resolved = candidate.resolve()
-        except OSError as exc:
-            raise ValueError(f"unknown evidence locator: {locator}") from exc
-        if self._root.resolve() not in resolved.parents or not self._owns(locator):
+            with open(self._root / locator, "rb"):
+                return True
+        except OSError:
+            return False
+
+    def _is_servable(self, locator: str) -> bool:
+        return (
+            self._inventory_path(locator)
+            and self._exists(locator)
+            and is_probably_text(self._root / locator)
+        )
+
+    def _exact_bytes(self, locator: str) -> bytes | m.EvidenceSourceFailureKind:
+        """Resolve ownership once and probe and read the same file handle."""
+        candidate = self._root / locator
+        if not candidate.is_file():
+            return m.EvidenceSourceFailureKind.MISSING
+        selected = self._owned_locator(locator)
+        if selected is None:
+            return m.EvidenceSourceFailureKind.MISSING
+        if not self._inventory_path(locator):
+            return m.EvidenceSourceFailureKind.UNREADABLE
+        # The registry already resolved both lexical and physical ownership.
+        # Bind that canonical locator to this source's actual repository.
+        root = _pathlib.Path(self._registered_roots.root(self._repository_id))
+        if self._root != root and self._root.resolve() != root:
+            raise ValueError(f"evidence root differs from registration: {locator}")
+        resolved = root / selected
+        if resolved == root or not _within(resolved, root) or ".." in resolved.parts:
             raise ValueError(f"evidence escapes repository: {locator}")
         try:
-            return resolved.read_bytes()
-        except OSError as exc:
-            raise ValueError(f"unknown evidence locator: {locator}") from exc
+            with resolved.open("rb") as handle:
+                prefix = _text_prefix(handle)
+                if prefix is None:
+                    return m.EvidenceSourceFailureKind.UNREADABLE
+                try:
+                    return prefix + handle.read()
+                except OSError as exc:
+                    raise ValueError(f"unknown evidence locator: {locator}") from exc
+        except OSError:
+            return m.EvidenceSourceFailureKind.UNREADABLE
+
+    def _read_bytes(self, locator: str) -> bytes:
+        data = self._exact_bytes(locator)
+        if isinstance(data, m.EvidenceSourceFailureKind):
+            raise ValueError(f"unknown evidence locator: {locator}")
+        return data

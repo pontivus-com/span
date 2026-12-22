@@ -46,17 +46,26 @@ class EvidenceSourceBase(ABC):
         """Raw bytes for one locator; unknown or escaping locators raise."""
 
     @abstractmethod
+    def _is_available(self, locator: str) -> bool:
+        """Whether the backend can open this file without testing its content."""
+
+    @abstractmethod
     def _is_servable(self, locator: str) -> bool:
         """Whether one locator names existing text the backend serves."""
+
+    def _exact_bytes(self, locator: str) -> bytes | m.EvidenceSourceFailureKind:
+        """Check membership and read within one backend operation."""
+        if not self._exists(locator):
+            return m.EvidenceSourceFailureKind.MISSING
+        if not self._is_servable(locator):
+            return m.EvidenceSourceFailureKind.UNREADABLE
+        return self._read_bytes(locator)
 
     # -- shared mechanics -------------------------------------------------
 
     def _check_repository(self, repository_id: str) -> None:
         if repository_id != self._repository_id:
             raise ValueError(f"unknown repository: {repository_id}")
-
-    def _fingerprint(self, locator: str) -> str:
-        return _hashlib.sha256(self._read_bytes(locator)).hexdigest()
 
     def _ref_for(self, path: str, fingerprint: str) -> m.EvidenceRef:
         return m.EvidenceRef(
@@ -67,27 +76,34 @@ class EvidenceSourceBase(ABC):
             revision_or_fingerprint=fingerprint,
         )
 
-    def _expand_paths(self, paths: tuple[str, ...]) -> list[str]:
-        """Scope paths naming files stay; directory prefixes expand."""
-        expanded: list[str] = []
-        for path in dict.fromkeys(paths):
-            if self._exists(path):
-                expanded.append(path)
+    def _descendants(self, directory: str) -> list[str]:
+        """Return inventory members under a single directory."""
+        prefix = directory + "/"
+        return [path for path in self._paths() if path.startswith(prefix)]
+
+    def _expand_paths(self, paths: tuple[str, ...]) -> set[str]:
+        """Resolve each disjoint scope once, without widening exact references."""
+        expanded: set[str] = set()
+        prefix = ""
+        for path in sorted(set(paths), key=lambda item: item.split("/")):
+            if prefix and path.startswith(prefix):
                 continue
-            prefix = path.rstrip("/") + "/"
-            expanded.extend(
-                found for found in self._paths() if found.startswith(prefix)
-            )
+            if self._is_servable(path):
+                expanded.add(path)
+            else:
+                directory = path.rstrip("/")
+                expanded.update(self._descendants(directory))
+                prefix = directory + "/"
         return expanded
 
     # -- port operations --------------------------------------------------
 
-    def is_servable(self, repository_id: str, locator: str) -> bool:
-        """Whether one exact locator names existing text this source serves.
+    def is_available(self, repository_id: str, locator: str) -> bool:
+        self._check_repository(repository_id)
+        return self._is_available(locator)
 
-        Reuses the backend's own membership rule for that one locator. It does
-        not enumerate the inventory and does not read the content.
-        """
+    def is_servable(self, repository_id: str, locator: str) -> bool:
+        """Check the backend's text membership rule for one locator."""
         self._check_repository(repository_id)
         return self._is_servable(locator)
 
@@ -97,9 +113,9 @@ class EvidenceSourceBase(ABC):
         """Fingerprint exact servable locators without enumerating inventory."""
         self._check_repository(repository_id)
         return {
-            locator: self._fingerprint(locator)
+            locator: _hashlib.sha256(data).hexdigest()
             for locator in dict.fromkeys(locators)
-            if self._is_servable(locator)
+            if isinstance(data := self._exact_bytes(locator), bytes)
         }
 
     def list_inventory_entries(
@@ -109,21 +125,19 @@ class EvidenceSourceBase(ABC):
         fingerprint_locators: tuple[str, ...] = (),
     ) -> tuple[tuple[tuple[str, str], ...], dict[str, str]]:
         self._check_repository(repository_id)
-        all_paths = self._paths()
         if scope.paths or scope.evidence_refs:
             paths = sorted(
-                set(self._expand_paths(tuple(scope.paths)))
+                self._expand_paths(tuple(scope.paths))
                 | {
                     ref.locator
                     for ref in scope.evidence_refs
-                    if self._exists(ref.locator)
+                    if self._is_servable(ref.locator)
                 }
             )
         else:
-            paths = all_paths
-        in_tree = set(all_paths)
+            paths = self._paths()
         return (
-            tuple((path, f"ev-{path}") for path in paths if path in in_tree),
+            tuple((path, f"ev-{path}") for path in paths),
             self.fingerprints(repository_id, fingerprint_locators),
         )
 
@@ -142,19 +156,19 @@ class EvidenceSourceBase(ABC):
         propagate.
         """
         self._check_repository(repository_id)
-        if not self._exists(request.locator):
+        data = self._exact_bytes(request.locator)
+        if data is m.EvidenceSourceFailureKind.MISSING:
             return m.EvidenceSourceFailure(
                 request,
                 m.EvidenceSourceFailureKind.MISSING,
                 f"unknown evidence locator: {request.locator}",
             )
-        if not self.is_servable(repository_id, request.locator):
+        if isinstance(data, m.EvidenceSourceFailureKind):
             return m.EvidenceSourceFailure(
                 request,
                 m.EvidenceSourceFailureKind.UNREADABLE,
                 "not servable text evidence",
             )
-        data = self._read_bytes(request.locator)
         content = data.decode("utf-8", errors="replace")
         admitted_bytes = len(data)
         if request.ranges:

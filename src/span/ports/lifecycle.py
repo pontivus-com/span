@@ -88,10 +88,11 @@ class LifecycleStorePort(_typing.Protocol):
         self,
         repository_id: str,
         *,
+        surface: m.SurfaceKey | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> tuple[m.Understanding, ...]:
-        """Return one deterministic page of stored understandings."""
+        """Return an ID-ordered page, applying any exact surface filter first."""
         ...
 
     def find_understanding(self, understanding_id: str) -> m.Understanding | None:
@@ -118,6 +119,18 @@ class LifecycleStorePort(_typing.Protocol):
         self, understanding_id: str
     ) -> tuple[m.ConclusionRevision, ...]:
         """Return every historical conclusion revision of one understanding."""
+        ...
+
+    def find_conclusion_revision(
+        self, ref: m.ConclusionRevisionRef
+    ) -> m.ConclusionRevision | None:
+        """Find an exact revision, including one outside current membership."""
+        ...
+
+    def current_revision_scopes(
+        self, repository_id: str
+    ) -> tuple[m.EvidenceScope, ...]:
+        """Return supported conclusion scopes in current version membership."""
         ...
 
     def get_version_conclusions(

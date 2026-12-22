@@ -156,21 +156,24 @@ class RecoveryTests(unittest.TestCase):
         target.mkdir()
         _make_store(target / "repo.db")
         before = (target / "repo.db").read_bytes()
-        for marker in (
-            None,
-            "unknown-format",
-            "beta5-pub-contract-v1",
-            FORMAT_IDENTITY,
+        installation = "installation/functional-pyramid.db"
+        prior = "beta5-pub-contract-v1"
+        for version, marker, failures, transitions in (
+            (2, None, 2, ()),
+            (2, "unknown-format", 2, ()),
+            (3, None, 2, ()),
+            (3, "unknown-format", 2, ()),
+            (3, prior, 1, ()),
+            (2, prior, 0, ("repo.db", installation)),
+            (2, FORMAT_IDENTITY, 0, (installation,)),
+            (3, FORMAT_IDENTITY, 0, ()),
         ):
-            with self.subTest(marker=marker):
-                for name, version in (
-                    ("repo.db", 16),
-                    ("installation/functional-pyramid.db", 2),
-                ):
+            with self.subTest(installation_schema=version, marker=marker):
+                for name, schema in (("repo.db", 16), (installation, version)):
                     path = data / name
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.unlink(missing_ok=True)
-                    _make_store(path, schema_version=version)
+                    _make_store(path, schema_version=schema)
                     if marker is not None:
                         with sqlite3.connect(path) as db:
                             db.execute(
@@ -180,19 +183,20 @@ class RecoveryTests(unittest.TestCase):
                         db.close()
                 backup = pathlib.Path(install.create_backup(data))
                 report = install.verify_backup(backup)
-                supported = marker in ("beta5-pub-contract-v1", FORMAT_IDENTITY)
-                self.assertEqual(report.ok, supported, report.failures)
-                if not supported:
-                    self.assertEqual(len(report.failures), 2)
+                self.assertEqual(report.ok, not failures, report.failures)
+                self.assertEqual(len(report.failures), failures)
+                if failures:
                     with self.assertRaises(SystemExit):
                         install.restore_backup(backup, target, confirm=backup.name)
                     self.assertEqual((target / "repo.db").read_bytes(), before)
                     self.assertFalse((target / "installation").exists())
                 else:
-                    result = install.restore_backup(backup, target, confirm=backup.name)
-                    self.assertEqual(
-                        len(result.schema_actions), int(marker != FORMAT_IDENTITY)
+                    self.assertCountEqual(
+                        [a.path for a in report.artifacts if a.requires_transition],
+                        transitions,
                     )
+                    result = install.restore_backup(backup, target, confirm=backup.name)
+                    self.assertEqual(len(result.schema_actions), int(bool(transitions)))
 
     def test_restore_round_trip_into_isolated_dir(self):
         with tempfile.TemporaryDirectory() as tmp:

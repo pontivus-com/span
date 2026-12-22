@@ -170,8 +170,7 @@ directory nesting or host registration never imply participation.
 An ACTIVE pyramid's present health is computed independently as
 `VALID | DEGRADED`; evaluating health never performs a participation-state
 write. Surface obtain projects UNCONFIGURED/EXCLUDED explicitly and projects
-ACTIVE together with current health rather than using absence or `None` to
-conflate states. *(G4, G7, G8, F11, F12, L12, L13)*
+the selected ACTIVE route under FD-68. The status selector reports live health. *(G4, G7, G8, F11, F12, L12, L13)*
 
 **FD-62 — Directory selection is declaration-driven.**
 A coverage branch is the declared subtree rooted at its canonical directory
@@ -272,7 +271,10 @@ missing binding, multiple bindings, noncanonical binding and unreadable
 canonical source are respectively `INVALID_DOCUMENT_REFERENCE`,
 `MISSING_DOCUMENT_AUTHORITY`, `AMBIGUOUS_DOCUMENT_AUTHORITY`,
 `NONCANONICAL_DOCUMENT_AUTHORITY` and `DOCUMENT_UNAVAILABLE`.
-FD-12 owns authority status/content currency. *(G6, F1, F11, F12)*
+For route and structural checks, unavailable means the exact eligible,
+owned regular file cannot be opened for reading. Close it without consuming
+bytes. An openable binary replacement or failure detectable only during a
+read does not alone remove a placement. FD-12 owns authority status/content currency. *(G6, F1, F11, F12)*
 
 **FD-67 — The layer relation is fixed and validated.**
 The Functional Pyramid layers are `P0`, `P1`, `P2S`, `P2W`, `P3` and `P4`. For
@@ -459,12 +461,14 @@ usable while the Functional Pyramid view contains unresolved governance. The two
 states are composed but never collapsed. *(G1, G4, G7, L3, L12)*
 
 **FD-79 — Governance changes are support changes.**
-A change to an ACTIVE placement declaration, canonical document
+A change to an accepted ACTIVE placement declaration, canonical document
 identity/content/status, governing edge, member availability or active pyramid
 membership causes affected route and authority dependencies to be re-evaluated.
 The change root may be a repository changed-scope evaluated through
 `reconsider` or an accepted Functional Pyramid ACTIVATE/REVISE/DEACTIVATE
-write; both feed the same dependency-effect computation.
+write. Both feed the same dependency-effect computation. A working declaration
+edit alone leaves the effective graph unchanged. Still evaluate independent
+source or authority dependencies on that file.
 
 The affected walk crosses repository boundaries inside the relevant Functional
 Pyramid instance. In addition to conclusions that already carry route support,
@@ -490,7 +494,9 @@ First activation derives one stable pyramid identity and version 1 from an
 accepted activation; the caller does not manufacture that identity. A revision
 names the existing identity and expected version and atomically replaces the
 complete member intent. Every member names one registered repository and its
-exact repository-owned declaration source requests. Participation is
+exact repository-owned declaration source requests. Freeze the validated facts
+for that version on acceptance. Only a successful revision replaces them.
+Participation is
 whole-repository. A repository may belong to at most one ACTIVE Functional
 Pyramid instance at a time so ordinary repository-scoped `ask` has one
 unambiguous governing instance. *(G8, A3, F12, L13, L14)*
@@ -502,8 +508,11 @@ Functional Pyramid record actions. No source, filesystem, installer, model,
 `ask`, `reconsider` or hook event performs a hidden participation write.
 
 For an ACTIVE instance, live health is computed from current structural state.
-A required ACTIVE declaration source that is missing or cannot be decoded into
-the Version-4 model contributes `INVALID_DECLARATION`. An unsupported legacy
+An explicit health check reports a missing, unreadable, undecodable or
+fingerprint-mismatched working declaration as `INVALID_DECLARATION`.
+Restoring exact inputs or accepting a valid revision clears that finding.
+Resolve active routes from retained facts even during source drift. Missing or
+corrupt retained facts make evaluation unavailable. Never substitute working files. An unsupported legacy
 source remains durably ACTIVE and structurally DEGRADED until accepted current
 revision. Candidate validation uses `MISSING_DECLARATION_SOURCE` or
 `INVALID_DECLARATION_SOURCE` instead.
@@ -1258,6 +1267,26 @@ Their role as the reuse paths
 is stated in `lifecycle-contract` §4.1. *(G2, F3, A4, L11)*
 
 **FD-29 — Result ordering is stable.**
+
+In each ordered page prefix, use the first complete inline occurrence of
+each identical nonempty ordered placement tuple within one pyramid ID,
+version and declared/absent layer summary. Later matches set
+`placements_from` and omit only the repeated items. Restrict both ends
+to complete Answer/Gap outcomes with untruncated FunctionalPyramidView.
+Preserve exact scope, surface, findings, status, owner and support even
+across repositories. Expand by substituting the referenced tuple before
+ordinary consumption. Reject noninteger, missing-target, forward, chained,
+cross-page, incompatible or contradictory references. Never refer to a
+split outcome. Standalone delivery and nested detail parts stay inline.
+
+For SurfaceSetResult use ascending input position, preserving duplicates and
+ordinary ordering inside each item. Resolve each address independently before
+sharing work. Bind continuations to ordered inputs, resolved owners and each
+evaluated outcome under FD-55. Re-evaluate on resume and reject drift.
+Finish a split item's ordinary collections before the next position.
+Keep its status, identity and required orientation in the initial item,
+including a nonempty first group for an Answer. Apply the existing indivisible
+item failure rule if it cannot fit on a fresh page. *(L8, L9, L12)*
 For the owning result and parent permitted by P2 §4.1, selected subject,
 classification and mandatory qualification or participation/unresolved summary
 precede collections. Deliver primary consumer result first (conclusions,
@@ -1390,6 +1419,8 @@ pre-update applicable disputes; settlement and curation are separate acts.
 ## 9. Failure taxonomy
 
 **FD-38 — Closed unions.**
+SurfaceSetResult encloses only the position outcomes in §4.1. Apply FD-39
+at the failing position. Never convert an error into a Gap.
 `ask`, `record`, and `reconsider` each return exactly the results declared in
 `lifecycle-contract` §4.1–§4.3. There are no optional public operations in the
 current build. No result is invented at runtime and no result crosses
@@ -1582,6 +1613,9 @@ including installation operations and writes, independently of semantic
 evaluation and commitment. *(F7)*
 
 **FD-55 — Truncation is explicit and recoverable.**
+For ordered obtains apply FD-29 under one shared budget and cursor.
+Fit each candidate with sharing local to that candidate. Bind and recheck
+the complete expanded semantics independently of page boundaries.
 For P2 §4.1 ResultPage evaluate full consumer selection, order via FD-29 and
 domain ordering. Bind immutable keys and, for pure reads only, complete
 evaluated-state signature (exclude clock-only variation). Select maximum

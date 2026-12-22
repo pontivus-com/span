@@ -10,6 +10,8 @@ import datetime as _datetime
 import enum as _enum
 import typing as _typing
 from dataclasses import dataclass as _dataclass
+from dataclasses import InitVar as _InitVar
+from dataclasses import replace as _replace
 
 from span.core.model.claims import AssertionNature
 from span.core.model.effects import (
@@ -154,9 +156,11 @@ class Answer:
     selection_id: str | None = None
     continuation: str | None = None
 
-    def __post_init__(self) -> None:
+    embedded: _InitVar[bool] = False
+
+    def __post_init__(self, embedded: bool) -> None:
         _validate_enclosing_delivery(
-            self.selection_id, self.continuation, self.omitted, self.truncated
+            self.selection_id, self.continuation, self.omitted, self.truncated, embedded
         )
         if self.status.partial and not self.truncated:
             raise ValueError("partial status requires an enclosing continuation")
@@ -221,9 +225,11 @@ class Gap:
     selection_id: str | None = None
     continuation: str | None = None
 
-    def __post_init__(self) -> None:
+    embedded: _InitVar[bool] = False
+
+    def __post_init__(self, embedded: bool) -> None:
         _validate_enclosing_delivery(
-            self.selection_id, self.continuation, self.omitted, self.truncated
+            self.selection_id, self.continuation, self.omitted, self.truncated, embedded
         )
         if self.status.partial and not self.truncated:
             raise ValueError("partial status requires an enclosing continuation")
@@ -428,6 +434,7 @@ class ResultKind(_enum.Enum):
     """Semantic classification of the original bounded result (L1–L4)."""
 
     ANSWER = "Answer"
+    SURFACE_SET = "SurfaceSetResult"
     GAP = "Gap"
     RETRIEVED_UNDERSTANDING = "RetrievedUnderstanding"
     RETRIEVED_RECEIPT = "RetrievedReceipt"
@@ -447,7 +454,16 @@ def _validate_enclosing_delivery(
     continuation: str | None,
     omitted: tuple[str, ...],
     truncated: bool,
+    embedded: bool = False,
 ) -> None:
+    if embedded:
+        if (
+            selection_id is not None
+            or continuation is not None
+            or truncated != bool(omitted)
+        ):
+            raise ValueError("embedded omissions use only the outer continuation")
+        return
     if truncated != bool(omitted) or truncated != bool(continuation):
         raise ValueError("partial delivery requires omissions and continuation")
     if truncated != bool(selection_id):
@@ -1021,7 +1037,180 @@ class HistoricalChallengeIdsPart:
         _validate_part(self.start, self.total, len(self.items))
 
 
+@_dataclass(frozen=True)
+class SurfaceOutcome:
+    index: int
+    surface: SurfaceKey | None
+    result: Answer | Gap | Rejected | Unavailable
+    placements_from: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.index < 0:
+            raise ValueError("a surface index must be non-negative")
+        if isinstance(self.result, (Answer, Gap)):
+            if self.result.surface != self.surface:
+                raise ValueError("the outcome must identify its resolved surface")
+            if (
+                self.result.admission
+                or self.result.continuation
+                or self.result.selection_id
+            ):
+                raise ValueError(
+                    "ordered reads cannot admit evidence or bind child selections"
+                )
+
+
+def _complete_view(item: SurfaceOutcome) -> FunctionalPyramidView | None:
+    result = item.result
+    if isinstance(result, (Answer, Gap)) and not result.truncated:
+        view = result.functional_pyramid
+        if isinstance(view, FunctionalPyramidView) and not view.truncated:
+            return view
+    return None
+
+
+def _placement_context(view: FunctionalPyramidView) -> tuple[object, ...]:
+    return view.pyramid_id, view.version, view.declared_layers, view.absent_layers
+
+
+def share_placements(items: tuple[SurfaceOutcome, ...]) -> tuple[SurfaceOutcome, ...]:
+    """FD-29. Compact complete placement tuples within this page only."""
+    first: dict[tuple[object, ...], int] = {}
+    compact = []
+    for item in items:
+        view = _complete_view(item)
+        if view is not None and view.placements:
+            key = (*_placement_context(view), view.placements)
+            parent = first.setdefault(key, item.index)
+            if parent != item.index:
+                assert isinstance(item.result, (Answer, Gap))
+                result = _replace(
+                    item.result, functional_pyramid=_replace(view, placements=())
+                )
+                item = _replace(item, placements_from=parent, result=result)
+        compact.append(item)
+    return tuple(compact)
+
+
+def _validate_outcomes(
+    start: int, total: int, items: tuple[SurfaceOutcome, ...]
+) -> None:
+    _validate_part(start, total, len(items))
+    for i, item in enumerate(items, start):
+        if item.index != i:
+            raise ValueError("surface outcomes must follow the input order")
+        ref = item.placements_from
+        if ref is None:
+            continue
+        if type(ref) is not int or not start <= ref < i:
+            raise ValueError(
+                "placements_from must name an earlier position on this page"
+            )
+        source = items[ref - start]
+        parent = _complete_view(source)
+        view = _complete_view(item)
+        if (
+            source.placements_from is not None
+            or parent is None
+            or not parent.placements
+            or view is None
+            or view.placements
+            or _placement_context(parent) != _placement_context(view)
+        ):
+            raise ValueError(
+                "placements_from requires compatible complete inline placements"
+            )
+
+
+@_dataclass(frozen=True)
+class SurfaceSetResult:
+    items: tuple[SurfaceOutcome, ...]
+    total: int
+    selection_id: str | None = None
+    continuation: str | None = None
+    omitted: tuple[str, ...] = ()
+    truncated: bool = False
+
+    def __post_init__(self) -> None:
+        _validate_outcomes(0, self.total, self.items)
+        _validate_enclosing_delivery(
+            self.selection_id, self.continuation, self.omitted, self.truncated
+        )
+        if not self.truncated and (
+            self.total != len(self.items)
+            or any(
+                isinstance(item.result, (Answer, Gap)) and item.result.truncated
+                for item in self.items
+            )
+        ):
+            raise ValueError("partial surface outcomes require outer delivery")
+
+
+@_dataclass(frozen=True)
+class SurfaceOutcomesPart:
+    start: int
+    total: int
+    items: tuple[SurfaceOutcome, ...]
+
+    def __post_init__(self) -> None:
+        _validate_outcomes(self.start, self.total, self.items)
+
+
+OrdinarySurfacePart = _typing.Union[
+    EvidenceRefsPart,
+    VerificationObservationsPart,
+    EnvironmentLimitationsPart,
+    ObservationQualificationsPart,
+    ConclusionsPart,
+    GroupsPart,
+    GroupConclusionsPart,
+    VerificationPart,
+    VerificationHistoryPart,
+    SupportFindingsPart,
+    LimitationsPart,
+    PlacementsPart,
+    UnresolvedPart,
+    GapsPart,
+    HistoricalPart,
+    ChangedEvidencePart,
+    MissingPart,
+    SourcePointersPart,
+    PendingRefsPart,
+    StaleRefsPart,
+    DescendantsPart,
+]
+
+
+@_dataclass(frozen=True)
+class SurfaceOutcomePart:
+    parent: int
+    part: OrdinarySurfacePart
+
+    @property
+    def items(self) -> tuple[object, ...]:
+        return self.part.items
+
+    @property
+    def start(self) -> int:
+        return self.part.start
+
+    @property
+    def total(self) -> int:
+        return self.part.total
+
+    def __post_init__(self) -> None:
+        if self.parent < 0 or not (
+            _part_belongs(self.part, ResultKind.ANSWER)
+            or _part_belongs(self.part, ResultKind.GAP)
+        ):
+            raise ValueError(
+                "an outcome part requires a position and ordinary surface detail"
+            )
+
+
 ResultPart = _typing.Union[
+    SurfaceOutcomesPart,
+    SurfaceOutcomePart,
     EvidenceRefsPart,
     AuditBasisPart,
     VerificationObservationsPart,
@@ -1076,6 +1265,8 @@ ResultPart = _typing.Union[
 
 
 def _part_belongs(part: ResultPart, kind: ResultKind) -> bool:
+    if isinstance(part, (SurfaceOutcomePart, SurfaceOutcomesPart)):
+        return kind is ResultKind.SURFACE_SET
     if isinstance(part, EvidenceRefsPart):
         return kind in (
             ResultKind.ANSWER,
@@ -1246,6 +1437,7 @@ class ResultPage:
 
 AskResult = _typing.Union[
     ResultPage,
+    SurfaceSetResult,
     Answer,
     Gap,
     AmbiguousSurface,

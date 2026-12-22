@@ -2,12 +2,18 @@
 
 > **Document role: historical verification evidence.** This page preserves
 > acceptance records for superseded candidates and campaigns. It is not the
-> current Beta-5 release verdict and it does not create product authority.
+> current release verdict and it does not create product authority.
 > Start with [current acceptance](acceptance.md) for the active candidate.
 
 The material below is retained for provenance and audit. Version- and
 candidate-specific statements are historical in their original context; they
 must not be read as the current Span baseline.
+
+## Version 1 Beta 5
+
+The [Beta 5 acceptance record at its release commit](https://github.com/pontivus-com/span/blob/4e3140d0f9e5135aa19821317e2912dae1026831/docs/acceptance.md)
+preserves the executed checks, limitations and owner decisions for that
+campaign. Its waivers apply only to Beta 5.
 
 ## Historical Version 1 Beta 1 candidate acceptance
 

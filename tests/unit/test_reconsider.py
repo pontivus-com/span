@@ -25,6 +25,7 @@ from span.shell.filesystem_evidence import (
     FilesystemRegisteredRoots,
 )
 from span.shell.functional_pyramid import compose_functional_pyramid_service
+from span.shell.mcp.adapter import McpAdapter
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
     FunctionalPyramidInstallationTransaction,
@@ -190,6 +191,58 @@ class ReconsiderServiceTest(unittest.TestCase):
             new_context_id=new_context_id,
         )
 
+    def test_reconsider_reports_cold_and_warm_write_contention(self) -> None:
+        path = functional_pyramid_installation_path(self._tmp.name)
+        installation = FunctionalPyramidInstallationStore.create(
+            path, retention=RETENTION, clock=lambda: NOW
+        )
+        self.addCleanup(installation.close)
+        competing = FunctionalPyramidInstallationStore(path, retention=RETENTION)
+        self.addCleanup(competing.close)
+        installation._connection.execute("PRAGMA busy_timeout=0")
+        self.store._connection.execute("PRAGMA busy_timeout=0")
+        runtime = RepositoryRuntime(
+            "repo-1",
+            str(self.root),
+            FilesystemEvidenceSource("repo-1", self.root),
+            self.store,
+        )
+        runtimes = {"repo-1": runtime}
+        paths = (("repo-1", str(self.store.path)),)
+        service = compose_functional_pyramid_service(
+            state=installation,
+            repository_runtime=runtimes.__getitem__,
+            registered_roots=FilesystemRegisteredRoots(
+                lambda repo: runtimes[repo].root, lambda: tuple(runtimes)
+            ),
+            repository_paths=lambda ids: paths,
+            clock=lambda: NOW,
+            pending_participation=lambda: (True, None),
+        )
+        adapter = McpAdapter(
+            repository_locators={"repo-1": str(self.root)},
+            context_loader=lambda _: compose_context(
+                runtime=runtime,
+                functional_pyramid=service,
+                repository_runtime=runtimes.__getitem__,
+            ),
+        )
+        request = {"repository_id": "repo-1", "changed_paths": ["src/a.py"]}
+        for phase in ("cold", "warm"):
+            with self.subTest(phase=phase):
+                with competing.transaction(paths):
+                    result = adapter.dispatch("reconsider", request)
+                    self.assertFalse(result.is_error, result.content)
+                    payload = result.structured_content
+                    self.assertEqual(payload["$type"], "Unavailable")
+                    self.assertIn("temporarily busy", payload["failure"])
+                    self.assertIn("same request", payload["recovery"])
+                    self.assertFalse(installation._connection.in_transaction)
+                    self.assertFalse(self.store._connection.in_transaction)
+                recovered = adapter.dispatch("reconsider", request)
+                self.assertFalse(recovered.is_error, recovered.content)
+                self.assertEqual(recovered.structured_content["$type"], "Changed")
+
     def _service(
         self,
         *,
@@ -348,7 +401,6 @@ class ReconsiderServiceTest(unittest.TestCase):
                 runtime=runtimes["repo-1"],
                 functional_pyramid=service,
                 repository_runtime=runtimes.__getitem__,
-                observational=True,
             )
             reap.assert_not_called()
         self.assertEqual(tuple(self.store._connection.iterdump()), before)
@@ -620,6 +672,139 @@ class ReconsiderServiceTest(unittest.TestCase):
             ).fetchone()[0],
             0,
         )
+
+    def test_cleanup_stops_on_hold_but_replay_keeps_exact_order(self) -> None:
+        effects = self._effects()
+        pinned = m.AcceptedDependencyEffects(
+            tuple(
+                m.AcceptedDependencyEffect(
+                    self.store.get_understanding(owner).surface,
+                    self.store.get_version(owner, 1).conclusions[0],
+                    (m.ChangeReason.DIRECT,),
+                )
+                for owner in ("u-a", "u-b")
+            )
+        )
+        first, last = pinned.effects
+        terminal = m.EffectDisposition(
+            first.ref, first.reasons, m.EffectDispositionState.WITHDRAWN, "withdrawn"
+        )
+        unavailable = effects._unavailable_effect(last, "unavailable")
+        changed = m.ChangedConclusion(
+            first.ref,
+            m.UnderstandingVersionNumber(1),
+            first.reasons,
+            m.SupportUnavailable("not current"),
+        )
+        with mock.patch.object(
+            effects,
+            "_retained_effect",
+            side_effect=[changed, terminal, unavailable, changed, unavailable],
+        ) as project:
+            self.assertIsNone(
+                effects.reap_dispositions(pinned, required_governance=frozenset())
+            )
+            self.assertEqual(project.call_count, 1)
+            self.assertIsNone(
+                effects.reap_dispositions(pinned, required_governance=frozenset())
+            )
+            self.assertEqual(project.call_count, 3)
+            self.assertEqual(
+                effects.retained_dispositions(pinned), (changed, unavailable)
+            )
+            self.assertEqual(project.call_count, 5)
+
+    def test_retained_effect_reads_its_revision_once_and_rejects_ambiguous_owner(
+        self,
+    ) -> None:
+        effects = self._effects()
+        item = m.AcceptedDependencyEffect(
+            self.store.get_understanding("u-a").surface,
+            self.store.get_version("u-a", 1).conclusions[0],
+            (m.ChangeReason.DIRECT,),
+        )
+        accepted = m.AcceptedDependencyEffects((item,))
+        with (
+            mock.patch.object(
+                self.store,
+                "find_conclusion_revision",
+                wraps=self.store.find_conclusion_revision,
+            ) as fetch,
+            mock.patch.object(
+                self.store,
+                "get_conclusions",
+                side_effect=AssertionError("history read"),
+            ),
+        ):
+            effects.retained_dispositions(accepted)
+            fetch.assert_called_once_with(item.ref)
+        with mock.patch.object(
+            effects, "_registered_repository_ids", return_value=("repo-1", "repo-1")
+        ):
+            self.assertIsNone(
+                effects.reap_dispositions(accepted, required_governance=frozenset())
+            )
+            self.assertEqual(
+                effects.retained_dispositions(accepted)[0].state,
+                m.EffectDispositionState.UNAVAILABLE,
+            )
+
+    def test_cleanup_stops_on_stale_successor_before_resolving_its_route(self) -> None:
+        ref = self.store.get_version("u-a", 1).conclusions[0]
+        route = m.FunctionalRouteSupport(
+            repository_id="repo-1",
+            pyramid_id=m.FunctionalPyramidId("fp-1"),
+            semantic_scope=m.EvidenceScope(paths=("src/a.py",)),
+            route_identity=m.FunctionalRouteIdentity("route-1"),
+        )
+        self.store.record_understanding(
+            m.UpdateUnderstandingCommand(
+                identity=m.RecordingIdentity(
+                    repository_id="repo-1",
+                    request_id=m.RequestId("replace-a"),
+                    context_id=CONTEXT_ID,
+                ),
+                understanding_id=ref.understanding_id,
+                expected_version=m.UnderstandingVersionNumber(1),
+                replace=(
+                    m.ReplaceConclusion(
+                        old=ref,
+                        new_conclusion_id=m.ConclusionId("c-2"),
+                        statement="Updated behavior.",
+                        assertion_nature=m.AssertionNature.DESCRIPTIVE,
+                        scope=route.semantic_scope,
+                        support=(
+                            route,
+                            m.SourceSupport(m.SourceObservationId("obs-a")),
+                        ),
+                        basis=_basis(),
+                        replacement_basis=_basis(),
+                    ),
+                ),
+            )
+        )
+        accepted = m.AcceptedDependencyEffects(
+            (
+                m.AcceptedDependencyEffect(
+                    self.store.get_understanding("u-a").surface,
+                    ref,
+                    (m.ChangeReason.DIRECT,),
+                ),
+            )
+        )
+        effects = self._effects()
+        with mock.patch.object(
+            self.support,
+            "_functional_route_eval",
+            wraps=self.support._functional_route_eval,
+        ) as resolve:
+            self.assertIsNone(
+                effects.reap_dispositions(accepted, required_governance=frozenset())
+            )
+            resolve.assert_not_called()
+            replay = effects.retained_dispositions(accepted)
+            self.assertEqual(resolve.call_count, 1)
+            self.assertEqual(replay[0].state, m.EffectDispositionState.UNAVAILABLE)
 
     def test_multi_root_change_has_one_projection_and_context_per_owner(self) -> None:
         effects = self._effects()

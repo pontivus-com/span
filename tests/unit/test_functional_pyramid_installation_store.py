@@ -1,5 +1,6 @@
 """Installation-scoped Functional Pyramid persistence tests (T07)."""
 
+import asyncio
 import dataclasses
 import datetime
 import json
@@ -8,6 +9,16 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from unittest import mock
+
+from span.core.recording import RecordingConflict, RecordingValidationError
+from span.service.cancellation import cancellation_scope
+from span.shell.context import RepositoryRuntime, compose_context
+from span.shell.filesystem_evidence import (
+    FilesystemEvidenceSource,
+    FilesystemRegisteredRoots,
+)
+from span.shell.functional_pyramid import compose_functional_pyramid_service
 
 from span.core import model as m
 from span.core.identity import functional_pyramid_record_digest
@@ -25,16 +36,326 @@ from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationSchemaError,
     FunctionalPyramidInstallationStore,
     FunctionalPyramidInstallationStoreError,
+    InstallationStoreBusyError,
     _decode_member,
     ensure_functional_pyramid_installation_store,
     functional_pyramid_installation_path,
 )
 from span.shell.sqlite_store.lifecycle import LifecycleStore
+from span.shell.sqlite_store.transactions import immediate_transaction
 
 NOW = datetime.datetime(2026, 11, 21, 12, 0, tzinfo=datetime.timezone.utc)
 
 
+class AddressedRetentionTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = pathlib.Path(tmp.name)
+        self.now = NOW
+        self.runtimes = {}
+        roots = {"outer": base / "outer", "owner": base / "outer" / "owner"}
+        for repo, root in roots.items():
+            root.mkdir()
+            (root / "a.py").touch()
+            store = LifecycleStore(
+                base / f"{repo}.db",
+                retention=DEFAULT_LIFECYCLE_RETENTION,
+                clock=lambda: self.now,
+            )
+            self.addCleanup(store.close)
+            store.register_repository(repo, str(root))
+            self.runtimes[repo] = RepositoryRuntime(
+                repo, str(root), FilesystemEvidenceSource(repo, str(root)), store
+            )
+        self.state = FunctionalPyramidInstallationStore.create(
+            functional_pyramid_installation_path(base),
+            retention=DEFAULT_LIFECYCLE_RETENTION,
+            clock=lambda: self.now,
+        )
+        self.addCleanup(self.state.close)
+        self.paths = tuple((repo, str(base / f"{repo}.db")) for repo in roots)
+        self.service = compose_functional_pyramid_service(
+            state=self.state,
+            repository_runtime=self.runtimes.__getitem__,
+            registered_roots=FilesystemRegisteredRoots(
+                lambda repo: str(roots[repo]), lambda: tuple(roots)
+            ),
+            repository_paths=lambda names: tuple(
+                pair for pair in self.paths if pair[0] in names
+            ),
+            clock=lambda: self.now,
+        )
+
+    def _admit(self, origin: str, name: str) -> m.InvestigationContext:
+        binding = m.RequestBinding(origin, m.RequestId(name), m.ContentDigest("digest"))
+        context = m.InvestigationContext(
+            context_id=m.InvestigationContextId("ctx-" + name),
+            repository_id="owner",
+            request_id=binding.request_id,
+            binding_digest=binding.content_digest,
+            origin=m.ContextOrigin.EVIDENCE_ONLY,
+            state=m.ContextState.LIVE,
+            scope=m.EvidenceScope(paths=("a.py",)),
+            created_at=self.now,
+            expires_at=self.now + datetime.timedelta(minutes=5),
+            addressing=binding,
+            admission_surface=m.SurfaceKey("owner", m.SurfaceKind.FILE, "a.py"),
+            admission_outcomes=(),
+        )
+        kind = m.AddressBindingKind.ADMISSION
+        with self.service.addressed_transaction(binding, kind, lambda: "owner") as (
+            tx,
+            owner,
+            retained,
+        ):
+            self.assertIsNone(retained)
+            tx.repository_store(owner).put_context(context)
+            tx.bind_request(binding, owner, kind)
+        return context
+
+    def _no_route(self) -> str:
+        self.fail("retained request rerouted")
+
+    def test_admission_survives_lookup_until_atomic_release(self) -> None:
+        kind = m.AddressBindingKind.ADMISSION
+        runtime = self.runtimes["owner"]
+        for origin in ("owner", "outer"):
+            with self.subTest(origin=origin):
+                context = self._admit(origin, origin)
+                binding = context.addressing
+                assert binding is not None
+                with self.service.addressed_transaction(
+                    binding, kind, self._no_route
+                ) as (_, owner, retained):
+                    self.assertEqual(owner, "owner")
+                    self.assertEqual(retained, context)
+                composed = compose_context(
+                    runtime=runtime,
+                    functional_pyramid=self.service,
+                    repository_runtime=self.runtimes.__getitem__,
+                )
+                with mock.patch.object(
+                    composed.evidence_service, "_clock", return_value=self.now
+                ):
+                    recovered = composed.answer.recover_admission(context)
+                self.assertEqual(
+                    recovered.admission,
+                    m.EvidenceAdmissionView(
+                        m.InvestigationContextRef(owner, context.context_id), ()
+                    ),
+                )
+                changed = dataclasses.replace(
+                    binding, content_digest=m.ContentDigest("other")
+                )
+                with self.assertRaises(RecordingConflict) as conflict:
+                    with self.service.addressed_transaction(
+                        changed, kind, self._no_route
+                    ):
+                        self.fail("changed admission accepted")
+                self.assertEqual(
+                    conflict.exception.cause_kind,
+                    m.RejectionCauseKind.CONTEXT_BINDING_CONFLICT,
+                )
+
+                self.now += datetime.timedelta(hours=1)
+                with (
+                    mock.patch.object(self.service, "reap_expired") as installation,
+                    mock.patch.object(runtime.store, "reap_expired") as local,
+                ):
+                    composed = compose_context(
+                        runtime=runtime,
+                        functional_pyramid=self.service,
+                        repository_runtime=self.runtimes.__getitem__,
+                    )
+                    self.assertIsInstance(
+                        composed.answer.ask(
+                            m.AskRequest(
+                                repository_id=owner,
+                                surface=m.SurfaceReference(m.SurfaceKind.FILE, "a.py"),
+                            )
+                        ),
+                        m.Gap,
+                    )
+                installation.assert_not_called()
+                local.assert_not_called()
+                with self.service.addressed_transaction(
+                    binding, kind, self._no_route
+                ) as (_, _, retained):
+                    self.assertEqual(retained, context)
+                    with (
+                        mock.patch.object(
+                            composed.evidence_service, "_clock", return_value=self.now
+                        ),
+                        self.assertRaisesRegex(RecordingValidationError, "expired"),
+                    ):
+                        composed.answer.recover_admission(retained)
+                with self.assertRaisesRegex(RuntimeError, "rollback"):
+                    with self.state.transaction(self.paths) as tx:
+                        tx.reap_approved(self.now, ())
+                        self.assertIsNone(
+                            tx.addressed_owner(origin, binding.request_id)
+                        )
+                        raise RuntimeError("rollback")
+                self.assertEqual(
+                    runtime.store.find_context_by_request(owner, binding.request_id),
+                    context,
+                )
+                self.assertEqual(
+                    self.state.addressed_owner(origin, binding.request_id),
+                    (owner, kind),
+                )
+                with self.state.transaction(self.paths) as tx:
+                    tx.reap_approved(self.now, ())
+                self.assertIsNone(
+                    runtime.store.find_context_by_request(owner, binding.request_id)
+                )
+                self.assertIsNone(
+                    self.state.addressed_owner(origin, binding.request_id)
+                )
+                self._admit(origin, origin + "-fresh")
+
+    def test_receipt_outlives_admission(self) -> None:
+        kind = m.AddressBindingKind.RECORD
+        for origin in ("owner", "outer"):
+            with self.subTest(origin=origin):
+                context = self._admit(origin, origin)
+                binding = m.RequestBinding(
+                    origin, m.RequestId(origin + "-write"), m.ContentDigest("digest")
+                )
+                receipt = m.RecordReceipt(
+                    m.RecordingKey("owner", binding.request_id),
+                    origin,
+                    binding.content_digest,
+                    self.now,
+                    m.InvestigationContextRef("owner", context.context_id),
+                    m.AcceptedVerificationEffect(m.VerificationRunId("run")),
+                    self.now + DEFAULT_LIFECYCLE_RETENTION.replay_retention,
+                )
+                with self.service.addressed_transaction(
+                    binding, kind, lambda: "owner"
+                ) as (tx, owner, _):
+                    store = tx.repository_store(owner)
+                    store._write_receipt(store._connection, receipt)
+                    tx.bind_request(binding, owner, kind)
+                self.now += datetime.timedelta(hours=1)
+                with self.state.transaction(self.paths) as tx:
+                    tx.reap_approved(self.now, ())
+                    self.assertIsNone(tx.addressed_owner(origin, context.request_id))
+                    self.assertEqual(
+                        tx.addressed_owner(origin, binding.request_id), (owner, kind)
+                    )
+                with self.service.addressed_transaction(
+                    binding, kind, self._no_route
+                ) as (_, _, retained):
+                    self.assertEqual(retained, receipt)
+                changed = dataclasses.replace(
+                    binding, content_digest=m.ContentDigest("other")
+                )
+                with self.assertRaises(RecordingConflict) as conflict:
+                    with self.service.addressed_transaction(
+                        changed, kind, self._no_route
+                    ):
+                        self.fail("changed write accepted")
+                self.assertEqual(
+                    conflict.exception.cause_kind, m.RejectionCauseKind.REPLAY_CONFLICT
+                )
+                self.assertEqual(
+                    self.runtimes[owner].store.get_receipt(receipt.key), receipt
+                )
+
+    def test_orphan_fails_closed_until_coordinated_cleanup(self) -> None:
+        kind = m.AddressBindingKind.ADMISSION
+        empty_path = self.runtimes["owner"].store.path.with_name("restored.db")
+        empty = LifecycleStore(empty_path, retention=DEFAULT_LIFECYCLE_RETENTION)
+        empty.register_repository("owner", self.runtimes["owner"].root)
+        empty.close()
+        for origin in ("owner", "outer"):
+            with self.subTest(origin=origin):
+                context = self._admit(origin, origin)
+                binding = context.addressing
+                assert binding is not None
+                # Simulate a legacy local purge by attaching an empty restored owner.
+                paths = (self.paths[0], ("owner", str(empty_path)))
+                self.paths, original = paths, self.paths
+                try:
+                    with self.assertRaisesRegex(
+                        FunctionalPyramidInstallationStoreError,
+                        "lost its canonical owner",
+                    ):
+                        with self.service.addressed_transaction(
+                            binding, kind, self._no_route
+                        ):
+                            self.fail("orphan accepted")
+                    with self.state.transaction(paths) as tx:
+                        self.assertEqual(
+                            tx.addressed_owner(origin, binding.request_id),
+                            ("owner", kind),
+                        )
+                        tx.reap_approved(self.now, ())
+                        self.assertIsNone(
+                            tx.addressed_owner(origin, binding.request_id)
+                        )
+                finally:
+                    self.paths = original
+
+    def test_cancellation_after_attachment_prevents_yield(self) -> None:
+        cancelled = threading.Event()
+
+        def cancel_on_lock(sql: str) -> None:
+            if 'UPDATE "repo_0".meta' in sql:
+                cancelled.set()
+
+        self.state._connection.set_trace_callback(cancel_on_lock)
+        with (
+            self.assertRaises(asyncio.CancelledError),
+            cancellation_scope(cancelled.is_set),
+        ):
+            with self.state.transaction(self.paths):
+                self.fail("yield after cancellation")
+        self.state._connection.set_trace_callback(None)
+        with self.state.transaction(self.paths):
+            pass
+
+
 class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
+    def test_busy_cursor_read_recovers_after_unlock(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "installation.db"
+            store = FunctionalPyramidInstallationStore.create(
+                path, retention=DEFAULT_LIFECYCLE_RETENTION
+            )
+            writer = sqlite3.connect(path)
+            try:
+                store._connection.execute("PRAGMA busy_timeout=0")
+                with writer:
+                    writer.execute("BEGIN EXCLUSIVE")
+                    with self.assertRaises(InstallationStoreBusyError):
+                        store.load_delivery_cursor("absent")
+                self.assertIsNone(store.load_delivery_cursor("absent"))
+            finally:
+                writer.close()
+                store.close()
+
+    def test_shared_cache_write_lock_preserves_sqlite_result_code(self) -> None:
+        uri = f"file:installation-{id(self)}?mode=memory&cache=shared"
+        first = sqlite3.connect(uri, uri=True)
+        self.addCleanup(first.close)
+        peer = sqlite3.connect(uri, uri=True)
+        self.addCleanup(peer.close)
+        with immediate_transaction(first, contention_error=InstallationStoreBusyError):
+            with self.assertRaises(InstallationStoreBusyError) as busy:
+                with immediate_transaction(
+                    peer, contention_error=InstallationStoreBusyError
+                ):
+                    self.fail("second writer admitted")
+            cause = busy.exception.__cause__
+            assert isinstance(cause, sqlite3.OperationalError)
+            self.assertEqual(cause.sqlite_errorcode, sqlite3.SQLITE_LOCKED_SHAREDCACHE)
+        with immediate_transaction(peer, contention_error=InstallationStoreBusyError):
+            with self.assertRaises(sqlite3.OperationalError):
+                peer.execute("SELECT * FROM absent_table")
+
     def test_legacy_member_row_projects_only_version2_membership_identity(self) -> None:
         payload = json.dumps(
             {
@@ -144,7 +465,7 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
             )
             readiness = probe_functional_pyramid_installation_store(tmp)
             self.assertTrue(readiness["ready"])
-            self.assertEqual(readiness["schema_version"], 2)
+            self.assertEqual(readiness["schema_version"], 3)
 
     def test_completed_change_continues_pinned_membership_after_restart(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -206,7 +527,10 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
 
     def test_prior_format_retires_only_pure_reads(self) -> None:
         from span.shell.sqlite_store.schema import FORMAT_IDENTITY
-        from span.shell.store_transition_schema15 import stage_prior_format
+        from span.shell.store_transition_schema15 import (
+            stage_prior_format,
+            stage_installation_schema2,
+        )
         from span.shell.store_transition_types import (
             PRIOR_FORMAT_IDENTITY,
             TransitionPaths,
@@ -329,17 +653,27 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
                     (json.dumps(payload, sort_keys=True, separators=(",", ":")),),
                 )
                 connection.execute(
+                    "ALTER TABLE functional_pyramid_versions DROP COLUMN declarations_json"
+                )
+                connection.execute(
+                    "ALTER TABLE functional_pyramid_versions DROP COLUMN declarations_digest"
+                )
+                connection.execute(
+                    "UPDATE meta SET value='2' WHERE key='schema_version'"
+                )
+                connection.execute(
                     "UPDATE meta SET value=? WHERE key='format_identity'",
                     (PRIOR_FORMAT_IDENTITY,),
                 )
             before = paths.archive.read_bytes()
             with self.assertRaisesRegex(
-                FunctionalPyramidInstallationSchemaError, "persisted format"
+                FunctionalPyramidInstallationSchemaError, "schema"
             ):
                 FunctionalPyramidInstallationStore(
                     paths.archive, retention=DEFAULT_LIFECYCLE_RETENTION
                 )
             self.assertEqual(stage_prior_format(paths), (1, 1))
+            stage_installation_schema2(paths, (), 2, PRIOR_FORMAT_IDENTITY)
             self.assertEqual(paths.archive.read_bytes(), before)
             state = FunctionalPyramidInstallationStore(
                 paths.staging, retention=DEFAULT_LIFECYCLE_RETENTION
@@ -740,6 +1074,18 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
                         content_digest=m.ContentDigest("digest-write"),
                         committed_at=NOW,
                         members=(member,),
+                        declarations=(
+                            (
+                                "repo",
+                                m.FunctionalPyramidDeclaration(
+                                    4,
+                                    "test",
+                                    m.FunctionalPyramidSourceKind.REPOSITORY,
+                                    ".",
+                                    (),
+                                ),
+                            ),
+                        ),
                     )
                     transaction.set_current_pyramid(
                         pyramid_id=pyramid_id,
@@ -813,6 +1159,18 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
                             content_digest=m.ContentDigest(f"digest-{pyramid_value}"),
                             committed_at=NOW,
                             members=(member,),
+                            declarations=(
+                                (
+                                    "repo",
+                                    m.FunctionalPyramidDeclaration(
+                                        4,
+                                        "test",
+                                        m.FunctionalPyramidSourceKind.REPOSITORY,
+                                        ".",
+                                        (),
+                                    ),
+                                ),
+                            ),
                         )
                         transaction.set_current_pyramid(
                             pyramid_id=pyramid_id,
@@ -841,6 +1199,17 @@ class FunctionalPyramidInstallationStoreTest(unittest.TestCase):
             self.assertIsNotNone(active)
             assert active is not None
             self.assertEqual(active.value, successes[0])
+            version = m.FunctionalPyramidVersion(1)
+            self.assertEqual(
+                stores[0].pyramid_declarations(active, version)[0][1].source_id, "test"
+            )
+            stores[0]._connection.execute(
+                "UPDATE functional_pyramid_versions SET declarations_json='[]'"
+            )
+            with self.assertRaisesRegex(
+                FunctionalPyramidInstallationStoreError, "declarations"
+            ):
+                stores[0].pyramid_declarations(active, version)
             self.assertEqual(
                 stores[0]
                 ._connection.execute("SELECT COUNT(*) FROM functional_pyramids")

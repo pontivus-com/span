@@ -46,6 +46,8 @@ from span.core.model.primitives import (
 
 
 class DeliveryCollection(_enum.Enum):
+    SURFACE_OUTCOMES = "surface_outcomes"
+    SURFACE_DETAIL = "surface_detail"
     PLACEMENTS = "placements"
     UNRESOLVED = "unresolved"
     MEMBER_REPOSITORY_IDS = "member_repository_ids"
@@ -203,6 +205,13 @@ class DeliveryRange:
         parent = self.parent
         if collection is DeliveryCollection.GROUP_CONCLUSIONS:
             valid = isinstance(parent, str) and bool(parent)
+        elif collection is DeliveryCollection.SURFACE_DETAIL:
+            valid = (
+                isinstance(parent, str)
+                and parent.isascii()
+                and parent.isdecimal()
+                and (parent == "0" or not parent.startswith("0"))
+            )
         elif collection is DeliveryCollection.AFFECTED_CONCLUSIONS:
             valid = isinstance(parent, SurfaceKey)
         elif collection in (
@@ -287,6 +296,7 @@ class OrdinaryReadBinding:
         if self.request.evidence is not None or self.request.continuation is not None:
             raise ValueError("delivery requires a pure obtain selector")
         if self.result_kind not in (
+            ResultKind.SURFACE_SET,
             ResultKind.ANSWER,
             ResultKind.GAP,
             ResultKind.AMBIGUOUS_SURFACE,

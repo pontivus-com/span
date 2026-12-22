@@ -13,18 +13,17 @@ def _add_transition_arguments(parser) -> None:
         default=None,
         metavar="REPOSITORY_ID",
         help="Explicitly transition a registered installation to repository schema "
-        "16 and installation schema 2. All registered stores are staged and "
-        "verified before publication. Requires --transition-phase; runtime "
+        "16 and installation schema 3. Changed stores are staged and "
+        "verified before publication. Requires --transition-phase. Runtime "
         "never migrates at open.",
     )
     parser.add_argument(
         "--transition-phase",
         default=None,
         choices=("inspect", "apply", "verify", "rollback"),
-        help="Transition phase: inspect/verify are observational; apply "
-        "archives, stages and activates; rollback restores a verified old "
-        "store while preserving new-format writes. Refused without "
-        "--transition-store.",
+        help="Inspect and verify are observational. Apply archives, stages and "
+        "activates. Rollback restores the verified original and requires "
+        "reconciliation after new writes. Requires --transition-store.",
     )
     parser.add_argument(
         "--transition-root",
@@ -227,6 +226,29 @@ def _validate_classification_options(
         )
 
 
+def _validate_standalone_maintenance(
+    parser: argparse.ArgumentParser, args: argparse.Namespace, argv: list[str] | None
+) -> None:
+    if args.reap_expired:
+        action = "--reap-expired"
+        allowed = {action, "--data-dir"}
+        if not args.data_dir:
+            parser.error("--reap-expired requires --data-dir DIR")
+    elif args.retire_legacy_index:
+        action = "--retire-legacy-index"
+        allowed = {action, "--data-dir", "--venv-dir", "--dry-run"}
+    else:
+        return
+    raw = sys.argv[1:] if argv is None else argv
+    conflicts = [
+        item
+        for item in raw
+        if item.startswith("--") and item.split("=", 1)[0] not in allowed
+    ]
+    if conflicts:
+        parser.error(action + " cannot be combined with " + ", ".join(conflicts))
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="span-install",
@@ -343,6 +365,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "`<data-dir>/structural/<id>/`). Explicit ID only.",
     )
     parser.add_argument(
+        "--reap-expired",
+        action="store_true",
+        help="Reclaim eligible operational state in an existing installation. "
+        "Run alone with --data-dir during a maintenance window.",
+    )
+    parser.add_argument(
         "--retire-legacy-index",
         action="store_true",
         help="Offline retirement of verified Span-managed legacy navigation artifacts only.",
@@ -358,16 +386,5 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     args = parser.parse_args(argv)
     _validate_classification_options(parser, args)
-    if args.retire_legacy_index:
-        allowed = {"--retire-legacy-index", "--data-dir", "--venv-dir", "--dry-run"}
-        raw = sys.argv[1:] if argv is None else argv
-        conflicts = [
-            item
-            for item in raw
-            if item.startswith("--") and item.split("=", 1)[0] not in allowed
-        ]
-        if conflicts:
-            parser.error(
-                "--retire-legacy-index cannot be combined with " + ", ".join(conflicts)
-            )
+    _validate_standalone_maintenance(parser, args, argv)
     return args

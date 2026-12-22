@@ -1224,6 +1224,69 @@ class AgentsRuleIsolationTest(unittest.TestCase):
 
 
 class ReceiptScopeTest(unittest.TestCase):
+    def test_reap_expired_requires_explicit_standalone_command(self):
+        from span.shell.install.arguments import parse_args
+
+        for args in (
+            [],
+            ["--data-dir="],
+            ["--data-dir=d", "--dry-run"],
+            ["--data-dir=d", "--backup"],
+            ["--data-dir=d", "--repo=r"],
+        ):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    parse_args(["--reap-expired", *args])
+
+    def test_reap_expired_refuses_incomplete_install_and_pending_effects(self):
+        from span.shell.install import cli
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(cli, "_provision_runtime") as provision,
+        ):
+            data = pathlib.Path(tmp) / "data"
+            args = ["--data-dir", str(data), "--reap-expired"]
+            with self.assertRaisesRegex(SystemExit, "installation"):
+                install.main(args)
+            self.assertFalse(data.exists())
+            data.mkdir()
+            with self.assertRaisesRegex(SystemExit, "receipt"):
+                install.main(args)
+            receipt = {
+                "install_version": install.INSTALL_VERSION,
+                "repos": ["/r/a"],
+                "host_registration": {},
+            }
+            for field, message in (
+                (cli.PENDING_EFFECTS, "Incomplete installation"),
+                (cli.governed.PENDING, "incomplete governed"),
+            ):
+                install.write_receipt(data, {**receipt, field: {}})
+                with self.assertRaisesRegex(SystemExit, message):
+                    install.main(args)
+            install.write_receipt(data, receipt)
+            before = (data / "install.json").read_bytes()
+            with self.assertRaisesRegex(SystemExit, "reclaim"):
+                install.main(args)
+            with (
+                patch.object(
+                    cli.governed, "setup_roots", return_value={"a": "/r/a", "b": "/r/a"}
+                ),
+                patch(
+                    "span.shell.installation_runtime.open_installation_runtime"
+                ) as opened,
+                self.assertRaisesRegex(SystemExit, "reclaim"),
+            ):
+                install.main(args)
+            opened.assert_not_called()
+            with patch.object(cli.governed, "setup_roots", return_value={"a": "/r/a"}):
+                with self.assertRaisesRegex(SystemExit, "reclaim"):
+                    install.main(args)
+            self.assertEqual((data / "install.json").read_bytes(), before)
+            self.assertFalse((data / "installation").exists())
+            provision.assert_not_called()
+
     def test_administrative_owner_blocks_alias_and_competing_maintenance(self):
         from span.shell.install.receipt import administrative_ownership
 
@@ -1241,6 +1304,8 @@ class ReceiptScopeTest(unittest.TestCase):
                         self.fail("alias bypassed installation ownership")
                 with self.assertRaisesRegex(SystemExit, "another installer owns"):
                     install.main(["--data-dir", str(alias), "--purge", "repo-a"])
+                with self.assertRaisesRegex(SystemExit, "another installer owns"):
+                    install.main(["--data-dir", str(alias), "--reap-expired"])
                 self.assertEqual(database.read_bytes(), b"unchanged")
                 install.main(["--data-dir", str(alias), "--list-orphans"])
             with administrative_ownership(alias):

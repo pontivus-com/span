@@ -156,9 +156,9 @@ class DependencyEffectService:
             m.ChangedSurface(
                 surface=surface.surface,
                 reasons=surface.reasons,
-                conclusions=tuple(
-                    self._retained_effect(effect, required_governance)
-                    for effect in surface.effects
+                conclusions=self.retained_dispositions(
+                    m.AcceptedDependencyEffects(surface.effects),
+                    required_governance=required_governance,
                 ),
             )
             for surface in binding.surfaces
@@ -215,10 +215,12 @@ class DependencyEffectService:
         required_governance: frozenset[str] = frozenset(),
     ) -> tuple[m.ChangedConclusion | m.EffectDisposition, ...]:
         """Qualify pinned membership without issuing any context or delivery state."""
-        return tuple(
-            self._retained_effect(effect, required_governance)
-            for effect in accepted.effects
-        )
+        results = []
+        for effect in accepted.effects:
+            item = self._retained_effect(effect, required_governance)
+            assert item is not None
+            results.append(item)
+        return tuple(results)
 
     def receipt_dispositions(
         self,
@@ -227,10 +229,51 @@ class DependencyEffectService:
         required_governance: frozenset[str],
     ) -> tuple[m.ChangedConclusion | m.EffectDisposition, ...]:
         """Reuse the same exact projector for receipt and replacement obligations."""
+        accepted = self._receipt_effects(receipt)
+        if accepted is None:
+            return ()
+        return self.retained_dispositions(
+            accepted, required_governance=required_governance
+        )
+
+    def reap_receipt_dispositions(
+        self,
+        receipt: m.RecordReceipt | m.FunctionalPyramidReceipt,
+        *,
+        required_governance: frozenset[str],
+    ) -> tuple[m.ChangedConclusion | m.EffectDisposition, ...] | None:
+        accepted = self._receipt_effects(receipt)
+        if accepted is None:
+            return None
+        return self.reap_dispositions(
+            accepted,
+            required_governance=required_governance,
+            replaced=_support_rules.replaced_refs(receipt),
+        )
+
+    def reap_dispositions(
+        self,
+        accepted: m.AcceptedDependencyEffects,
+        *,
+        required_governance: frozenset[str],
+        replaced: frozenset[m.ConclusionRevisionRef] = frozenset(),
+    ) -> tuple[m.ChangedConclusion | m.EffectDisposition, ...] | None:
+        """Return complete facts or a definitive hold. Replay remains exhaustive."""
+        results = []
+        for effect in accepted.effects:
+            item = self._retained_effect(effect, required_governance, for_reaping=True)
+            if item is None or not _support_rules.effect_disposed(item, replaced):
+                return None
+            results.append(item)
+        return tuple(results)
+
+    def _receipt_effects(
+        self, receipt: m.RecordReceipt | m.FunctionalPyramidReceipt
+    ) -> m.AcceptedDependencyEffects | None:
         if isinstance(receipt, m.FunctionalPyramidReceipt):
             accepted = receipt.dependency_effects
             if isinstance(accepted, m.HistoricalAcceptanceDetailUnavailable):
-                return ()
+                return None
         elif isinstance(receipt.accepted_effect, m.AcceptedUnderstandingEffect):
             accepted = receipt.accepted_effect.dependency_effects
             pinned = {effect.ref: effect for effect in accepted.effects}
@@ -242,7 +285,7 @@ class DependencyEffectService:
                             ref.understanding_id.value
                         )
                     except (OSError,) + owner.operational_errors:
-                        return ()
+                        return None
                     if understanding.repository_id != receipt.key.repository_id:
                         raise RecordingValidationError("replacement owner differs")
                     pinned[ref] = m.AcceptedDependencyEffect(
@@ -250,16 +293,16 @@ class DependencyEffectService:
                     )
             accepted = m.AcceptedDependencyEffects(tuple(pinned.values()))
         else:
-            return ()
-        return self.retained_dispositions(
-            accepted, required_governance=required_governance
-        )
+            return m.AcceptedDependencyEffects(())
+        return accepted
 
     def _retained_effect(
         self,
         effect: m.AcceptedDependencyEffect,
         required_governance: frozenset[str],
-    ) -> m.ChangedConclusion | m.EffectDisposition:
+        *,
+        for_reaping: bool = False,
+    ) -> m.ChangedConclusion | m.EffectDisposition | None:
         ref = effect.ref
         try:
             store = self._store_for_repository(effect.surface.repository_id)
@@ -272,15 +315,19 @@ class DependencyEffectService:
             current = store.get_version(
                 ref.understanding_id.value, owner.current_version.value
             )
-            if not store.has_conclusion_revision(
-                ref.understanding_id.value, ref.conclusion_id.value, ref.revision.value
-            ):
+            if self._repository_for_ref(ref) != effect.surface.repository_id:
+                return self._unavailable_effect(
+                    effect, "accepted revision owner differs"
+                )
+            revision = store.find_conclusion_revision(ref)
+            if revision is None:
                 return self._unavailable_effect(
                     effect, "accepted revision is unavailable"
                 )
             if ref not in current.conclusions:
-                return self._retained_successor(effect, current, required_governance)
-            revision = self._conclusion_revision(ref)
+                return self._retained_successor(
+                    effect, current, required_governance, for_reaping=for_reaping
+                )
             if isinstance(revision.content, m.WithdrawnConclusion):
                 return m.EffectDisposition(
                     ref,
@@ -289,10 +336,15 @@ class DependencyEffectService:
                     "exact revision was explicitly withdrawn",
                 )
             support = self._retained_support(
-                effect.surface.repository_id, ref, revision, required_governance
+                effect.surface.repository_id,
+                revision,
+                required_governance,
+                for_reaping=for_reaping,
             )
         except (OSError, RecordingValidationError) + store.operational_errors:
             return self._unavailable_effect(effect, "retained detail is unavailable")
+        if support is None:
+            return None
         if (
             isinstance(support, m.SupportQualification)
             and support.state is m.SupportState.CURRENT
@@ -309,10 +361,11 @@ class DependencyEffectService:
     def _retained_support(
         self,
         repository_id: str,
-        ref: m.ConclusionRevisionRef,
         revision: m.ConclusionRevision,
         required_governance: frozenset[str],
-    ) -> m.SupportQualification | m.SupportUnavailable:
+        *,
+        for_reaping: bool,
+    ) -> m.SupportQualification | m.SupportUnavailable | None:
         missing_required_route = (
             repository_id in required_governance
             and isinstance(revision.content, m.SupportedConclusion)
@@ -322,20 +375,24 @@ class DependencyEffectService:
                 for dependency in revision.content.support
             )
         )
-        return (
-            self._forced_reassessment(
+        if missing_required_route:
+            return self._forced_reassessment(
                 "ACTIVE normative revision predates required governing support"
             )
-            if missing_required_route
-            else self._support_state(ref)
-        )
+        if for_reaping:
+            return self._support_for_repository(repository_id).current_for_retention(
+                revision
+            )
+        return self._support_state(repository_id, revision)
 
     def _retained_successor(
         self,
         effect: m.AcceptedDependencyEffect,
         current: m.UnderstandingVersion,
         required_governance: frozenset[str],
-    ) -> m.EffectDisposition:
+        *,
+        for_reaping: bool,
+    ) -> m.EffectDisposition | None:
         ref = effect.ref
         store = self._store_for_repository(effect.surface.repository_id)
         successor = _support_rules.retained_successor(
@@ -347,7 +404,11 @@ class DependencyEffectService:
             return self._unavailable_effect(
                 effect, "accepted replacement disposition cannot be established"
             )
-        revision = self._conclusion_revision(successor)
+        if self._repository_for_ref(successor) != effect.surface.repository_id:
+            return self._unavailable_effect(effect, "successor owner differs")
+        revision = store.find_conclusion_revision(successor)
+        if revision is None:
+            return self._unavailable_effect(effect, "successor is unavailable")
         if isinstance(revision.content, m.WithdrawnConclusion):
             return m.EffectDisposition(
                 ref,
@@ -356,8 +417,13 @@ class DependencyEffectService:
                 f"explicit withdrawal {successor.label}",
             )
         support = self._retained_support(
-            effect.surface.repository_id, successor, revision, required_governance
+            effect.surface.repository_id,
+            revision,
+            required_governance,
+            for_reaping=for_reaping,
         )
+        if support is None:
+            return None
         if (
             isinstance(support, m.SupportQualification)
             and support.state is m.SupportState.CURRENT
@@ -570,7 +636,7 @@ class DependencyEffectService:
         support = (
             self._forced_reassessment(forced_reason)
             if forced_reason is not None
-            else self._support_state(ref)
+            else self._support_state(self._repository_for_ref(ref), ref)
         )
         return m.ChangedConclusion(
             ref=ref,
@@ -905,12 +971,9 @@ class DependencyEffectService:
         ref: m.ConclusionRevisionRef,
     ) -> m.ConclusionRevision:
         store = self._store_for_ref(ref)
-        for revision in store.get_conclusions(ref.understanding_id.value):
-            if (
-                revision.conclusion_id == ref.conclusion_id
-                and revision.revision == ref.revision
-            ):
-                return revision
+        revision = store.find_conclusion_revision(ref)
+        if revision is not None:
+            return revision
         raise RecordingValidationError(
             "affected conclusion revision is missing: "
             f"{ref.conclusion_id.value}@{ref.revision.value}"
@@ -918,13 +981,13 @@ class DependencyEffectService:
 
     def _support_state(
         self,
-        ref: m.ConclusionRevisionRef,
+        repository_id: str,
+        target: m.ConclusionRevisionRef | m.ConclusionRevision,
     ) -> m.SupportQualification | m.SupportUnavailable:
-        repository_id = self._repository_for_ref(ref)
         support = self._support_for_repository(repository_id)
         store = self._store_for_repository(repository_id)
         try:
-            return support.qualify_support(support.evaluate_revision(ref))
+            return support.qualify_support(support.evaluate_revision(target))
         except (OSError,) + store.operational_errors:
             return m.SupportUnavailable("conclusion support evaluation is unavailable")
 

@@ -530,6 +530,135 @@ class ContinuationService:
             raise self.stale(selection)
         return bound
 
+    def _surface_delivery(
+        self,
+        result: m.SurfaceSetResult,
+        histories: _ordinary.SurfaceHistories,
+        at: _datetime.datetime,
+        selection_id: str,
+        limit: int,
+    ) -> _ordinary.SurfaceDelivery:
+        cursor = server_cursor_id()
+
+        def fits(item: m.SurfaceOutcome, detail: int, later: int) -> bool:
+            remaining = detail + later
+            if not remaining and item.index == 0:
+                return False
+            name = (
+                f"surface_detail (parent {item.index})"
+                if detail
+                else "surface_outcomes"
+            )
+            omitted = (
+                (f"{name}: {remaining} remaining selected items",) if remaining else ()
+            )
+            if item.index == 0:
+                return (
+                    encoded_size(
+                        m.SurfaceSetResult(
+                            (item,), result.total, selection_id, cursor, omitted, True
+                        )
+                    )
+                    <= limit
+                )
+            return (
+                encoded_size(
+                    m.ResultPage(
+                        selection_id=selection_id,
+                        result_kind=m.ResultKind.SURFACE_SET,
+                        parts=(
+                            m.SurfaceOutcomesPart(item.index, result.total, (item,)),
+                        ),
+                        continuation=cursor if omitted else None,
+                        omitted=omitted,
+                        truncated=bool(omitted),
+                        reestablishment_contexts=(),
+                    )
+                )
+                <= limit
+            )
+
+        return _ordinary.surface_delivery(result, histories, at, fits)
+
+    def initial_surface_set(
+        self,
+        request: m.AskRequest,
+        result: m.SurfaceSetResult,
+        histories: _ordinary.SurfaceHistories,
+        fingerprint: m.ContentDigest,
+        limit: int,
+    ) -> m.AskResult:
+        assert isinstance(request.selector, m.SurfaceSetSelector)
+        now = self._clock()
+        identity = server_selection_id()
+        delivery = self._surface_delivery(result, histories, now, identity, limit)
+        binding = m.OrdinaryReadBinding(
+            request.selector.repository_id,
+            request,
+            m.ResultKind.SURFACE_SET,
+            delivery.ranges,
+        )
+        selection = m.DeliverySelection(
+            identity,
+            now,
+            now + self._state.retention.context_lifetime,
+            fingerprint,
+            binding,
+        )
+        cursor = server_cursor_id()
+
+        def candidate(count: int) -> m.SurfaceSetResult:
+            return m.SurfaceSetResult(
+                m.share_placements(delivery.items[:count]),
+                result.total,
+                identity,
+                cursor,
+                _omission(selection, count),
+                True,
+            )
+
+        count = _initial_count(
+            selection,
+            1,
+            min(delivery.ranges[0].count, _total(selection) - 1),
+            candidate,
+            limit,
+        )
+        if count is None:
+            return _unavailable(selection, 0)
+        position = m.delivery_position(selection, count)
+        assert position is not None
+        with self._transaction() as transaction:
+            transaction.write_delivery_selection(selection)
+            issued = transaction.issue_delivery_cursor(identity, position, cursor)
+        return _dataclasses.replace(candidate(count), continuation=issued)
+
+    def resume_surface_set(
+        self,
+        bound: _BoundCursor,
+        result: m.SurfaceSetResult,
+        histories: _ordinary.SurfaceHistories,
+        fingerprint: m.ContentDigest,
+        limit: int,
+    ) -> m.AskResult:
+        selection, position = bound
+        binding = selection.binding
+        if (
+            not isinstance(binding, m.OrdinaryReadBinding)
+            or binding.result_kind is not m.ResultKind.SURFACE_SET
+            or fingerprint != selection.state_fingerprint
+            or self._clock() >= selection.expires_at
+        ):
+            raise self.stale(selection)
+        try:
+            part = _ordinary.surface_page(result, histories, selection, position)
+        except ValueError as exc:
+            raise self.stale(selection) from exc
+        page = self._fit_page(bound, binding.result_kind, part, limit)
+        if page is None:
+            return _unavailable(selection, m.delivery_offset(selection, position)[0])
+        return page
+
     def initial_ordinary(
         self,
         request: m.AskRequest,

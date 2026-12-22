@@ -162,6 +162,29 @@ Restore snapshots the current data directory first, rejects live-held stores,
 clears stale SQLite sidecar files, restores the artifact, and verifies the
 restored content.
 
+## Reclaim expired operational state
+
+Expired records can accumulate between maintenance runs. When you want
+to reclaim storage, stop the Span processes using this installation and
+run the following command with its existing data directory.
+
+```bash
+span-install --data-dir <DATA_DIR> --reap-expired
+```
+
+Run it on its own. Stopping clients avoids contention. The command uses
+shared store access, so it cannot prevent a client from reconnecting.
+It can finish successfully without removing anything. Records still needed
+for replay, unresolved work or recovery remain protected under
+[the retention rules](technical-design.md#13-operational-lifetime-and-bounded-results).
+Semantic history and backups are separate. SQLite can reuse freed space
+without shrinking the database files.
+
+If setup is incomplete, finish the original installation first. If a store
+is unavailable or busy, resolve the reported problem before running the
+command again. After interruption, rerun it against the same installation.
+Restart your clients after maintenance.
+
 ## Interrupted governed installation
 
 Use the exact pending receipt and its original classification input to resume.
