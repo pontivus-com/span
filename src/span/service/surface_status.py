@@ -2,11 +2,40 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Iterator
+
 from span.core import model as m
 from span.core import selection
 from span.ports.lifecycle import LifecycleStorePort
 from span.service.support import SupportService
 from span.service.evidence import EvidenceService
+
+_observed_scopes: ContextVar[dict[str, tuple[m.EvidenceScope, ...]] | None] = (
+    ContextVar("observed_scopes", default=None)
+)
+
+
+@contextmanager
+def coverage_observation() -> Iterator[None]:
+    """Read current revision membership lazily, once per owner in an ordered ask."""
+    token = _observed_scopes.set({})
+    try:
+        yield
+    finally:
+        _observed_scopes.reset(token)
+
+
+def _examined_scopes(
+    store: LifecycleStorePort, repository_id: str
+) -> tuple[m.EvidenceScope, ...]:
+    scopes = _observed_scopes.get()
+    if scopes is None:
+        return store.current_revision_scopes(repository_id)
+    if repository_id not in scopes:
+        scopes[repository_id] = store.current_revision_scopes(repository_id)
+    return scopes[repository_id]
 
 
 def compose_surface_status(
@@ -25,13 +54,30 @@ def compose_surface_status(
         return _distribution(
             subject, selected, store=store, support=support, evaluations=evaluations
         )
+    # FD-8/59: a matched file covers its sole member and cannot own children.
+    # A miss still needs scopes recorded on other surfaces.
+    if surface.kind is m.SurfaceKind.FILE and selected is not None:
+        return _surface_distribution(
+            surface,
+            selected,
+            () if selected else _examined_scopes(store, surface.repository_id),
+            store=store,
+            support=support,
+            evidence=evidence,
+            evaluations=evaluations,
+        )
     all_understandings = tuple(store.list_understandings(surface.repository_id))
     own = (
         selected
         if selected is not None
         else tuple(item for item in all_understandings if item.surface == surface)
     )
-    examined = _examined_scopes(all_understandings, store=store)
+    examined = _examined_scopes(store, surface.repository_id)
+    examined_symbols = frozenset(
+        item.surface.locator
+        for item in all_understandings
+        if item.surface.kind is m.SurfaceKind.SYMBOL
+    )
     surfaces = store.list_surfaces(surface.repository_id)
     children = selection.immediate_children(surface, surfaces)
     summaries = tuple(
@@ -40,6 +86,7 @@ def compose_surface_status(
                 child,
                 tuple(item for item in all_understandings if item.surface == child),
                 examined,
+                examined_symbols=examined_symbols,
                 store=store,
                 support=support,
                 evidence=evidence,
@@ -51,6 +98,7 @@ def compose_surface_status(
         surface,
         own,
         examined,
+        examined_symbols=examined_symbols,
         store=store,
         support=support,
         evidence=evidence,
@@ -95,6 +143,7 @@ def _surface_distribution(
     understandings: tuple[m.Understanding, ...],
     examined: tuple[m.EvidenceScope, ...],
     *,
+    examined_symbols: frozenset[str] = frozenset(),
     store: LifecycleStorePort,
     support: SupportService,
     evidence: EvidenceService,
@@ -102,7 +151,12 @@ def _surface_distribution(
     evaluations: tuple[m.UnderstandingSupport, ...] | None = None,
 ) -> m.SurfaceStatus:
     coverage = _unexamined(
-        surface, understandings, examined, store=store, evidence=evidence
+        surface,
+        understandings,
+        examined,
+        examined_symbols,
+        store=store,
+        evidence=evidence,
     )
     return _distribution(
         m.SurfaceStatusSubject(surface),
@@ -115,28 +169,6 @@ def _surface_distribution(
     )
 
 
-def _examined_scopes(
-    understandings: tuple[m.Understanding, ...], *, store: LifecycleStorePort
-) -> tuple[m.EvidenceScope, ...]:
-    """Retain complete semantic scopes for exact coverage checks (FD-59)."""
-    scopes: list[m.EvidenceScope] = []
-    for understanding in understandings:
-        version = store.get_version(
-            understanding.understanding_id.value,
-            understanding.current_version.value,
-        )
-        revisions = {
-            (item.conclusion_id.value, item.revision.value): item
-            for item in store.get_conclusions(understanding.understanding_id.value)
-        }
-        for ref in version.conclusions:
-            revision = revisions.get((ref.conclusion_id.value, ref.revision.value))
-            content = None if revision is None else revision.content
-            if isinstance(content, m.SupportedConclusion):
-                scopes.append(content.scope)
-    return tuple(scopes)
-
-
 def _is_examined(locator: str, scopes: tuple[m.EvidenceScope, ...]) -> bool:
     member = m.EvidenceScope(paths=(locator,))
     return any(m.evidence_scope_contains(scope, member) for scope in scopes)
@@ -146,6 +178,7 @@ def _unexamined(
     surface: m.SurfaceKey,
     understandings: tuple[m.Understanding, ...],
     examined: tuple[m.EvidenceScope, ...],
+    examined_symbols: frozenset[str],
     *,
     store: LifecycleStorePort,
     evidence: EvidenceService,
@@ -175,9 +208,6 @@ def _unexamined(
             if not _is_examined(path, examined):
                 unexamined += 1
     for symbol in declared.boundary.symbols:
-        if not _is_examined(symbol, examined) and not any(
-            item.surface.kind is m.SurfaceKind.SYMBOL and item.surface.locator == symbol
-            for item in store.list_understandings(surface.repository_id)
-        ):
+        if symbol not in examined_symbols and not _is_examined(symbol, examined):
             unexamined += 1
     return unexamined, True

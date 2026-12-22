@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import datetime as _datetime
 import enum as _enum
+import functools as _functools
 import types as _types
 import typing as _typing
 from dataclasses import fields as _fields
 from dataclasses import is_dataclass as _is_dataclass
 from dataclasses import MISSING as _MISSING
 
+from span.core.model.answers import Answer, Gap, SurfaceOutcome
 from span.core.model.primitives import (
     CanonicalDecodeError,
 )
@@ -38,7 +40,9 @@ def to_canonical(value: object) -> object:
     raise TypeError(f"cannot encode {type(value).__name__} canonically")
 
 
-def _decode_union(members: tuple[object, ...], data: object) -> object:
+def _decode_union(
+    members: tuple[object, ...], data: object, parent: type | None
+) -> object:
     # Dataclass members dispatch on the explicit $type tag (never guessed).
     if isinstance(data, dict) and isinstance(data.get("$type"), str):
         tag = data["$type"]
@@ -48,7 +52,7 @@ def _decode_union(members: tuple[object, ...], data: object) -> object:
                 and hasattr(member, "__dataclass_fields__")
                 and member.__name__ == tag
             ):
-                return _decode_dataclass(member, data)
+                return _decode_dataclass(member, data, parent)
         raise CanonicalDecodeError(f"unknown $type tag: {tag!r}")
     failures = []
     for member in members:
@@ -65,7 +69,7 @@ def _decode_union(members: tuple[object, ...], data: object) -> object:
     raise CanonicalDecodeError(f"no union member matched {data!r}: {failures}")
 
 
-def _decode_value(hint: object, data: object) -> object:
+def _decode_value(hint: object, data: object, parent: type | None = None) -> object:
     origin = _typing.get_origin(hint)
     args = _typing.get_args(hint)
 
@@ -75,7 +79,7 @@ def _decode_value(hint: object, data: object) -> object:
         raise CanonicalDecodeError(f"expected null, got {data!r}")
 
     if origin is _typing.Union or origin is _types.UnionType:
-        return _decode_union(args, data)
+        return _decode_union(args, data, parent)
 
     if origin is _typing.Literal:
         if data in args:
@@ -153,12 +157,18 @@ def _decode_value(hint: object, data: object) -> object:
     raise CanonicalDecodeError(f"unsupported decode target: {hint!r}")
 
 
-def _decode_dataclass(cls: type, data: dict) -> object:
+@_functools.cache
+def field_hints(cls: type) -> _typing.Mapping[str, object]:
+    """Resolve static model annotations once. Validate every payload afresh."""
+    return _typing.get_type_hints(cls)
+
+
+def _decode_dataclass(cls: type, data: dict, parent: type | None = None) -> object:
     tag = data.get("$type")
     if tag != cls.__name__:
         raise CanonicalDecodeError(f"expected $type {cls.__name__!r}, got {tag!r}")
     try:
-        hints = _typing.get_type_hints(cls)
+        hints = field_hints(cls)
     except Exception as exc:
         raise CanonicalDecodeError(f"cannot resolve {cls.__name__}: {exc}") from exc
     names = {f.name for f in _fields(cls)}
@@ -175,7 +185,7 @@ def _decode_dataclass(cls: type, data: dict) -> object:
                 faults.append(f"missing field {f.name!r} for {cls.__name__}")
             continue
         try:
-            kwargs[f.name] = _decode_value(hints[f.name], data[f.name])
+            kwargs[f.name] = _decode_value(hints[f.name], data[f.name], cls)
         except StructuralValidationError as exc:
             raise exc.with_prefix(f.name) from None
         except CanonicalDecodeError as exc:
@@ -185,6 +195,9 @@ def _decode_dataclass(cls: type, data: dict) -> object:
     if faults:
         raise CanonicalDecodeError("; ".join(faults))
     try:
+        # Only the enclosing outcome can authorize a child without its own cursor.
+        if parent is SurfaceOutcome and cls in (Answer, Gap):
+            kwargs["embedded"] = True
         return cls(**kwargs)  # type: ignore[arg-type]
     except StructuralValidationError:
         raise

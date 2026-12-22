@@ -11,6 +11,7 @@ import datetime as _datetime
 import typing as _typing
 
 from span.core import model as m
+from span.core.paging import largest_fitting_prefix
 
 OrdinaryResult = (
     m.Answer
@@ -1074,6 +1075,7 @@ def _answer(
     _verifications(walk, history, m.DeliveryCollection.VERIFICATION_HISTORY)
     return _dataclasses.replace(
         value,
+        embedded=value.truncated and value.continuation is None,
         conclusions=conclusions,
         groups=groups,
         gaps=gaps,
@@ -1102,6 +1104,7 @@ def _gap(walk: _Walk, value: m.Gap) -> m.Gap:
     status = _status(walk, value.status)
     return _dataclasses.replace(
         value,
+        embedded=value.truncated and value.continuation is None,
         historical=historical,
         changed_evidence=changed_evidence,
         missing=missing,
@@ -1364,3 +1367,166 @@ def effect_prefix(
         truncated=True,
     )
     return _project_effect(_Walk(count), marked)
+
+
+SurfaceHistories = tuple[tuple[m.VerificationView, ...], ...]
+
+
+@_dataclasses.dataclass(frozen=True)
+class SurfaceDelivery:
+    """Initial ordered outcomes and the exact bound collection slices."""
+
+    items: tuple[m.SurfaceOutcome, ...]
+    ranges: tuple[m.DeliveryRange, ...]
+
+
+def _surface_head(item: m.SurfaceOutcome, count: int) -> m.SurfaceOutcome:
+    value = item.result
+    assert isinstance(value, (m.Answer, m.Gap))
+    marked = _dataclasses.replace(
+        value,
+        embedded=True,
+        truncated=True,
+        omitted=("continues in the enclosing selection",),
+    )
+    walk = _Walk(count)
+    head = (
+        _answer(walk, marked, ())
+        if isinstance(marked, m.Answer)
+        else _gap(walk, marked)
+    )
+    return _dataclasses.replace(item, result=head)
+
+
+def surface_delivery(
+    result: m.SurfaceSetResult,
+    histories: SurfaceHistories,
+    at: _datetime.datetime,
+    fits: _typing.Callable[[m.SurfaceOutcome, int, int], bool],
+) -> SurfaceDelivery:
+    """Size single outcomes from the end so omission counts include later details."""
+    items = list(result.items)
+    details = {}
+    prefixes = {}
+    remaining = 0
+    for index in reversed(range(result.total)):
+        item = items[index]
+        if isinstance(item.result, (m.Answer, m.Gap)):
+            value, history = stable_observation(item.result, histories[index], at)
+            assert isinstance(value, (m.Answer, m.Gap))
+            item = _dataclasses.replace(item, result=value)
+            if history or not fits(item, 0, remaining):
+                parts = collections(value, history)
+                minimum, maximum = ordinary_limits(value, parts)
+                size = sum(len(part.items) for part in parts)
+                maximum = min(maximum, size - 1)
+                if maximum >= minimum:
+                    n = largest_fitting_prefix(
+                        maximum - minimum,
+                        lambda k: fits(
+                            _surface_head(item, minimum + k),
+                            size - minimum - k,
+                            remaining,
+                        ),
+                    )
+                    prefix = minimum + (n or 0)
+                    item = _surface_head(item, prefix)
+                    details[index] = parts
+                    prefixes[index] = prefix
+                    remaining += size - prefix
+            items[index] = item
+        remaining += 1
+    ranges = []
+    start = 0
+    for index in sorted(details):
+        ranges.append(
+            m.DeliveryRange(
+                m.DeliveryCollection.SURFACE_OUTCOMES, start, index + 1 - start
+            )
+        )
+        start = index + 1
+        offset = 0
+        for part in details[index]:
+            size = len(part.items)
+            skip = max(0, prefixes[index] - offset)
+            if skip < size:
+                ranges.append(
+                    m.DeliveryRange(
+                        m.DeliveryCollection.SURFACE_DETAIL,
+                        offset + skip,
+                        size - skip,
+                        str(index),
+                    )
+                )
+            offset += size
+    if start < len(items):
+        ranges.append(
+            m.DeliveryRange(
+                m.DeliveryCollection.SURFACE_OUTCOMES, start, len(items) - start
+            )
+        )
+    return SurfaceDelivery(tuple(items), tuple(ranges))
+
+
+def surface_page(
+    result: m.SurfaceSetResult,
+    histories: SurfaceHistories,
+    selection: m.DeliverySelection,
+    position: m.DeliveryPosition,
+) -> _typing.Callable[[int], m.ResultPart]:
+    """Reconstruct only the pending collection after complete fingerprint validation."""
+    delivered, remaining = m.delivery_offset(selection, position)
+    start = position.offset
+    if position.collection is m.DeliveryCollection.SURFACE_OUTCOMES:
+        end = start + remaining
+        items = list(result.items[start:end])
+        if len(items) != remaining:
+            raise ValueError("surface range exceeds the bound selection")
+        for i, item in enumerate(items):
+            if isinstance(item.result, m.Answer):
+                stable, _ = stable_observation(item.result, (), selection.created_at)
+                assert isinstance(stable, m.Answer)
+                items[i] = _dataclasses.replace(item, result=stable)
+        # A split outcome always ends its range. Its first detail offset is
+        # the exact number of children included in the original head.
+        following = m.delivery_position(selection, delivered + remaining)
+        if following is not None:
+            if (
+                following.collection is not m.DeliveryCollection.SURFACE_DETAIL
+                or following.parent != str(end - 1)
+            ):
+                raise ValueError("surface range has an invalid detail parent")
+            items[-1] = _surface_head(items[-1], following.offset)
+        return lambda n: m.SurfaceOutcomesPart(
+            start, result.total, m.share_placements(tuple(items[:n]))
+        )
+
+    if (
+        position.collection is not m.DeliveryCollection.SURFACE_DETAIL
+        or not isinstance(position.parent, str)
+    ):
+        raise ValueError("invalid surface detail position")
+    index = int(position.parent)
+    if not 0 <= index < result.total:
+        raise ValueError("surface detail outside selection")
+    value = result.items[index].result
+    if not isinstance(value, (m.Answer, m.Gap)):
+        raise ValueError("a failed surface has no details")
+    stable_value, history = stable_observation(
+        value, histories[index], selection.created_at
+    )
+    for part in collections(stable_value, history):
+        if start < len(part.items):
+            if start + remaining != len(part.items):
+                raise ValueError(
+                    "surface detail extent differs from the bound collection"
+                )
+            offset = delivery_range(part).start + start
+            return lambda n: m.SurfaceOutcomePart(
+                index,
+                _typing.cast(
+                    m.OrdinarySurfacePart, _slice_part(part, offset, start, n)
+                ),
+            )
+        start -= len(part.items)
+    raise ValueError("surface detail outside selected outcome")

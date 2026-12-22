@@ -107,9 +107,7 @@ class InstallationRuntime:
         self._runtimes[repository_id] = runtime
         return runtime
 
-    def context_for_locator(
-        self, repository_locator: str, *, observational: bool = False
-    ) -> ServiceContext:
+    def context_for_locator(self, repository_locator: str) -> ServiceContext:
         repository_id = repository_id_from_config(repository_locator)
         context = self._contexts.get(repository_id)
         if context is not None:
@@ -127,7 +125,6 @@ class InstallationRuntime:
             repository_runtime=self.repository_runtime,
             policy=self._policy,
             addressing=self.addressing,
-            observational=observational,
         )
         self._contexts[repository_id] = context
         return context
@@ -177,7 +174,6 @@ class InstallationRuntime:
                     repository_runtime=self.repository_runtime,
                     policy=self._policy,
                     addressing=self.addressing,
-                    observational=True,
                     transaction=transaction,
                     request_binding=(
                         binding if kind is m.AddressBindingKind.RECORD else None
@@ -220,9 +216,7 @@ class InstallationRuntime:
         """Project after the receipt and addressed index have durably committed."""
 
         def compose() -> _IdentityResult:
-            context = self.context_for_locator(
-                self._repository_locator(owner), observational=True
-            )
+            context = self.context_for_locator(self._repository_locator(owner))
             result: m.RecordResult | m.ReconsiderResult
             if isinstance(receipt.accepted_effect, m.AcceptedChallengeOpeningEffect):
                 result = context.understand.challenge_opening(receipt)
@@ -261,7 +255,6 @@ class InstallationRuntime:
                 repository_runtime=self.repository_runtime,
                 policy=self._policy,
                 addressing=self.addressing,
-                observational=True,
                 transaction=transaction,
             )
             receipt = context.store.get_receipt(
@@ -288,6 +281,8 @@ class InstallationRuntime:
             )
 
     def close(self) -> None:
+        if self._functional_pyramid is not None:
+            self._functional_pyramid.discard_structure()
         self._contexts.clear()
         for repository_id in sorted(self._runtimes, reverse=True):
             close_repository_runtime(self._runtimes[repository_id])

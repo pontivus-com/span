@@ -1,6 +1,6 @@
 # Span technical design — layer 4
 
-**Status: binding Layer-4 mechanism authority; Beta-5 target under PUB-01–10.**
+**Binding Layer-4 mechanism authority.** See §14 for the active storage format.
 
 This document chooses the implementation mechanisms that realize Layers 0–3. It
 adds no product requirement. Where it conflicts with a higher layer, the higher
@@ -795,13 +795,29 @@ Use existing LifecycleRetention policy: pure read manifest expires at
 creation + context_lifetime; evidence binding lives with its context;
 changed/accepted effect manifests at creation/commit + replay_retention
 and retain beyond expiry while any pinned required obligation is not
-disposed (FD-43). Reuse the existing operational cleanup entry point in the
-installation composition. The service reads typed expired candidates, obtains
-qualification through the shared evaluator and computes eligible identities
-using core retention decisions; the SQLite shell deletes only that typed
-approved set in a transaction after exact candidate identity/version/expiry
-recheck. For reference-dependent eligibility, acquire the existing §19
-transaction-bound repository capabilities before final qualification and
+disposed (FD-43).
+
+**Operational disposal (F8, FD-37, FD-42–45).** Enforce context and pure-read
+expiry at use even when physical deletion is deferred. A retained receipt
+continues to own replay. An ordinary lookup qualifies its own selection
+without initiating disposal of unrelated historical effects.
+
+The [operator command](recovery.md#reclaim-expired-operational-state)
+uses the one-shot installer path after §17.2 administrative and pending
+checks. Hold administrative ownership and shared store-use admission while
+opening the existing installation with all registered roots. Run
+`FunctionalPyramidService.reap_expired` once and close the runtime before
+releasing ownership. Reclamation depends on operator invocation. Context
+construction, allocation and shutdown do not trigger an installation sweep.
+
+Keep one installation retention owner. Expired investigation contexts and
+pure-read manifests can be reclaimed from their deadlines without resolving
+semantic support. For receipts and completed change selections, the service
+reads typed candidates and applies core retention rules to the recorded
+identities and effects. Obtain any required live facts through the shared
+evaluator. The SQLite shell deletes only approved identities after an exact
+identity, version and expiry recheck. For reference-dependent eligibility,
+acquire the §19 transaction-bound repository capabilities before final qualification and
 keep the relevant semantic versions locked through deletion. Service owns
 that final evaluation; shell checks and deletes the approved identities.
 For installation participation receipts, the same eligibility decision also
@@ -820,9 +836,13 @@ Pending receipt identity, malformed/unreadable administrative state, changed
 candidate or unavailable qualification retains affected receipts; never infer
 absence from unreadable state. Finalized provenance alone is not a retention
 hold (FD-43). The existing service decides; no duplicate receipt body, extra
-pin table, second retention policy or semantic evaluator in the SQL reaper. Delete cursor rows with manifest; remove addressed request
-binding only when neither bound context nor receipt remains. No new clock,
-independent reaper or arbitrary TTL. Hooks/readiness preview are observational:
+pin table, second retention policy or semantic evaluator in the SQL reaper.
+Delete cursor rows with their manifest. In the same attached transaction
+that deletes an addressed context or receipt, remove the request binding
+only when neither owner remains. If coordination fails, leave the linked
+records intact. A repository-local purge cannot decide installation ownership.
+No new clock, independent reaper or arbitrary TTL.
+Hooks/readiness preview are observational:
 use the same complete semantic selection, no context, delivery manifest,
 receipt or cursor write for rendering a bounded advisory notice.
 Repository-portable backups retain receipts, not transient delivery state;
@@ -857,7 +877,7 @@ account. Retain the existing staged archive, mapping, verification,
 activation/rollback and runtime refusal mechanisms. Verify historical
 preservation against representative supported source formats. A pushed
 schema-16/2 preview is not proof of compatibility with the completed contract.
-The target keeps the schema-16/2 numbers and uses the shared
+The Beta 5 source format kept the schema-16/2 numbers and used the shared
 `meta.format_identity = beta5-domain-coverage-v1` marker, written only during
 new provisioning or verified offline staging and checked on open and attached
 transactions. The prior `beta5-pub-contract-v1` schema-16/2 format is an
@@ -881,7 +901,21 @@ The owner has authorized proceeding with implementation and fixture-based
 verification without actual adopter-store evidence; this is not a release,
 custody, or destructive-maintenance authorization.
 
-**Active target (PUB and PY remediation): repository schema 16, installation schema 2.**
+**Beta 6 installation transition.** Advance installation schema 2 to 3
+through the existing offline transition owner. Repository schema remains 16.
+Fresh installations use schema 3 with the same format marker. Earlier
+installation schema 2 instructions below describe the input format.
+Quiesce writers, preserve a verified restorable original and stage all changes
+before atomic replacement. For each ACTIVE version reconstruct only from the
+complete exact matching source fingerprints, strict decode and full validation.
+Missing, changed or invalid inputs block conversion with exact recovery
+coordinates. Restore verified sources before retry. Preserve prior receipts,
+historical identities, pending obligations and resumable selections. Verify
+round trips and candidate routes before switching. On failure discard staging
+or restore the verified original before admitting writes. After new writes
+require explicit reconciliation before rollback. No runtime migration.
+
+**Prior target (PUB and PY remediation): repository schema 16, installation schema 2.**
 The explicit offline owner remains shell/store_transition.py, target
 SCHEMA_VERSION=16. Support source schemas 7–15 and the verified prior
 schema-16/2 format identified above. Existing mappings for
@@ -943,8 +977,7 @@ refuses mixed schema or format sets until completion. Recognize a partially
 published target only through its exact current-transition manifest and verified
 staged/published digest, never numeric schema equality or a prior completed
 manifest. No automatic installation migration on startup or ordinary read.
-Existing installer/provisioner creates only the current 16/2 format for fresh
-setup and uses explicit transition for supported prior formats. Preserve
+The Beta 5 installer created the 16/2 format for fresh setup. Preserve
 post-transition writes and the existing rollback/re-entry restrictions.
 The existing schema-14→15 curation derivation (§25) is historical and is
 composed into the current offline target without intermediate runtime.
@@ -1152,7 +1185,8 @@ rejects an invalid locator as `INVALID_DOCUMENT_REFERENCE`. Resolution reports
 `AMBIGUOUS_DOCUMENT_AUTHORITY` for more than one,
 `NONCANONICAL_DOCUMENT_AUTHORITY` for a repository/locator mismatch or
 section-bound evidence, and `DOCUMENT_UNAVAILABLE` when the exact canonical
-source cannot be observed. Binding status and content currency continue through
+source fails the FD-66 ownership and open check. Use the filesystem path
+port without the text probe or a content fingerprint. Binding status and content currency continue through
 the existing authority-support evaluator.
 
 **Declarations and bootstrap.** Add the canonical domain carriers in
@@ -1263,10 +1297,30 @@ preflight consumes the decoder's structural findings and performs every pure
 structural check that does not require installed authority bindings; it does not
 implement a partial candidate validator.
 
-No persisted graph index is authoritative in the beta. Any in-memory or
-persisted acceleration is a rebuildable projection of current member intent and
-repository-owned declarations and must be discardable without changing a route
-answer.
+The declaration port reads working inputs during candidate validation,
+acceptance, explicit health checks and verified offline transition. For lookup
+and support use the accepted version facts. Rebuild derived structure from
+them on restart. Keep at most the verified active projection per instance.
+Invalidate it on membership, version, root or availability changes and
+discard on failure or close. Observe live document accessibility per lookup.
+Never cache support decisions or read working declarations to select a route.
+
+**Ordered surface obtain.** Extend the existing typed selector, result and
+delivery unions and canonical schema. Address through AddressingService
+before owner dispatch. AnswerService evaluates each position before fitting,
+sharing one consistent instance observation and equivalent directory selection
+per call. Key selection by active bindings, owner and exact effective extent.
+Keep surface-specific scope, evidence and route identity separate. Use the
+existing continuation service once, with outcome ordinals as parent coordinates.
+Bind order, addressing and evaluated fingerprints under FD-55. Preserve
+singular manifests, release per-call observations on failure and cancellation,
+and issue no admission context or receipt.
+
+Use one pure `share_placements` projection on each ordered outcome tuple
+before exact sizing and delivery, including initial prefixes and resumed
+outcome parts. Validate local references at the containing tuple boundary.
+Use the expanded selection for fingerprints, collection ranges and live
+requalification. No persisted reference table or change to ordinary views.
 
 **Runtime composition boundary.** Version 1 has two construction levels and
 they must not be collapsed.
@@ -1367,7 +1421,7 @@ Do not reinterpret retained EvidenceRefs or declarations. Native hook paths
 use this same capability. Directory path existence is checked only after
 owner resolution; deleted change paths use the nearest existing ancestor.
 
-For request retry routing, extend installation schema 2 with
+For request retry routing, retain the installation index introduced in schema 2,
 addressed_requests(addressing_repository_id TEXT NOT NULL, request_id TEXT
 NOT NULL, owner_repository_id TEXT NOT NULL, binding_kind TEXT NOT NULL,
 PRIMARY KEY(addressing_repository_id, request_id)). This is a lookup index of
@@ -2198,7 +2252,7 @@ otherwise `DEGRADED` with exactly those findings. The structural set includes a
 missing foundational coverage under FD-86, an illegal governing edge including
 coverage containment, duplicate placement ownership, a document cycle, an unknown or
 unavailable required member/document, and FD-71 `INVALID_DECLARATION` when a
-required ACTIVE declaration source is missing or cannot be decoded.
+required working declaration fails the explicit FD-83 source check.
 Candidate-only `MISSING_DECLARATION_SOURCE` and
 `INVALID_DECLARATION_SOURCE` are never inserted into
 `FunctionalPyramidStatus.findings`. Do not persist health. Do not include
@@ -2267,14 +2321,14 @@ Version-1 Functional Pyramid remains part of repository schema
 
 Schema 16 preserves the schema-15 curation persistence defined by §23/§25.
 
-The installation store target is schema 2 (§14), and owns the following
+The installation store target is schema 3 (§14), and owns the following
 semantic participation tables plus operational delivery and request routing
 indexes defined in §§13,17.1:
 
 | installation-store table | key / purpose |
 | --- | --- |
 | `functional_pyramids` | `pyramid_id PRIMARY KEY`, current live version; row exists only for a live ACTIVE instance |
-| `functional_pyramid_versions` | `(pyramid_id, version) PRIMARY KEY`; immutable canonical complete member intent + digest/commit time |
+| `functional_pyramid_versions` | `(pyramid_id, version) PRIMARY KEY`; immutable canonical complete member intent + digest/commit time and typed validated declaration facts for new and migrated ACTIVE versions, committed with membership and effects. Historical pre-transition rows require no invented facts |
 | `functional_pyramid_active_members` | `repository_id PRIMARY KEY`; current `pyramid_id`, version and canonical member intent projection; this key enforces one ACTIVE instance per repository |
 | `functional_pyramid_exclusions` | `repository_id PRIMARY KEY`; explicit EXCLUDED state; absence from both active-members and exclusions means registered repository state UNCONFIGURED |
 | `functional_pyramid_receipts` | `request_id PRIMARY KEY`; digest, action, commit/replay times, pyramid/version, resulting members, participation effects and immutable accepted dependency coordinates |
@@ -2323,9 +2377,9 @@ engine runs while those locks are held; shell SQL does not classify effects.
 Opening a raw repository runtime validates the existing schema and repository
 binding without writing. This allows declaration revalidation and effect
 evaluation to open a member on demand while the installation transaction holds
-the write reservation. Explicit provisioning owns schema creation. Ordinary
-repository service-context composition performs expired operational-state
-cleanup separately from raw runtime acquisition.
+the write reservation. Explicit provisioning owns schema creation.
+Repository service-context construction and cache reuse have no disposal
+side effects. The installation service owns operational disposal under §13.
 
 The transaction boundary and semantic-decision boundary remain distinct. Shell
 persistence acquires/holds the installation plus repository locks and exposes
@@ -2413,7 +2467,7 @@ restore a public or implicit provisioning path.
 manufacturing repository/binding state through a parallel setup path.
 
 The historical Beta-3 correction was schema-neutral. The current provisioning
-path creates/opens repository schema 16 and installation schema 2, with
+path creates/opens repository schema 16 and installation schema 3, with
 explicit older-store transition under §14. Historical defect evidence is retained in the Beta-3
 programme record and technical-design history.
 
@@ -2711,7 +2765,7 @@ canonical dependent `ChangedSurface` projection and one live repository-bound
 context per repository with actionable effects. The receipt stores immutable AcceptedDependencyEffect coordinates (owner
 surface/ref/original per-ref causes), not live support. Change the existing
 functional_pyramid_receipts dependent_effect_refs_json payload to the
-canonical accepted-effect union under schema 2. Ordinary receipts use the
+canonical accepted-effect union introduced in schema 2. Ordinary receipts use the
 same coordinates and replay projector. In service/effects.py replay resolves
 only the retained set, uses original reasons and projects dispositions under
 P2 §4.3; no blanket DIRECT, no swallowed store error or silent absent ref.
@@ -2727,7 +2781,7 @@ completion merely because a later pyramid write occurs.
 FD-81, FD-85.
 
 Part C's historical installation schema 1 and Part D's repository schema 15
-are superseded by the explicit schema-16/2 transition in §14. That section
+are superseded by the explicit offline transition in §14. That section
 owns active target and supported sources.
 
 No transition fabricates Functional Pyramid participation, authority support, or
@@ -2751,7 +2805,7 @@ receipts, evidence, semantic revisions and curation. Re-establish old route
 support; do not relabel it CURRENT or fabricate missing scope/relationships.
 
 The revised declaration and grouped public projection use the existing
-schema-16/2 stores and §14's explicit format transition. Old pure-read
+stores and §14's explicit format transition. Old pure-read
 positions are retired there; accepted receipts and effect bindings remain
 recoverable. Operational conversion and actual custody remain separate owner
 gates.

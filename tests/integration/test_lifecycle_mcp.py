@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import pathlib
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.shared.memory import create_client_server_memory_streams
 
 from span.core import model as m
+from span.service.cancellation import checkpoint
+from span.shell import mcp_server
 from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
 from span.shell.sqlite_store.functional_pyramid import (
     ensure_functional_pyramid_installation_store,
@@ -27,6 +35,136 @@ def _write(root: pathlib.Path, relative: str, content: str) -> None:
     path = root / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
+
+
+class TransportTest(unittest.IsolatedAsyncioTestCase):
+    def test_surface_set_rejects_malformed_calls_before_repository_dispatch(
+        self,
+    ) -> None:
+        from jsonschema import Draft202012Validator
+        from span.shell.mcp.schemas import TOOL_SCHEMAS
+
+        adapter = mcp_server.McpAdapter()
+        schema = Draft202012Validator(TOOL_SCHEMAS["ask"])
+        surface = {"kind": "FILE", "locator": "src/app.py"}
+        selector = {
+            "$type": "SurfaceSetSelector",
+            "repository_id": REPOSITORY_ID,
+            "surfaces": [surface],
+        }
+        schema.validate({"selector": selector})
+        for arguments in (
+            {"selector": {**selector, "surfaces": []}},
+            {"selector": {**selector, "surfaces": [surface, {"reference": "a.py"}]}},
+            {
+                "selector": {
+                    **selector,
+                    "surfaces": [{**surface, "repository_id": "other"}],
+                }
+            },
+            {"selector": selector, "reference": "src/app.py"},
+            {"selector": selector, "surface": surface},
+            {
+                "selector": selector,
+                "request_id": "write",
+                "evidence": [{"locator": "src/app.py"}],
+            },
+            {"selector": selector, "continuation": "token"},
+            {"selector": selector, "repository_id": REPOSITORY_ID},
+            {"selector": selector, "context": "other"},
+        ):
+            with self.subTest(arguments=arguments):
+                self.assertFalse(schema.is_valid(arguments))
+                result = adapter.dispatch("ask", arguments)
+                self.assertEqual(result.structured_content["$type"], "Rejected")
+
+    async def test_listing_and_cancellation_during_held_call(self):
+        await self._held_call(disconnect=False)
+
+    async def test_disconnect_cancels_active_and_queued_calls(self):
+        await self._held_call(disconnect=True)
+
+    async def _held_call(self, *, disconnect: bool):
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        waiting = asyncio.Event()
+        release = threading.Event()
+        calls = []
+        cancelled = threading.Event()
+
+        class ObservedLock(asyncio.Lock):
+            async def acquire(self):
+                if self.locked():
+                    waiting.set()
+                return await super().acquire()
+
+        def dispatch(name, arguments):
+            calls.append(name)
+            if name == "ask":
+                loop.call_soon_threadsafe(entered.set)
+                try:
+                    # Watchdog only. Progress is determined by the SDK cancellation.
+                    deadline = time.monotonic() + 5
+                    while not release.wait(0.01):
+                        checkpoint()
+                        if time.monotonic() > deadline:
+                            raise AssertionError("dispatch outlived listing barrier")
+                    checkpoint()
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    raise
+            return original(name, arguments)
+
+        adapter = mcp_server.McpAdapter()
+        original = adapter.dispatch
+        with (
+            ThreadPoolExecutor(max_workers=1) as worker,
+            mock.patch.object(adapter, "dispatch", side_effect=dispatch),
+        ):
+            with mock.patch.object(asyncio, "Lock", ObservedLock):
+                server = mcp_server.build_server(adapter, worker)
+            async with create_client_server_memory_streams() as (client, streams):
+                running = asyncio.create_task(
+                    server.run(*streams, server.create_initialization_options())
+                )
+                try:
+                    async with ClientSession(*client) as session:
+                        await session.initialize()
+                        active = asyncio.create_task(session.call_tool("ask", {}))
+                        await asyncio.wait_for(entered.wait(), 5)
+                        queued = asyncio.create_task(session.call_tool("record", {}))
+                        await asyncio.wait_for(waiting.wait(), 5)
+                        listed = await session.list_tools()
+                        self.assertEqual(len(listed.tools), 3)
+                        self.assertEqual(calls, ["ask"])
+                        self.assertFalse(active.done())
+                        if disconnect:
+                            await client[1].aclose()
+                            await asyncio.wait_for(asyncio.shield(running), 5)
+                            self.assertTrue(cancelled.is_set())
+                            self.assertEqual(calls, ["ask"])
+                            active.cancel()
+                            queued.cancel()
+                            await asyncio.gather(active, queued, return_exceptions=True)
+                            return
+                        queued.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await queued
+                        active.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await active
+                        await session.list_tools()
+                        release.set()
+                        response = await session.call_tool("reconsider", {})
+                        self.assertEqual(
+                            response.structured_content["$type"], "Rejected"
+                        )
+                        self.assertTrue(cancelled.is_set())
+                        self.assertEqual(calls, ["ask", "reconsider"])
+                finally:
+                    release.set()
+                    await client[1].aclose()
+                    await running
 
 
 class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
@@ -1823,6 +1961,110 @@ class LifecycleMcpTest(unittest.IsolatedAsyncioTestCase):
 
         result = await self._session(journey, extra_repos=(child,))
         self.assertEqual(result["admission"]["context"]["repository_id"], child_id)
+
+    async def test_surface_set_mixed_owners_errors_and_ordinary_answers(self) -> None:
+        child = self.repo / "projects" / "child"
+        _write(child, "src/child.py", "child\n")
+        store = LifecycleStore(
+            self.data / "child.db", retention=DEFAULT_LIFECYCLE_RETENTION
+        )
+        store.register_repository("child", str(child.resolve()))
+        store.close()
+        (self.repo / "alias").symlink_to(child, target_is_directory=True)
+        surfaces = [
+            {"kind": "FILE", "locator": path}
+            for path in (
+                "src/app.py",
+                "projects/child/src/child.py",
+                "../outside.py",
+                "alias/src/child.py",
+                "projects/child/src/child.py",
+            )
+        ]
+        selector = {
+            "$type": "SurfaceSetSelector",
+            "repository_id": REPOSITORY_ID,
+            "surfaces": surfaces,
+        }
+
+        async def journey(session):
+            created = await self._record_create(session, "group-create")
+            await self._curate_recorded(session, created, "group-curate")
+            grouped = await self._call(session, "ask", {"selector": selector})
+            self.assertEqual(grouped["$type"], "SurfaceSetResult")
+            self.assertEqual(grouped["total"], len(surfaces))
+            self.assertFalse(grouped["truncated"])
+            items = grouped["items"]
+            self.assertEqual(
+                [item["index"] for item in items], list(range(len(surfaces)))
+            )
+            self.assertEqual(
+                [item["result"]["$type"] for item in items],
+                ["Answer", "Gap", "Rejected", "Rejected", "Gap"],
+            )
+            self.assertEqual(items[0]["surface"]["repository_id"], REPOSITORY_ID)
+            self.assertEqual(items[1]["surface"]["repository_id"], "child")
+            self.assertEqual(items[1]["surface"]["locator"], "src/child.py")
+            self.assertIsNone(items[2].get("surface"))
+            self.assertIsNone(items[3].get("surface"))
+            self.assertEqual(items[1]["result"], items[4]["result"])
+            singular = await self._call(
+                session,
+                "ask",
+                {
+                    "repository_id": "child",
+                    "surface": {"kind": "FILE", "locator": "src/child.py"},
+                },
+            )
+            self.assertEqual(items[1]["result"], singular)
+
+        await self._session(journey, extra_repos=(child,))
+
+    async def test_surface_set_resume_after_restart_rejects_owner_drift(self) -> None:
+        child = self.repo / "projects" / "child"
+        _write(child, "src/child.py", "child\n")
+        store = LifecycleStore(
+            self.data / "child.db", retention=DEFAULT_LIFECYCLE_RETENTION
+        )
+        store.register_repository("child", str(child.resolve()))
+        store.close()
+        surface = {"kind": "FILE", "locator": "projects/child/src/child.py"}
+        selector = {
+            "$type": "SurfaceSetSelector",
+            "repository_id": REPOSITORY_ID,
+            "surfaces": [surface] * 12,
+        }
+        budget = 4200
+
+        async def initial(session):
+            return await self._call(session, "ask", {"selector": selector})
+
+        result = await self._session(initial, budget=budget)
+        self.assertEqual(result["$type"], "SurfaceSetResult")
+        self.assertTrue(result["truncated"])
+
+        async def resume(session):
+            token = result["continuation"]
+            indices = [item["index"] for item in result["items"]]
+            while token:
+                page = await self._call(session, "ask", {"continuation": token})
+                self.assertEqual(page["$type"], "ResultPage")
+                self.assertEqual(page["selection_id"], result["selection_id"])
+                for part in page["parts"]:
+                    if part["$type"] == "SurfaceOutcomesPart":
+                        indices.extend(item["index"] for item in part["items"])
+                token = page.get("continuation")
+            self.assertEqual(indices, list(range(12)))
+
+        await self._session(resume, budget=budget)
+
+        async def drift(session):
+            rejected = await self._call(
+                session, "ask", {"continuation": result["continuation"]}
+            )
+            self.assertEqual(rejected["$type"], "Rejected")
+
+        await self._session(drift, budget=budget, extra_repos=(child,))
 
     async def test_addressed_request_identity_survives_registry_change(self) -> None:
         child = self.repo / "projects" / "child"

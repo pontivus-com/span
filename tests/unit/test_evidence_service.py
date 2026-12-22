@@ -84,6 +84,34 @@ class EvidenceServiceTest(unittest.TestCase):
         )
         return self.service.admit(context, requests, BOUNDS)
 
+    def test_availability_opens_and_closes_without_reading_text_or_binary(self) -> None:
+        from unittest.mock import patch
+
+        for locator in ("src/app.py", "assets/blob.dat"):
+            with self.subTest(locator=locator), patch("builtins.open") as opened:
+                handle = opened.return_value.__enter__.return_value
+                handle.read.side_effect = AssertionError("unexpected content read")
+                self.assertTrue(self.service.is_available("repo-1", locator))
+                opened.assert_called_once_with(self.root / locator, "rb")
+                opened.return_value.__exit__.assert_called_once()
+                handle.read.assert_not_called()
+        self.assertTrue(self.service.is_available("repo-1", "assets/blob.dat"))
+        self.assertFalse(self.service.is_servable("repo-1", "assets/blob.dat"))
+        with patch("builtins.open", side_effect=PermissionError):
+            self.assertFalse(self.service.is_available("repo-1", "src/app.py"))
+
+    def test_availability_rejects_ineligible_paths_before_open(self) -> None:
+        from unittest.mock import patch
+
+        _write(self.root, ".git/file", "excluded")
+        (self.root / "link").symlink_to(self.root.parent / "lifecycle.db")
+        with patch("builtins.open", side_effect=AssertionError("unexpected open")):
+            for path in ("missing", "src", ".git/file", "../lifecycle.db", "link"):
+                with self.subTest(path=path):
+                    self.assertFalse(self.service.is_available("repo-1", path))
+            with self.assertRaises(ValueError):
+                self.service.is_available("unknown", "src/app.py")
+
     def test_registered_descendants_are_excluded_from_every_evidence_operation(
         self,
     ) -> None:
@@ -114,6 +142,7 @@ class EvidenceServiceTest(unittest.TestCase):
         self.assertTrue(set(own).issubset({path for path, _ in inventory}))
         self.assertTrue(set(blocked).isdisjoint({path for path, _ in inventory}))
         for locator in blocked:
+            self.assertFalse(source.is_available("repo-1", locator))
             self.assertFalse(source.is_servable("repo-1", locator))
             self.assertIsInstance(
                 source.read_exact("repo-1", m.EvidenceRequest(locator), None),
@@ -169,6 +198,198 @@ class EvidenceServiceTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 registry.resolve("repo-1", "src/app.py")
 
+    def test_scoped_inventory_walks_only_disjoint_owned_directories(self) -> None:
+        import os
+        from unittest.mock import patch
+
+        _write(self.root, "src/sub/deep.py", "deep")
+        _write(self.root, "src/graft/private.py", "hidden")
+        _write(self.root, "nested/secret.py", "nested")
+        (self.root / "subtree").symlink_to(self.root / "src", target_is_directory=True)
+        (self.root / "alias.py").symlink_to(self.root / "src/app.py")
+        roots = {"repo-1": str(self.root), "child": str(self.root / "nested")}
+        source = FilesystemEvidenceSource(
+            "repo-1",
+            self.root,
+            registered_roots=FilesystemRegisteredRoots(
+                roots.__getitem__, lambda: tuple(roots)
+            ),
+        )
+        full, _ = source.list_inventory_entries("repo-1", m.EvidenceScope())
+        with patch.object(os, "walk", wraps=os.walk) as walk:
+            exact, fingerprints = source.list_inventory_entries(
+                "repo-1",
+                m.EvidenceScope(
+                    paths=(
+                        "src/app.py",
+                        "missing",
+                        "alias.py",
+                        "subtree/app.py",
+                        "assets/blob.dat",
+                        "nested",
+                        "src/graft",
+                    )
+                ),
+                ("styles/site.css",),
+            )
+            walk.assert_not_called()
+            self.assertEqual([p for p, _ in exact], ["alias.py", "src/app.py"])
+            self.assertEqual(set(fingerprints), {"styles/site.css"})
+            scoped, _ = source.list_inventory_entries(
+                "repo-1",
+                m.EvidenceScope(
+                    paths=("src/sub", "styles", "src", "subtree", "src/app.py")
+                ),
+            )
+            self.assertEqual(
+                [c.args[0] for c in walk.call_args_list],
+                [self.root / "src", self.root / "styles"],
+            )
+            self.assertEqual(
+                scoped,
+                tuple(item for item in full if item[0].startswith(("src/", "styles/"))),
+            )
+        _write(self.root, "src/new.py", "changed")
+        changed, _ = source.list_inventory_entries(
+            "repo-1", m.EvidenceScope(paths=("src",))
+        )
+        self.assertIn(("src/new.py", "ev-src/new.py"), changed)
+
+    def test_ancestor_comparison_matches_native_path_semantics(self) -> None:
+        from span.shell.filesystem_evidence import _within
+
+        for kind, paths in (
+            (
+                pathlib.PurePosixPath,
+                (".", "src", "/", "/repo", "/repo/src", "/repo2/src"),
+            ),
+            (
+                pathlib.PureWindowsPath,
+                ("C:/", "C:/Repo", "c:/repo/src", "D:/repo", "//server/share/repo"),
+            ),
+        ):
+            for path in map(kind, paths):
+                for root in map(kind, paths):
+                    self.assertEqual(
+                        _within(path, root), path.is_relative_to(root), (path, root)
+                    )
+
+    def test_inventory_uses_verified_suffix_without_parent_walk(self) -> None:
+        from unittest.mock import patch
+
+        with patch.object(pathlib.Path, "relative_to", side_effect=AssertionError):
+            self.assertTrue(self.evidence._inventory_path("src/app.py"))
+            for path in (
+                ".",
+                "..",
+                "../repo/src/app.py",
+                "src/lib/../app.py",
+                str(self.root / "src/app.py"),
+                "src/.git/config",
+            ):
+                self.assertFalse(self.evidence._inventory_path(path), path)
+
+    def test_exact_reads_check_distinct_extents_and_reject_alias_escape(self) -> None:
+        from unittest.mock import patch
+
+        roots = {"repo-1": str(self.root), "child": str(self.root / "src")}
+        registry = FilesystemRegisteredRoots(roots.__getitem__, lambda: tuple(roots))
+        source = FilesystemEvidenceSource(
+            "repo-1", self.root, registered_roots=registry
+        )
+        _write(self.root, "src2/file", "sibling")
+        alias = self.root / "alias"
+        alias.symlink_to("src2/file")
+        with (
+            registry.declaration_pass(),
+            patch.object(
+                registry, "_related_roots", wraps=registry._related_roots
+            ) as related,
+        ):
+            self.assertEqual(source._exact_bytes("src2/file"), b"sibling")
+            self.assertEqual(len(related.call_args.args[1]), 1)
+            self.assertEqual(source._exact_bytes("alias"), b"sibling")
+            self.assertEqual(len(related.call_args.args[1]), 2)
+            alias.unlink()
+            alias.symlink_to("src/app.py")
+            self.assertEqual(
+                source._exact_bytes("alias"), m.EvidenceSourceFailureKind.MISSING
+            )
+            self.assertEqual(
+                source._exact_bytes("../repo/src2/file"),
+                m.EvidenceSourceFailureKind.MISSING,
+            )
+
+    def test_declaration_pass_reuses_roots_only_and_rechecks_ownership(self) -> None:
+        from unittest.mock import patch
+
+        from span.shell import filesystem_evidence
+        from span.shell.functional_pyramid import (
+            FilesystemFunctionalPyramidDeclarations,
+        )
+
+        roots = {"repo-1": str(self.root), "child": str(self.root / "styles")}
+        registry = FilesystemRegisteredRoots(roots.__getitem__, lambda: tuple(roots))
+        declarations = FilesystemFunctionalPyramidDeclarations(
+            registry.root, registered_roots=registry
+        )
+        request = m.EvidenceRequest("src/app.py")
+        with patch.object(
+            filesystem_evidence,
+            "_canonical_path",
+            wraps=filesystem_evidence._canonical_path,
+        ) as canonical:
+            with declarations.declaration_pass({}):
+                for i in range(5):
+                    _write(self.root, "src/app.py", str(i))
+                    unit = declarations._source("repo-1").read_exact(
+                        "repo-1", request, None
+                    )
+                    assert isinstance(unit, m.EvidenceUnit)
+                    self.assertEqual(unit.content, str(i))
+            for root in roots.values():
+                self.assertLessEqual(
+                    sum(
+                        c.args[0] == pathlib.Path(root)
+                        for c in canonical.call_args_list
+                    ),
+                    2,
+                )
+        roots["child"] = str(self.root / "src")
+        with declarations.declaration_pass({}):
+            blocked = declarations._source("repo-1").read_exact("repo-1", request, None)
+            self.assertIsInstance(blocked, m.EvidenceSourceFailure)
+
+    def test_declaration_projection_requires_current_whole_content(self) -> None:
+        from span.shell.functional_pyramid import (
+            FilesystemFunctionalPyramidDeclarations,
+        )
+
+        roots = {"repo-1": str(self.root)}
+        registry = FilesystemRegisteredRoots(roots.__getitem__, lambda: tuple(roots))
+        declarations = FilesystemFunctionalPyramidDeclarations(
+            registry.root, registered_roots=registry
+        )
+        request = m.EvidenceRequest("member.json")
+        content = '{"version":4,"source_id":"one","kind":"repository","scope":".","documents":[],"placements":[]}'
+        _write(self.root, request.locator, content)
+        initial = declarations.read_declaration("repo-1", request)
+        assert isinstance(initial, tuple)
+        ref, declaration, _ = initial
+        with declarations.declaration_pass({ref: declaration}):
+            same = declarations.read_declaration("repo-1", request)
+            assert isinstance(same, tuple)
+            self.assertIs(same[1], declaration)
+            _write(self.root, request.locator, content.replace("one", "two"))
+            changed = declarations.read_declaration("repo-1", request)
+            assert isinstance(changed, tuple)
+            self.assertEqual(changed[1].source_id, "two")
+        with self.assertRaises(OSError), declarations.declaration_pass({}):
+            declarations.read_declaration("repo-1", request)
+            roots["repo-1"] = str(self.root / "styles")
+        missing = declarations.read_declaration("repo-1", request)
+        self.assertIsInstance(missing, m.EvidenceSourceFailure)
+
     def test_exact_inventory_membership_does_not_read_source(self) -> None:
         from unittest.mock import patch
 
@@ -180,6 +401,65 @@ class EvidenceServiceTest(unittest.TestCase):
             )
         self.assertEqual(entries, (("src/app.py", "ev-src/app.py"),))
         self.assertEqual(fingerprints, {})
+
+    def test_fingerprints_probe_and_hash_the_same_read(self) -> None:
+        import hashlib
+        from unittest.mock import patch
+
+        with (
+            patch.object(
+                self.evidence, "_exact_bytes", wraps=self.evidence._exact_bytes
+            ) as read,
+            patch.object(
+                self.evidence, "_is_servable", side_effect=AssertionError("extra probe")
+            ),
+        ):
+            fingerprints = self.evidence.fingerprints(
+                "repo-1", ("src/app.py", "assets/blob.dat", "absent", "src/app.py")
+            )
+        self.assertEqual(read.call_count, 3)
+        expected = hashlib.sha256((self.root / "src/app.py").read_bytes()).hexdigest()
+        self.assertEqual(fingerprints, {"src/app.py": expected})
+
+    def test_exact_read_resolves_ownership_once_and_rechecks_each_read(self) -> None:
+        from unittest.mock import patch
+
+        from span.core import containment
+
+        roots = {"repo-1": str(self.root)}
+        registry = FilesystemRegisteredRoots(roots.__getitem__, lambda: tuple(roots))
+        source = FilesystemEvidenceSource(
+            "repo-1", self.root, registered_roots=registry
+        )
+        request = m.EvidenceRequest("src/app.py")
+        with patch.object(
+            containment,
+            "registered_path_owner",
+            wraps=containment.registered_path_owner,
+        ) as owner:
+            first = source.read_exact("repo-1", request, None)
+            assert isinstance(first, m.EvidenceUnit)
+            self.assertEqual(first.content, "line1\nline2\nline3\nline4\n")
+            owner.assert_called_once()
+        roots["child"] = str(self.root / "src")
+        blocked = source.read_exact("repo-1", request, None)
+        assert isinstance(blocked, m.EvidenceSourceFailure)
+        self.assertIs(blocked.kind, m.EvidenceSourceFailureKind.MISSING)
+
+    def test_exact_read_preserves_alias_and_text_membership(self) -> None:
+        (self.root / "alias.py").symlink_to(self.root / "src/app.py")
+        (self.root / "subtree").symlink_to(self.root / "src", target_is_directory=True)
+        _write(self.root, ".git/private", "hidden")
+        alias = self.evidence.read_exact("repo-1", m.EvidenceRequest("alias.py"), None)
+        assert isinstance(alias, m.EvidenceUnit)
+        self.assertEqual(alias.evidence_ref.locator, "alias.py")
+        for locator in ("subtree/app.py", ".git/private", "assets/blob.dat"):
+            with self.subTest(locator=locator):
+                result = self.evidence.read_exact(
+                    "repo-1", m.EvidenceRequest(locator), None
+                )
+                assert isinstance(result, m.EvidenceSourceFailure)
+                self.assertIs(result.kind, m.EvidenceSourceFailureKind.UNREADABLE)
 
     def test_exact_inventory_deduplicates_and_rejects_identity_conflict(self) -> None:
         from unittest.mock import patch

@@ -14,11 +14,15 @@ from __future__ import annotations
 
 import argparse as _argparse
 import asyncio as _asyncio
+import contextlib as _contextlib
 import dataclasses as _dataclasses
 import pathlib as _pathlib
+import threading as _threading
+from concurrent.futures import ThreadPoolExecutor as _ThreadPoolExecutor
 from dataclasses import dataclass as _dataclass
 
 from span.core import model as m
+from span.service.cancellation import cancellation_scope, checkpoint
 from span.shell.installation_runtime import (
     InstallationRuntime,
     open_installation_runtime,
@@ -32,6 +36,7 @@ from span.shell.mcp import (
     ServiceContext,
 )
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY as _DEFAULT_BOUNDS
+from span.shell.mcp.models import ToolResult
 from span.shell.repository_identity import repository_id_from_config
 
 __all__ = [
@@ -109,8 +114,9 @@ def handle_call_tool(
     return result.content, result.is_error
 
 
-def build_server(adapter: McpAdapter):
+def build_server(adapter: McpAdapter, worker: _ThreadPoolExecutor):
     """Construct the SDK server with Span's two handlers."""
+    from anyio import CancelScope
     from mcp.server import Server
     from mcp.server.context import ServerRequestContext
     import mcp.types as _types
@@ -124,6 +130,9 @@ def build_server(adapter: McpAdapter):
     except TypeError:  # older SDK without version kwarg
         server = Server("span")
 
+    specs = handle_list_tools(adapter)
+    admission = _asyncio.Lock()
+
     async def _list_tools(
         _request: ServerRequestContext[object, object],
         _params: _types.PaginatedRequestParams,
@@ -136,7 +145,7 @@ def build_server(adapter: McpAdapter):
                     input_schema=spec["inputSchema"],
                     output_schema=spec["outputSchema"],
                 )
-                for spec in handle_list_tools(adapter)
+                for spec in specs
             ]
         )
 
@@ -144,9 +153,24 @@ def build_server(adapter: McpAdapter):
         _request: ServerRequestContext[object, object],
         params: _types.CallToolRequestParams,
     ) -> _types.CallToolResult:
-        name = params.name
-        arguments = params.arguments or {}
-        tool_result = adapter.dispatch(name, arguments)
+        # Keep waiters cancellable on the loop, outside the executor queue.
+        async with admission:
+            cancelled = _threading.Event()
+
+            def dispatch() -> ToolResult:
+                with cancellation_scope(cancelled.is_set):
+                    checkpoint()
+                    return adapter.dispatch(params.name, params.arguments or {})
+
+            result = _asyncio.get_running_loop().run_in_executor(worker, dispatch)
+            try:
+                tool_result = await _asyncio.shield(result)
+            except _asyncio.CancelledError:
+                cancelled.set()
+                # MCP uses level cancellation. Drain before admitting a successor.
+                with CancelScope(shield=True):
+                    await result
+                raise
         return _types.CallToolResult(
             content=[_types.TextContent(type="text", text=tool_result.content)],
             structured_content=tool_result.structured_content,
@@ -218,24 +242,35 @@ def main(argv: list[str] | None = None) -> None:
                 f"unknown registered repository: {repository_id!r}"
             ) from exc
 
-    with open_installation_runtime(
-        config.data_dir,
-        repository_locator=registered_locator,
-        registered_repository_ids=adapter.registered_repository_ids,
-        policy=policy,
-    ) as installation:
+    def bind(stack: _contextlib.ExitStack) -> None:
+        installation = stack.enter_context(
+            open_installation_runtime(
+                config.data_dir,
+                repository_locator=registered_locator,
+                registered_repository_ids=adapter.registered_repository_ids,
+                policy=policy,
+            )
+        )
         adapter.context_loader = installation.context_for_locator
         adapter.functional_pyramid = installation.functional_pyramid
         adapter.addressing = installation.addressing
         adapter.addressed_operation = installation.addressed_operation
         adapter.resume_accepted = installation.resume_accepted
-        _asyncio.run(_serve(adapter))
+
+    # SQLite connections, including lazy repository stores, have one owner.
+    with _ThreadPoolExecutor(max_workers=1) as worker:
+        stack = _contextlib.ExitStack()
+        try:
+            worker.submit(bind, stack).result()
+            _asyncio.run(_serve(adapter, worker))
+        finally:
+            worker.submit(stack.close).result()
 
 
-async def _serve(adapter: McpAdapter) -> None:
+async def _serve(adapter: McpAdapter, worker: _ThreadPoolExecutor) -> None:
     from mcp.server.stdio import stdio_server
 
-    server = build_server(adapter)
+    server = build_server(adapter, worker)
     async with stdio_server() as (read_stream, write_stream):
         await server.run(
             read_stream,

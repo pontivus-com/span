@@ -190,7 +190,9 @@ class BoundContinuationRoutingTest(unittest.TestCase):
         )
         result = adapter.dispatch("ask", {"continuation": "issued-token"})
         self.assertFalse(result.is_error)
-        selected.answer.resume_ordinary.assert_called_once_with(*bound)
+        selected.answer.resume_ordinary.assert_called_once_with(
+            *bound, surface_reader=adapter._read_surface
+        )
         installation.continuation_service.return_value.load.assert_called_once_with(
             "issued-token"
         )
@@ -346,33 +348,44 @@ class ResponseBudgetTest(unittest.TestCase):
 
 
 class RoutingTest(unittest.TestCase):
-    def _dispatch(self, context, tool):
-        adapter = _adapter(context)
-        sentinel = object()
-        with (
-            mock.patch.object(adapter_module, "decode_request", return_value=sentinel),
-            mock.patch.object(adapter_module, "strip_route", return_value=({}, None)),
-            mock.patch.object(adapter_module, "repository_route", return_value=REPO),
-        ):
-            result = adapter.dispatch(tool, {})
-        return result, sentinel
-
     def test_tools_map_to_one_service_method_each(self):
-        mapping = {
-            "ask": "ask",
-            "record": "record",
-            "reconsider": "reconsider",
+        requests = {
+            "ask": {"reference": "src/a.py"},
+            "record": {
+                "kind": "understanding",
+                "request_id": "write",
+                "question": "What does it do?",
+                "scope_paths": ["src/a.py"],
+                "locator": "src/a.py",
+                "conclusion": "It does a thing.",
+            },
+            "reconsider": {"changed_paths": ["src/a.py"]},
         }
-        for tool, method in mapping.items():
+        for tool, fields in requests.items():
             with self.subTest(tool=tool):
                 context = _context()
-                _, sentinel = self._dispatch(context, tool)
-                if tool == "ask":
-                    context.answer.ask.assert_called_once_with(sentinel)
-                elif tool == "record":
-                    context.lifecycle.record.assert_called_once_with(sentinel)
-                else:
-                    context.reconsider.reconsider.assert_called_once_with(sentinel)
+                adapter = _adapter(context)
+                operations = {
+                    "ask": context.answer.ask,
+                    "record": context.lifecycle.record,
+                    "reconsider": context.reconsider.reconsider,
+                }
+                operations[tool].return_value = m.Unavailable(tool, "fixture", "retry")
+                arguments = {"repository_id": REPO, **fields}
+                result = adapter.dispatch(tool, arguments)
+                self.assertFalse(result.is_error)
+                request = decode_request(tool, arguments)
+                for name, operation in operations.items():
+                    if name != tool:
+                        operation.assert_not_called()
+                    elif tool == "ask":
+                        operation.assert_called_once_with(
+                            request,
+                            original_selection=None,
+                            surface_reader=adapter._read_surface,
+                        )
+                    else:
+                        operation.assert_called_once_with(request)
 
     def test_ask_accepts_an_exact_surface(self):
         request = decode_request(
@@ -723,15 +736,12 @@ class ErrorEnvelopeTest(unittest.TestCase):
         context.answer.ask.return_value = m.Unavailable(
             operation="ask", failure="store down", recovery="retry"
         )
-        adapter = _adapter(context)
-        with (
-            mock.patch.object(adapter_module, "decode_request", return_value=object()),
-            mock.patch.object(adapter_module, "strip_route", return_value=({}, None)),
-            mock.patch.object(adapter_module, "repository_route", return_value=REPO),
-        ):
-            result = adapter.dispatch("ask", {})
+        result = _adapter(context).dispatch(
+            "ask", {"repository_id": REPO, "reference": "src/a.py"}
+        )
         payload = json.loads(result.content)
         self.assertEqual(payload["$type"], "Unavailable")
+        self.assertEqual(payload["failure"], "store down")
         self.assertFalse(result.is_error)
 
     def test_challenge_rejection_names_the_string_understanding_id(self):

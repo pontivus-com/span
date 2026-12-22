@@ -10,6 +10,7 @@ UNCONFIGURED routes through the Functional Pyramid lifecycle when governed use
 is intended; EXCLUDED is the explicit descriptive-only path.
 
 - Before any source access used to understand a surface — native `Read`/`Grep` or shell reads/searches such as `cat`, `rg`, or `grep` — `ask` the exact surface or reference with no question or request identity.
+- For related exact surfaces, use one `SurfaceSetSelector` with `repository_id` and an ordered, nonempty `surfaces` array. For non-null `placements_from`, take only the placements from the earlier absolute input index on that page. Check each outcome and follow the outer continuation. Bind evidence separately.
 - Use `RecordedQuestionSelector` only when you already know the exact recorded question; it is exact surface-scoped lookup, not semantic matching.
 - If a Gap's source pointers need bytes, read them with your own tools; an explicit evidence-admission `ask` binds the exact reference, not the semantic target. Supply `question` and semantic scope when recording with an evidence-only context. Span does not return source content or a source-content continuation.
 - Treat returned context references as opaque handles; copy them only into declared `context` fields.

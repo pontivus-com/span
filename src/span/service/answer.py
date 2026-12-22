@@ -24,6 +24,7 @@ from span.core import support_rules, selection
 from span.core.recording import RecordingValidationError
 from span.ports.lifecycle import LifecycleStorePort
 from span.service.addressing import AddressingService, resolve_surface_reference
+from span.service.cancellation import checkpoint
 from span.service.bounds import (
     DEFAULT_SERVICE_BOUNDS_POLICY,
     encoded_size as _encoded_size,
@@ -31,22 +32,23 @@ from span.service.bounds import (
 from span.service.contexts import build_context, context_binding
 from span.service.continuation import ContinuationService
 from span.service.evidence import EvidenceService
+from span.service.functional_pyramid import FunctionalPyramidService
 from span.service.ids import server_context_id
-from span.service.support import SupportService
+from span.service.support import SupportService, evidence_observation
 from span.service.understand import UnderstandService
-from span.service.surface_status import compose_surface_status
+from span.service.surface_status import compose_surface_status, coverage_observation
 
 __all__ = ["AnswerService", "gap_recovery"]
+
+_History = tuple[m.VerificationView, ...]
+SurfaceRead = tuple[m.SurfaceOutcome, _History]
+_SurfaceReader = _typing.Callable[[int, m.AskRequest], SurfaceRead]
 
 _FunctionalPyramidOrientation = (
     m.FunctionalPyramidView
     | m.FunctionalPyramidUnavailable
     | m.FunctionalPyramidParticipation
 )
-_FunctionalPyramidOrientationLookup = _typing.Callable[
-    [str, m.SurfaceKey, m.EvidenceScope | None],
-    _FunctionalPyramidOrientation,
-]
 
 
 def gap_recovery(reason: m.GapReason) -> str:
@@ -71,7 +73,7 @@ def gap_recovery(reason: m.GapReason) -> str:
 
 
 def _read_fingerprint(
-    answer: m.AskResult, history: tuple[m.VerificationView, ...]
+    answer: m.AskResult, history: _History | tuple[_History, ...]
 ) -> m.ContentDigest:
     """Ignore only live evaluation clocks; preserve recorded execution times."""
 
@@ -109,14 +111,11 @@ class AnswerService:
         support: SupportService,
         understand: UnderstandService,
         evidence: EvidenceService,
+        functional_pyramid: FunctionalPyramidService,
         policy: m.ServiceBoundsPolicy = DEFAULT_SERVICE_BOUNDS_POLICY,
         clock: _typing.Callable[[], _datetime.datetime] | None = None,
         new_context_id: _typing.Callable[[], str] | None = None,
-        functional_pyramid_orientation: (
-            _FunctionalPyramidOrientationLookup | None
-        ) = None,
         continuation: ContinuationService | None = None,
-        governance_continuation: _typing.Callable[[str], object] | None = None,
         addressing: AddressingService | None = None,
     ) -> None:
         self._store = store
@@ -125,11 +124,10 @@ class AnswerService:
         self._evidence = evidence
         self._policy = policy
         self._continuation = continuation
-        self._governance_continuation = governance_continuation
+        self._functional_pyramid = functional_pyramid
         self._addressing = addressing
         self._clock = clock or (lambda: _datetime.datetime.now(_datetime.timezone.utc))
         self._new_context_id = new_context_id or server_context_id
-        self._functional_pyramid_orientation = functional_pyramid_orientation
 
     def ask(
         self,
@@ -137,6 +135,7 @@ class AnswerService:
         *,
         addressing: m.RequestBinding | None = None,
         original_selection: m.AskRequest | None = None,
+        surface_reader: _SurfaceReader | None = None,
     ) -> m.AskResult:
         if request.continuation is not None:
             if self._continuation is None:
@@ -145,7 +144,9 @@ class AnswerService:
                 )
             selection, position = self._continuation.load(request.continuation)
             if isinstance(selection.binding, m.OrdinaryReadBinding):
-                return self.resume_ordinary(selection, position)
+                return self.resume_ordinary(
+                    selection, position, surface_reader=surface_reader
+                )
             if isinstance(
                 selection.binding,
                 (
@@ -155,16 +156,12 @@ class AnswerService:
                     m.PyramidReceiptReadBinding,
                 ),
             ):
-                if self._governance_continuation is None:
-                    raise RecordingValidationError.continuation_invalid(
-                        "governance delivery is not configured"
-                    )
-                return _typing.cast(
-                    m.AskResult, self._governance_continuation(request.continuation)
-                )
+                return self._functional_pyramid.resume_delivery((selection, position))
             raise RecordingValidationError.continuation_invalid(
                 "the continuation does not bind a supported result"
             )
+        if isinstance(request.selector, m.SurfaceSetSelector):
+            return self._surface_set(request, surface_reader)
         result, history = self._obtain(request)
         if request.evidence is None:
             return self._fit(original_selection or request, result, history)
@@ -200,7 +197,68 @@ class AnswerService:
 
         return self._evidence.recover_admission(context, fit)
 
+    def read_surface(self, index: int, request: m.AskRequest) -> SurfaceRead:
+        """Evaluate an already addressed position inside the outer observation."""
+        result, history = self._obtain_current(request)
+        if not isinstance(result, (m.Answer, m.Gap)):
+            raise ValueError("an exact surface must return an answer or gap")
+        return m.SurfaceOutcome(index, result.surface, result), history
+
+    def _surface_set(
+        self,
+        request: m.AskRequest,
+        reader: _SurfaceReader | None,
+        bound: tuple[m.DeliverySelection, m.DeliveryPosition] | None = None,
+    ) -> m.AskResult:
+        selector = request.selector
+        assert isinstance(selector, m.SurfaceSetSelector)
+        self._store.require_repository(selector.repository_id)
+        if reader is None:
+            if self._addressing is not None:
+                raise ValueError("an installed ordered obtain requires owner dispatch")
+            reader = self.read_surface
+        outcomes = []
+        histories = []
+        # All installed owners share one Functional Pyramid service.
+        with (
+            coverage_observation(),
+            evidence_observation(),
+            self._functional_pyramid.route_observation(),
+        ):
+            for index, surface in enumerate(selector.surfaces):
+                checkpoint()
+                item, history = reader(
+                    index,
+                    m.AskRequest(repository_id=selector.repository_id, surface=surface),
+                )
+                outcomes.append(item)
+                histories.append(history)
+        checkpoint()
+        result = m.SurfaceSetResult(tuple(outcomes), len(outcomes))
+        limit = self._policy.max_response_bytes
+        if bound is None and not any(histories):
+            page = m.SurfaceSetResult(m.share_placements(result.items), result.total)
+            if _encoded_size(page) <= limit:
+                return page
+        if self._continuation is None:
+            return self._refuse(result, limit)
+        selected = tuple(histories)
+        fingerprint = _read_fingerprint(result, selected)
+        if bound is not None:
+            return self._continuation.resume_surface_set(
+                bound, result, selected, fingerprint, limit
+            )
+        return self._continuation.initial_surface_set(
+            request, result, selected, fingerprint, limit
+        )
+
     def _obtain(
+        self, request: m.AskRequest
+    ) -> tuple[m.AskResult, tuple[m.VerificationView, ...]]:
+        with evidence_observation(), self._functional_pyramid.route_observation():
+            return self._obtain_current(request)
+
+    def _obtain_current(
         self, request: m.AskRequest
     ) -> tuple[m.AskResult, tuple[m.VerificationView, ...]]:
         """Evaluate the entire pure selection before fitting or admitting evidence."""
@@ -258,15 +316,13 @@ class AnswerService:
                     return resolved, ()
                 surface = resolved
         self._store.require_repository(repository_id)
-        understandings = (
-            (selected_understanding,)
-            if selected_understanding is not None
-            else tuple(
-                item
-                for item in self._store.list_understandings(repository_id)
-                if item.surface == surface
+        understandings: tuple[m.Understanding, ...]
+        if selected_understanding is not None:
+            understandings = (selected_understanding,)
+        else:
+            understandings = self._store.list_understandings(
+                repository_id, surface=surface
             )
-        )
         if selected_question is not None:
             understandings = tuple(
                 item for item in understandings if item.question == selected_question
@@ -357,8 +413,9 @@ class AnswerService:
             gaps.extend(version.gaps)
             revisions = {
                 (item.conclusion_id.value, item.revision.value): item
-                for item in self._store.get_conclusions(
-                    understanding.understanding_id.value
+                for item in self._store.get_version_conclusions(
+                    understanding.understanding_id.value,
+                    understanding.current_version.value,
                 )
             }
             for item in support.conclusions:
@@ -461,15 +518,13 @@ class AnswerService:
         surface: m.SurfaceKey,
         semantic_scope: m.EvidenceScope | None = None,
     ) -> _FunctionalPyramidOrientation:
-        if self._functional_pyramid_orientation is None:
-            raise RuntimeError("Functional Pyramid orientation is not configured")
         selected_scope = semantic_scope
         if selected_scope is None:
             try:
                 selected_scope = self._surface_semantic_scope(surface)
             except RecordingValidationError:
                 selected_scope = None
-        return self._functional_pyramid_orientation(
+        return self._functional_pyramid.orientation(
             repository_id,
             surface,
             selected_scope,
@@ -695,15 +750,23 @@ class AnswerService:
         return self._fit(request, result, history)
 
     def resume_ordinary(
-        self, selection: m.DeliverySelection, position: m.DeliveryPosition
+        self,
+        selection: m.DeliverySelection,
+        position: m.DeliveryPosition,
+        *,
+        surface_reader: _SurfaceReader | None = None,
     ) -> m.AskResult:
         binding = selection.binding
         if not isinstance(binding, m.OrdinaryReadBinding):
             raise RecordingValidationError.continuation_invalid(
                 "the continuation does not bind an ordinary obtain"
             )
-        self._store.require_repository(binding.repository_id)
         assert self._continuation is not None
+        if isinstance(binding.request.selector, m.SurfaceSetSelector):
+            return self._surface_set(
+                binding.request, surface_reader, (selection, position)
+            )
+        self._store.require_repository(binding.repository_id)
         try:
             request = binding.request
             if self._addressing is not None:
@@ -821,8 +884,9 @@ class AnswerService:
             gaps.extend(version.gaps)
             revisions = {
                 (item.conclusion_id.value, item.revision.value): item
-                for item in self._store.get_conclusions(
-                    understanding.understanding_id.value
+                for item in self._store.get_version_conclusions(
+                    understanding.understanding_id.value,
+                    understanding.current_version.value,
                 )
             }
             current = [

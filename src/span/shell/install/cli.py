@@ -153,6 +153,8 @@ def _environment(args: argparse.Namespace) -> _Environment:
 
         validate_locations(raw_data_dir, venv_dir)
     data_dir = raw_data_dir.resolve()
+    if args.reap_expired and not data_dir.is_dir():
+        raise SystemExit("--reap-expired requires an existing installation directory")
     bin_dir = Path(args.bin_dir) if args.bin_dir else paths["bin_dir"]
     span_repo = Path(args.span_repo).resolve()
     targets = tuple(Path(r).resolve() for r in args.repo)
@@ -263,9 +265,52 @@ def _run_recovery_command(env: _Environment) -> bool:
     return False
 
 
-def _run_one_shot(env: _Environment) -> bool:
+def _reap_expired(data_dir: Path, prior: dict[str, object]) -> None:
+    """Run the existing installation-wide retention transaction once."""
+    import sqlite3
+
+    from span.shell.installation_runtime import open_installation_runtime
+    from span.shell.repository_identity import (
+        canonical_root_from_config,
+        repository_id_from_config,
+    )
+
+    repos = prior.get("repos")
+    if not isinstance(repos, list):
+        raise SystemExit("--reap-expired requires an existing installation receipt")
+    try:
+        roots = governed.setup_roots(data_dir, (), None)
+        if not roots or not set(repos).issubset(roots.values()):
+            raise ValueError("incomplete installation registry")
+        for owner, root in roots.items():
+            if (
+                repository_id_from_config(root) != owner
+                or canonical_root_from_config(root) != root
+            ):
+                raise ValueError("conflicting repository registration")
+        with open_installation_runtime(
+            data_dir,
+            repository_locator=roots.__getitem__,
+            registered_repository_ids=lambda: tuple(sorted(roots)),
+        ) as runtime:
+            service = runtime.functional_pyramid
+            if service is None:
+                raise ValueError("missing installation store")
+            removed = service.reap_expired()
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        raise administrative_failure(
+            exc,
+            action="Cannot reclaim operational state. Verify the installation and registered stores.",
+        ) from None
+    print(f"Operational maintenance complete. Removed {removed} records.")
+
+
+def _run_one_shot(env: _Environment, prior: dict[str, object]) -> bool:
     """Run a maintenance command that exits without a full install."""
     args = env.args
+    if args.reap_expired:
+        _reap_expired(env.data_dir, prior)
+        return True
     if args.retire_legacy_index:
         from span.shell.install.legacy_retirement import retire_legacy_index
 
@@ -1365,6 +1410,7 @@ def _mutating_invocation(env: _Environment) -> bool:
     if any(
         (
             args.retire_legacy_index,
+            args.reap_expired,
             args.backup,
             args.backup_repository is not None,
             args.load_repository_backup is not None,
@@ -1393,7 +1439,7 @@ def _mutating_invocation(env: _Environment) -> bool:
 def _execute(env: _Environment) -> None:
     args = env.args
     if args.retire_legacy_index:
-        _run_one_shot(env)
+        _run_one_shot(env, {})
         return
     prior_receipt = read_receipt(env.data_dir)
     prior = prior_receipt or {}
@@ -1410,6 +1456,7 @@ def _execute(env: _Environment) -> None:
                     args.reap_repository_backups is not None,
                     args.restore_backup is not None,
                     args.reap_backups is not None,
+                    args.reap_expired,
                     args.uninstall,
                     args.purge is not None,
                     args.transition_phase in ("apply", "rollback"),
@@ -1430,7 +1477,7 @@ def _execute(env: _Environment) -> None:
         raise SystemExit(
             "incomplete governed initialization; resume the same classification input or explicitly restore a verified backup"
         )
-    if _run_one_shot(env):
+    if _run_one_shot(env, prior):
         return
     scope, selection = _resolve_opencode_install_selection(args, prior_receipt)
     opencode_plan = _prepare_opencode_install_registration(env, selection, prior)

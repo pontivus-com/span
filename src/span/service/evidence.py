@@ -49,8 +49,12 @@ class EvidenceService:
 
     # -- context start / extension ----------------------------------------
 
+    def is_available(self, repository_id: str, locator: str) -> bool:
+        """Check access without reading the document."""
+        return self._evidence.is_available(repository_id, locator)
+
     def is_servable(self, repository_id: str, locator: str) -> bool:
-        """Check one path without reading its source content."""
+        """Check one path for text inventory membership."""
         return self._evidence.is_servable(repository_id, locator)
 
     def inventory_paths(

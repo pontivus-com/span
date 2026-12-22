@@ -3703,9 +3703,11 @@ class LifecycleServiceTest(unittest.TestCase):
             support=self.support,
             understand=UnderstandService(store=self.store, support=self.support),
             evidence=self.evidence_service,
-            functional_pyramid_orientation=lambda _repository_id, _surface, _scope: (
-                m.FunctionalPyramidParticipation(
-                    m.FunctionalPyramidParticipationState.UNCONFIGURED
+            functional_pyramid=mock.MagicMock(
+                orientation=lambda _repository_id, _surface, _scope: (
+                    m.FunctionalPyramidParticipation(
+                        m.FunctionalPyramidParticipationState.UNCONFIGURED
+                    )
                 )
             ),
         )

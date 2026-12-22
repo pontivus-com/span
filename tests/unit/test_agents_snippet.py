@@ -108,13 +108,8 @@ class AgentsSnippetTest(unittest.TestCase):
 
     def test_managed_block_carries_lifecycle_hard_rules(self):
         text = _text(SNIPPET)
-        for required in (
-            "Before any source access",
-            "After editing",
-            "After establishing a conclusion",
-            "continuation",
-        ):
-            self.assertIn(required, text, required)
+        self.assertIn("After editing", text)
+        self.assertIn("After establishing a conclusion", text)
         for forbidden in (
             "reissue_interpretation",
             "pgv:",

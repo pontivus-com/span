@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.0.0b6
+
+### Lookup and delivery
+
+- Resolve governance from the accepted declaration version and check path
+  availability without reading document bodies for orientation. Evidence
+  checks still verify the selected sources.
+- Use `SurfaceSetSelector` with `ask` for related files. Ordered results
+  can share identical placements through `placements_from` within a page.
+  Singular results keep their existing shape.
+- Reduce repeated work during lookup and continuation. Keep tool listing
+  responsive during a lookup and preserve committed receipts on cancellation.
+- Report temporary SQLite lock contention during repository opening and
+  lookup as `Unavailable` with retry guidance. The same session can continue
+  once the competing transaction finishes.
+
+### Upgrade and maintenance
+
+- Follow the [offline upgrade procedure](docs/install.md#upgrade-an-existing-store)
+  for installation schema 3. Repository schema remains 16.
+- Ordinary lookups no longer trigger installation-wide cleanup. Expiry
+  checks still apply on access. Use the [maintenance command](docs/recovery.md#reclaim-expired-operational-state)
+  to reclaim eligible records.
+
+### Verification
+
+- On the acceptance workload, warm lookups including queued calls finished
+  under 250 ms. Five-file batches matched individual results. The offline
+  upgrade preserved both repository databases.
+
 ## 1.0.0b5
 
 ### Fixed

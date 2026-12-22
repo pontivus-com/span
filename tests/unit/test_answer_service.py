@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import datetime
 import hashlib
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 from span.core import model as m
 from span.core.recording import RecordingValidationError, create_challenge
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
 from span.service.answer import AnswerService
+from span.service.functional_pyramid import FunctionalPyramidService
 from span.service.understand import UnderstandService
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY, encoded_size
 from span.service.continuation import ContinuationService
+from span.service.cancellation import cancellation_scope
 from span.service.evidence import EvidenceService
 from span.service.ordinary_delivery import collections, result_kind
 from span.service.support import SupportService
@@ -267,7 +272,9 @@ class AnswerServiceTest(unittest.TestCase):
             support=self.support,
             understand=UnderstandService(store=self.store, support=self.support),
             evidence=EvidenceService(store=self.store, evidence=self.evidence),
-            functional_pyramid_orientation=_unconfigured_orientation,
+            functional_pyramid=mock.MagicMock(
+                spec=FunctionalPyramidService, orientation=_unconfigured_orientation
+            ),
             continuation=_continuation(self._tmp.name),
         )
         self._observation("obs-a", "src/a.py")
@@ -403,7 +410,9 @@ class AnswerServiceTest(unittest.TestCase):
                 hook_fast_bounds=bounds,
                 max_response_bytes=max_bytes,
             ),
-            functional_pyramid_orientation=_unconfigured_orientation,
+            functional_pyramid=mock.MagicMock(
+                spec=FunctionalPyramidService, orientation=_unconfigured_orientation
+            ),
             continuation=_continuation(self._tmp.name),
         )
 
@@ -416,8 +425,7 @@ class AnswerServiceTest(unittest.TestCase):
             )
         )
 
-    def test_oversized_governing_view_is_truncated_not_refused(self) -> None:
-        (self.root / "src/c.py").write_text("c\n", encoding="utf-8")
+    def _governing_view(self, count: int) -> m.FunctionalPyramidView:
         placements = tuple(
             m.FunctionalPyramidPlacementView(
                 document_repository_id="repo-1",
@@ -433,9 +441,9 @@ class AnswerServiceTest(unittest.TestCase):
                     ),
                 ),
             )
-            for index in range(1200)
+            for index in range(count)
         )
-        view = m.FunctionalPyramidView(
+        return m.FunctionalPyramidView(
             pyramid_id=m.FunctionalPyramidId("fp"),
             version=m.FunctionalPyramidVersion(1),
             status=m.FunctionalPyramidRouteStatus.RESOLVED,
@@ -449,6 +457,10 @@ class AnswerServiceTest(unittest.TestCase):
             ),
         )
 
+    def test_oversized_governing_view_is_truncated_not_refused(self) -> None:
+        (self.root / "src/c.py").write_text("c\n", encoding="utf-8")
+        view = self._governing_view(1200)
+
         def orientation(
             _repository_id: str,
             _surface: m.SurfaceKey,
@@ -461,7 +473,9 @@ class AnswerServiceTest(unittest.TestCase):
             support=self.support,
             understand=UnderstandService(store=self.store, support=self.support),
             evidence=EvidenceService(store=self.store, evidence=self.evidence),
-            functional_pyramid_orientation=orientation,
+            functional_pyramid=mock.MagicMock(
+                spec=FunctionalPyramidService, orientation=orientation
+            ),
             continuation=self.service._continuation,
         )
         result = service.ask(m.AskRequest(repository_id="repo-1", reference="src/c.py"))
@@ -472,7 +486,7 @@ class AnswerServiceTest(unittest.TestCase):
         assert isinstance(governing, m.FunctionalPyramidView)
         self.assertTrue(governing.truncated)
         self.assertTrue(governing.omitted)
-        self.assertLess(len(governing.placements), len(placements))
+        self.assertLess(len(governing.placements), len(view.placements))
         self.assertEqual(governing.unresolved, ())
 
     def test_declared_surface_status_counts_unexamined_members(self) -> None:
@@ -1357,6 +1371,18 @@ class AnswerServiceTest(unittest.TestCase):
             )
         )
 
+    def test_exact_question_loads_its_surface_only(self) -> None:
+        self._create("u-b", "src/b.py", "What does A do?")
+        with mock.patch.object(
+            self.store, "list_understandings", wraps=self.store.list_understandings
+        ) as read:
+            result = self._ask_exact_question("What does A do?")
+        assert isinstance(result, m.Answer)
+        self.assertEqual(result.status.current, 1)
+        read.assert_called_once_with(
+            "repo-1", surface=m.SurfaceKey("repo-1", m.SurfaceKind.FILE, "src/a.py")
+        )
+
     def test_exact_question_status_excludes_unrelated_capture(self) -> None:
         self._create("u-unrelated", "src/a.py", "Another question?", curate=False)
         result = self._ask_exact_question("What does A do?")
@@ -1546,7 +1572,9 @@ class AnswerServiceTest(unittest.TestCase):
             support=self.support,
             understand=UnderstandService(store=self.store, support=self.support),
             evidence=EvidenceService(store=self.store, evidence=self.evidence),
-            functional_pyramid_orientation=orientation,
+            functional_pyramid=mock.MagicMock(
+                spec=FunctionalPyramidService, orientation=orientation
+            ),
         )
         before = self.store.list_understandings("repo-1")
 
@@ -1627,8 +1655,9 @@ class AnswerServiceTest(unittest.TestCase):
             support=support,
             understand=UnderstandService(store=self.store, support=support),
             evidence=EvidenceService(store=self.store, evidence=self.evidence),
-            functional_pyramid_orientation=lambda _repository_id, _surface, scope: (
-                unresolved(scope)
+            functional_pyramid=mock.MagicMock(
+                spec=FunctionalPyramidService,
+                orientation=lambda _repository_id, _surface, scope: unresolved(scope),
             ),
         )
 
@@ -1667,7 +1696,9 @@ class AnswerServiceTest(unittest.TestCase):
             support=self.support,
             understand=UnderstandService(store=self.store, support=self.support),
             evidence=EvidenceService(store=self.store, evidence=self.evidence),
-            functional_pyramid_orientation=orientation,
+            functional_pyramid=mock.MagicMock(
+                spec=FunctionalPyramidService, orientation=orientation
+            ),
         )
 
         result = service.ask(m.AskRequest(repository_id="repo-1", reference="src/a.py"))
@@ -1711,7 +1742,9 @@ class AnswerServiceTest(unittest.TestCase):
             support=self.support,
             understand=UnderstandService(store=self.store, support=self.support),
             evidence=EvidenceService(store=self.store, evidence=self.evidence),
-            functional_pyramid_orientation=orientation,
+            functional_pyramid=mock.MagicMock(
+                spec=FunctionalPyramidService, orientation=orientation
+            ),
         )
 
         result = service.ask(
@@ -2128,11 +2161,385 @@ class AnswerServiceTest(unittest.TestCase):
         self.assertIn("budget", result.failure)
         self.assertTrue(result.recovery)
 
+    def _ordered(self, *paths: str) -> m.AskRequest:
+        return m.AskRequest(
+            selector=m.SurfaceSetSelector(
+                "repo-1",
+                tuple(m.SurfaceReference(m.SurfaceKind.FILE, path) for path in paths),
+            )
+        )
+
+    def test_surface_set_preserves_pure_ordinary_outcomes(self) -> None:
+        paths = ("src/a.py", "src/missing.py", "src/a.py")
+        expected = [
+            self.service.ask(
+                m.AskRequest(
+                    repository_id="repo-1",
+                    surface=m.SurfaceReference(m.SurfaceKind.FILE, path),
+                )
+            )
+            for path in paths
+        ]
+        self.assertIsInstance(expected[0], m.Answer)
+        self.assertIsInstance(expected[1], m.Gap)
+        for length in (1, 3):
+            result = self.service.ask(self._ordered(*paths[:length]))
+            assert isinstance(result, m.SurfaceSetResult)
+            self.assertEqual(result.total, length)
+            self.assertIsNone(result.continuation)
+            self.assertEqual([item.index for item in result.items], list(range(length)))
+            self.assertEqual([item.result for item in result.items], expected[:length])
+            self.assertEqual(
+                m.from_canonical(m.SurfaceSetResult, m.to_canonical(result)), result
+            )
+
+    def test_surface_set_cancellation_exits_shared_observation(self) -> None:
+        events = []
+
+        @contextlib.contextmanager
+        def observe():
+            events.append("enter")
+            try:
+                yield
+            finally:
+                events.append("exit")
+
+        request = self._ordered("src/a.py", "src/missing.py")
+        with (
+            mock.patch.object(
+                self.service._functional_pyramid, "route_observation", observe
+            ),
+            mock.patch.object(
+                self.service, "read_surface", wraps=self.service.read_surface
+            ) as calls,
+        ):
+            with (
+                cancellation_scope(lambda: calls.call_count > 0),
+                self.assertRaises(asyncio.CancelledError),
+            ):
+                self.service.ask(request)
+            calls.assert_called_once()
+            self.assertEqual(events, ["enter", "exit"])
+            self.assertIsInstance(self.service.ask(request), m.SurfaceSetResult)
+            self.assertEqual(events, ["enter", "exit"] * 2)
+
+    def test_surface_set_scans_current_scopes_once_per_owner_per_call(self) -> None:
+        request = self._ordered("missing.py", "src/other.py")
+        with mock.patch.object(
+            self.store,
+            "current_revision_scopes",
+            wraps=self.store.current_revision_scopes,
+        ) as scopes:
+            for count in (1, 2):
+                result = self.service.ask(request)
+                assert isinstance(result, m.SurfaceSetResult)
+                self.assertTrue(
+                    all(isinstance(item.result, m.Gap) for item in result.items)
+                )
+                self.assertEqual(scopes.call_args_list, [mock.call("repo-1")] * count)
+
+    def test_surface_set_indivisible_answer_blocks_at_same_position(self) -> None:
+        path = self.root / "src/b.py"
+        path.write_text("b\n", encoding="utf-8")
+        self._observation("obs-b", "src/b.py")
+        self._create(
+            "u-b",
+            "src/b.py",
+            "One large answer?",
+            observation_id="obs-b",
+            statement="x" * 8000,
+        )
+        service = self._service(5000)
+        first = service.ask(self._ordered("first.py", "src/b.py", "last.py"))
+        assert isinstance(first, m.SurfaceSetResult) and first.continuation
+        self.assertEqual([item.index for item in first.items], [0])
+        request = m.AskRequest(continuation=first.continuation)
+        blocked = service.ask(request)
+        self.assertIsInstance(blocked, m.Unavailable)
+        self.assertEqual(service.ask(request), blocked)
+
+    def test_surface_set_shares_placements_only_within_each_fitted_page(self) -> None:
+        from dataclasses import replace
+
+        view = self._governing_view(12)
+        second = view
+        budget = 6400
+        service = self._service(budget)
+        paths = [f"src/{i}.py" for i in range(8)]
+
+        def orientation(_repository_id, surface, scope):
+            status = (
+                m.FunctionalPyramidRouteStatus.UNRESOLVED
+                if surface.locator == paths[1]
+                else m.FunctionalPyramidRouteStatus.RESOLVED
+            )
+            facts = functional_pyramid_view(scope, status=status)
+            selected = second if surface.locator == paths[1] else view
+            return replace(
+                selected,
+                semantic_scope=scope,
+                status=status,
+                unresolved=facts.unresolved,
+            )
+
+        self.enterContext(
+            mock.patch.object(service._functional_pyramid, "orientation", orientation)
+        )
+        expected = [
+            service.ask(
+                m.AskRequest(
+                    repository_id="repo-1",
+                    surface=m.SurfaceReference(m.SurfaceKind.FILE, path),
+                )
+            )
+            for path in paths
+        ]
+        pair = service.ask(self._ordered(*paths[:2]))
+        assert isinstance(pair, m.SurfaceSetResult)
+        self.assertFalse(pair.truncated)
+        self.assertEqual(pair.items[1].placements_from, 0)
+        self.assertLessEqual(encoded_size(pair), budget)
+        first = service.ask(self._ordered(*paths))
+        assert isinstance(first, m.SurfaceSetResult) and first.continuation
+        self.assertLessEqual(encoded_size(first), budget)
+        pages = [first.items]
+        token = first.continuation
+        while token:
+            page = service.ask(m.AskRequest(continuation=token))
+            assert isinstance(page, m.ResultPage)
+            self.assertLessEqual(encoded_size(page), budget)
+            part = page.parts[0]
+            assert isinstance(part, m.SurfaceOutcomesPart)
+            pages.append(part.items)
+            token = page.continuation
+        self.assertGreaterEqual(len(pages[0]), 2)
+        self.assertGreaterEqual(len(pages[1]), 2)
+        self.assertEqual(pages[0][:2], pair.items)
+        self.assertEqual(
+            [item.index for items in pages for item in items], list(range(len(paths)))
+        )
+        for items in pages:
+            owner = items[0]
+            self.assertIsNone(owner.placements_from)
+            self.assertEqual(owner.result, expected[owner.index])
+            for item in items[1:]:
+                self.assertEqual(item.placements_from, owner.index)
+                actual = item.result
+                self.assertEqual(actual.functional_pyramid.placements, ())
+                expanded = replace(
+                    actual.functional_pyramid,
+                    placements=owner.result.functional_pyramid.placements,
+                )
+                self.assertEqual(
+                    replace(actual, functional_pyramid=expanded), expected[item.index]
+                )
+        # A placement change behind a former reference must invalidate the cursor.
+        second = self._governing_view(11)
+        with self.assertRaises(RecordingValidationError):
+            service.ask(m.AskRequest(continuation=first.continuation))
+
+    def test_surface_set_resume_sizes_only_pending_positions(self) -> None:
+        service = self._service(5000)
+        request = self._ordered("src/a.py", *(f"{n}.py" for n in range(8)))
+        first = service.ask(request)
+        assert isinstance(first, m.SurfaceSetResult) and first.continuation
+        resume = m.AskRequest(continuation=first.continuation)
+        with mock.patch(
+            "span.service.continuation.encoded_size", wraps=encoded_size
+        ) as sizes:
+            page = service.ask(resume)
+        assert isinstance(page, m.ResultPage)
+        self.assertGreater(sizes.call_count, 0)
+        for call in sizes.call_args_list:
+            candidate = call.args[0]
+            self.assertIsInstance(candidate, m.ResultPage)
+            self.assertEqual(candidate.parts[0].start, len(first.items))
+        self.assertEqual(service.ask(resume).parts, page.parts)
+        with mock.patch.object(
+            service._continuation,
+            "_clock",
+            return_value=NOW + RETENTION.context_lifetime,
+        ):
+            with self.assertRaises(RecordingValidationError):
+                service.ask(resume)
+        (self.root / "src/a.py").write_text(
+            "already delivered changed\n", encoding="utf-8"
+        )
+        with self.assertRaises(RecordingValidationError):
+            service.ask(resume)
+
+    def test_surface_set_stale_when_later_capture_is_curated(self) -> None:
+        self._create("pending", "src/a.py", "Another?", curate=False)
+        service = self._service(5000)
+        first = service.ask(self._ordered(*("missing.py",) * 8, "src/a.py"))
+        assert isinstance(first, m.SurfaceSetResult) and first.continuation
+        self.assertLess(len(first.items), first.total)
+        self._curate("pending")
+        with self.assertRaises(RecordingValidationError):
+            service.ask(m.AskRequest(continuation=first.continuation))
+
+    def test_surface_set_history_preserves_duplicate_parents_and_rejects_drift(
+        self,
+    ) -> None:
+        self._repeat_verifications(("first", "second"))
+        result = self.service.ask(self._ordered("src/a.py", "missing.py", "src/a.py"))
+        assert isinstance(result, m.SurfaceSetResult)
+        token = result.continuation
+        self.assertIsNotNone(token)
+        self.assertEqual(
+            m.from_canonical(m.SurfaceSetResult, m.to_canonical(result)), result
+        )
+        parents = []
+        while token:
+            page = self.service.ask(m.AskRequest(continuation=token))
+            assert isinstance(page, m.ResultPage)
+            self.assertEqual(page.result_kind, m.ResultKind.SURFACE_SET)
+            for part in page.parts:
+                if isinstance(part, m.SurfaceOutcomePart) and isinstance(
+                    part.part, m.VerificationHistoryPart
+                ):
+                    parents.append(part.parent)
+            token = page.continuation
+        self.assertEqual(parents, [0, 2])
+        (self.root / "src/a.py").write_text("changed\n", encoding="utf-8")
+        with self.assertRaises(RecordingValidationError):
+            self.service.ask(m.AskRequest(continuation=result.continuation))
+
+    def test_surface_set_oversize_answer_and_gap_advance_before_next_position(
+        self,
+    ) -> None:
+        self._create("u-many", "src/a.py", "Additional details?", conclusions=9)
+        path = self.root / "src/b.py"
+        path.write_text("before\n", encoding="utf-8")
+        self._observation("obs-b", "src/b.py")
+        self._create(
+            "u-b",
+            "src/b.py",
+            "Past details?",
+            conclusions=10,
+            observation_id="obs-b",
+            statement="x" * 500,
+        )
+        path.write_text("after\n", encoding="utf-8")
+        service = self._service(6200)
+        result = service.ask(
+            self._ordered("src/a.py", "src/missing.py", "src/b.py", "src/last.py")
+        )
+        assert isinstance(result, m.SurfaceSetResult)
+        self.assertTrue(result.truncated)
+        self.assertLessEqual(encoded_size(result), 6200)
+        self.assertEqual(len(result.items), 1)
+        answer = result.items[0].result
+        assert isinstance(answer, m.Answer)
+        self.assertTrue(answer.groups[0].conclusions)
+        self.assertIsNone(answer.continuation)
+        self.assertIsNone(answer.selection_id)
+        with self.assertRaises(m.CanonicalDecodeError):
+            m.from_canonical(m.Answer, m.to_canonical(answer))
+        token = result.continuation
+        seen = []
+        retained = []
+        while token:
+            page = service.ask(m.AskRequest(continuation=token))
+            assert isinstance(page, m.ResultPage)
+            self.assertLessEqual(encoded_size(page), 6200)
+            self.assertEqual(m.from_canonical(m.ResultPage, m.to_canonical(page)), page)
+            for part in page.parts:
+                if isinstance(part, m.SurfaceOutcomePart):
+                    self.assertIn(part.parent, (0, 2))
+                    if isinstance(part.part, m.HistoricalPart):
+                        self.assertEqual(part.parent, 2)
+                        retained.extend(part.items)
+                    seen.append(part.parent)
+                else:
+                    assert isinstance(part, m.SurfaceOutcomesPart)
+                    for item in part.items:
+                        if item.index == 2:
+                            assert isinstance(item.result, m.Gap)
+                            self.assertTrue(item.result.truncated)
+                            retained.extend(item.result.historical)
+                    seen.extend(item.index for item in part.items)
+            token = page.continuation
+        self.assertEqual(seen, sorted(seen))
+        self.assertEqual(set(seen), {0, 1, 2, 3})
+        self.assertEqual(len(retained), 10)
+        self.assertEqual(len({item.ref for item in retained}), 10)
+
     def test_no_question_groups_current_content(self) -> None:
         result = self._ask("src/a.py", None)
         assert isinstance(result, m.Answer)
         self.assertEqual(len(result.groups), 1)
         self.assertEqual(result.groups[0].question, "What does A do?")
+
+    def test_file_match_query_count_is_independent_of_unrelated_history(self) -> None:
+        request = m.AskRequest(
+            repository_id="repo-1",
+            surface=m.SurfaceReference(m.SurfaceKind.FILE, "src/a.py"),
+        )
+
+        def lookup() -> list[str]:
+            statements: list[str] = []
+            self.store._connection.set_trace_callback(statements.append)
+            try:
+                result = self.service.ask(request)
+            finally:
+                self.store._connection.set_trace_callback(None)
+            assert isinstance(result, m.Answer)
+            self.assertEqual(result.status.current, 1)
+            self.assertEqual(result.status.unexamined, 0)
+            self.assertFalse(result.status.unexamined_limited)
+            self.assertEqual(result.status.descendants, ())
+            return statements
+
+        baseline = lookup()
+        self._capture_pages(("other", "sibling"))
+        after = lookup()
+        self.assertEqual(len(after), len(baseline))
+        self.assertFalse(any("u-other" in statement for statement in after))
+
+    def test_file_miss_does_not_load_repository_history(self) -> None:
+        self._capture_pages(("other", "sibling"))
+        request = m.AskRequest(
+            repository_id="repo-1",
+            surface=m.SurfaceReference(m.SurfaceKind.FILE, "src/b.py"),
+        )
+        with (
+            mock.patch.object(
+                self.store,
+                "get_conclusions",
+                side_effect=AssertionError("history read"),
+            ),
+            mock.patch.object(
+                self.store, "list_understandings", wraps=self.store.list_understandings
+            ) as read,
+        ):
+            result = self.service.ask(request)
+        assert isinstance(result, m.Gap)
+        self.assertEqual(result.status.unexamined, 1)
+        self.assertEqual(read.call_count, 1)
+
+    def test_file_miss_distinguishes_coverage_on_another_surface(self) -> None:
+        locator = "src/b.py"
+        (self.root / locator).write_text("b\n", encoding="utf-8")
+        request = m.AskRequest(
+            repository_id="repo-1",
+            surface=m.SurfaceReference(m.SurfaceKind.FILE, locator),
+        )
+        before = self.service.ask(request)
+        assert isinstance(before, m.Gap)
+        self.assertEqual(before.status.unexamined, 1)
+        owner = m.SurfaceKey("repo-1", m.SurfaceKind.SERVICE, "svc")
+        self.store.put_surface(
+            m.Surface(key=owner, boundary=m.SurfaceBoundary(paths=("src",)))
+        )
+        self._observation("obs-b", locator)
+        self._create(
+            "u-svc", locator, "What covers B?", surface=owner, observation_id="obs-b"
+        )
+        after = self.service.ask(request)
+        assert isinstance(after, m.Gap)
+        self.assertEqual(after.status.unexamined, 0)
+        self.assertEqual(after.status.current, 0)
 
     def test_exact_surface_resolves_by_identity(self) -> None:
         result = self.service.ask(

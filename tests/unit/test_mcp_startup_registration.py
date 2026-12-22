@@ -8,10 +8,12 @@ public lifecycle tool.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import pathlib
 import datetime
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -46,6 +48,7 @@ def _functional_pyramid():
         m.FunctionalPyramidParticipationState.UNCONFIGURED
     )
     service.orientation.return_value = participation
+    service.route_observation.side_effect = contextlib.nullcontext
     service.route.return_value = participation
     service.support_route.return_value = (participation, None)
     service.changed_route_identities.return_value = ()
@@ -98,7 +101,7 @@ class StartupRegistrationTest(unittest.TestCase):
 
         captured = {}
 
-        async def _fake_serve(adapter):
+        async def _fake_serve(adapter, worker):
             captured["adapter"] = adapter
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -327,7 +330,7 @@ class StartupRegistrationTest(unittest.TestCase):
 
         captured = {}
 
-        async def _fake_serve(adapter):
+        async def _fake_serve(adapter, worker):
             captured["adapter"] = adapter
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -352,10 +355,20 @@ class StartupRegistrationTest(unittest.TestCase):
         from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
 
         captured = {}
+        owners = []
+        open_runtime = mcp_server.open_installation_runtime
 
-        async def _fake_serve(adapter):
+        @contextlib.contextmanager
+        def track_runtime(*args, **kwargs):
+            owners.append(threading.get_ident())
+            with open_runtime(*args, **kwargs) as runtime:
+                yield runtime
+            owners.append(threading.get_ident())
+
+        async def _fake_serve(adapter, worker):
             captured["adapter"] = adapter
             self.assertEqual(adapter.contexts, {})
+            owners.append(worker.submit(threading.get_ident).result())
 
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = pathlib.Path(tmp) / "data"
@@ -368,7 +381,12 @@ class StartupRegistrationTest(unittest.TestCase):
             )
             store.close()
 
-            with mock.patch.object(mcp_server, "_serve", side_effect=_fake_serve):
+            with (
+                mock.patch.object(mcp_server, "_serve", side_effect=_fake_serve),
+                mock.patch.object(
+                    mcp_server, "open_installation_runtime", track_runtime
+                ),
+            ):
                 mcp_server.main(
                     [
                         "--data-dir",
@@ -380,6 +398,9 @@ class StartupRegistrationTest(unittest.TestCase):
 
             self.assertIsNotNone(captured["adapter"].functional_pyramid)
             self.assertEqual(captured["adapter"].contexts, {})
+            self.assertEqual(len(owners), 3)
+            self.assertEqual(len(set(owners)), 1)
+            self.assertNotIn(threading.get_ident(), owners)
 
 
 if __name__ == "__main__":

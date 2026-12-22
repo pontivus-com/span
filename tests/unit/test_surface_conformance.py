@@ -130,6 +130,169 @@ class SurfaceConformanceTest(unittest.TestCase):
         self.assertNotIn("FunctionalDocumentRoute", schema["$defs"])
         self.assertNotIn("FunctionalRouteProvenance", schema["$defs"])
 
+    def test_placement_references_are_complete_and_page_local(self):
+        from dataclasses import replace
+        from span.core.schema import canonical_result_payload
+        from tests.support.functional_pyramid import functional_pyramid_view
+
+        surface = m.SurfaceKey("repo", m.SurfaceKind.FILE, "a.py")
+        empty = functional_pyramid_view(m.EvidenceScope(paths=("a.py",)))
+        layer, *absent = empty.absent_layers
+        path = m.FunctionalPyramidPath
+        placement = m.FunctionalPyramidPlacementView(
+            "repo",
+            layer,
+            path("repo", "rule.md"),
+            (m.FunctionalPyramidCoverageView("repo", path("repo", "."), ()),),
+        )
+        view = replace(
+            empty,
+            placements=(placement,),
+            declared_layers=(layer,),
+            absent_layers=tuple(absent),
+        )
+        gap = m.Gap(
+            surface,
+            m.SurfaceStatus(
+                m.SurfaceStatusSubject(surface),
+                unassessed=1,
+                unexamined=1,
+                unexamined_limited=False,
+            ),
+            view,
+            m.GapReason.UNASSESSED,
+            "Inspect",
+        )
+        items = tuple(m.SurfaceOutcome(i, surface, gap) for i in range(2, 5))
+        compact = m.share_placements(items)
+        self.assertEqual([item.placements_from for item in compact], [None, 2, 2])
+        self.assertEqual(compact[0], items[0])
+        self.assertEqual(compact[1].result.functional_pyramid.placements, ())
+        page = m.ResultPage(
+            "selection",
+            m.ResultKind.SURFACE_SET,
+            (m.SurfaceOutcomesPart(2, 5, compact),),
+            None,
+            (),
+            False,
+        )
+        Draft202012Validator(TOOL_OUTPUT_SCHEMAS["ask"]).validate(
+            canonical_result_payload(page)
+        )
+        self.assertEqual(m.from_canonical(m.ResultPage, m.to_canonical(page)), page)
+        head, second, tail = compact
+        split = replace(gap, embedded=True, truncated=True, omitted=("more",))
+        partial = (head, replace(items[1], result=split))
+        self.assertEqual(m.share_placements(partial), partial)
+        with self.assertRaises(ValueError):
+            m.SurfaceOutcomesPart(2, 5, (replace(head, result=split), second))
+        with self.assertRaises(ValueError):
+            m.SurfaceSetResult(
+                (
+                    replace(head, index=0),
+                    replace(second, index=1, placements_from=False),
+                ),
+                2,
+            )
+        for ref in (True, -1, 0, 3, 4, 5, 2.0):
+            with self.subTest(ref=ref), self.assertRaises(ValueError):
+                m.SurfaceOutcomesPart(
+                    2, 5, (head, second, replace(tail, placements_from=ref))
+                )
+        for other in (
+            empty,
+            replace(view, version=m.FunctionalPyramidVersion(2)),
+            replace(view, pyramid_id=m.FunctionalPyramidId("different")),
+            replace(view, declared_layers=(), absent_layers=empty.absent_layers),
+        ):
+            parent = replace(head, result=replace(gap, functional_pyramid=other))
+            with self.assertRaises(ValueError):
+                m.SurfaceOutcomesPart(2, 5, (parent, second))
+        with self.assertRaises(ValueError):
+            m.SurfaceOutcomesPart(2, 5, (head, replace(items[1], placements_from=2)))
+
+    def test_wire_reuses_only_model_annotations_across_payloads(self):
+        from span.core.model.canonical import field_hints
+        from span.core.rejection import StructuralValidationError
+        from span.core.schema import canonical_result_payload, encode_result_payload
+        from span.core.schema.wire import to_wire_root
+        from span.service.bounds import prefix_sizes
+
+        entry = {"kind": "FILE", "locator": "a.py"}
+        selector = {
+            "$type": "SurfaceSetSelector",
+            "repository_id": "repo",
+            "surfaces": [entry, entry],
+        }
+        result = m.SurfaceSetResult(
+            tuple(
+                m.SurfaceOutcome(i, None, m.Unavailable("ask", "offline", "retry"))
+                for i in range(2)
+            ),
+            2,
+        )
+        expected = json.dumps(
+            {
+                "$type": "SurfaceSetResult",
+                "total": 2,
+                "truncated": False,
+                "selection_id": None,
+                "continuation": None,
+                "omitted": [],
+                "items": [
+                    {
+                        "index": i,
+                        "placements_from": None,
+                        "surface": None,
+                        "result": {
+                            "$type": "Unavailable",
+                            "operation": "ask",
+                            "failure": "offline",
+                            "recovery": "retry",
+                        },
+                    }
+                    for i in range(2)
+                ],
+            },
+            sort_keys=True,
+        )
+        field_hints.cache_clear()
+        self.addCleanup(field_hints.cache_clear)
+        with mock.patch.object(
+            typing, "get_type_hints", wraps=typing.get_type_hints
+        ) as resolve:
+            for _ in range(2):
+                decode_request("ask", {"selector": selector})
+                self.assertEqual(
+                    encode_result_payload(canonical_result_payload(result)), expected
+                )
+                self.assertEqual(prefix_sizes(result), (len(expected.encode()),) * 2)
+            self.assertCountEqual(
+                [call.args[0] for call in resolve.call_args_list],
+                [
+                    m.AskRequest,
+                    m.SurfaceSetSelector,
+                    m.SurfaceReference,
+                    m.SurfaceSetResult,
+                    m.SurfaceOutcome,
+                    m.Unavailable,
+                ],
+            )
+            with self.assertRaises(StructuralValidationError):
+                decode_request(
+                    "ask",
+                    {
+                        "selector": {
+                            **selector,
+                            "surfaces": [entry, {**entry, "unknown": 1}],
+                        }
+                    },
+                )
+            invalid = m.to_canonical(result)
+            invalid["items"][1]["result"]["$type"] = "SurfaceReference"
+            with self.assertRaises(TypeError):
+                to_wire_root(m.SurfaceSetResult, invalid)
+
     def test_result_page_is_typed_advancing_and_schema_valid(self):
         from span.core.schema import canonical_result_payload
 

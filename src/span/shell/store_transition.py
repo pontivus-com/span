@@ -259,10 +259,17 @@ def _format_requires_transition(
         raise TransitionError(
             "store has no readable meta.schema_version; apply is refused"
         )
+    if (
+        installation
+        and version == 2
+        and target == 3
+        and marker in (FORMAT_IDENTITY, PRIOR_FORMAT_IDENTITY)
+    ):
+        return True
     if version == target:
         if marker == FORMAT_IDENTITY:
             return False
-        if marker == PRIOR_FORMAT_IDENTITY:
+        if marker == PRIOR_FORMAT_IDENTITY and not installation:
             return True
     elif marker is None and (
         version == 1 if installation else version in SUPPORTED_SOURCE_SCHEMAS
@@ -1520,6 +1527,7 @@ def _prepare_member(
     inspection: LegacyInspection,
     root: str,
     source: _sqlite3.Connection,
+    repositories: tuple[_CutoverMember, ...] = (),
 ) -> tuple[TransitionManifest, tuple[str, ...], tuple[str, ...]]:
     """One preparation protocol for an individual or coordinated transition."""
     manifest = _open_manifest(config, paths, inspection, root)
@@ -1527,10 +1535,14 @@ def _prepare_member(
         config, paths, manifest, root, source
     )
     _require_archived_source(paths, manifest, source)
-    for step in (_export_step, _stage_step):
-        manifest, step_effects, step_limits = step(config, paths, manifest, root)
-        effects += step_effects
-        limitations += step_limits
+    manifest, export_effects, export_limits = _export_step(
+        config, paths, manifest, root
+    )
+    manifest, stage_effects, stage_limits = _stage_step(
+        config, paths, manifest, root, repositories
+    )
+    effects += export_effects + stage_effects
+    limitations += export_limits + stage_limits
     if not manifest.staged_sha256:
         raise TransitionError(
             "historical staging lacks target proof; roll back and restage"
@@ -1584,7 +1596,7 @@ def _cutover_members(
         (
             TransitionConfig(data_dir, "installation"),
             TransitionPaths(
-                data_dir, "installation", target_schema=2, installation=True
+                data_dir, "installation", target_schema=3, installation=True
             ),
         )
     )
@@ -1596,6 +1608,8 @@ def _require_cutover_source(
     paths: TransitionPaths,
     source: _sqlite3.Connection,
     inspection: LegacyInspection,
+    *,
+    current: bool = False,
 ) -> None:
     if inspection.integrity != "ok" or _integrity(source) != "ok":
         raise TransitionError(f"cutover source failed integrity: {paths.active}")
@@ -1603,13 +1617,13 @@ def _require_cutover_source(
     marker = _read_format_identity(source)
     if (version, marker) != (inspection.schema_version, inspection.format_identity):
         raise TransitionError("cutover source changed after inspection")
-    if not _format_requires_transition(
+    if current == _format_requires_transition(
         version,
         marker,
         target=paths.target_schema or TARGET_SCHEMA,
         installation=paths.installation,
     ):
-        raise TransitionError("cutover source is already current")
+        raise TransitionError("cutover source has unexpected transition status")
     if paths.installation:
         return
     if inspection.repository_ids != (config.repository_id,):
@@ -1686,6 +1700,28 @@ def _require_group(
     if manifest.coordinated_roots != roots:
         raise TransitionError("registered cutover membership changed")
     _require_manifest_binding(config, paths, manifest, _member_root(config))
+    if manifest.source_format_identity == FORMAT_IDENTITY and (
+        create or manifest.state is TransitionState.VERIFIED
+    ):
+        proof = {}
+        for repo, path, observed, source in members:
+            if not path.installation:
+                _require_cutover_source(repo, path, source, observed, current=True)
+                proof[repo.repository_id] = _sha256_file(path.active)
+        detail = _json.dumps(proof, sort_keys=True)
+        name = "unchanged-repositories"
+        previous = next(
+            (step.detail for step in manifest.steps if step.name == name), None
+        )
+        if previous is None and create and manifest.state is TransitionState.INSPECTED:
+            manifest = _advance(
+                manifest, manifest.state, name, clock=config.clock, detail=detail
+            )
+            _write_manifest(paths, manifest)
+        elif previous != detail:
+            raise TransitionError(
+                "repository changed; reconcile before publication or rollback"
+            )
     return manifest
 
 
@@ -1696,7 +1732,7 @@ def _group_has_step(manifest: TransitionManifest, name: str) -> bool:
 def require_completed_installation_cutover(data_dir: _pathlib.Path) -> None:
     """Shared-runtime admission observes the administrative intent, never migrates."""
     paths = TransitionPaths(
-        data_dir, "installation", target_schema=2, installation=True
+        data_dir, "installation", target_schema=3, installation=True
     )
     try:
         manifest = _read_manifest(paths)
@@ -1740,23 +1776,28 @@ def _published_manifest(
     return manifest
 
 
+def _transition_targets(
+    members: tuple[_CutoverMember, ...], group: TransitionManifest
+) -> tuple[_CutoverMember, ...]:
+    """Schema 16 stays locked and untouched during an installation-only upgrade."""
+    if group.source_format_identity != FORMAT_IDENTITY:
+        return members
+    return (_group_member(members),)
+
+
 def _prepare_cutover_locked(
     members: tuple[_CutoverMember, ...], *, resume_publication: bool
 ) -> tuple[TransitionManifest, ...]:
-    for config, paths, inspection, source in members:
+    group = _require_group(members, create=True)
+    targets = _transition_targets(members, group)
+    for config, paths, inspection, source in targets:
         if not _target_matches(inspection, paths):
             _require_cutover_source(config, paths, source, inspection)
+            source_marker = inspection.format_identity
         elif not resume_publication:
             raise TransitionError("cutover already contains published members")
         else:
-            _published_manifest(config, paths)
-    group = _require_group(members, create=True)
-    for config, paths, inspection, _ in members:
-        source_marker = (
-            _published_manifest(config, paths).source_format_identity
-            if _target_matches(inspection, paths)
-            else inspection.format_identity
-        )
+            source_marker = _published_manifest(config, paths).source_format_identity
         if source_marker != group.source_format_identity:
             raise TransitionError("coordinated source formats are mixed")
     if _group_has_step(group, "coordinated-rollback"):
@@ -1765,18 +1806,18 @@ def _prepare_cutover_locked(
         raise TransitionError("coordinated transition is already published")
     required = sum(
         inspection.required_free_bytes
-        for _, paths, inspection, _ in members
+        for _, paths, inspection, _ in targets
         if not _target_matches(inspection, paths)
     )
     if _shutil.disk_usage(members[0][0].data_dir).free < required:
         raise TransitionError("insufficient free space for coordinated staging")
     manifests = []
-    for config, paths, inspection, source in members:
+    for config, paths, inspection, source in targets:
         if _target_matches(inspection, paths):
             manifest = _published_manifest(config, paths)
         else:
             manifest, _, _ = _prepare_member(
-                config, paths, inspection, _member_root(config), source
+                config, paths, inspection, _member_root(config), source, members
             )
         manifests.append(manifest)
     from span.shell.store_transition_schema15 import stage_group_governed_receipt
@@ -1809,9 +1850,10 @@ def _apply_installation_cutover(
         for _, paths, inspection, source in members:
             if not _target_matches(inspection, paths):
                 _prepare_replacement(source, paths.active)
+        targets = _transition_targets(members, group)
         published: dict[_pathlib.Path, TransitionManifest] = {}
         ordered = sorted(
-            zip(members, manifests, strict=True),
+            zip(targets, manifests, strict=True),
             key=lambda item: item[0][1].installation,
         )
         for (config, paths, inspection, _), manifest in ordered:
@@ -1825,7 +1867,7 @@ def _apply_installation_cutover(
                     config, paths, manifest, _member_root(config)
                 )
             published[paths.active] = manifest
-        return tuple(published[paths.active] for _, paths, _, _ in members)
+        return tuple(published[paths.active] for _, paths, _, _ in targets)
 
 
 def _rollback_installation_cutover(
@@ -1834,7 +1876,8 @@ def _rollback_installation_cutover(
     """Restore the complete set, preserving new-format writes before replacement."""
     with _locked_cutover_members(data_dir, roots) as members:
         group = _require_group(members, create=False)
-        for config, paths, inspection, _ in members:
+        targets = _transition_targets(members, group)
+        for config, paths, inspection, _ in targets:
             manifest = _read_manifest(paths)
             if manifest is None:
                 if _target_matches(inspection, paths):
@@ -1842,6 +1885,10 @@ def _rollback_installation_cutover(
                 continue
             _require_manifest_binding(config, paths, manifest, _member_root(config))
             if _target_matches(inspection, paths):
+                if _sha256_file(paths.active) != manifest.staged_sha256:
+                    raise TransitionError(
+                        "new writes require reconciliation before rollback"
+                    )
                 _verify_archive(paths, manifest)
                 _verify_previous(paths, manifest)
         _mark_group(members, group, "coordinated-rollback")
@@ -1850,7 +1897,7 @@ def _rollback_installation_cutover(
         publish_group_governed_receipt(_group_member(members)[1], group, rollback=True)
         restored: dict[_pathlib.Path, TransitionManifest] = {}
         for config, paths, inspection, source in sorted(
-            members, key=lambda member: member[1].installation
+            targets, key=lambda member: member[1].installation
         ):
             manifest = _read_manifest(paths)
             if manifest is None:
@@ -2040,11 +2087,14 @@ def _stage_step(
     paths: TransitionPaths,
     manifest: TransitionManifest,
     root: str,
+    repositories: tuple[_CutoverMember, ...],
 ) -> tuple[TransitionManifest, tuple[str, ...], tuple[str, ...]]:
     if manifest.state is not TransitionState.STAGED:
         return manifest, (), ()
     _require_export_reconciliation(paths, manifest)
-    effects, binding_limitations = _stage_candidate(config, paths, manifest, root)
+    effects, binding_limitations = _stage_candidate(
+        config, paths, manifest, root, repositories
+    )
     _fsync_file(paths.staging)
     _fsync_dir(paths.transition_dir)
     manifest = _advance(
@@ -2065,23 +2115,31 @@ def _stage_candidate(
     paths: TransitionPaths,
     manifest: TransitionManifest,
     root: str,
+    repositories: tuple[_CutoverMember, ...],
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Use the existing historical mapping owners for the selected target."""
     target = manifest.expected_active_schema
+    effects: tuple[str, ...] = ()
     if manifest.source_format_identity == PRIOR_FORMAT_IDENTITY:
         from span.shell.store_transition_schema15 import stage_prior_format
 
         selections, cursors = stage_prior_format(paths)
+        effects = (
+            f"verified same-schema format staging; retired {selections} pure selections and {cursors} cursors",
+        )
         if not paths.installation:
             _smoke(paths, config)
-        return (
-            f"verified same-schema format staging; retired {selections} pure selections and {cursors} cursors",
-        ), ()
+            return effects, ()
     if paths.installation:
-        from span.shell.store_transition_schema15 import stage_installation_schema1
+        from span.shell.store_transition_schema15 import stage_installation_schema2
 
-        stage_installation_schema1(paths)
-        return ("verified installation schema-2 staging",), ()
+        stage_installation_schema2(
+            paths,
+            repositories,
+            manifest.source_schema_version,
+            manifest.source_format_identity,
+        )
+        return effects + ("verified installation schema-3 staging",), ()
     if manifest.source_schema_version == 15 and target == TARGET_SCHEMA:
         from span.shell.store_transition_schema15 import stage_schema15
 
@@ -2454,29 +2512,40 @@ def dispatch_installation(
     roots: tuple[_pathlib.Path, ...],
     phase: TransitionPhase,
 ) -> tuple[TransitionReport, ...]:
-    """Administrative dispatch for the complete registered 16/2 transition."""
+    """Administrative dispatch for the complete registered 16/3 transition."""
     members = _cutover_members(data_dir, roots)
     if phase is TransitionPhase.INSPECT:
         return tuple(
             _installation_member_report(config, paths, phase)
             for config, paths in members
         )
+    changed: tuple[TransitionManifest, ...] = ()
     if phase is TransitionPhase.APPLY:
-        _apply_installation_cutover(data_dir, roots)
+        changed = _apply_installation_cutover(data_dir, roots)
     elif phase is TransitionPhase.ROLLBACK:
-        _rollback_installation_cutover(data_dir, roots)
+        changed = _rollback_installation_cutover(data_dir, roots)
     elif phase is TransitionPhase.VERIFY:
         for config, paths in members:
             _verify_installation_member(config, paths)
     else:
         raise TransitionError(f"unknown transition phase: {phase}")
     return tuple(
-        _installation_member_report(config, paths, phase) for config, paths in members
+        _installation_member_report(
+            config,
+            paths,
+            phase,
+            changed=any(item.source_path == str(paths.active) for item in changed),
+        )
+        for config, paths in members
     )
 
 
 def _installation_member_report(
-    config: TransitionConfig, paths: TransitionPaths, phase: TransitionPhase
+    config: TransitionConfig,
+    paths: TransitionPaths,
+    phase: TransitionPhase,
+    *,
+    changed: bool = False,
 ) -> TransitionReport:
     inspection = _inspect_paths(config, paths)
     manifest = _read_manifest(paths)
@@ -2493,7 +2562,7 @@ def _installation_member_report(
         phase=phase,
         state=state,
         repository_id=config.repository_id,
-        changed=phase in {TransitionPhase.APPLY, TransitionPhase.ROLLBACK},
+        changed=changed,
         effects=(),
         inspection=inspection,
         manifest=manifest,

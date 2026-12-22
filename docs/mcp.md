@@ -109,6 +109,7 @@ Forms (exactly one):
 
 ```json
 {"repository_id": "repo-1", "surface": {"kind": "FILE", "locator": "src/a.py"}}
+{"selector": {"$type": "SurfaceSetSelector", "repository_id": "repo-1", "surfaces": [{"kind": "FILE", "locator": "src/a.py"}, {"kind": "FILE", "locator": "src/b.py"}]}}
 {"repository_id": "repo-1", "reference": "src/a.py"}
 {"selector": {"$type": "RecordedQuestionSelector", "repository_id": "repo-1", "surface": {"kind": "FILE", "locator": "src/a.py"}, "question": "What does it do?"}}
 {"repository_id": "repo-1", "request_id": "evidence-1", "surface": {"kind": "FILE", "locator": "src/a.py"}, "evidence": [{"locator": "src/a.py", "ranges": []}]}
@@ -121,6 +122,9 @@ Forms (exactly one):
 - Pure `surface`/`reference` obtain is the normal reuse path. It takes no
   `question`, `request_id`, evidence, or context and returns the current surface
   document view grouped by recorded question.
+- `SurfaceSetSelector` accepts a nonempty array of exact surfaces from one
+  addressing repository. It preserves order and duplicates. Bind evidence
+  separately using the singular form.
 - `surface` is an exact `{kind, locator}` identity. It resolves by identity,
   never containment. `kind` is `FILE`, `SYMBOL`, `SERVICE`, or `DOMAIN`.
 - `reference` must resolve to exactly one surface; otherwise the result is
@@ -157,6 +161,17 @@ Results include `Answer`, `Gap`, `AmbiguousSurface`, `RetrievedUnderstanding`,
 or `Unavailable`. Accepted/completed write and reconsideration results are
 returned by their owning operations, not as new initial ask families.
 
+- `SurfaceSetResult` carries `items` and `total`. Each item identifies a
+  zero-based `index`, resolved `surface` (absent when addressing failed) and
+  `result` of Answer, Gap, Rejected or Unavailable. Only the outer result
+  issues a continuation. Append `SurfaceOutcomesPart` items in order and
+  apply each `SurfaceOutcomePart.part` at its `parent` input index.
+  Before appending a page, resolve any non-null `placements_from` against
+  an earlier item's absolute `index` in the same initial `items` array
+  or the same `SurfaceOutcomesPart`. Use that item's
+  inline `result.functional_pyramid.placements` in place of the empty tuple.
+  Keep every other field from the referring item. Never follow a chain or
+  look in another page. Reject invalid references.
 - `Answer` carries current `ConclusionView` content, surface status, recorded
   gaps, applicable `VerificationView` values and explicit truncation state.
   Surface document view content is grouped by recorded question. `admission`
@@ -484,10 +499,11 @@ content returns the committed receipt. Retrying the same identity with different
 content is a `conflict`. Replay is resolved before new-write dependency checks,
 so a retained receipt recovers even after its context was reaped.
 
-Contexts expire on the configured lifetime. Receipts remain replayable for their
-configured retention. Operational reaping removes expired contexts and receipts
-only; accepted understanding, challenges, verification runs, and retained
-receipts survive.
+Contexts and pure-read continuations expire at access. A retained receipt
+still owns replay. [Explicit maintenance](recovery.md#reclaim-expired-operational-state)
+reclaims eligible operational records, including completed delivery state.
+It preserves semantic history and records needed for outstanding obligations.
+Ordinary lookups do not run installation-wide cleanup.
 
 ## Repository discovery
 

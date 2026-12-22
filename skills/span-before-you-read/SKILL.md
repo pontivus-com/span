@@ -24,6 +24,19 @@ both the reuse path and the cold-start probe:
 }
 ```
 
+For related exact surfaces, use one ordered read from the addressing repository.
+For a non-null `placements_from`, use the inline governance placements at
+that earlier input index on this page. Keep this item's own scope and findings.
+The referring item's empty placement list still represents shared coverage.
+
+```json
+{"selector":{"$type":"SurfaceSetSelector","repository_id":"repo-1","surfaces":[{"kind":"FILE","locator":"src/service.py"},{"kind":"FILE","locator":"src/model.py"}]}}
+```
+
+Match each outcome by zero-based index and check its resolved owner and result.
+Follow the outer continuation for omitted outcomes or details. Handle failures
+at their positions. Bind any evidence in a separate singular call.
+
 When you already know an exact recorded question and want only that membership,
 use `RecordedQuestionSelector`; it performs exact equality within the supplied
 surface and is not semantic search.

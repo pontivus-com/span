@@ -257,7 +257,19 @@ def _legacy_record_facts(connection):
         )
 
 
+def _schema2_installation(path):
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "ALTER TABLE functional_pyramid_versions DROP COLUMN declarations_json"
+        )
+        connection.execute(
+            "ALTER TABLE functional_pyramid_versions DROP COLUMN declarations_digest"
+        )
+        connection.execute("UPDATE meta SET value='2' WHERE key='schema_version'")
+
+
 def _legacy_installation(path):
+    _schema2_installation(path)
     with sqlite3.connect(path) as connection:
         for table in ("delivery_cursors", "delivery_selections", "addressed_requests"):
             connection.execute(f"DROP TABLE {table}")
@@ -1050,9 +1062,11 @@ class Schema13To15Test(unittest.TestCase):
                     clock=lambda: NOW,
                 ),
                 clock=lambda: NOW,
-                functional_pyramid_orientation=lambda _repository_id, _surface, _scope: (
-                    m.FunctionalPyramidParticipation(
-                        m.FunctionalPyramidParticipationState.UNCONFIGURED
+                functional_pyramid=mock.MagicMock(
+                    orientation=lambda _repository_id, _surface, _scope: (
+                        m.FunctionalPyramidParticipation(
+                            m.FunctionalPyramidParticipationState.UNCONFIGURED
+                        )
                     )
                 ),
             )
@@ -2354,6 +2368,18 @@ class PubSchemaTransitionTest(unittest.TestCase):
                         content_digest=receipt.content_digest,
                         committed_at=NOW,
                         members=(member,),
+                        declarations=(
+                            (
+                                "demo",
+                                m.FunctionalPyramidDeclaration(
+                                    4,
+                                    "test",
+                                    m.FunctionalPyramidSourceKind.REPOSITORY,
+                                    ".",
+                                    (),
+                                ),
+                            ),
+                        ),
                     )
                     transaction.write_receipt(receipt, replay_expires_at=expiry)
             finally:
@@ -2510,6 +2536,7 @@ class PubSchemaTransitionTest(unittest.TestCase):
                 )
                 store.close()
                 if prior_format:
+                    _schema2_installation(functional_pyramid_installation_path(data))
                     with sqlite3.connect(
                         functional_pyramid_installation_path(data)
                     ) as connection:
@@ -2565,10 +2592,6 @@ class PubSchemaTransitionTest(unittest.TestCase):
                         st._read_store_identity_ro(paths.active),
                         (paths.target_schema, FORMAT_IDENTITY),
                     )
-                    with sqlite3.connect(paths.active) as connection:
-                        connection.execute(
-                            "INSERT INTO meta VALUES('new-write', 'kept')"
-                        )
                 with store_use_ownership(data):
                     pass
                 restore = st._restore_archived_store
@@ -2598,10 +2621,8 @@ class PubSchemaTransitionTest(unittest.TestCase):
                         st._rollback_snapshot(paths, manifest)
                     ) as conn:
                         self.assertEqual(
-                            conn.execute(
-                                "SELECT value FROM meta WHERE key='new-write'"
-                            ).fetchone()[0],
-                            "kept",
+                            st._read_schema_version(conn),
+                            paths.target_schema,
                         )
 
     def test_coordinated_staging_composes_earlier_repository_mapping(self):

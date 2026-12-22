@@ -39,7 +39,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         "ask",
         "Call this before reading or grepping source to reuse maintained knowledge. "
         "Ordinary obtain is surface-first: supply repository_id plus surface or "
-        "reference, with no question, request_id, or context. It returns CURRENT + "
+        "reference, with no question, request_id, or context. For related exact "
+        "surfaces use SurfaceSetSelector with repository_id and a nonempty surfaces "
+        "array. Check each indexed outcome and follow only the outer continuation. "
+        "Ordinary obtain returns CURRENT + "
         "CURATED, undisputed shared Answer content grouped by recorded question, "
         "plus pending/stale status and applicable verification. Captured-only or "
         "directly disputed meaning is not ordinary Answer content. Gap/disputed "
@@ -208,6 +211,16 @@ TOOL_EXAMPLES: dict[str, list[dict]] = {
         {
             "repository_id": "repo-1",
             "reference": "src/a.py",
+        },
+        {
+            "selector": {
+                "$type": "SurfaceSetSelector",
+                "repository_id": "repo-1",
+                "surfaces": [
+                    {"kind": "FILE", "locator": "src/a.py"},
+                    {"kind": "FILE", "locator": "src/b.py"},
+                ],
+            },
         },
         {
             "selector": {

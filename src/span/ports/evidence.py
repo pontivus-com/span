@@ -46,13 +46,12 @@ class EvidenceSource(_typing.Protocol):
         """
         ...
 
-    def is_servable(self, repository_id: str, locator: str) -> bool:
-        """Whether one exact locator names existing text this source can serve.
+    def is_available(self, repository_id: str, locator: str) -> bool:
+        """Check exact, owned file access without consuming content (FD-66)."""
+        ...
 
-        This is the single-locator form of inventory membership. It answers
-        only existence and text servability for that one locator; it never
-        enumerates the repository and never reads the locator's content.
-        """
+    def is_servable(self, repository_id: str, locator: str) -> bool:
+        """Check text membership by exact locator, allowing a binary probe."""
         ...
 
     def fingerprints(

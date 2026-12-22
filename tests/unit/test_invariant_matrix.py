@@ -19,9 +19,12 @@ them; the matrix cannot claim them without this module.
 
 import ast
 import dataclasses as _dataclasses
+import inspect
 import pathlib
 import re
 import unittest
+from functools import cache
+from unittest.mock import MagicMock
 
 from span.core import model as m
 
@@ -59,6 +62,7 @@ def _functional_acceptance_rows() -> list[tuple[str, str, str]]:
     return rows
 
 
+@cache
 def _live_tests() -> dict[str, list[str]]:
     """Every test class, test function, and test module, by name."""
     index: dict[str, list[str]] = {}
@@ -78,6 +82,10 @@ def _live_tests() -> dict[str, list[str]]:
         index.setdefault(path.name, []).append(relative)
         index.setdefault(relative, []).append(relative)
     return index
+
+
+def tearDownModule():
+    _live_tests.cache_clear()
 
 
 def _claimed_tests(evidence: str) -> list[str]:
@@ -102,7 +110,6 @@ def _claimed_tests(evidence: str) -> list[str]:
 class InvariantMatrixTest(unittest.TestCase):
     def setUp(self):
         self.rows = _rows()
-        self.index = _live_tests()
 
     def test_matrix_lists_every_invariant_once_in_order(self):
         self.assertEqual(
@@ -121,7 +128,7 @@ class InvariantMatrixTest(unittest.TestCase):
             if not claimed:
                 unnamed.append(identifier)
             for token in claimed:
-                if token not in self.index:
+                if token not in _live_tests():
                     unresolved.append(f"{identifier} → {token}")
         self.assertEqual(unnamed, [], "Test rows that name no boundary test")
         self.assertEqual(unresolved, [], "Test rows naming a missing test")
@@ -148,7 +155,6 @@ def _annotations(node: ast.AST):
 class FunctionalAcceptanceMatrixTest(unittest.TestCase):
     def setUp(self):
         self.rows = _functional_acceptance_rows()
-        self.index = _live_tests()
 
     def test_matrix_lists_every_version_one_acceptance_case_once_in_order(self):
         design = FUNCTIONAL_DESIGN.read_text(encoding="utf-8")
@@ -175,7 +181,7 @@ class FunctionalAcceptanceMatrixTest(unittest.TestCase):
             if not claimed:
                 unnamed.append(identifier)
             for token in claimed:
-                locations = self.index.get(token, ())
+                locations = _live_tests().get(token, ())
                 if not locations:
                     unresolved.append(f"{identifier} → {token}")
                 elif len(locations) != 1:
@@ -365,7 +371,7 @@ class FunctionalPyramidArchitectureTest(unittest.TestCase):
                 "registered_repository_ids",
                 "support_for_repository",
             },
-            "AnswerService": {"functional_pyramid_orientation"},
+            "AnswerService": {"functional_pyramid"},
         }
         self.assertEqual(set(calls), set(expected))
         for service, required in expected.items():
@@ -377,18 +383,43 @@ class FunctionalPyramidArchitectureTest(unittest.TestCase):
                     f"{sorted(required - supplied)}",
                 )
 
+        # TD §17: orientation now comes from the required installation service.
+        from span.service.answer import AnswerService
+        from span.service.functional_pyramid import FunctionalPyramidService
+        from span.shell.context import compose_context
+        from tests.support.functional_pyramid import functional_pyramid_view
+
+        parameter = inspect.signature(AnswerService).parameters["functional_pyramid"]
+        self.assertIs(parameter.default, inspect.Parameter.empty)
+        key = m.SurfaceKey("repo", m.SurfaceKind.FILE, "a.py")
+        scope = m.EvidenceScope(paths=("a.py",))
+        runtime = MagicMock(repository_id="repo")
+        runtime.store.list_understandings.return_value = ()
+        pyramid = MagicMock(spec=FunctionalPyramidService)
+        pyramid.orientation.return_value = functional_pyramid_view(
+            scope, pyramid_id="fp"
+        )
+        context = compose_context(
+            runtime=runtime, functional_pyramid=pyramid, repository_runtime=MagicMock()
+        )
+        result = context.answer.ask(m.AskRequest(repository_id="repo", surface=key))
+        pyramid.orientation.assert_called_once_with("repo", key, scope)
+        assert isinstance(result, m.Gap)
+        self.assertEqual(result.functional_pyramid, pyramid.orientation.return_value)
+
 
 class Beta2CurationArchitectureTest(unittest.TestCase):
     """Beta-3 keeps curation inside the existing semantic architecture."""
 
-    def _class_locations(self, name: str) -> list[str]:
-        locations: list[str] = []
+    @classmethod
+    def setUpClass(cls):
+        cls.locations = {}
         for path in sorted((REPO_ROOT / "src" / "span").rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            relative = str(path.relative_to(REPO_ROOT))
             for node in ast.walk(tree):
-                if isinstance(node, ast.ClassDef) and node.name == name:
-                    locations.append(str(path.relative_to(REPO_ROOT)))
-        return locations
+                if isinstance(node, ast.ClassDef):
+                    cls.locations.setdefault(node.name, []).append(relative)
 
     def test_curation_carriers_have_one_canonical_definition(self):
         expected = {
@@ -399,7 +430,7 @@ class Beta2CurationArchitectureTest(unittest.TestCase):
             "PendingCuration": "src/span/core/model/understanding.py",
         }
         for name, owner in expected.items():
-            self.assertEqual(self._class_locations(name), [owner], name)
+            self.assertEqual(self.locations.get(name), [owner], name)
 
     def test_curation_persistence_has_one_writer(self):
         writers = []
@@ -422,7 +453,7 @@ class Beta2CurationArchitectureTest(unittest.TestCase):
 
     def test_curation_reuses_the_single_support_evaluator(self):
         self.assertEqual(
-            self._class_locations("SupportService"),
+            self.locations.get("SupportService"),
             ["src/span/service/support.py"],
         )
         answer = (REPO_ROOT / "src/span/service/answer.py").read_text(encoding="utf-8")

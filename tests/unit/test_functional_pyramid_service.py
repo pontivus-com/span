@@ -1,5 +1,6 @@
 """Functional Pyramid Version-4 source/service orchestration tests."""
 
+import asyncio
 import contextlib
 import dataclasses
 import datetime
@@ -14,9 +15,20 @@ from span.ports.functional_pyramid import (
     FunctionalPyramidRepositoryUnavailable,
 )
 from span.service.addressing import AddressingService
+from span.service.cancellation import cancellation_scope
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY, encoded_size
 from span.service.functional_pyramid import FunctionalPyramidService
 from span.shell.filesystem_evidence import FilesystemRegisteredRoots
+from span.shell.sqlite_store.functional_pyramid import (
+    FunctionalPyramidInstallationStore,
+    InstallationStoreBusyError,
+)
+from span.shell.sqlite_store.lifecycle import (
+    LifecycleStoreDataError,
+    LifecycleStoreInvariantError,
+    LifecycleStoreOperationalError,
+    SchemaVersionError,
+)
 
 
 def _ref(repository_id: str, locator: str) -> m.EvidenceRef:
@@ -144,6 +156,9 @@ class _Declarations:
     def directory_exists(self, repository_id: str, directory: str) -> bool:
         return directory in self.directories.get(repository_id, set())
 
+    def declaration_pass(self, verified):
+        return contextlib.nullcontext()
+
     def read_declaration(self, repository_id: str, request: m.EvidenceRequest):
         self.calls.append((repository_id, request))
         result = self.results[(repository_id, request.locator)]
@@ -170,6 +185,7 @@ class _State:
             tuple[m.FunctionalPyramidId, m.FunctionalPyramidVersion],
             tuple[m.FunctionalPyramidMemberView, ...],
         ] = {}
+        self.facts = {}
         self.excluded: set[str] = set()
         self.receipts: dict[str, m.FunctionalPyramidReceipt] = {}
         self.transaction_paths: list[tuple[tuple[str, str], ...]] = []
@@ -227,6 +243,9 @@ class _State:
         self.transaction_paths.append(paths)
         yield self
 
+    def pyramid_declarations(self, pyramid_id, version):
+        return self.facts[pyramid_id, version]
+
     def write_pyramid_version(
         self,
         *,
@@ -235,7 +254,9 @@ class _State:
         content_digest,
         committed_at,
         members,
+        declarations,
     ) -> None:
+        self.facts[pyramid_id, version] = declarations
         del content_digest, committed_at
         self.versions[pyramid_id] = version
         self.members[(pyramid_id, version)] = members
@@ -283,6 +304,7 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         self.runtimes: dict[str, mock.Mock] = {}
         for repository_id in ("repo-a", "repo-b"):
             store = mock.Mock()
+            store.operational_errors = (LifecycleStoreOperationalError,)
             store.retention = self.state.retention
             store.require_repository.return_value = f"/repos/{repository_id}"
             store.list_understandings.return_value = ()
@@ -418,10 +440,16 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
                 (),
             )
             store.current_functional_route_dependents.assert_not_called()
+            self.assertEqual(
+                self.admin_service.changed_route_identities(
+                    "repo-a", m.EvidenceScope(paths=("decl.json",))
+                ),
+                (),
+            )
+            qualify.assert_not_called()
             for changed in (
                 m.EvidenceScope(),
                 m.EvidenceScope(paths=(".",)),
-                m.EvidenceScope(paths=("decl.json",)),
             ):
                 with self.subTest(changed=changed):
                     self.assertEqual(
@@ -615,6 +643,303 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             ("docs/foundation.md", "docs/design.md"),
         )
 
+    def test_cancelled_route_stops_before_accepted_lookup(self) -> None:
+        service = self.admin_service
+        service.record(
+            request_id=m.RequestId("cancel-route"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(self._install_v3("repo-a", local_scope="src"),),
+        )
+        surface = m.SurfaceKey("repo-a", m.SurfaceKind.FILE, "src/code.py")
+        scope = m.EvidenceScope(paths=(surface.locator,))
+        self.declarations.calls.clear()
+        with (
+            cancellation_scope(lambda: True),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            service.route("repo-a", surface, scope)
+        self.assertEqual(len(self.declarations.calls), 0)
+        self.assertIsInstance(
+            service.route("repo-a", surface, scope), m.FunctionalPyramidResolution
+        )
+
+    def test_matching_support_and_orientation_share_only_one_obtain(self) -> None:
+        service = self.admin_service
+        service.record(
+            request_id=m.RequestId("shared-observation"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(self._install_v3("repo-a", local_scope="src"),),
+        )
+        surface = m.SurfaceKey("repo-a", m.SurfaceKind.FILE, "src/code.py")
+        scope = m.EvidenceScope(paths=(surface.locator,))
+        self.declarations.calls.clear()
+        loader = self.runtime_stores["repo-a"].load_authority_bindings
+        loader.reset_mock()
+        with (
+            service.route_observation(),
+            mock.patch.object(
+                self.state, "pyramid_members", wraps=self.state.pyramid_members
+            ) as membership,
+        ):
+            route = service.route("repo-a", surface, scope)
+            assert isinstance(route, m.FunctionalPyramidResolution)
+            self.assertEqual(service.orientation("repo-a", surface, scope), route.view)
+            sibling = m.SurfaceKey("repo-a", m.SurfaceKind.FILE, "src/sibling.py")
+            with mock.patch(
+                "span.core.functional_pyramid._direct_selection",
+                side_effect=AssertionError("repeated directory selection"),
+            ):
+                other = service.route(
+                    "repo-a", sibling, m.EvidenceScope(paths=(sibling.locator,))
+                )
+            membership.assert_called_once()
+            loader.assert_called_once_with("repo-a")
+            self.assertEqual(other.view.placements, route.view.placements)
+            self.assertIs(other.view.placements, route.view.placements)
+            self.assertEqual(
+                other.provenance[0].semantic_scope, other.view.semantic_scope
+            )
+            self.assertEqual(other.identity, route.identity)
+            self.assertNotEqual(other.view.semantic_scope, route.view.semantic_scope)
+            self.assertEqual(len(self.declarations.calls), 0)
+            other_scope = m.EvidenceScope(paths=("other.py",))
+            self.assertEqual(
+                service.route("repo-a", surface, other_scope).view.semantic_scope,
+                other_scope,
+            )
+            outside = m.SurfaceKey("repo-a", m.SurfaceKind.FILE, "other.py")
+            changed = service.route(
+                "repo-a", outside, m.EvidenceScope(paths=("other.py",))
+            )
+            self.assertNotEqual(changed.identity, route.identity)
+            self.assertNotEqual(changed.view.placements, route.view.placements)
+            self.assertEqual(len(self.declarations.calls), 0)
+        self.runtime_stores["repo-a"].load_authority_bindings.side_effect = (
+            LifecycleStoreOperationalError("offline")
+        )
+        with service.route_observation():
+            self.assertIsInstance(
+                service.orientation("repo-a", surface, scope),
+                m.FunctionalPyramidUnavailable,
+            )
+        self.assertEqual(len(self.declarations.calls), 0)
+
+    def test_observation_shares_members_but_separates_repository_roots(self) -> None:
+        service = self.admin_service
+        service.record(
+            request_id=m.RequestId("mixed-owners"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=tuple(self._install_v3(owner) for owner in ("repo-a", "repo-b")),
+        )
+        scope = m.EvidenceScope(paths=("README.md",))
+        with mock.patch.object(
+            self.state, "pyramid_members", wraps=self.state.pyramid_members
+        ) as members:
+            for expected in (1, 2):
+                with service.route_observation():
+                    views = [
+                        service.orientation(
+                            owner,
+                            m.SurfaceKey(owner, m.SurfaceKind.FILE, "README.md"),
+                            scope,
+                        )
+                        for owner in ("repo-a", "repo-b")
+                    ]
+                    self.assertNotEqual(views[0].placements, views[1].placements)
+                    self.assertEqual(members.call_count, expected)
+
+    def test_working_declarations_do_not_replace_accepted_facts(self) -> None:
+        service = self.admin_service
+        service.record(
+            request_id=m.RequestId("projection"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(self._install_v3("repo-a", local_scope="src"),),
+        )
+        surface = m.SurfaceKey("repo-a", m.SurfaceKind.FILE, "src/code.py")
+        scope = m.EvidenceScope(paths=(surface.locator,))
+        self.declarations.calls.clear()
+        first = service.route("repo-a", surface, scope)
+        assert isinstance(first, m.FunctionalPyramidResolution)
+        initial = service._verified
+        self.assertIsNotNone(initial)
+        self.assertEqual(service.route("repo-a", surface, scope), first)
+        self.assertIs(service._verified, initial)
+        self.assertEqual(len(self.declarations.calls), 0)
+        service.discard_structure()
+        self.assertEqual(service.route("repo-a", surface, scope), first)
+        self.assertIsNot(service._verified, initial)
+        self._install_v3("repo-a", local_scope="lib")
+        ref, decl, issues = self.declarations.results["repo-a", "decl.json.area"]
+        import dataclasses
+
+        self.declarations.results["repo-a", "decl.json.area"] = (
+            dataclasses.replace(ref, revision_or_fingerprint="different"),
+            decl,
+            issues,
+        )
+        service.discard_structure()
+        changed = service.route("repo-a", surface, scope)
+        self.assertEqual(first, changed)
+        self.assertEqual(self.declarations.calls, [])
+        self.assertEqual(
+            service.status(m.FunctionalPyramidSelector(repository_id="repo-a")).health,
+            m.FunctionalPyramidHealth.DEGRADED,
+        )
+        self.declarations.results["repo-a", "decl.json"] = (
+            FunctionalPyramidDeclarationInvalid("broken")
+        )
+        status = service.status(m.FunctionalPyramidSelector(repository_id="repo-a"))
+        self.assertEqual(status.health, m.FunctionalPyramidHealth.DEGRADED)
+        _, findings = service.health(self.state.pyramid_members(status.pyramid_id))
+        self.assertEqual(
+            {
+                f.declaration_locator
+                for f in findings
+                if f.reason is m.FunctionalPyramidFindingReason.INVALID_DECLARATION
+                and f.declaration_locator
+            },
+            {"decl.json", "decl.json.area"},
+        )
+        self.declarations.calls.clear()
+        self.declarations.results["repo-a", "decl.json"] = (
+            FunctionalPyramidRepositoryUnavailable("repo-a")
+        )
+        self.assertEqual(service.route("repo-a", surface, scope), changed)
+        self.assertEqual(self.declarations.calls, [])
+        self.assertEqual(
+            service.status(m.FunctionalPyramidSelector(repository_id="repo-a")).health,
+            m.FunctionalPyramidHealth.DEGRADED,
+        )
+
+    def test_scoped_binding_preserves_full_membership_and_health(self) -> None:
+        self.admin_service.record(
+            request_id=m.RequestId("scoped-authority"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(
+                self._install_v3("repo-a", local_scope="src"),
+                self._install_v3("repo-b"),
+            ),
+        )
+        self.declarations.calls.clear()
+        local = self.runtimes["repo-a"].evidence.is_available
+        remote = self.runtimes["repo-b"].evidence.is_available
+        local.reset_mock()
+        remote.reset_mock()
+        remote.return_value = False
+        loader = self.runtime_stores["repo-b"].load_authority_bindings
+        loader.reset_mock()
+        loader.side_effect = LifecycleStoreDataError("corrupt unrelated bindings")
+        surface = m.SurfaceKey("repo-a", m.SurfaceKind.FILE, "README.md")
+        scope = m.EvidenceScope(paths=("README.md",))
+        semantic = self.admin_service.orientation("repo-a", surface, scope)
+        directory = self.admin_service.directory(
+            m.FunctionalPyramidDirectorySelector("repo-a", ".")
+        )
+        for view in (semantic, directory):
+            assert isinstance(view, m.FunctionalPyramidView)
+            self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.RESOLVED)
+        self.assertEqual(
+            [repo for repo, _ in self.declarations.calls].count("repo-b"), 0
+        )
+        self.assertEqual(
+            local.call_args_list, [mock.call("repo-a", "docs/foundation.md")] * 2
+        )
+        remote.assert_not_called()
+        loader.assert_not_called()
+
+        loader.side_effect = None
+        status = self.admin_service.status(
+            m.FunctionalPyramidSelector(repository_id="repo-a")
+        )
+        self.assertEqual(status.health, m.FunctionalPyramidHealth.DEGRADED)
+        remote.assert_called_once_with("repo-b", "docs/foundation.md")
+        loader.assert_called_once_with("repo-b")
+        required = self.runtime_stores["repo-a"].load_authority_bindings
+        required.side_effect = LifecycleStoreOperationalError("offline")
+        self.assertIsInstance(
+            self.admin_service.orientation("repo-a", surface, scope),
+            m.FunctionalPyramidUnavailable,
+        )
+        self.assertIsInstance(
+            self.admin_service.route("repo-a", surface, scope),
+            m.FunctionalPyramidUnavailable,
+        )
+        required.side_effect = LifecycleStoreDataError("malformed binding")
+        self.assertIsInstance(
+            self.admin_service.orientation("repo-a", surface, scope),
+            m.FunctionalPyramidUnavailable,
+        )
+        required.side_effect = LifecycleStoreInvariantError("invalid store use")
+        with self.assertRaises(LifecycleStoreInvariantError):
+            self.admin_service.orientation("repo-a", surface, scope)
+
+    def test_scoped_binding_follows_document_owner_across_members(self) -> None:
+        local = self._install_v3("repo-a")
+        remote = self._install_v3("repo-b")
+        ref, declaration, _ = self.declarations.results[("repo-a", "decl.json")]
+        root = declaration.placements[0]
+        document = dataclasses.replace(root.placement.document, repository_id="repo-b")
+        placement = dataclasses.replace(root.placement, document=document)
+        self.declarations.results[("repo-a", "decl.json")] = (
+            ref,
+            dataclasses.replace(
+                declaration,
+                documents=(document.identity,),
+                placements=(dataclasses.replace(root, placement=placement),),
+            ),
+            (),
+        )
+        self.admin_service.record(
+            request_id=m.RequestId("foreign-owner"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(local, remote),
+        )
+        local_loader = self.runtime_stores["repo-a"].load_authority_bindings
+        remote_loader = self.runtime_stores["repo-b"].load_authority_bindings
+        local_loader.reset_mock()
+        remote_loader.reset_mock()
+        selector = m.FunctionalPyramidDirectorySelector("repo-a", ".")
+        view = self.admin_service.directory(selector)
+        assert isinstance(view, m.FunctionalPyramidView)
+        self.assertEqual(view.status, m.FunctionalPyramidRouteStatus.RESOLVED)
+        self.assertEqual(view.placements[0].document_repository_id, "repo-b")
+        local_loader.assert_not_called()
+        remote_loader.assert_called_once_with("repo-b")
+        # A readable declaration does not guarantee that its owner's store
+        # can still be opened when this route first needs the document.
+        from span.shell.context import RepositoryNotInitialized
+        from span.shell.functional_pyramid import compose_functional_pyramid_service
+
+        open_owner = mock.Mock(side_effect=RepositoryNotInitialized("repo-b"))
+        with mock.patch(
+            "span.shell.functional_pyramid.FilesystemFunctionalPyramidDeclarations",
+            return_value=self.declarations,
+        ):
+            service = compose_functional_pyramid_service(
+                state=self.state,
+                repository_runtime=open_owner,
+                registered_roots=FilesystemRegisteredRoots(
+                    self.declarations.roots.__getitem__,
+                    lambda: tuple(self.declarations.roots),
+                ),
+                repository_paths=mock.Mock(),
+            )
+        orientation = service.orientation(
+            "repo-a",
+            m.SurfaceKey("repo-a", m.SurfaceKind.FILE, "README.md"),
+            m.EvidenceScope(paths=("README.md",)),
+        )
+        open_owner.assert_called_once_with("repo-b")
+        self.assertIsInstance(orientation, m.FunctionalPyramidUnavailable)
+        open_owner.side_effect = SchemaVersionError("offline transition required")
+        with self.assertRaises(SchemaVersionError):
+            service.directory(selector)
+
+        remote_loader.return_value *= 2
+        ambiguous = self.admin_service.directory(selector)
+        assert isinstance(ambiguous, m.FunctionalPyramidView)
+        self.assertEqual(ambiguous.status, m.FunctionalPyramidRouteStatus.UNRESOLVED)
+
     def test_unavailable_document_affects_every_disjoint_coverage_branch(self) -> None:
         intent = self._install_v3("repo-a", local_scope="src")
         self.declarations.results[("repo-a", "ui.json")] = (
@@ -636,7 +961,7 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
                 ),
             ),
         )
-        self.runtimes["repo-a"].evidence.is_servable.side_effect = (
+        self.runtimes["repo-a"].evidence.is_available.side_effect = (
             lambda _, locator: locator != "docs/design.md"
         )
         for directory in ("src", "ui"):
@@ -835,8 +1160,11 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
         self.admin_service.record(
             request_id=m.RequestId("paged-activation"),
             action=m.FunctionalPyramidAction.ACTIVATE,
-            members=(intent,),
+            members=(intent, self._install_v3("repo-b")),
         )
+        remote = self.runtime_stores["repo-b"].load_authority_bindings
+        remote.reset_mock()
+        remote.side_effect = LifecycleStoreOperationalError("unrelated")
         selector = m.FunctionalPyramidDirectorySelector("repo-a", ".")
         full = self.admin_service.directory(selector)
         assert isinstance(full, m.FunctionalPyramidView)
@@ -867,6 +1195,7 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
                 collected.extend(part.items)
             token = current.continuation
         self.assertEqual(tuple(collected), full.placements)
+        remote.assert_not_called()
         self.assertEqual(len(self.state.selections), 1)
         with self.assertRaises(RecordingValidationError) as mismatch:
             self.admin_service.directory(
@@ -1138,6 +1467,26 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             self.assertEqual(replay, result)
         with (
             mock.patch.object(
+                self.state,
+                "operational_errors",
+                FunctionalPyramidInstallationStore.operational_errors,
+            ),
+            mock.patch.object(
+                self.admin_service,
+                "_recorded",
+                side_effect=InstallationStoreBusyError(),
+            ),
+            self.assertNoLogs("span.service.continuation", level="ERROR"),
+        ):
+            busy = self.admin_service.record(
+                request_id=request,
+                action=m.FunctionalPyramidAction.ACTIVATE,
+                members=(member,),
+            )
+        self.assertEqual(busy, result)
+        self.assertEqual(self.state.receipt(request), retained)
+        with (
+            mock.patch.object(
                 self.admin_service,
                 "fit_accepted",
                 side_effect=RuntimeError("fit failed"),
@@ -1207,6 +1556,46 @@ class FunctionalPyramidServiceTest(unittest.TestCase):
             )
         self.assertNotIn(request.value, self.state.receipts)
         self.assertIsNone(self.state.active_pyramid_id("repo-a"))
+
+    def test_proposed_structure_discarded_on_revision_failure_and_success(self) -> None:
+        service = self.admin_service
+        first = service.record(
+            request_id=m.RequestId("initial-projection"),
+            action=m.FunctionalPyramidAction.ACTIVATE,
+            members=(self._install_v3("repo-a"),),
+        )
+        assert first.pyramid_id is not None
+        surface = m.SurfaceKey("repo-a", m.SurfaceKind.FILE, "src/code.py")
+        dependency = m.FunctionalRouteSupport(
+            "repo-a",
+            first.pyramid_id,
+            m.EvidenceScope(paths=(surface.locator,)),
+            m.FunctionalRouteIdentity("route"),
+        )
+
+        def revise(fail: bool) -> None:
+            def dependencies():
+                yield surface, dependency
+                self.assertIsNotNone(service._verified)
+                if fail:
+                    raise OSError("interrupted revision")
+
+            with mock.patch.object(
+                service, "_indexed_route_dependencies", return_value=dependencies()
+            ):
+                service.record(
+                    request_id=m.RequestId("revise-projection"),
+                    action=m.FunctionalPyramidAction.REVISE,
+                    pyramid_id=first.pyramid_id,
+                    expected_version=first.version,
+                    members=(self._install_v3("repo-a", local_scope="src"),),
+                )
+
+        with self.assertRaisesRegex(OSError, "interrupted revision"):
+            revise(True)
+        self.assertIsNone(service._verified)
+        revise(False)
+        self.assertIsNone(service._verified)
 
     def test_revision_compare_and_set_and_deactivate(self) -> None:
         first = self.admin_service.record(

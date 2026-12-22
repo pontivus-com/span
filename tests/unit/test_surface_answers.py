@@ -365,6 +365,7 @@ class ChangeCarrierTest(unittest.TestCase):
             ask,
             {
                 m.ResultPage,
+                m.SurfaceSetResult,
                 m.Answer,
                 m.Gap,
                 m.AmbiguousSurface,

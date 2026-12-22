@@ -17,6 +17,11 @@ _PUBLIC_TYPE_TAGS: _typing.Mapping[str, str] = _types.MappingProxyType(
         "span.core.model.answers.AcceptedDetailUnavailable": "AcceptedDetailUnavailable",
         "span.core.model.answers.Answer": "Answer",
         "span.core.model.answers.AnswerGroup": "AnswerGroup",
+        "span.core.model.answers.SurfaceSetResult": "SurfaceSetResult",
+        "span.core.model.answers.SurfaceOutcome": "SurfaceOutcome",
+        "span.core.model.answers.SurfaceOutcomePart": "SurfaceOutcomePart",
+        "span.core.model.answers.SurfaceOutcomesPart": "SurfaceOutcomesPart",
+        "span.core.model.commands.SurfaceSetSelector": "SurfaceSetSelector",
         "span.core.model.answers.PlacementsPart": "PlacementsPart",
         "span.core.model.answers.UnresolvedPart": "UnresolvedPart",
         "span.core.model.answers.MemberRepositoryIdsPart": "MemberRepositoryIdsPart",
@@ -338,6 +343,11 @@ _PUBLIC_SCHEMA_NAMES: _typing.Mapping[str, str] = _types.MappingProxyType(
         "span.core.model.answers.AcceptedDetailUnavailable": "AcceptedDetailUnavailable",
         "span.core.model.answers.Answer": "Answer",
         "span.core.model.answers.AnswerGroup": "AnswerGroup",
+        "span.core.model.answers.SurfaceSetResult": "SurfaceSetResult",
+        "span.core.model.answers.SurfaceOutcome": "SurfaceOutcome",
+        "span.core.model.answers.SurfaceOutcomePart": "SurfaceOutcomePart",
+        "span.core.model.answers.SurfaceOutcomesPart": "SurfaceOutcomesPart",
+        "span.core.model.commands.SurfaceSetSelector": "SurfaceSetSelector",
         "span.core.model.answers.PlacementsPart": "PlacementsPart",
         "span.core.model.answers.UnresolvedPart": "UnresolvedPart",
         "span.core.model.answers.MemberRepositoryIdsPart": "MemberRepositoryIdsPart",
@@ -773,11 +783,13 @@ def _inject(hint: object, value: object, path: str) -> object:
 
 
 def _inject_dataclass(cls: type, value: object, path: str, *, keep_tag: bool) -> dict:
+    from span.core.model.canonical import field_hints
+
     if not isinstance(value, dict):
         raise StructuralValidationError(
             (StructuralFault(path or "root", "shape", "expected an object"),)
         )
-    hints = _typing.get_type_hints(cls)
+    hints = field_hints(cls)
     fields = {field.name: field for field in _dataclasses.fields(cls)}
     faults: list[StructuralFault] = []
     if "$type" in value and not keep_tag and value["$type"] != public_type_tag(cls):
@@ -930,11 +942,13 @@ def to_wire_root(cls: type, canonical: object) -> object:
 def _compact_dataclass(
     cls: type, value: object, *, keep_tag: bool, strict: bool = True
 ) -> object:
+    from span.core.model.canonical import field_hints
+
     if not isinstance(value, dict):
         if strict:
             raise TypeError("expected a canonical object")
         return value
-    hints = _typing.get_type_hints(cls)
+    hints = field_hints(cls)
     if strict:
         fields = {field.name: field for field in _dataclasses.fields(cls)}
         if value.get("$type") != cls.__name__ or value.keys() - {"$type", *fields}:

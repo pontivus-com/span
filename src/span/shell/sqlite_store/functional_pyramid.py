@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib as _contextlib
 import dataclasses as _dataclasses
 import datetime as _datetime
+import hashlib as _hashlib
 import json as _json
 import pathlib as _pathlib
 import sqlite3 as _sqlite3
@@ -18,20 +19,21 @@ import typing as _typing
 from span.core import model as m
 from span.core.recording import RecordingConflict
 from span.core.rejection import RejectionCauseKind
+from span.service.cancellation import checkpoint
 from span.shell.sqlite_store.contexts import (
     add_context_discovery_row,
     add_context_evidence_row,
     insert_context_row,
 )
-from span.shell.sqlite_store.lifecycle import LifecycleStore
+from span.shell.sqlite_store.lifecycle import LifecycleStore, _AuthorityReads
 from span.shell.sqlite_store.schema import (
     SCHEMA_VERSION as REPOSITORY_SCHEMA_VERSION,
     mark_format,
     require_format,
 )
-from span.shell.sqlite_store.transactions import immediate_transaction
+from span.shell.sqlite_store.transactions import connect_store, immediate_transaction
 
-INSTALLATION_SCHEMA_VERSION = 2
+INSTALLATION_SCHEMA_VERSION = 3
 INSTALLATION_STORE_RELATIVE = _pathlib.Path("installation") / "functional-pyramid.db"
 
 _DDL = (
@@ -48,6 +50,8 @@ _DDL = (
         content_digest TEXT NOT NULL,
         committed_at TEXT NOT NULL,
         members_json TEXT NOT NULL,
+        declarations_json TEXT,
+        declarations_digest TEXT,
         PRIMARY KEY(pyramid_id, version)
     )
     """,
@@ -131,6 +135,10 @@ class FunctionalPyramidInstallationStoreError(ValueError):
 
 class FunctionalPyramidInstallationSchemaError(FunctionalPyramidInstallationStoreError):
     """The installation store is absent or has an unsupported schema."""
+
+
+class InstallationStoreBusyError(FunctionalPyramidInstallationStoreError):
+    """A competing operation prevented installation store access."""
 
 
 def _canonical_json(value: object) -> str:
@@ -229,6 +237,33 @@ def _decode_members(payload: str) -> tuple[m.FunctionalPyramidMemberView, ...]:
             "stored pyramid members are invalid"
         )
     return tuple(_decode_member_data(item) for item in raw)
+
+
+def _declarations_digest(
+    pyramid_id: str, version: int, members_json: str, payload: str
+) -> str:
+    record = _json.dumps(
+        (pyramid_id, version, members_json, payload), separators=(",", ":")
+    )
+    return _hashlib.sha256(record.encode()).hexdigest()
+
+
+def _encode_declarations(
+    members: tuple[m.FunctionalPyramidMemberView, ...],
+    declarations: tuple[tuple[str, m.FunctionalPyramidDeclaration], ...],
+) -> str:
+    owners = tuple(
+        member.repository_id for member in members for _ in member.declaration_refs
+    )
+    if not owners or owners != tuple(owner for owner, _ in declarations):
+        raise FunctionalPyramidInstallationSchemaError(
+            "declarations do not match retained members"
+        )
+    return _json.dumps(
+        [[owner, m.to_canonical(fact)] for owner, fact in declarations],
+        sort_keys=True,
+        separators=(",", ":"),
+    )
 
 
 def _active_pyramid_id(
@@ -357,6 +392,39 @@ class _FunctionalPyramidInstallationReader:
     ) -> tuple[m.FunctionalPyramidMemberView, ...]:
         return _pyramid_members(self._connection, pyramid_id, version)
 
+    def pyramid_declarations(
+        self,
+        pyramid_id: m.FunctionalPyramidId,
+        version: m.FunctionalPyramidVersion,
+    ) -> tuple[tuple[str, m.FunctionalPyramidDeclaration], ...]:
+        row = self._connection.execute(
+            "SELECT members_json, declarations_json, declarations_digest FROM functional_pyramid_versions WHERE pyramid_id=? AND version=?",
+            (pyramid_id.value, version.value),
+        ).fetchone()
+        if (
+            row is None
+            or not row["declarations_json"]
+            or row["declarations_digest"]
+            != _declarations_digest(
+                pyramid_id.value,
+                version.value,
+                row["members_json"],
+                row["declarations_json"],
+            )
+        ):
+            raise FunctionalPyramidInstallationSchemaError(
+                "retained declarations unavailable or inconsistent"
+            )
+        try:
+            return tuple(
+                (owner, m.from_canonical(m.FunctionalPyramidDeclaration, fact))
+                for owner, fact in _json.loads(row["declarations_json"])
+            )
+        except (ValueError, TypeError, KeyError) as exc:
+            raise FunctionalPyramidInstallationSchemaError(
+                "invalid retained declarations"
+            ) from exc
+
     def is_excluded(self, repository_id: str) -> bool:
         return _is_excluded(self._connection, repository_id)
 
@@ -418,6 +486,7 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
     ) -> None:
         self._connection = connection
         self._aliases = aliases
+        self._authority_reads: _AuthorityReads = {}
         self._addressing: tuple[m.RequestBinding, str, m.AddressBindingKind] | None = (
             None
         )
@@ -544,6 +613,7 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
         return LifecycleStore.transaction_bound(
             self._connection,
             self._schema(repository_id),
+            authority_reads=self._authority_reads,
             retention=self._retention,
             clock=self._clock,
             request_binding=(
@@ -819,19 +889,26 @@ class FunctionalPyramidInstallationTransaction(_FunctionalPyramidInstallationRea
         content_digest: m.ContentDigest,
         committed_at: _datetime.datetime,
         members: tuple[m.FunctionalPyramidMemberView, ...],
+        declarations: tuple[tuple[str, m.FunctionalPyramidDeclaration], ...],
     ) -> None:
         if committed_at.tzinfo is None or committed_at.utcoffset() is None:
             raise ValueError("pyramid commit time must be timezone-aware")
+        encoded_members = _members_json(members)
+        payload = _encode_declarations(members, declarations)
         self._connection.execute(
             "INSERT INTO functional_pyramid_versions"
-            "(pyramid_id, version, content_digest, committed_at, members_json)"
-            " VALUES(?,?,?,?,?)",
+            "(pyramid_id, version, content_digest, committed_at, members_json,declarations_json,declarations_digest)"
+            " VALUES(?,?,?,?,?,?,?)",
             (
                 pyramid_id.value,
                 version.value,
                 content_digest.value,
                 committed_at.astimezone(_datetime.timezone.utc).isoformat(),
-                _members_json(members),
+                encoded_members,
+                payload,
+                _declarations_digest(
+                    pyramid_id.value, version.value, encoded_members, payload
+                ),
             ),
         )
 
@@ -976,6 +1053,7 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
 
     operational_errors: tuple[type[Exception], ...] = (
         _sqlite3.OperationalError,
+        InstallationStoreBusyError,
         FunctionalPyramidInstallationSchemaError,
     )
 
@@ -997,13 +1075,16 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
         database = (
             f"{self.path.resolve().as_uri()}?mode=ro" if read_only else str(self.path)
         )
-        self._connection = _sqlite3.connect(
-            database, uri=read_only, check_same_thread=False
+        self._connection = connect_store(
+            database, uri=read_only, contention_error=InstallationStoreBusyError
         )
-        self._connection.row_factory = _sqlite3.Row
-        self._connection.execute("PRAGMA foreign_keys = ON")
-        self._validate_schema()
-        self._validate_transaction_mode()
+        with _contextlib.ExitStack() as resources:
+            resources.callback(self._connection.close)
+            self._connection.row_factory = _sqlite3.Row
+            self._connection.execute("PRAGMA foreign_keys = ON")
+            self._validate_schema()
+            self._validate_transaction_mode()
+            resources.pop_all()
 
     @classmethod
     def create(
@@ -1112,6 +1193,17 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
                 + ", ".join(sorted(missing))
             )
 
+        columns = {
+            row["name"]
+            for row in self._connection.execute(
+                "PRAGMA table_info(functional_pyramid_versions)"
+            )
+        }
+        if not {"declarations_json", "declarations_digest"} <= columns:
+            raise FunctionalPyramidInstallationSchemaError(
+                "missing retained declarations columns"
+            )
+
     def _validate_transaction_mode(self) -> None:
         mode = str(self._connection.execute("PRAGMA journal_mode").fetchone()[0])
         synchronous = int(self._connection.execute("PRAGMA synchronous").fetchone()[0])
@@ -1132,7 +1224,9 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
         """Reserve installation before routing, then attach the exact owners."""
         aliases: list[tuple[str, str]] = []
         try:
-            with immediate_transaction(self._connection):
+            with immediate_transaction(
+                self._connection, contention_error=InstallationStoreBusyError
+            ):
                 paths = (
                     repository_paths()
                     if callable(repository_paths)
@@ -1190,6 +1284,7 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
                     self._connection.execute(
                         f'UPDATE "{alias}".meta SET value=value WHERE 0'
                     )
+                    checkpoint()
                 yield FunctionalPyramidInstallationTransaction(
                     self._connection,
                     tuple(aliases),
@@ -1213,7 +1308,9 @@ class FunctionalPyramidInstallationStore(_FunctionalPyramidInstallationReader):
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("reap time must be timezone-aware")
         cutoff = now.astimezone(_datetime.timezone.utc).isoformat()
-        with immediate_transaction(self._connection) as connection:
+        with immediate_transaction(
+            self._connection, contention_error=InstallationStoreBusyError
+        ) as connection:
             selections = connection.execute(
                 "DELETE FROM delivery_selections"
                 " WHERE kind='pure_read' AND expires_at <= ?",

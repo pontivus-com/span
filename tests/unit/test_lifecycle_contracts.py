@@ -1412,6 +1412,8 @@ class DeliveryAllowlistTest(unittest.TestCase):
         accepted = cls._accepted()
         one = m.DeliveryCollection
         return {
+            one.SURFACE_OUTCOMES: (None,),
+            one.SURFACE_DETAIL: ("0", "12"),
             one.PLACEMENTS: (None, surface),
             one.UNRESOLVED: (None, surface),
             one.MEMBER_REPOSITORY_IDS: (None,),
@@ -1448,7 +1450,8 @@ class DeliveryAllowlistTest(unittest.TestCase):
             one.CHALLENGE_EVIDENCE: (challenge,),
             one.CONCLUSIONS: (None,),
             one.GROUPS: (None,),
-            one.GROUP_CONCLUSIONS: ("group-1",),
+            # Any nonempty question is legal, including malformed ordinals.
+            one.GROUP_CONCLUSIONS: ("group-1", "0", "12", "-1", "01", "๑"),
             one.GAPS: (None,),
             one.HISTORICAL: (None,),
             one.CHANGED_EVIDENCE: (None,),

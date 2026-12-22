@@ -18,14 +18,21 @@ from span.ports.functional_pyramid import (
     FunctionalPyramidRepositoryUnavailable,
     FunctionalPyramidStatePort,
 )
-from span.shell.filesystem_evidence import FilesystemEvidenceSource
+from span.shell.filesystem_evidence import (
+    FilesystemEvidenceSource,
+    FilesystemRegisteredRoots,
+)
 from span.shell.install.governed import pending_participation
 from span.shell.sqlite_ownership import store_use_ownership
 from span.shell.sqlite_store.functional_pyramid import (
     FunctionalPyramidInstallationStore,
     functional_pyramid_installation_path,
 )
-from span.shell.sqlite_store.lifecycle import UnknownRepository
+from span.shell.sqlite_store.lifecycle import (
+    LifecycleStore,
+    SchemaVersionError,
+    UnknownRepository,
+)
 from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
 from span.service.functional_pyramid import FunctionalPyramidService
@@ -42,17 +49,45 @@ class FilesystemFunctionalPyramidDeclarations(FunctionalPyramidDeclarationPort):
     ) -> None:
         self._repository_root = repository_root
         self._registered_roots = registered_roots
+        self._sources: dict[str, FilesystemEvidenceSource] | None = None
+        self._verified: _typing.Mapping[
+            m.EvidenceRef, m.FunctionalPyramidDeclaration
+        ] = {}
+
+    @_contextlib.contextmanager
+    def declaration_pass(
+        self,
+        verified: _typing.Mapping[m.EvidenceRef, m.FunctionalPyramidDeclaration],
+    ) -> _typing.Iterator[None]:
+        """Bind reusable typed declarations only during live source reads."""
+        roots = self._registered_roots
+        prior = self._sources, self._verified
+        with (
+            roots.declaration_pass()
+            if isinstance(roots, FilesystemRegisteredRoots)
+            else _contextlib.nullcontext()
+        ):
+            self._sources, self._verified = {}, verified
+            try:
+                yield
+            finally:
+                self._sources, self._verified = prior
 
     def _source(self, repository_id: str) -> FilesystemEvidenceSource:
+        if self._sources is not None and repository_id in self._sources:
+            return self._sources[repository_id]
         try:
             root = self._repository_root(repository_id)
         except (OSError, ValueError, UnknownRepository) as exc:
             raise FunctionalPyramidRepositoryUnavailable(
                 f"Functional Pyramid member {repository_id!r} is unavailable"
             ) from exc
-        return FilesystemEvidenceSource(
+        source = FilesystemEvidenceSource(
             repository_id, root, registered_roots=self._registered_roots
         )
+        if self._sources is not None:
+            self._sources[repository_id] = source
+        return source
 
     def read_bootstrap(
         self, repository_id: str
@@ -97,6 +132,9 @@ class FilesystemFunctionalPyramidDeclarations(FunctionalPyramidDeclarationPort):
         result = self._source(repository_id).read_exact(repository_id, request, None)
         if isinstance(result, m.EvidenceSourceFailure):
             return result
+        previous = self._verified.get(result.evidence_ref)
+        if previous is not None:
+            return result.evidence_ref, previous, ()
         try:
             declaration, findings = _fp.decode_functional_pyramid_declaration(
                 result.content,
@@ -200,16 +238,29 @@ def compose_functional_pyramid_service(
     ) = None,
 ) -> FunctionalPyramidService:
     """Compose the one installation-wide Functional Pyramid service."""
+
+    def open_member(repository_id: str) -> FunctionalPyramidRepositoryRuntime:
+        try:
+            return repository_runtime(repository_id)
+        except SchemaVersionError:
+            raise
+        except (UnknownRepository,) + LifecycleStore.operational_errors as exc:
+            if repository_id not in registered_roots.repository_ids():
+                raise
+            raise FunctionalPyramidRepositoryUnavailable(repository_id) from exc
+
+    declarations = FilesystemFunctionalPyramidDeclarations(
+        registered_roots.root, registered_roots=registered_roots
+    )
     return FunctionalPyramidService(
-        declarations=FilesystemFunctionalPyramidDeclarations(
-            registered_roots.root, registered_roots=registered_roots
-        ),
-        authority=_InstallationAuthorityResolver(repository_runtime),
+        declarations=declarations,
+        declaration_pass=declarations.declaration_pass,
+        authority=_InstallationAuthorityResolver(open_member),
         state=state,
         policy=policy,
         registered_roots=registered_roots,
         repository_paths=repository_paths,
-        repository_runtime=repository_runtime,
+        repository_runtime=open_member,
         clock=clock,
         new_context_id=new_context_id,
         pending_participation=pending_participation,

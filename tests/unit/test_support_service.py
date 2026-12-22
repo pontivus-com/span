@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import hashlib
 import json
@@ -13,7 +14,8 @@ from unittest import mock
 
 from span.core import model as m
 from span.core.recording import create_challenge
-from span.service.support import SupportService
+from span.service.cancellation import cancellation_scope
+from span.service.support import SupportService, evidence_observation
 from span.shell.filesystem_evidence import FilesystemEvidenceSource
 from span.shell.sqlite_store.lifecycle import LifecycleStore
 from tests.support.functional_pyramid import functional_pyramid_view
@@ -163,6 +165,58 @@ class SupportServiceTest(unittest.TestCase):
             ),
             understanding_id=m.UnderstandingId(understanding_id),
         )
+
+    def test_cancelled_support_stops_before_read_and_next_call_succeeds(self) -> None:
+        observation = self._put_observation("obs-1", "src/app.py")
+        self._create(
+            "u-a", "sub-a", (m.SourceSupport(m.SourceObservationId(observation)),)
+        )
+        with mock.patch.object(self.service, "_source_eval") as read:
+            with (
+                cancellation_scope(lambda: True),
+                self.assertRaises(asyncio.CancelledError),
+            ):
+                self.service.evaluate_version("u-a")
+            read.assert_not_called()
+        self.assertEqual(
+            self.service.evaluate_version("u-a").state, m.SupportState.CURRENT
+        )
+
+    def test_observation_shares_digests_not_qualifications(self) -> None:
+        path = "src/app.py"
+        old = self._put_observation("old", path)
+        first = self._put_ranged_observation("first", path, 1, 1)
+        second = self._put_ranged_observation("second", path, 2, 2)
+        _write(self.root, path, "line1\nline3\n")
+        new = self._put_observation("new", path)
+        (self.root / "alias").symlink_to(self.root / path)
+        alias = self._put_observation("alias", "alias")
+        observe = self.service._source_eval
+        with (
+            mock.patch.object(
+                self.evidence, "_exact_bytes", wraps=self.evidence._exact_bytes
+            ) as read,
+            evidence_observation(),
+        ):
+            for _ in range(2):
+                self.assertEqual(
+                    observe(old).state, m.SupportState.REASSESSMENT_REQUIRED
+                )
+                self.assertEqual(observe(new).state, m.SupportState.CURRENT)
+                self.assertEqual(observe(first).state, m.SupportState.CURRENT)
+                self.assertEqual(
+                    observe(second).state, m.SupportState.REASSESSMENT_REQUIRED
+                )
+                self.assertEqual(observe(alias).state, m.SupportState.CURRENT)
+            self.assertEqual(
+                read.call_args_list, [mock.call(path)] * 3 + [mock.call("alias")]
+            )
+        _write(self.root, path, "line1\nline2\n")
+        with self.assertRaises(asyncio.CancelledError), evidence_observation():
+            self.assertEqual(observe(old).state, m.SupportState.CURRENT)
+            raise asyncio.CancelledError
+        (self.root / path).unlink()
+        self.assertEqual(observe(old).state, m.SupportState.UNVERIFIABLE)
 
     def test_source_support_current_changed_missing(self) -> None:
         observation = self._put_observation("obs-1", "src/app.py")
@@ -366,6 +420,24 @@ class SupportServiceTest(unittest.TestCase):
         )
         self.assertIn("observed source bytes changed", by_observation[second].reason)
 
+    def test_revision_qualification_avoids_history_reads(self) -> None:
+        self._put_observation("exact", "src/app.py")
+        self._create(
+            "u-exact", "req-exact", (m.SourceSupport(m.SourceObservationId("exact")),)
+        )
+        ref = self.store.get_version("u-exact", 1).conclusions[0]
+        with mock.patch.object(
+            self.store, "get_conclusions", side_effect=AssertionError("history read")
+        ):
+            self.assertEqual(
+                self.service.evaluate_revision(ref).state, m.SupportState.CURRENT
+            )
+            _write(self.root, "src/app.py", "changed\n")
+            self.assertEqual(
+                self.service.evaluate_revision(ref).state,
+                m.SupportState.REASSESSMENT_REQUIRED,
+            )
+
     def test_public_support_basis_preserves_recorded_source_boundary(self) -> None:
         self._put_observation("public-source", "src/app.py")
         dependency = m.SourceSupport(
@@ -504,9 +576,20 @@ class SupportServiceTest(unittest.TestCase):
             "sub-a",
             (m.AuthoritySupportDependency(authority=binding),),
         )
-        self.assertEqual(
-            self.service.evaluate_version("u-a").state, m.SupportState.CURRENT
-        )
+        source = self._put_observation("rule", "docs/rule.md")
+        with (
+            mock.patch.object(
+                self.evidence, "_exact_bytes", wraps=self.evidence._exact_bytes
+            ) as read,
+            evidence_observation(),
+        ):
+            self.assertEqual(
+                self.service._source_eval(source).state, m.SupportState.CURRENT
+            )
+            self.assertEqual(
+                self.service.evaluate_version("u-a").state, m.SupportState.CURRENT
+            )
+            read.assert_called_once_with("docs/rule.md")
         superseded = m.AuthorityBinding(
             evidence_ref=binding.evidence_ref,
             authority_kind=binding.authority_kind,
@@ -579,10 +662,13 @@ class SupportServiceTest(unittest.TestCase):
             (m.AuthoritySupportDependency(authority=binding),),
         )
 
-        self.assertEqual(
-            service.evaluate_version("u-cross-authority").state,
-            m.SupportState.CURRENT,
-        )
+        local = self._put_observation("local", "docs/rule.md")
+        with evidence_observation():
+            self.assertEqual(service._source_eval(local).state, m.SupportState.CURRENT)
+            self.assertEqual(
+                service.evaluate_version("u-cross-authority").state,
+                m.SupportState.CURRENT,
+            )
 
         _write(root_b, "docs/rule.md", "changed external rule\n")
         self.assertEqual(
@@ -796,6 +882,74 @@ class SupportServiceTest(unittest.TestCase):
                 support.run.observations,
                 (m.SourceObservationId(observation),),
             )
+
+    def test_retention_checks_local_facts_before_route_but_public_results_stay_complete(
+        self,
+    ) -> None:
+        route = m.FunctionalRouteSupport(
+            repository_id="repo-1",
+            pyramid_id=m.FunctionalPyramidId("fp-1"),
+            semantic_scope=m.EvidenceScope(paths=("src/u-a.py",)),
+            route_identity=m.FunctionalRouteIdentity("route-1"),
+        )
+        resolve = mock.Mock(
+            return_value=(
+                functional_pyramid_view(route.semantic_scope, pyramid_id="fp-1"),
+                route.route_identity,
+            )
+        )
+        service = SupportService(
+            store=self.store,
+            evidence=self.evidence,
+            authority=self.store,
+            clock=lambda: NOW,
+            functional_route_resolver=resolve,
+        )
+        self._put_observation("source", "src/app.py")
+        source = m.SourceSupport(m.SourceObservationId("source"))
+        digest = hashlib.sha256((self.root / "docs/rule.md").read_bytes()).hexdigest()
+        binding = m.AuthorityBinding(
+            evidence_ref=m.EvidenceRef(
+                evidence_id=m.EvidenceId("rule"),
+                repository_id="repo-1",
+                source_kind=m.EvidenceSourceKind.DOCUMENTATION,
+                locator="docs/rule.md",
+                revision_or_fingerprint=f"sha256:{digest}",
+            ),
+            authority_kind=m.AuthorityKind.REPOSITORY_RULE,
+            status=m.AuthorityStatus.ACCEPTED,
+        )
+        self.store.register_repository(
+            "repo-1", str(self.root), authority_bindings=(binding,)
+        )
+        dependencies = (route, m.AuthoritySupportDependency(binding), source)
+        self._create("u-a", "sub-retained", dependencies)
+        revision = self.store.get_version_conclusions("u-a", 1)[0]
+        self.assertEqual(
+            service.current_for_retention(revision),
+            service.qualify_support(service.evaluate_revision(revision)),
+        )
+        self.assertEqual(resolve.call_count, 2)
+        resolve.reset_mock()
+        _write(self.root, "docs/rule.md", "changed\n")
+        self.assertIsNone(service.current_for_retention(revision))
+        _write(self.root, "src/app.py", "changed\n")
+        with mock.patch.object(
+            service, "_authority_eval", side_effect=AssertionError("late lookup")
+        ):
+            self.assertIsNone(service.current_for_retention(revision))
+        resolve.assert_not_called()
+        public = service.evaluate_revision(revision)
+        self.assertEqual(resolve.call_count, 1)
+        self.assertEqual(tuple(x.dependency for x in public.findings), dependencies)
+        self.assertEqual(
+            tuple(x.state for x in public.findings),
+            (
+                m.SupportState.CURRENT,
+                m.SupportState.REASSESSMENT_REQUIRED,
+                m.SupportState.REASSESSMENT_REQUIRED,
+            ),
+        )
 
     def test_functional_route_support_uses_retained_surface_and_shared_index(
         self,

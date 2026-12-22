@@ -100,6 +100,22 @@ def test_pending_handoff_protects_expired_receipt_even_without_effects():
     )
 
 
+def test_pending_receipt_is_held_before_any_effect_and_candidate_is_not_approval():
+    receipt = _participation(REF)
+    facts = dict(now=NOW, replay_expires_at=EXPIRED)
+    assert not support_rules.receipt_reap_candidate(receipt, **facts)
+    assert not support_rules.receipt_reap_candidate(
+        receipt,
+        **facts,
+        pending_ownership_verified=True,
+        pending_request=m.FunctionalPyramidReceiptSelector(receipt.request_id),
+    )
+    assert support_rules.receipt_reap_candidate(
+        receipt, **facts, pending_ownership_verified=True
+    )
+    assert not _eligible(receipt, pending_ownership_verified=True)
+
+
 def test_effects_require_exact_complete_terminal_dispositions():
     receipt = _participation(REF, OTHER)
     terminal = (
@@ -168,6 +184,22 @@ def test_replacement_requires_disposition_of_predecessor():
     )
     assert not _eligible(receipt, (_disposition(OTHER),))
     assert _eligible(receipt, (_disposition(REF),))
+    effect = receipt.accepted_effect
+    multiple = replace(
+        receipt,
+        accepted_effect=replace(
+            effect,
+            dependency_effects=m.AcceptedDependencyEffects(
+                (m.AcceptedDependencyEffect(SURFACE, OTHER, REASONS),)
+            ),
+        ),
+    )
+    terminal = _disposition(OTHER, m.EffectDispositionState.CURRENT)
+    assert _eligible(multiple, (terminal, _disposition(REF)))
+    assert not _eligible(multiple, (terminal,))
+    assert not _eligible(
+        multiple, (terminal, _disposition(REF, m.EffectDispositionState.CURRENT))
+    )
 
 
 def test_reaping_preserves_transitive_replacement_lineage_for_retained_receipts():

@@ -49,6 +49,10 @@ jobs:
           if [[ "${EVENT_NAME}" == "pull_request" ]]; then
             git diff --check "${BASE_SHA}...HEAD"
           elif [[ -n "${BEFORE_SHA}" && "${BEFORE_SHA}" != "${zero}" ]]; then
+            # A force push can leave the previous tip outside all fetched refs.
+            if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags --no-recurse-submodules origin "${BEFORE_SHA}"
+            fi
             git diff --check "${BEFORE_SHA}..HEAD"
           elif git rev-parse HEAD^ >/dev/null 2>&1; then
             git diff --check HEAD^..HEAD

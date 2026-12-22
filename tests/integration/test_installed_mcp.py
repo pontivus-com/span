@@ -1013,6 +1013,74 @@ dispose();
         self.assertEqual(proc.returncode, 0, (proc.stderr or proc.stdout)[-4000:])
         return _json.loads(proc.stdout.strip().splitlines()[-1])
 
+    def test_installed_reap_expired(self):
+        root = self.tmp / "maintenance"
+        repo, other, data = root / "owner", root / "other", root / "data"
+        for target in (repo, other):
+            _write_repo(target)
+        _, installer, env = self._install_governed_runtime(
+            repo, other, data, governed=False
+        )
+        identity = self._run_lifecycle_probe(repo, data)["understanding_id"]
+        command = [installer[0], "--data-dir", str(data), "--reap-expired"]
+
+        def receipts(directory, action="inspect"):
+            # Use the installed package to seed and inspect both copies.
+            code = """
+import datetime as dt, json, sys
+from pathlib import Path
+from span.core import model as m
+from span.shell.install.governed import setup_roots
+from span.shell.installation_runtime import open_installation_runtime
+
+directory, action, identity = sys.argv[1:]
+roots = setup_roots(Path(directory), (), None)
+with open_installation_runtime(directory, repository_locator=roots.__getitem__,
+                               registered_repository_ids=lambda: tuple(roots)) as runtime:
+    service = runtime.functional_pyramid
+    state = service._require_state()
+    if action == "seed":
+        store = runtime.repository_runtime("owner").store
+        owner = store.get_understanding(identity)
+        ref, = store.get_version(identity, owner.current_version.value).conclusions
+        effect = m.AcceptedDependencyEffect(owner.surface, ref, (m.ChangeReason.DIRECT,))
+        expired = dt.datetime.now(dt.UTC) - dt.timedelta(days=1)
+        with state.transaction() as tx:
+            for key, effects in (("A", (effect,)), ("B", ())):
+                receipt = m.FunctionalPyramidReceipt(
+                    request_id=m.RequestId(key), content_digest=m.ContentDigest(key),
+                    committed_at=expired - dt.timedelta(days=7),
+                    action=m.FunctionalPyramidAction.EXCLUDE, pyramid_id=None,
+                    version=None, members=(), participation_effects=(),
+                    dependency_effects=m.AcceptedDependencyEffects(effects))
+                tx.write_receipt(receipt, replay_expires_at=expired)
+    if action == "direct":
+        service.reap_expired()
+    print(json.dumps([key for key in ("A", "B") if state.receipt(m.RequestId(key))]))
+"""
+            result = self._run_process(
+                [self.isolated_python, "-c", code, str(directory), action, identity]
+            )
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            return _json.loads(result.stdout)
+
+        self.assertEqual(receipts(data, "seed"), ["A", "B"])
+        source = repo / "src/alpha.py"
+        original = source.read_bytes()
+        source.write_text("VALUE = 2\n")
+        reference = _shutil.copytree(data, root / "reference")
+        expected = receipts(reference, "direct")
+        self.assertEqual(expected, ["A"])
+        for _ in range(2):
+            self._execute_installer(command, env)
+            self.assertEqual(receipts(data), expected)
+        source.write_bytes(original)
+        self._execute_installer(command, env)
+        self.assertEqual(receipts(data), [])
+        self.assertEqual(
+            self._run_lifecycle_probe(repo, data)["understanding_id"], identity
+        )
+
     def test_installed_lifecycle_over_stdio(self):
         work = self.tmp / "synth"
         work.mkdir(parents=True, exist_ok=True)

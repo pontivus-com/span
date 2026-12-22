@@ -30,13 +30,13 @@ that bypass `InstallationRuntime`.
 These are executable consequences of the canonical L0–L4 requirements; this
 document does not add a second Functional Pyramid contract.
 
-**Beta-5 public-boundary verification.** TD §9.2 and the existing
-[implementation plan §3B](implementation-plans/functional-pyramid-governance-implementation-plan.md#3b-public-lifecycle-boundary-remediation--2026-11-27)
-own the PUB architectural construction and task gates. The existing
+**Public-boundary verification.** TD §9.2 owns the construction rules.
+The orientation check verifies required Functional Pyramid injection and
+the orientation call through the injected service. The existing
 I-01/I-02/I-04/I-07/I-13/I-15/I-16/I-18/I-21/I-28/I-39/I-40–I-48 boundaries
 remain binding. Refer to the live functional acceptance mappings and acceptance
 record for executed continuation, routing, migration and accepted-effect
-controls; task-specific evidence remains at PUB-09/10.
+controls. PUB-09/10 retain the historical task evidence.
 
 The reopened T14 hook review strengthened FD-58/FD-94 and the corresponding
 hook invariants. I-28 now names live complete-input, canonical-preview,

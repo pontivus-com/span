@@ -517,6 +517,8 @@ def _retained_instances(
             if version is None:
                 raise ValueError("ACTIVE instance has no current version")
             members = store.pyramid_members(identity, version)
+            if identity.value not in instances:
+                store.pyramid_declarations(identity, version)
             if repository_id not in {member.repository_id for member in members}:
                 raise ValueError("inconsistent retained ACTIVE membership")
             for member in members:
@@ -569,18 +571,27 @@ def _active_member_roots(
     return registered, member_reports
 
 
-def _active_instance_report(
-    data_dir: str | _pathlib.Path,
-    roots_by_repository: dict[str, str | _pathlib.Path],
+def validate_active_declarations(
     members: tuple[_m.FunctionalPyramidMemberView, ...],
-) -> dict[str, object]:
+    registered: dict[str, str],
+    load_bindings: _typing.Callable[[str], tuple[_m.AuthorityBinding, ...]],
+) -> tuple[
+    tuple[tuple[str, _m.FunctionalPyramidDeclaration], ...],
+    tuple[_m.FunctionalPyramidFinding, ...],
+    _typing.Mapping[str, str],
+    dict[tuple[str, str], _m.AuthorityBinding],
+]:
+    """Observe exact accepted sources and validate all graph and authority coordinates."""
     from span.core import functional_pyramid as _fp
     from span.core import model as m
     from span.ports.functional_pyramid import (
         FunctionalPyramidDeclarationInvalid,
         FunctionalPyramidRepositoryUnavailable,
     )
-    from span.service.functional_pyramid import resolve_document_authorities
+    from span.service.functional_pyramid import (
+        all_document_placements,
+        resolve_document_authorities,
+    )
     from span.shell.filesystem_evidence import (
         FilesystemEvidenceSource,
         FilesystemRegisteredRoots,
@@ -589,9 +600,6 @@ def _active_instance_report(
 
     declarations: list[tuple[str, _m.FunctionalPyramidDeclaration]] = []
     findings: list[m.FunctionalPyramidFinding] = []
-    registered, member_reports = _active_member_roots(
-        data_dir, roots_by_repository, members
-    )
     available = frozenset(member.repository_id for member in members)
     registry = FilesystemRegisteredRoots(
         registered.__getitem__, lambda: tuple(sorted(registered))
@@ -629,13 +637,16 @@ def _active_instance_report(
                     )
                 )
                 continue
-            if isinstance(result, m.EvidenceSourceFailure):
+            if (
+                isinstance(result, m.EvidenceSourceFailure)
+                or result[0].revision_or_fingerprint != ref.revision_or_fingerprint
+            ):
                 findings.append(
                     m.FunctionalPyramidFinding(
                         reason=m.FunctionalPyramidFindingReason.INVALID_DECLARATION,
                         repository_id=repository_id,
                         declaration_locator=locator,
-                        detail="retained ACTIVE declaration source cannot be loaded",
+                        detail="retained ACTIVE declaration source missing or changed",
                         recovery="restore the named declaration source",
                     )
                 )
@@ -644,37 +655,51 @@ def _active_instance_report(
             declarations.append((repository_id, declaration))
             findings.extend(decode_findings)
 
-    def load_bindings(repository_id: str) -> tuple[m.AuthorityBinding, ...]:
-        raw = installed_authority_bindings(data_dir, repository_id)
-        if raw is None:
-            raise ValueError(f"ACTIVE member bindings unavailable: {repository_id}")
-        return tuple(m.from_canonical(m.AuthorityBinding, item) for item in raw)
-
-    _, authority_findings = resolve_document_authorities(
+    authorities, authority_findings = resolve_document_authorities(
         members,
-        tuple(declarations),
+        all_document_placements(tuple(declarations)),
         available,
-        is_servable=lambda repository_id, locator: FilesystemEvidenceSource(
+        is_available=lambda repository_id, locator: FilesystemEvidenceSource(
             repository_id, roots[repository_id], registered_roots=registry
-        ).is_servable(repository_id, locator),
+        ).is_available(repository_id, locator),
         load_bindings=load_bindings,
     )
-    health, structural = _fp.evaluate_functional_pyramid_health(
+    _, structural = _fp.evaluate_functional_pyramid_health(
         members,
         tuple(declarations),
         available,
         tuple(findings) + authority_findings,
         roots=roots,
     )
+    return tuple(declarations), structural, roots, authorities
+
+
+def _active_instance_report(
+    data_dir: str | _pathlib.Path,
+    roots_by_repository: dict[str, str | _pathlib.Path],
+    members: tuple[_m.FunctionalPyramidMemberView, ...],
+) -> dict[str, object]:
+    from span.core import functional_pyramid as _fp
+    from span.core import model as m
+
+    registered, member_reports = _active_member_roots(
+        data_dir, roots_by_repository, members
+    )
+
+    def load_bindings(repository_id: str) -> tuple[m.AuthorityBinding, ...]:
+        raw = installed_authority_bindings(data_dir, repository_id)
+        if raw is None:
+            raise ValueError(f"ACTIVE member bindings unavailable: {repository_id}")
+        return tuple(m.from_canonical(m.AuthorityBinding, item) for item in raw)
+
+    declarations, structural, roots, _ = validate_active_declarations(
+        members, registered, load_bindings
+    )
     unavailable = any(
         finding.reason is m.FunctionalPyramidFindingReason.REPOSITORY_UNAVAILABLE
         for finding in structural
     )
-    status = (
-        "unavailable"
-        if unavailable
-        else ("valid" if health is m.FunctionalPyramidHealth.VALID else "invalid")
-    )
+    status = "unavailable" if unavailable else ("invalid" if structural else "valid")
     return {
         "status": status,
         "members": member_reports,

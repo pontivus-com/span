@@ -13,12 +13,13 @@ import json as _json
 import sqlite3 as _sqlite3
 from collections import Counter as _Counter
 from contextlib import ExitStack as _ExitStack
-from collections.abc import Callable as _Callable
+from collections.abc import Callable as _Callable, Mapping as _Mapping
 from pathlib import Path as _Path
 
 from span.core import model as m, support_rules as _support_rules
 from span.shell.sqlite_store.functional_pyramid import (
     SCHEMA2_DDL,
+    FunctionalPyramidInstallationStore,
     _selection_kind,
     _selection_owner,
 )
@@ -29,6 +30,8 @@ from span.shell.store_transition import (
     TransitionError,
     TransitionManifest,
     TransitionPaths,
+    _CutoverMember,
+    _member_root,
     _canonical_row,
     _catalog,
     _columns,
@@ -456,6 +459,181 @@ def stage_installation_schema1(paths: TransitionPaths) -> None:
     verify_installation_schema1_staging(paths)
 
 
+def stage_installation_schema2(
+    paths: TransitionPaths,
+    repositories: tuple[_CutoverMember, ...],
+    source_version: int,
+    source_format: str | None,
+) -> None:
+    """Advance only a staged installation. Historical rows retain no invented facts."""
+    from span.shell.readiness import validate_active_declarations
+    from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
+    from span.shell.sqlite_store.functional_pyramid import (
+        _decode_members,
+        _decode_member,
+        _encode_declarations,
+        _declarations_digest,
+    )
+
+    if source_version == 1:
+        stage_installation_schema1(paths)
+    elif source_format == FORMAT_IDENTITY:
+        _backup(paths.archive, paths.staging)
+    registered = {
+        repo.repository_id: _member_root(repo)
+        for repo, path, _, _ in repositories
+        if not path.installation
+    }
+    sources = {
+        repo.repository_id: db
+        for repo, path, _, db in repositories
+        if not path.installation
+    }
+
+    def bindings(repository_id: str) -> tuple[m.AuthorityBinding, ...]:
+        raw = (
+            sources[repository_id]
+            .execute(
+                "SELECT authority_bindings_json FROM repositories WHERE repository_id=?",
+                (repository_id,),
+            )
+            .fetchone()
+        )
+        if raw is None:
+            raise TransitionError(f"ACTIVE bindings unavailable: {repository_id}")
+        return tuple(
+            m.from_canonical(m.AuthorityBinding, item) for item in _json.loads(raw[0])
+        )
+
+    connection = _sqlite3.connect(paths.staging)
+    accepted = {}
+    try:
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "ALTER TABLE functional_pyramid_versions ADD COLUMN declarations_json TEXT"
+            )
+            connection.execute(
+                "ALTER TABLE functional_pyramid_versions ADD COLUMN declarations_digest TEXT"
+            )
+            active = {
+                (repo, identity, version): _decode_member(member)
+                for repo, identity, version, member in connection.execute(
+                    "SELECT repository_id,pyramid_id,version,member_json FROM functional_pyramid_active_members"
+                )
+            }
+            for identity, version, encoded in connection.execute(
+                "SELECT pyramid_id,version,members_json FROM functional_pyramids LEFT JOIN functional_pyramid_versions USING(pyramid_id,version)"
+            ):
+                if not encoded:
+                    raise TransitionError(
+                        f"missing ACTIVE version: {identity}/{version}"
+                    )
+                members = _decode_members(encoded)
+                for member in members:
+                    repo = member.repository_id
+                    if (
+                        repo not in registered
+                        or active.pop((repo, identity, version), None) != member
+                    ):
+                        raise TransitionError(
+                            f"inconsistent ACTIVE ownership: {identity}/{version}/{repo}"
+                        )
+                declarations, findings, roots, authorities = (
+                    validate_active_declarations(members, registered, bindings)
+                )
+                if findings:
+                    details = ", ".join(
+                        f"{item.repository_id}/{item.declaration_locator}: {item.reason.value}"
+                        for item in findings
+                    )
+                    raise TransitionError(
+                        f"restore verified ACTIVE sources before retry: {identity}/{version}: {details}"
+                    )
+                payload = _encode_declarations(members, declarations)
+                connection.execute(
+                    "UPDATE functional_pyramid_versions SET declarations_json=?,declarations_digest=? WHERE pyramid_id=? AND version=?",
+                    (
+                        payload,
+                        _declarations_digest(identity, version, encoded, payload),
+                        identity,
+                        version,
+                    ),
+                )
+                accepted[identity, version] = members, declarations, roots, authorities
+            if active:
+                raise TransitionError("orphan ACTIVE membership")
+            connection.execute("UPDATE meta SET value='3' WHERE key='schema_version'")
+            if (
+                _integrity(connection) != "ok"
+                or connection.execute("PRAGMA foreign_key_check").fetchone()
+            ):
+                raise TransitionError("installation staging integrity check failed")
+    except (ValueError, TypeError, _sqlite3.Error) as exc:
+        raise TransitionError(f"cannot stage installation schema 3: {exc}") from exc
+    finally:
+        connection.close()
+    candidate = FunctionalPyramidInstallationStore(
+        paths.staging, retention=DEFAULT_LIFECYCLE_RETENTION, read_only=True
+    )
+    try:
+        for (identity, version), (
+            members,
+            declarations,
+            roots,
+            authorities,
+        ) in accepted.items():
+            _verify_staged_routes(
+                candidate, identity, version, members, declarations, roots, authorities
+            )
+    finally:
+        candidate.close()
+
+
+def _verify_staged_routes(
+    candidate: FunctionalPyramidInstallationStore,
+    identity: str,
+    version: int,
+    members: tuple[m.FunctionalPyramidMemberView, ...],
+    declarations: tuple[tuple[str, m.FunctionalPyramidDeclaration], ...],
+    roots: _Mapping[str, str],
+    authorities: dict[tuple[str, str], m.AuthorityBinding],
+) -> None:
+    """Reopen the accepted facts and resolve each distinct declared directory."""
+    from span.core import functional_pyramid as fp
+
+    restored = candidate.pyramid_declarations(
+        m.FunctionalPyramidId(identity), m.FunctionalPyramidVersion(version)
+    )
+    if restored != declarations:
+        raise TransitionError(f"declaration round trip differs: {identity}/{version}")
+    structure = fp.functional_pyramid_structure(
+        members, restored, frozenset(roots), roots
+    )
+    scopes = {(owner, d.scope) for owner, d in restored}
+    scopes.update(
+        (placement.declaring_repository_id, placement.scope)
+        for placement in structure.index
+    )
+    for repo, directory in sorted(scopes):
+        route = fp.select_functional_pyramid_route(
+            structure=structure,
+            target=m.FunctionalPyramidDirectorySelector(repo, directory),
+            declarations=restored,
+            roots=roots,
+        )
+        resolution = fp.resolve_selected_route(
+            route,
+            pyramid_id=m.FunctionalPyramidId(identity),
+            version=m.FunctionalPyramidVersion(version),
+            authority_bindings=authorities,
+        )
+        if resolution.findings or len(resolution.routes) != len(route.selected):
+            raise TransitionError(
+                f"unresolved staged route: {identity}/{version}/{repo}/{directory}"
+            )
+
+
 def _prior_delivery_binding(value: object) -> m.DeliverySelection:
     """Validate the old scalar directory coordinates only on the offline copy."""
     raw = _object(value, "DeliverySelection")
@@ -852,9 +1030,9 @@ def _backup_acceptance(
         version = connection.execute(
             "SELECT value FROM meta WHERE key='schema_version'"
         ).fetchone()
-        if version is None or version[0] not in ("1", "2"):
+        if version is None or version[0] not in ("1", "2", "3"):
             return None
-        if version[0] == "2":
+        if version[0] in ("2", "3"):
             require_format(connection, error_factory=TransitionError)
         row = connection.execute(
             "SELECT * FROM functional_pyramid_receipts WHERE request_id=?",
@@ -957,9 +1135,6 @@ def _expired_dispositions(
     )
     from span.shell.functional_pyramid import compose_functional_pyramid_service
     from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
-    from span.shell.sqlite_store.functional_pyramid import (
-        FunctionalPyramidInstallationStore,
-    )
     from span.shell.sqlite_store.lifecycle import LifecycleStore
 
     if not receipt.dependency_refs:
@@ -1061,9 +1236,6 @@ def _convert_governed_receipt(
 ) -> dict[str, object]:
     from span.shell.install import governed
     from span.shell.policy import DEFAULT_LIFECYCLE_RETENTION
-    from span.shell.sqlite_store.functional_pyramid import (
-        FunctionalPyramidInstallationStore,
-    )
 
     accepted = governed._object(receipt.get(governed.ACCEPTED, {}))
     raw_pending = receipt.get(governed.PENDING)

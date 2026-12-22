@@ -52,10 +52,14 @@ from span.shell.sqlite_store.schema import (
     mark_format,
     validate_schema as _validate_schema,
 )
-from span.shell.sqlite_store.transactions import immediate_transaction as _transaction
+from span.shell.sqlite_store.transactions import (
+    connect_store,
+    immediate_transaction as _transaction,
+)
 
 __all__ = [
     "LifecycleStore",
+    "LifecycleStoreBusyError",
     "LifecycleStoreError",
     "LifecycleRecordNotFound",
     "LifecycleStoreConfigurationError",
@@ -74,6 +78,10 @@ class LifecycleStoreError(ValueError):
 
 class LifecycleStoreOperationalError(LifecycleStoreError):
     """The store cannot presently evaluate retained lifecycle state."""
+
+
+class LifecycleStoreBusyError(LifecycleStoreOperationalError):
+    """A competing operation prevented repository access."""
 
 
 class LifecycleRecordNotFound(LifecycleStoreError):
@@ -123,8 +131,16 @@ def _timestamp(value: _datetime.datetime) -> str:
     return value.astimezone(_datetime.timezone.utc).isoformat()
 
 
+_AuthorityIndex = tuple[
+    tuple[m.AuthorityBinding, ...], dict[str, m.AuthorityBinding | None]
+]
+_AuthorityReads = dict[tuple[str, str], _AuthorityIndex]
+
+
 class LifecycleStore:
     """One candidate SQLite store with atomic lifecycle acceptance."""
+
+    _last_authorities: tuple[str, str, _AuthorityIndex] | None = None
 
     operational_errors: tuple[type[Exception], ...] = (
         LifecycleStoreOperationalError,
@@ -144,6 +160,7 @@ class LifecycleStore:
         self.path = _pathlib.Path(path)
         self._schema = "main"
         self._bound = False
+        self._authority_reads: _AuthorityReads | None = None
         self._request_binding: m.RequestBinding | None = None
         self.retention = retention
         self._clock = clock or _now
@@ -155,10 +172,10 @@ class LifecycleStore:
         with _contextlib.ExitStack() as resources:
             if ownership_root is not None:
                 resources.enter_context(store_use_ownership(ownership_root))
-            self._connection = _sqlite3.connect(
+            self._connection = connect_store(
                 database,
                 uri=not initialize_schema,
-                check_same_thread=False,
+                contention_error=LifecycleStoreBusyError,
             )
             resources.callback(self._connection.close)
             self._connection.row_factory = _sqlite3.Row
@@ -181,6 +198,7 @@ class LifecycleStore:
         retention: m.LifecycleRetention,
         clock: _typing.Callable[[], _datetime.datetime],
         request_binding: m.RequestBinding | None = None,
+        authority_reads: _AuthorityReads | None = None,
     ) -> LifecycleStore:
         """Bind the existing canonical store operations to an owned attachment."""
         if not connection.in_transaction:
@@ -199,6 +217,7 @@ class LifecycleStore:
         store.path = _pathlib.Path(path)
         store._schema = schema
         store._bound = True
+        store._authority_reads = authority_reads if authority_reads is not None else {}
         store._request_binding = request_binding
         store.retention = retention
         store._clock = clock
@@ -213,7 +232,9 @@ class LifecycleStore:
                 raise LifecycleStoreInvariantError("bound store transaction has ended")
             yield self._connection
         else:
-            with _transaction(self._connection) as connection:
+            with _transaction(
+                self._connection, contention_error=LifecycleStoreBusyError
+            ) as connection:
                 yield connection
 
     @_contextlib.contextmanager
@@ -226,9 +247,11 @@ class LifecycleStore:
                 retention=self.retention,
                 clock=self._clock,
                 request_binding=self._request_binding,
+                authority_reads=self._authority_reads,
             )
 
     def close(self) -> None:
+        self._last_authorities = None
         self._resources.close()
 
     def _initialize_schema(self) -> None:
@@ -269,6 +292,9 @@ class LifecycleStore:
             sort_keys=True,
         )
         with self._write_transaction() as connection:
+            self._last_authorities = None
+            if self._authority_reads is not None:
+                self._authority_reads.pop((self._schema, repository_id), None)
             row = connection.execute(
                 f"SELECT root, authority_bindings_json FROM {self._schema}.repositories"
                 " WHERE repository_id=?",
@@ -370,15 +396,31 @@ class LifecycleStore:
         self, repository_id: str
     ) -> tuple[m.AuthorityBinding, ...]:
         """Return the declared authority bindings; malformed data fails closed."""
+        return self._authority_index(repository_id)[0]
+
+    def _authority_index(self, repository_id: str) -> _AuthorityIndex:
+        key = self._schema, repository_id
+        if self._authority_reads is not None:
+            if not self._connection.in_transaction:
+                raise LifecycleStoreInvariantError("bound store transaction has ended")
+            if key in self._authority_reads:
+                return self._authority_reads[key]
+        # Outside a locked transaction a peer can update the row between reads.
+        # Reuse decoding only after matching the owner and exact current value.
+        previous, self._last_authorities = self._last_authorities, None
         row = self._connection.execute(
             f"SELECT authority_bindings_json FROM {self._schema}.repositories"
             " WHERE repository_id=?",
             (repository_id,),
         ).fetchone()
         if row is None:
-            return ()
+            return (), {}
+        serialized = row["authority_bindings_json"]
+        if previous is not None and previous[:2] == (repository_id, serialized):
+            self._last_authorities = previous
+            return previous[2]
         try:
-            payload = _json.loads(row["authority_bindings_json"])
+            payload = _json.loads(serialized)
             if not isinstance(payload, list):
                 raise ValueError("authority bindings are not a list")
             bindings = tuple(
@@ -388,30 +430,33 @@ class LifecycleStore:
             raise LifecycleStoreDataError(
                 f"authority bindings for {repository_id} are not canonical: {exc}"
             ) from None
+        by_id: dict[str, m.AuthorityBinding | None] = {}
         for binding in bindings:
             if binding.evidence_ref.repository_id != repository_id:
                 raise LifecycleStoreDataError(
                     f"authority binding for {repository_id} belongs to "
                     f"{binding.evidence_ref.repository_id}"
                 )
-        return bindings
+            identity = binding.evidence_ref.evidence_id.value
+            # Keep all placements for route validation. Exact identity must be unique.
+            by_id[identity] = None if identity in by_id else binding
+        result = bindings, by_id
+        if self._authority_reads is not None:
+            self._authority_reads[key] = result
+        else:
+            self._last_authorities = repository_id, serialized, result
+        return result
 
     def find_authority(
         self, repository_id: str, authority_ref: str
     ) -> m.AuthorityBinding | None:
         """Find one declared authority binding, or return None."""
-        row = self._connection.execute(
-            f"SELECT authority_bindings_json FROM {self._schema}.repositories"
-            " WHERE repository_id=?",
-            (repository_id,),
-        ).fetchone()
-        if row is None:
-            return None
-        for item in _json.loads(row["authority_bindings_json"]):
-            binding = m.from_canonical(m.AuthorityBinding, item)
-            if binding.evidence_ref.evidence_id.value == authority_ref:
-                return binding
-        return None
+        _, by_id = self._authority_index(repository_id)
+        if authority_ref in by_id and by_id[authority_ref] is None:
+            raise LifecycleStoreDataError(
+                f"ambiguous authority reference in {repository_id}: {authority_ref}"
+            )
+        return by_id.get(authority_ref)
 
     def resolve_authority(
         self, repository_id: str, authority_ref: str
@@ -1047,7 +1092,7 @@ class LifecycleStore:
         return None if row is None else _context_from_json(row["canonical_json"])
 
     def abandon_context(self, context_id: str) -> bool:
-        """Discard one context's operational payload and membership.
+        """Discard one unaddressed context's operational payload and membership.
 
         Accepted understanding, challenge, verification and receipt state does
         not depend on the context row and survives. Returns whether a live row
@@ -1055,7 +1100,8 @@ class LifecycleStore:
         """
         with self._write_transaction() as connection:
             cursor = connection.execute(
-                f"DELETE FROM {self._schema}.investigation_contexts WHERE context_id=?",
+                f"DELETE FROM {self._schema}.investigation_contexts WHERE context_id=?"
+                " AND json_extract(canonical_json, '$.addressing') IS NULL",
                 (context_id,),
             )
             return cursor.rowcount > 0
@@ -1399,14 +1445,21 @@ class LifecycleStore:
         self,
         repository_id: str,
         *,
+        surface: m.SurfaceKey | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> tuple[m.Understanding, ...]:
         statement = (
             f"SELECT canonical_json FROM {self._schema}.understandings"
-            " WHERE repository_id=? ORDER BY understanding_id"
+            " WHERE repository_id=?"
         )
         parameters: list[object] = [repository_id]
+        if surface is not None:
+            if surface.repository_id != repository_id:
+                raise ValueError("surface belongs to another repository")
+            statement += " AND surface_kind=? AND surface_locator=?"
+            parameters.extend((surface.kind.value, surface.locator))
+        statement += " ORDER BY understanding_id"
         if limit is not None:
             statement += " LIMIT ? OFFSET ?"
             parameters.extend((limit, offset))
@@ -1493,6 +1546,47 @@ class LifecycleStore:
         return tuple(
             m.from_canonical(m.ConclusionRevision, _json.loads(row["canonical_json"]))
             for row in rows
+        )
+
+    def find_conclusion_revision(
+        self, ref: m.ConclusionRevisionRef
+    ) -> m.ConclusionRevision | None:
+        row = self._connection.execute(
+            f"SELECT canonical_json FROM {self._schema}.conclusions"
+            " WHERE understanding_id=? AND conclusion_id=? AND revision=?",
+            (ref.understanding_id.value, ref.conclusion_id.value, ref.revision.value),
+        ).fetchone()
+        if row is None:
+            return None
+        revision = m.from_canonical(
+            m.ConclusionRevision, _json.loads(row["canonical_json"])
+        )
+        if (revision.understanding_id, revision.conclusion_id, revision.revision) != (
+            ref.understanding_id,
+            ref.conclusion_id,
+            ref.revision,
+        ):
+            raise LifecycleStoreDataError("conclusion revision disagrees with its key")
+        return revision
+
+    def current_revision_scopes(
+        self, repository_id: str
+    ) -> tuple[m.EvidenceScope, ...]:
+        """Read coverage from current membership, including stale supported revisions."""
+        rows = self._connection.execute(
+            "SELECT DISTINCT json_extract(c.canonical_json, '$.content.scope') AS scope"
+            f" FROM {self._schema}.understandings u"
+            f" JOIN {self._schema}.understanding_membership v"
+            " ON v.understanding_id=u.understanding_id AND v.version=u.current_version"
+            f" JOIN {self._schema}.conclusions c"
+            " ON c.understanding_id=v.understanding_id AND c.conclusion_id=v.conclusion_id"
+            " AND c.revision=v.revision WHERE u.repository_id=?"
+            " AND json_extract(c.canonical_json, '$.content.\"$type\"')='SupportedConclusion'"
+            " ORDER BY scope",
+            (repository_id,),
+        )
+        return tuple(
+            m.from_canonical(m.EvidenceScope, _json.loads(row["scope"])) for row in rows
         )
 
     def get_version_conclusions(
@@ -1890,12 +1984,13 @@ class LifecycleStore:
     # -- retention ---------------------------------------------------------
 
     def reap_expired(self, now: _datetime.datetime | None = None) -> int:
-        """Expire context membership; receipt retention is installation-coordinated."""
+        """Only installation cleanup can release addressed contexts and receipts."""
         moment = now or self._clock()
         with self._write_transaction() as connection:
             return connection.execute(
                 f"DELETE FROM {self._schema}.investigation_contexts"
-                " WHERE expires_at IS NOT NULL AND expires_at < ?",
+                " WHERE expires_at IS NOT NULL AND expires_at < ?"
+                " AND json_extract(canonical_json, '$.addressing') IS NULL",
                 (_timestamp(moment),),
             ).rowcount
 

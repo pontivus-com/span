@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import datetime as _datetime
 import typing as _typing
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace as _replace
 
 from span.core import model as m
@@ -22,8 +24,57 @@ from span.ports.lifecycle import (
     LifecycleStorePort,
 )
 from span.service.bounds import DEFAULT_SERVICE_BOUNDS_POLICY
+from span.service.cancellation import checkpoint
 
-__all__ = ["SupportService"]
+__all__ = ["SupportService", "evidence_observation"]
+
+_Extent = tuple[str, str, tuple[m.SourceRange, ...], int | None]
+_Digests = tuple[str | None, str | None]
+_observations: ContextVar[dict[_Extent, _Digests] | None] = ContextVar(
+    "support_observations", default=None
+)
+
+
+@contextmanager
+def evidence_observation() -> _typing.Iterator[None]:
+    """Share exact digests across owners during one synchronous obtain."""
+    token = _observations.set({})
+    try:
+        yield
+    finally:
+        _observations.reset(token)
+
+
+def _digests(
+    evidence: EvidenceSource,
+    repository_id: str,
+    locator: str,
+    ranges: tuple[m.SourceRange, ...] = (),
+    bounds: m.QueryBounds | None = None,
+) -> _Digests:
+    """Observe whole and optional range identities independently of recorded claims."""
+    observations = _observations.get()
+    key = (
+        repository_id,
+        locator,
+        ranges,
+        bounds.max_evidence_bytes if bounds else None,
+    )
+    if observations is not None and key in observations:
+        return observations[key]
+    whole = ranged = None
+    if ranges:
+        unit = evidence.read_exact(
+            repository_id, m.EvidenceRequest(locator, ranges), bounds
+        )
+        if isinstance(unit, m.EvidenceUnit):
+            whole = unit.content_fingerprint
+            ranged = _rules.ranged_fingerprint(unit.content, ranges)
+    else:
+        whole = evidence.fingerprints(repository_id, (locator,)).get(locator)
+    if observations is not None:
+        observations[key] = whole, ranged
+    return whole, ranged
 
 
 def _same_fingerprint(left: str, right: str) -> bool:
@@ -142,8 +193,27 @@ class SupportService:
             limitations=tuple(limitations),
         )
 
-    def evaluate_revision(self, ref: m.ConclusionRevisionRef) -> m.SupportEvaluation:
-        return self._revision_eval(ref, frozenset())
+    def evaluate_revision(
+        self, ref: m.ConclusionRevisionRef | m.ConclusionRevision
+    ) -> m.SupportEvaluation:
+        """Reuse an already loaded immutable revision, always evaluating live support."""
+        revision = (
+            ref
+            if isinstance(ref, m.ConclusionRevision)
+            else self._store.find_conclusion_revision(ref)
+        )
+        result = self._revision_eval(revision, frozenset())
+        assert result is not None
+        return result
+
+    def current_for_retention(
+        self, revision: m.ConclusionRevision
+    ) -> m.SupportQualification | None:
+        """FD-43 needs proof of CURRENT or a hold, never a partial evaluation."""
+        result = self._revision_eval(revision, frozenset(), only_current=True)
+        if result is None or result.state is not m.SupportState.CURRENT:
+            return None
+        return self.qualify_support(result)
 
     def unsettled_challenges(
         self, ref: m.ConclusionRevisionRef
@@ -292,29 +362,23 @@ class SupportService:
 
     def _revision_eval(
         self,
-        ref: m.ConclusionRevisionRef,
+        revision: m.ConclusionRevision | None,
         visited: frozenset[tuple[str, str, int]],
-    ) -> m.SupportEvaluation:
-        key = ref.sort_key
-        if key in visited:
-            return _rules.evaluation(
-                m.SupportState.UNVERIFIABLE, self._clock(), "premise cycle"
-            )
-        revisions = self._store.get_conclusions(ref.understanding_id.value)
-        revision = next(
-            (
-                item
-                for item in revisions
-                if item.conclusion_id == ref.conclusion_id
-                and item.revision == ref.revision
-            ),
-            None,
-        )
+        *,
+        only_current: bool = False,
+    ) -> m.SupportEvaluation | None:
         if revision is None:
             return _rules.evaluation(
                 m.SupportState.UNVERIFIABLE,
                 self._clock(),
                 "conclusion revision no longer exists",
+            )
+        key = m.ConclusionRevisionRef(
+            revision.understanding_id, revision.conclusion_id, revision.revision
+        ).sort_key
+        if key in visited:
+            return _rules.evaluation(
+                m.SupportState.UNVERIFIABLE, self._clock(), "premise cycle"
             )
         if isinstance(revision.content, m.WithdrawnConclusion):
             return _rules.evaluation(
@@ -323,18 +387,31 @@ class SupportService:
                 "conclusion revision was withdrawn",
             )
         dependencies = tuple(revision.content.support)
-        understanding = self._store.get_understanding(ref.understanding_id.value)
-        evaluations = tuple(
-            (
-                dependency,
-                self._dependency_eval(
-                    dependency,
-                    visited | {key},
-                    understanding.surface,
+        understanding = self._store.get_understanding(revision.understanding_id.value)
+        # FD-15: no later dependency can restore CURRENT. FD-16 still requires
+        # every finding in recorded order when returning an evaluation.
+        positions = range(len(dependencies))
+        order = (
+            sorted(
+                positions,
+                key=lambda i: (
+                    not isinstance(dependencies[i], m.SourceSupport),
+                    not isinstance(dependencies[i], m.AuthoritySupportDependency),
                 ),
             )
-            for dependency in dependencies
+            if only_current
+            else positions
         )
+        observed: dict[int, m.SupportEvaluation] = {}
+        branch = visited | {key}
+        for index in order:
+            result = self._dependency_eval(
+                dependencies[index], branch, understanding.surface
+            )
+            if only_current and result.state is not m.SupportState.CURRENT:
+                return None
+            observed[index] = result
+        evaluations = tuple((dependencies[i], observed[i]) for i in positions)
         state = _rules.combine_states(
             tuple(evaluation.state for _, evaluation in evaluations)
         )
@@ -372,6 +449,7 @@ class SupportService:
         visited: frozenset[tuple[str, str, int]],
         surface: m.SurfaceKey | None,
     ) -> m.SupportEvaluation:
+        checkpoint()
         if isinstance(dependency, m.SourceSupport):
             return self._source_eval(dependency.observation_id.value)
         if isinstance(dependency, m.DiscoverySupport):
@@ -417,43 +495,23 @@ class SupportService:
         observed: str | None = None
         expected: str | None = None
         if record is not None:
-            locator = record.evidence.locator
-            if record.whole_file or not record.delivered_ranges:
-                observed = self._evidence.fingerprints(
-                    record.repository_id, (locator,)
-                ).get(locator)
-                expected = record.content_digest.value
-            else:
-                unit = self._evidence.read_exact(
-                    record.repository_id,
-                    m.EvidenceRequest(locator, record.delivered_ranges),
-                    self._policy.default_query_bounds,
-                )
-                if isinstance(unit, m.EvidenceSourceFailure):
-                    observed = None
-                    expected = record.content_digest.value
-                else:
-                    ranged = _rules.ranged_fingerprint(
-                        unit.content, record.delivered_ranges
-                    )
-                    if ranged is None:
-                        # FD-18: an unbound range falls back to the whole file.
-                        observed = unit.content_fingerprint
-                        expected = record.evidence.revision_or_fingerprint
-                    elif (
-                        record.evidence.revision_or_fingerprint is not None
-                        and _same_fingerprint(
-                            record.content_digest.value,
-                            record.evidence.revision_or_fingerprint,
-                        )
-                    ):
-                        # A legacy row recorded whole-file identity for a
-                        # ranged read; evaluate it as a whole-file observation.
-                        observed = unit.content_fingerprint
-                        expected = record.content_digest.value
-                    else:
-                        observed = ranged
-                        expected = record.content_digest.value
+            ranges = () if record.whole_file else record.delivered_ranges
+            observed, ranged = _digests(
+                self._evidence,
+                record.repository_id,
+                record.evidence.locator,
+                ranges,
+                self._policy.default_query_bounds if ranges else None,
+            )
+            expected = record.content_digest.value
+            if ranges and observed is not None:
+                original = record.evidence.revision_or_fingerprint
+                if ranged is None:
+                    # An unbound range must match the original whole file.
+                    expected = original
+                elif original is None or not _same_fingerprint(expected, original):
+                    # Legacy rows recording whole-file identity retain that check.
+                    observed = ranged
         evaluation = _rules.source_state(
             record=record,
             observed_fingerprint=observed,
@@ -518,9 +576,7 @@ class SupportService:
         observed: str | None = None
         if declared is not None:
             locator = declared.evidence_ref.locator
-            observed = evidence.fingerprints(reference.repository_id, (locator,)).get(
-                locator
-            )
+            observed, _ = _digests(evidence, reference.repository_id, locator)
         return _rules.authority_state(
             recorded=binding,
             declared=declared,
@@ -573,14 +629,10 @@ class SupportService:
         premise: m.ConclusionRevisionRef,
         visited: frozenset[tuple[str, str, int]],
     ) -> m.SupportEvaluation:
-        exists = self._store.has_conclusion_revision(
-            premise.understanding_id.value,
-            premise.conclusion_id.value,
-            premise.revision.value,
-        )
+        revision = self._store.find_conclusion_revision(premise)
         in_membership = False
         withdrawn = False
-        if exists:
+        if revision is not None:
             understanding = self._store.get_understanding(
                 premise.understanding_id.value
             )
@@ -588,15 +640,6 @@ class SupportService:
                 premise.understanding_id.value,
                 understanding.current_version.value,
             )
-            in_membership = any(
-                ref.conclusion_id == premise.conclusion_id
-                and ref.revision == premise.revision
-                for ref in current.conclusions
-            )
-            revisions = self._store.get_conclusions(premise.understanding_id.value)
-            by_key = {
-                (item.conclusion_id, item.revision.value): item for item in revisions
-            }
             lineage_ref = next(
                 (
                     ref
@@ -605,24 +648,24 @@ class SupportService:
                 ),
                 None,
             )
-            lineage_revision = (
-                by_key.get((lineage_ref.conclusion_id, lineage_ref.revision.value))
-                if lineage_ref is not None
-                else None
-            )
+            in_membership = lineage_ref == premise
+            lineage_revision = revision if in_membership else None
+            if not in_membership and lineage_ref is not None:
+                lineage_revision = self._store.find_conclusion_revision(lineage_ref)
             withdrawn = isinstance(
                 lineage_revision.content if lineage_revision else None,
                 m.WithdrawnConclusion,
             )
         membership = _rules.premise_membership_state(
-            exists=exists,
+            exists=revision is not None,
             in_current_membership=in_membership,
             withdrawn=withdrawn,
             observed_at=self._clock(),
         )
         if membership.state is not m.SupportState.CURRENT:
             return membership
-        evaluation = self._revision_eval(premise, visited)
+        evaluation = self._revision_eval(revision, visited)
+        assert evaluation is not None
         disputes = self.unsettled_challenges(premise)
         if not disputes:
             return evaluation

@@ -32,7 +32,7 @@ pipx install span-mcp        # or: pip install span-mcp
 
 For a published beta, select the exact package version from the
 [changelog](../CHANGELOG.md) instead of relying on default stable-version
-selection, for example `pipx install 'span-mcp==1.0.0b5'` once that version is
+selection, for example `pipx install 'span-mcp==1.0.0b6'` once that version is
 published. For an existing pipx installation, upgrade to the selected version.
 
 Then register and provision the repository:
@@ -481,10 +481,12 @@ receipt. It is not proof that the data is unused.
 
 ## Upgrade an existing store
 
-Beta 5 uses repository schema 16 and installation schema 2
-with `beta5-domain-coverage-v1`. Runtime open never performs an implicit
-store migration. A supported older store, including the prior
-`beta5-pub-contract-v1` format, fails closed with an explicit transition action.
+Beta 6 keeps repository schema 16 with `beta5-domain-coverage-v1` and
+advances the installation store from schema 2 to 3. Opening a store never
+migrates it. Before upgrading Beta 5, take a verified full backup and
+make the exact accepted declaration sources for each active Functional
+Pyramid available. Missing, changed or invalid declarations block conversion.
+Restore the verified inputs before retrying.
 After conversion, governed revision with approved Version-2 classification
 is required for obsolete declarations; conversion itself does not infer authority.
 
@@ -511,14 +513,19 @@ span-install --data-dir <DATA_DIR> \
 
 `inspect` and `verify` are observational.
 
-`apply` requires an explicit repository root: any registered member root on
-the coordinated path, or a root whose basename matches the repository ID when
-no installation store exists. It holds exclusive store ownership through
+For `apply`, supply the root as shown. Coordinated transitions use all
+registered roots from the installation receipt. Without an installation
+store, the root is required and its basename must match the repository ID.
+The command holds exclusive store ownership through
 activation, archives a WAL-consistent copy, writes the lossless export/report,
-stages schema 16, verifies it, and atomically activates it.
+stages and verifies the affected stores, and activates the coordinated set.
 
-Supported source repository schemas are 7 through 15 and verified prior
-schema-16/2 stores carrying `beta5-pub-contract-v1` (TD §14). Obsolete pure-read
+The offline transition accepts repository schemas 7 through 15 and prior
+schema 16 stores marked `beta5-pub-contract-v1`. A schema 16 repository
+already marked `beta5-domain-coverage-v1` needs no repository conversion.
+Installation schema 2 requires conversion with either marker. See
+[TD §14](technical-design.md#14-offline-schema-transition) for supported
+source formats and preservation rules. Obsolete pure-read
 continuations must be restarted; accepted receipts and outstanding effects are
 preserved.
 
@@ -558,9 +565,9 @@ span-install --data-dir <DATA_DIR> \
   --transition-store <repository-id> --transition-phase rollback
 ```
 
-Before activation, rollback discards owned staging. After activation, it
-preserves writes made by the new-format repository store as a new-format
-artifact and restores the previous store.
+Before activation, rollback discards owned staging. After activation,
+rollback restores the verified original. If new writes prevent rollback,
+preserve the current stores and reconcile those writes before proceeding.
 
 Restart the old binary after rollback.
 
@@ -568,9 +575,11 @@ Transition artifacts live under:
 
 ```text
 <DATA_DIR>/transitions/<repository-id>/
+<DATA_DIR>/installation/transitions/
 ```
 
-Keep the archive, export, mapping, report, and restart-safe manifest until the
+Keep both sets of artifacts, including the archive, export, mapping,
+report and restart-safe manifest, until the
 new store and installation have been verified and retained according to your
 policy.
 

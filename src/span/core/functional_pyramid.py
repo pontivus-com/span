@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections as _collections
 import collections.abc as _collections_abc
+import dataclasses as _dataclasses
 import hashlib as _hashlib
 import json as _json
 import posixpath as _posixpath
@@ -25,6 +26,7 @@ from span.core.model.functional_pyramid import (
     FunctionalDocumentRoute,
     FunctionalPyramidBootstrap,
     FunctionalPyramidDeclaration,
+    FunctionalPyramidDirectorySelector,
     FunctionalPyramidFinding,
     FunctionalPyramidFindingReason,
     FunctionalPyramidHealth,
@@ -111,8 +113,11 @@ def coverage_region(
 def _qualified_contains(
     outer: FunctionalPyramidPath, inner: FunctionalPyramidPath
 ) -> bool:
-    return outer.repository_id == inner.repository_id and directory_scope_contains(
-        outer.path, inner.path
+    # FunctionalPyramidPath already validated these coordinates.
+    return outer.repository_id == inner.repository_id and (
+        outer.path == "."
+        or outer.path == inner.path
+        or inner.path.startswith(outer.path + "/")
     )
 
 
@@ -182,6 +187,8 @@ def coverage_union(regions: tuple[CoverageRegion, ...]) -> tuple[CoverageRegion,
 def coverage_intersection(
     left: tuple[CoverageRegion, ...], right: tuple[CoverageRegion, ...]
 ) -> tuple[CoverageRegion, ...]:
+    if not left or not right:
+        return ()
     return _region_partition(left, right, lambda a, b: a and b)
 
 
@@ -195,7 +202,14 @@ def coverage_contains(
     outer: tuple[CoverageRegion, ...], inner: tuple[CoverageRegion, ...]
 ) -> bool:
     """Union-containment across one or several explicitly declared branches."""
+    if len(outer) == 1 and not outer[0][1]:
+        return all(_qualified_contains(outer[0][0], root) for root, _ in inner)
     return not coverage_difference(inner, outer)
+
+
+def _regions_overlap(left: CoverageRegion, right: CoverageRegion) -> bool:
+    """Intersecting prefix regions contain the more specific root, even with holes."""
+    return coverage_point((left,), right[0]) or coverage_point((right,), left[0])
 
 
 def _placement_sort_key(
@@ -1507,6 +1521,9 @@ def _source_local_findings(
 def _complete_membership_findings(
     declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
     roots: _collections_abc.Mapping[str, str],
+    region_for: _collections_abc.Callable[
+        [FunctionalDocumentDeclaration], CoverageRegion
+    ],
 ) -> tuple[FunctionalPyramidFinding, ...]:
     """Inspect every branch before indexing; same-document disjoint reuse is valid."""
     by_identity: dict[
@@ -1533,16 +1550,14 @@ def _complete_membership_findings(
             placement = entry.placement
             if placement.declaring_repository_id not in roots:
                 continue
-            region = _declaration_region(entry, roots)
+            region = region_for(entry)
             for other in entries[:index]:
                 if (
                     placement == other.placement
                     or other.placement.declaring_repository_id not in roots
                 ):
                     continue
-                if coverage_intersection(
-                    (region,), (_declaration_region(other, roots),)
-                ):
+                if _regions_overlap(region, region_for(other)):
                     findings.extend(
                         _finding(
                             FunctionalPyramidFindingReason.DUPLICATE_DOCUMENT_SCOPE,
@@ -1636,6 +1651,17 @@ def _root_findings(
     )
 
 
+@_dataclasses.dataclass(frozen=True)
+class FunctionalPyramidStructure:
+    index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration]
+    findings: tuple[FunctionalPyramidFinding, ...]
+    regions: _Regions
+    uncovered: tuple[CoverageRegion, ...]
+    downstream: dict[
+        FunctionalDocumentPlacement, tuple[FunctionalDocumentPlacement, ...]
+    ]
+
+
 def _structural_findings(
     declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
     *,
@@ -1643,10 +1669,7 @@ def _structural_findings(
     available_repositories: frozenset[str],
     roots: _collections_abc.Mapping[str, str],
     declaration_findings: tuple[FunctionalPyramidFinding, ...] = (),
-) -> tuple[
-    dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
-    tuple[FunctionalPyramidFinding, ...],
-]:
+) -> FunctionalPyramidStructure:
     by_repository: dict[str, list[FunctionalPyramidDeclaration]] = {}
     for repository_id, declaration in declarations:
         by_repository.setdefault(repository_id, []).append(declaration)
@@ -1658,10 +1681,27 @@ def _structural_findings(
         )
         for declaration in repository_declarations:
             source_findings.extend(_source_local_findings(repository_id, declaration))
-    source_findings.extend(_complete_membership_findings(declarations, roots))
+    # Roots are fixed for this evaluation. Include exclusions in the key so
+    # conflicting declarations keep their distinct coverage before indexing.
+    qualified: dict[tuple[str, str, tuple[str, ...]], CoverageRegion] = {}
+
+    def region_for(entry: FunctionalDocumentDeclaration) -> CoverageRegion:
+        placement = entry.placement
+        key = (
+            placement.declaring_repository_id,
+            placement.scope,
+            entry.excluded_subtrees,
+        )
+        if key not in qualified:
+            qualified[key] = _declaration_region(entry, roots)
+        return qualified[key]
+
+    source_findings.extend(
+        _complete_membership_findings(declarations, roots, region_for)
+    )
     index, duplicate_findings = _indexes(declarations)
     regions = {
-        placement: _declaration_region(entry, roots)
+        placement: region_for(entry)
         for placement, entry in index.items()
         if placement.declaring_repository_id in roots
     }
@@ -1685,25 +1725,24 @@ def _structural_findings(
         ),
         *_cycle_findings(index, regions),
     )
-    findings = (
-        *findings,
-        *_root_findings(
-            member_ids, _uncovered_foundation(member_ids, index, regions, roots), roots
-        ),
+    uncovered = _uncovered_foundation(member_ids, index, regions, roots)
+    findings = (*findings, *_root_findings(member_ids, uncovered, roots))
+    return FunctionalPyramidStructure(
+        index,
+        _ordered_findings(findings),
+        regions,
+        uncovered,
+        _downstream(index, regions),
     )
-    return index, _ordered_findings(findings)
 
 
-def _graph_findings(
+def functional_pyramid_structure(
     members: tuple[FunctionalPyramidMemberView, ...],
     declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
     available_repositories: frozenset[str],
     roots: _collections_abc.Mapping[str, str],
     declaration_findings: tuple[FunctionalPyramidFinding, ...] = (),
-) -> tuple[
-    dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
-    tuple[FunctionalPyramidFinding, ...],
-]:
+) -> FunctionalPyramidStructure:
     return _structural_findings(
         declarations,
         member_ids=frozenset(member.repository_id for member in members),
@@ -1721,14 +1760,13 @@ def evaluate_functional_pyramid_source_structure(
 ) -> tuple[FunctionalPyramidFinding, ...]:
     """Pure structural validation over one declared source set (installer preflight)."""
     member_ids = frozenset(repository_id for repository_id, _ in declarations)
-    _, findings = _structural_findings(
+    return _structural_findings(
         declarations,
         member_ids=member_ids,
         available_repositories=member_ids,
         roots=roots,
         declaration_findings=declaration_findings,
-    )
-    return findings
+    ).findings
 
 
 def evaluate_functional_pyramid_health(
@@ -1740,9 +1778,9 @@ def evaluate_functional_pyramid_health(
     roots: _collections_abc.Mapping[str, str],
 ) -> tuple[FunctionalPyramidHealth, tuple[FunctionalPyramidFinding, ...]]:
     """Evaluate current structural graph health without authority/support currency."""
-    _, findings = _graph_findings(
+    findings = functional_pyramid_structure(
         members, declarations, available_repositories, roots, declaration_findings
-    )
+    ).findings
     return (
         (
             FunctionalPyramidHealth.VALID
@@ -1848,21 +1886,18 @@ def _direct_selection(
 
 
 def _downstream(
-    placement: FunctionalDocumentPlacement,
     index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
     regions: _Regions,
-) -> tuple[FunctionalDocumentPlacement, ...]:
-    return tuple(
-        sorted(
-            (
-                child
-                for child, declaration in index.items()
-                if placement in declaration.governing_placements
-                and _governing_edge_is_valid(child, placement, regions)
-            ),
-            key=_placement_sort_key,
-        )
-    )
+) -> dict[FunctionalDocumentPlacement, tuple[FunctionalDocumentPlacement, ...]]:
+    """Index valid reverse edges once per structure, independent of route selection."""
+    children: dict[FunctionalDocumentPlacement, list[FunctionalDocumentPlacement]] = {}
+    for child in sorted(index, key=_placement_sort_key):
+        for parent in dict.fromkeys(index[child].governing_placements):
+            if isinstance(parent, str):
+                continue
+            if _governing_edge_is_valid(child, parent, regions):
+                children.setdefault(parent, []).append(child)
+    return {parent: tuple(items) for parent, items in children.items()}
 
 
 def _matches_selection(
@@ -2112,31 +2147,66 @@ def _grouped_placements(
     )
 
 
-def _resolve(
+@_dataclasses.dataclass(frozen=True)
+class FunctionalRouteSelection:
+    """FD-63/68 witnesses shared by scoped binding and route projection."""
+
+    repository_id: str
+    structure: FunctionalPyramidStructure
+    seeds: tuple[_Seed, ...]
+    selection: str | EvidenceScope
+    roots: _collections_abc.Mapping[str, str]
+    declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...]
+    extents: tuple[tuple[CoverageRegion, ...], ...]
+    provenance: tuple[FunctionalRouteProvenance, ...]
+    selected: tuple[FunctionalDocumentPlacement, ...]
+
+
+SelectionCache = dict[
+    tuple[str, tuple[CoverageRegion, ...], bool],
+    tuple[FunctionalDocumentPlacement, ...],
+]
+
+
+def select_functional_pyramid_route(
     *,
-    pyramid_id: FunctionalPyramidId,
-    version: FunctionalPyramidVersion,
-    repository_id: str,
-    member_ids: frozenset[str],
-    seeds: tuple[_Seed, ...],
-    selection: str | EvidenceScope,
-    index: dict[FunctionalDocumentPlacement, FunctionalDocumentDeclaration],
-    structural: tuple[FunctionalPyramidFinding, ...],
-    authority_bindings: dict[tuple[str, str], AuthorityBinding],
-    roots: _collections_abc.Mapping[str, str],
+    structure: FunctionalPyramidStructure,
+    target: FunctionalPyramidDirectorySelector | tuple[SurfaceKey, EvidenceScope],
     declarations: tuple[tuple[str, FunctionalPyramidDeclaration], ...],
-) -> FunctionalPyramidResolution:
-    regions = {
-        placement: _declaration_region(entry, roots)
-        for placement, entry in index.items()
-        if placement.declaring_repository_id in roots
-    }
+    roots: _collections_abc.Mapping[str, str],
+    exact_files: frozenset[str] = frozenset(),
+    selection_cache: SelectionCache | None = None,
+) -> FunctionalRouteSelection:
+    """Resolve declaration coverage before the service reads document authorities."""
+    selection: str | EvidenceScope
+    seeds: tuple[_Seed, ...]
+    if isinstance(target, FunctionalPyramidDirectorySelector):
+        repository_id = target.repository_id
+        selection = normalize_directory_scope(target.directory)
+        seeds = ((selection, False, None),)
+    else:
+        surface, selection = target
+        repository_id = surface.repository_id
+        seeds = _semantic_seeds(surface, selection, exact_files)
     extents = tuple(_seed_extent(repository_id, seed, roots) for seed in seeds)
+
+    def select(
+        extent: tuple[CoverageRegion, ...], subtree: bool
+    ) -> tuple[FunctionalDocumentPlacement, ...]:
+        key = (repository_id, extent, subtree)
+        if selection_cache is None:
+            return _direct_selection(structure.regions, extent, subtree=subtree)
+        if key not in selection_cache:
+            selection_cache[key] = _direct_selection(
+                structure.regions, extent, subtree=subtree
+            )
+        return selection_cache[key]
+
     provenance = tuple(
         FunctionalRouteProvenance(
             directory=seed[0],
             semantic_scope=seed[2],
-            placements=_direct_selection(regions, extent, subtree=seed[1]),
+            placements=select(extent, seed[1]),
         )
         for seed, extent in zip(seeds, extents, strict=True)
     )
@@ -2146,16 +2216,44 @@ def _resolve(
             key=_placement_sort_key,
         )
     )
+    return FunctionalRouteSelection(
+        repository_id=repository_id,
+        structure=structure,
+        seeds=seeds,
+        selection=selection,
+        roots=roots,
+        declarations=declarations,
+        extents=extents,
+        provenance=provenance,
+        selected=selected,
+    )
+
+
+def resolve_selected_route(
+    route: FunctionalRouteSelection,
+    *,
+    pyramid_id: FunctionalPyramidId,
+    version: FunctionalPyramidVersion,
+    authority_bindings: dict[tuple[str, str], AuthorityBinding],
+    authority_findings: tuple[FunctionalPyramidFinding, ...] = (),
+) -> FunctionalPyramidResolution:
+    """Project the exact selected branches with their current authority facts."""
+    repository_id = route.repository_id
+    selection = route.selection
+    selected = route.selected
+    index = route.structure.index
+    roots = route.roots
+    regions = route.structure.regions
     unresolved = _relevant_findings(
-        structural,
+        route.structure.findings + authority_findings,
         repository_id=repository_id,
         selected=selected,
         index=index,
-        seeds=seeds,
-        extents=extents,
-        uncovered=_uncovered_foundation(member_ids, index, regions, roots),
+        seeds=route.seeds,
+        extents=route.extents,
+        uncovered=route.structure.uncovered,
         roots=roots,
-        declarations=declarations,
+        declarations=route.declarations,
     )
     routes = tuple(
         FunctionalDocumentRoute(
@@ -2164,7 +2262,7 @@ def _resolve(
                 (placement.document.repository_id, placement.document.document_ref)
             ],
             governing_placements=index[placement].governing_placements,
-            downstream_placements=_downstream(placement, index, regions),
+            downstream_placements=route.structure.downstream.get(placement, ()),
         )
         for placement in selected
         if (placement.document.repository_id, placement.document.document_ref)
@@ -2202,15 +2300,15 @@ def _resolve(
         ),
         identity=_route_identity(
             repository_id=repository_id,
-            seeds=seeds,
-            extents=extents,
+            seeds=route.seeds,
+            extents=route.extents,
             selected=selected,
             index=index,
             regions=regions,
             roots=roots,
         ),
         routes=routes,
-        provenance=provenance,
+        provenance=route.provenance,
         findings=unresolved,
     )
 
@@ -2230,26 +2328,20 @@ def resolve_functional_pyramid_route(
     exact_files: frozenset[str] = frozenset(),
 ) -> FunctionalPyramidResolution:
     """Resolve the exact effective semantic scope through document placements."""
-    index, structural = _graph_findings(
-        members,
-        declarations,
-        available_repositories,
-        roots,
-        declaration_findings,
+    route = select_functional_pyramid_route(
+        structure=functional_pyramid_structure(
+            members, declarations, available_repositories, roots, declaration_findings
+        ),
+        target=(surface, semantic_scope),
+        declarations=declarations,
+        roots=roots,
+        exact_files=exact_files,
     )
-    seeds = _semantic_seeds(surface, semantic_scope, exact_files)
-    return _resolve(
+    return resolve_selected_route(
+        route,
         pyramid_id=pyramid_id,
         version=version,
-        repository_id=surface.repository_id,
-        member_ids=frozenset(member.repository_id for member in members),
-        seeds=seeds,
-        selection=semantic_scope,
-        index=index,
-        structural=structural,
         authority_bindings=authority_bindings,
-        roots=roots,
-        declarations=declarations,
     )
 
 
@@ -2267,24 +2359,17 @@ def resolve_functional_pyramid_directory_route(
     declaration_findings: tuple[FunctionalPyramidFinding, ...] = (),
 ) -> FunctionalPyramidResolution:
     """Resolve one exact directory as a point in the repository tree."""
-    normalized = normalize_directory_scope(directory)
-    index, structural = _graph_findings(
-        members,
-        declarations,
-        available_repositories,
-        roots,
-        declaration_findings,
+    route = select_functional_pyramid_route(
+        structure=functional_pyramid_structure(
+            members, declarations, available_repositories, roots, declaration_findings
+        ),
+        target=FunctionalPyramidDirectorySelector(repository_id, directory),
+        declarations=declarations,
+        roots=roots,
     )
-    return _resolve(
+    return resolve_selected_route(
+        route,
         pyramid_id=pyramid_id,
         version=version,
-        repository_id=repository_id,
-        member_ids=frozenset(member.repository_id for member in members),
-        seeds=((normalized, False, None),),
-        selection=normalized,
-        index=index,
-        structural=structural,
         authority_bindings=authority_bindings,
-        roots=roots,
-        declarations=declarations,
     )

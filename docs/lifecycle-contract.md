@@ -97,6 +97,7 @@ Exactly one form is supplied:
 | Form | Inputs | Effect |
 | --- | --- | --- |
 | Surface obtain | `repository_id` and exactly one of `surface` / `reference` | Read current grouped understanding and status; no request ID or context |
+| Ordered surface obtain | `selector=SurfaceSetSelector{repository_id: str, surfaces: tuple[SurfaceReference, ...]}` | Nonempty ordered exact surfaces from one addressing repository. Pure read with no admission, context or request ID. |
 | Exact recorded-question obtain | `selector=RecordedQuestionSelector{repository_id, surface, question}` | Read current membership for that exact recorded question on that exact surface; no similarity matching, request ID or context |
 | Explicit source admission | Surface obtain inputs, non-empty `evidence` selection and `request_id` | Admit selected sources/ranges into a recoverable evidence-only context |
 | Exact current obtain | `selector=CurrentUnderstandingSelector{repository_id, understanding_id}` | Read that understanding's current membership with live support, curation and status |
@@ -106,6 +107,24 @@ Exactly one form is supplied:
 | Functional Pyramid directory lookup | `selector=FunctionalPyramidDirectorySelector{repository_id, directory, after?}` | Read the governing projection for a directory, including the repository root; `after` continues a truncated page; no semantic surface or mutation |
 | Functional Pyramid candidate validation | `selector=FunctionalPyramidCandidateSelector{action="activate", members}` or `FunctionalPyramidCandidateSelector{action="revise", pyramid_id, expected_version, members}` | Purely validate the exact intended activation/revision against current registered repositories and repository-owned declarations; return complete public findings without mutation |
 | Result continuation | `continuation` | Recover the next page of an exact bound result, audit or verification-history selection; never source content |
+
+An ordered obtain returns `SurfaceSetResult{items: tuple[SurfaceOutcome, ...],
+total: int, selection_id: str | None, continuation: str | None,
+omitted: tuple[str, ...], truncated: bool}`. Each `SurfaceOutcome`
+carries zero-based `index`, resolved `surface: SurfaceKey | None` and
+`result: Answer | Gap | Rejected | Unavailable`. The key is absent only
+when addressing failed. Preserve duplicate positions. Reject malformed input
+as a whole. Return shared operational failures as Unavailable. Isolate
+failures specific to one position there. Each successful position has ordinary
+surface semantics. Only the outer result can issue a continuation.
+
+Only an ordered `SurfaceOutcome` may carry `placements_from: int | None`
+(omission decodes as null). A non-null value names the absolute input index of an
+earlier outcome in this same initial result or `SurfaceOutcomesPart`. Its
+complete inline placement tuple supplies the referring view's placements.
+The referring view encodes an empty tuple in that field. This is shared
+coverage, never absent coverage. All other fields stay with each position.
+FD-29 owns eligibility and expansion. Singular results are unchanged.
 
 A surface is an exact `{kind, locator}` identity, never containment. A reference
 must resolve to exactly one surface; otherwise return `AmbiguousSurface` with
@@ -280,7 +299,7 @@ embedded directory/semantic view does not carry a second continuation. Pending c
 exact keyset PendingCuration pages. EvidencePage is retired; the initial
 admission retains its context. No continued write, empty Answer or second
 copy of an initial result. ResultKind names only initial families that own
-an independently pageable collection: Answer, Gap, RetrievedUnderstanding,
+an independently pageable collection: SurfaceSetResult, Answer, Gap, RetrievedUnderstanding,
 RetrievedReceipt, FunctionalPyramidView, FunctionalPyramidStatus,
 FunctionalPyramidCandidate, FunctionalPyramidRecorded,
 RetrievedFunctionalPyramidReceipt, UnderstandingRecorded, Changed,
@@ -314,6 +333,7 @@ contain the named collection; no implicit recursive expansion.
 
 | Collection / item type | Exact public owner and consumer purpose |
 | --- | --- |
+| surface_outcomes / SurfaceOutcome | SurfaceSetResult in input order. Existing ordinary Answer and Gap collections below also apply under each outcome, prefixed by its input ordinal. |
 | groups / AnswerGroup (nonempty conclusion prefix); group_conclusions / ConclusionView | Ordinary surface Answer: reuse selected questions and conclusions; nested conclusions only under their exact group. |
 | conclusions / ConclusionView | Exact question/current-understanding Answer: reuse the selected conclusions, not unrelated surface knowledge. |
 | gaps / RecordedQuestionGap | Answer or RetrievedUnderstanding: identify unresolved recorded questions in the selected membership. |
@@ -430,6 +450,7 @@ for bound continuation of an exact selected result):
 
 | Result | Meaning |
 | --- | --- |
+| `SurfaceSetResult` | Ordered results of exact surface obtains with one bounded delivery |
 | `Answer` | F2-eligible understanding for the selected membership |
 | `Gap` | No conclusion eligible for shared reuse for the selected membership, with status and recovery |
 | `PendingCuration` | Deterministic references to current-membership semantic revisions awaiting curation |
@@ -837,8 +858,14 @@ functional boundary. `activation_ready` requires foundational totality under
 FD-86, not a local P0 declaration per nested member. Absent layers other than
 missing required foundational coverage do not change readiness or health.
 Authority content/status currency is evaluated separately by authority support.
-Recording retains source identities, references and declaration facts, not
-canonical document content.
+Activation and revision atomically retain the complete validated declaration
+facts with their version and source identities, excluding canonical document
+content. Only acceptance changes effective declarations. Changes to working
+declaration files are candidate inputs. Explicit health checks report source
+drift separately from route selection. Member availability, registered roots,
+document availability and authority support remain live. A route checks
+whether the exact eligible document can be opened without consuming bytes.
+Binary classification and read-time content errors belong to evidence checks.
 
 The accepted result is `FunctionalPyramidRecorded`, carrying the receipt,
 accepted action/identity/version, exact per-repository durable participation effects,
@@ -1295,8 +1322,8 @@ Discovery dependents are part of the direct set: a changed path maps to every
 discovery observation whose scope contains it, and the conclusions supported by
 those observations are included before the premise walk.
 
-Functional Pyramid dependents are likewise part of the direct set. A change to a
-participating placement declaration, document declaration, canonical authority source,
+Functional Pyramid dependents are likewise part of the direct set. A change to an
+accepted placement or document declaration, canonical authority source,
 accepted status, governing edge, member availability or active pyramid
 membership causes Span to re-resolve the affected route dependencies. The walk
 uses the complete Functional Pyramid instance, so a governance change in one

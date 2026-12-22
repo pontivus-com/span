@@ -26,6 +26,9 @@ class FixtureEvidenceSource(EvidenceSourceBase):
     def _exists(self, locator: str) -> bool:
         return locator in self._files
 
+    def _is_available(self, locator: str) -> bool:
+        return self._exists(locator)
+
     def _is_servable(self, locator: str) -> bool:
         return locator in self._files
 
